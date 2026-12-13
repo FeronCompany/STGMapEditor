@@ -1,0 +1,33 @@
+{
+  "version": 3,
+  "cmakeMinimumRequired": { "major": 3, "minor": 21, "patch": 0 },
+  "configurePresets": [
+    {
+      "name": "vs",
+      "displayName": "Visual Studio 2026 (x64)",
+      "description": "生成 .sln，Visual Studio / VS Code CMake Tools 可直接打开调试",
+      "generator": "Visual Studio 18 2026",
+      "architecture": { "value": "x64", "strategy": "set" },
+      "binaryDir": "${sourceDir}/build-vs",
+      "cacheVariables": {
+        "CEC_ROOT": "${sourceDir}/../CreatorEngineCore"
+      }
+    },
+    {
+      "name": "ninja-release",
+      "displayName": "Ninja Release",
+      "description": "需要先执行 VS 的 vcvars64.bat（build.bat 已自动处理），否则 CMake 找不到 cl.exe",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "CEC_ROOT": "${sourceDir}/../CreatorEngineCore"
+      }
+    }
+  ],
+  "buildPresets": [
+    { "name": "vs-release", "configurePreset": "vs", "configuration": "Release" },
+    { "name": "vs-debug", "configurePreset": "vs", "configuration": "Debug" },
+    { "name": "ninja-release", "configurePreset": "ninja-release" }
+  ]
+}

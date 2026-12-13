@@ -1,0 +1,10 @@
+build/
+build-vs/
+.vs/
+CMakeUserPresets.json
+*.obj
+*.pdb
+*.ilk
+*.png
+*.stgmap
+stg_editor_log.txt
