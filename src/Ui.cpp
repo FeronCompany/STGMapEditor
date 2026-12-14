@@ -1,4 +1,7 @@
 #include "Ui.h"
+#include "cec/core/UiRenderer.h"
+#include "cec/core/Log.h"
+
 
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
@@ -13,7 +16,16 @@
 namespace cec {
 namespace editor {
 
-namespace {
+namespace detail_ui {
+
+// Ui 的颜色是 (r,g,b,a)，GPU 批渲染用 0xAARRGGBB
+inline unsigned int toArgb(Rgba c) {
+    return (static_cast<unsigned int>(c.a) << 24) | (static_cast<unsigned int>(c.r) << 16) |
+           (static_cast<unsigned int>(c.g) << 8) | static_cast<unsigned int>(c.b);
+}
+
+// Ui 的颜色是 (r,g,b,a)，GPU 批渲染用 0xAARRGGBB
+
 
 std::wstring toWide(const char* utf8) {
     if (!utf8 || !*utf8) return std::wstring();
@@ -61,7 +73,8 @@ const wchar_t* pickFontFace(HDC dc) {
     return cached.c_str();
 }
 
-}  // namespace
+}  // namespace detail_ui
+using namespace detail_ui;
 
 int Ui::init() { return 0; }
 
@@ -85,6 +98,7 @@ void Ui::beginFrame(unsigned char* pixels, int width, int height, const core::In
         device_context_ = device_context;
     }
     pixels_ = pixels;
+    if (gpu_) gpu_->begin(width, height);
     width_ = width;
     height_ = height;
     mouse_ = input.mouse;
@@ -139,6 +153,12 @@ void Ui::blendPixel(int x, int y, Rgba color) {
 }
 
 void Ui::fill(int x, int y, int w, int h, Rgba color) {
+    if (gpu_) {
+        { static int n = 0; if (++n <= 3) LOG_FILE_INFO("DBG ui fill {} {} {} {}", x, y, w, h); }
+        gpu_->fillRect(static_cast<float>(x), static_cast<float>(y), static_cast<float>(w), static_cast<float>(h), toArgb(color));
+        blockRect(x, y, w, h);
+        return;
+    }
     int x0 = std::max(0, x);
     int y0 = std::max(0, y);
     int x1 = std::min(width_, x + w);
@@ -171,6 +191,10 @@ void Ui::stroke(int x, int y, int w, int h, Rgba color) {
 }
 
 void Ui::line(int x0, int y0, int x1, int y1, Rgba color) {
+    if (gpu_) {
+        gpu_->line(static_cast<float>(x0) + 0.5f, static_cast<float>(y0) + 0.5f, static_cast<float>(x1) + 0.5f, static_cast<float>(y1) + 0.5f, toArgb(color));
+        return;
+    }
     int dx = std::abs(x1 - x0);
     int dy = -std::abs(y1 - y0);
     int sx = (x0 < x1) ? 1 : -1;
@@ -222,6 +246,7 @@ void* Ui::fontFor(int size, bool bold) {
 }
 
 int Ui::textWidth(const char* utf8, int size, bool bold) {
+    if (gpu_ && utf8) return static_cast<int>(std::lround(gpu_->textWidth(std::string(utf8), size, bold)));
     HDC dc = static_cast<HDC>(device_context_);
     if (!dc || !utf8) return 0;
     std::wstring wide = toWide(utf8);
@@ -234,6 +259,10 @@ int Ui::textWidth(const char* utf8, int size, bool bold) {
 }
 
 void Ui::text(int x, int y, const char* utf8, Rgba color, int size, bool bold, int max_width) {
+    if (gpu_) {
+        if (utf8) gpu_->text(static_cast<float>(x), static_cast<float>(y), std::string(utf8), toArgb(color), size, bold, max_width);
+        return;
+    }
     HDC dc = static_cast<HDC>(device_context_);
     if (!dc || !utf8 || !*utf8) return;
 
@@ -295,18 +324,30 @@ bool Ui::button(int id, int x, int y, int w, int h, const char* label, bool acti
 
 bool Ui::slider(int id, int x, int y, int w, int h, const char* label, float* value, float lo, float hi,
                 const char* suffix) {
-    bool inside = mouse_.x >= x && mouse_.y >= y && mouse_.x < x + w && mouse_.y < y + h;
-    if (inside) {
+    // 右上角是可直接输入数值的输入框（自动夹到 [lo, hi]），左下是滑动条。
+    const int field_w = 66;
+    const int field_x = x + w - field_w;
+    const int field_y = y - 4;
+    const bool inside_field =
+        mouse_.x >= field_x && mouse_.y >= field_y && mouse_.x < field_x + field_w && mouse_.y < field_y + 18;
+
+    const int track_y = y + h - 7;
+    const int track_x0 = x + 2;
+    const int track_x1 = x + w - 2;
+    const bool inside_track = !inside_field && mouse_.x >= x && mouse_.x < x + w && mouse_.y >= track_y - 8 &&
+                              mouse_.y < y + h;
+
+    bool changed = false;
+
+    // 数值输入框（点一下就能键入精确值）
+    if (numberField(id + 1000000, field_x, field_y, field_w, value, lo, hi, suffix)) changed = true;
+
+    if (inside_track) {
         over_ui_ = true;
         if (press_) active_id_ = id;
     }
     if (active_id_ == id && !mouse_down_) active_id_ = 0;
 
-    const int track_y = y + h - 7;
-    const int track_x0 = x + 2;
-    const int track_x1 = x + w - 2;
-
-    bool changed = false;
     if (active_id_ == id) {
         float t = static_cast<float>(mouse_.x - track_x0) / static_cast<float>(std::max(1, track_x1 - track_x0));
         t = std::clamp(t, 0.0f, 1.0f);
@@ -317,20 +358,16 @@ bool Ui::slider(int id, int x, int y, int w, int h, const char* label, float* va
         }
     }
 
-    float t = (hi - lo) > 1e-8f ? std::clamp((*value - lo) / (hi - lo), 0.0f, 1.0f) : 0.0f;
+    const float t = (hi - lo) > 1e-8f ? std::clamp((*value - lo) / (hi - lo), 0.0f, 1.0f) : 0.0f;
 
-    char value_text[64];
-    std::snprintf(value_text, sizeof(value_text), "%.2f%s", static_cast<double>(*value), suffix ? suffix : "");
-    text(x, y - 1, label, theme::kTextDim, 12, false, w - 60);
-    int value_w = textWidth(value_text, 12);
-    text(x + w - value_w, y - 1, value_text, theme::kText, 12);
+    text(x, y + 1, label, theme::kTextDim, 12, false, w - field_w - 8);
 
     fill(track_x0, track_y, track_x1 - track_x0, 4, rgba(52, 60, 72, 255));
     int fill_w = static_cast<int>(t * static_cast<float>(track_x1 - track_x0));
     fill(track_x0, track_y, fill_w, 4, theme::kAccent);
     int knob_x = track_x0 + fill_w - 4;
     fill(knob_x, track_y - 4, 8, 12, rgba(226, 236, 248, 255));
-    if (inside || active_id_ == id) setCursorHand(true);
+    if (inside_track || active_id_ == id) setCursorHand(true);
     return changed;
 }
 
@@ -523,7 +560,10 @@ bool Ui::numberField(int id, int x, int y, int w, float* value, float lo, float 
     return changed;
 }
 
-namespace {
+namespace detail_ui {
+
+// Ui 的颜色是 (r,g,b,a)，GPU 批渲染用 0xAARRGGBB
+
 
 core::Vec3 hsvToRgb(float h, float s, float v) {
     h = std::fmod(h, 360.0f);
@@ -570,7 +610,8 @@ core::Vec3 paletteCellColor(int col, int row) {
     return core::Vec3(t, t, t);
 }
 
-}  // namespace
+}  // namespace detail_ui
+using namespace detail_ui;
 
 void Ui::colorPicker(int id, int x, int y, int w, int h, core::Vec3* color) {
     const bool inside = mouse_.x >= x && mouse_.y >= y && mouse_.x < x + w && mouse_.y < y + h;
@@ -590,6 +631,10 @@ void Ui::colorPicker(int id, int x, int y, int w, int h, core::Vec3* color) {
             }
         }
     }
+
+    // 浮层打开期间每帧刷新指针：底层容器（物体/光源数组）一旦重分配，
+    // 旧的 Vec3* 就悬空了，下一帧点选颜色会写进已释放内存。
+    if (open_id_ == id && popup_kind_ == PopupKind::Palette) popup_color_ = color;
 
     fill(x, y, w, h, toRgba(*color));
     stroke(x, y, w, h, rgba(18, 22, 28, 220));

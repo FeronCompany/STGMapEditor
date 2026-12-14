@@ -1,0 +1,169 @@
+#pragma once
+
+#include <memory>
+#include <vector>
+
+#include "cec/core/Export.h"
+#include "cec/core/Math.h"
+#include "cec/core/Mesh.h"
+#include "cec/core/TaskPool.h"
+
+namespace cec {
+namespace core {
+
+struct DirectionalLight {
+    Vec3 direction = Vec3(-0.45f, -0.75f, -0.5f);  // travel direction of the light rays
+    Vec3 color = Vec3(1.0f, 0.96f, 0.88f);
+    float intensity = 1.35f;
+};
+
+struct PointLight {
+    Vec3 position = Vec3(0.0f, 12.0f, 0.0f);
+    Vec3 color = Vec3(1.0f, 0.72f, 0.42f);
+    float intensity = 2.0f;
+    float radius = 40.0f;
+};
+
+    // 地面着色层：贴地表颜色的覆盖图与距离场。
+struct GroundOverlay {
+    const Vec4* texels = nullptr;
+    const float* distance = nullptr;  // 到边界的世界距离
+    int width = 0;
+    int height = 0;
+    Vec3 world_origin = Vec3(-256.0f, 0.0f, -256.0f);
+    Vec3 world_size = Vec3(512.0f, 0.0f, 512.0f);
+    float strength = 0.60f;    // 边界处的最大着色强度（0 = 不显示）
+    float band_width = 30.0f;  // 边界带宽度（世界单位），带外不着色
+    float far_blend = 0.0f;    // 0 = 只画边界带；1 = 整个区块着色（拉远时）
+};
+
+struct ShadeEnv {
+    Vec3 eye;
+    DirectionalLight sun;
+    std::vector<PointLight> points;
+    Vec3 ambient_sky = Vec3(0.42f, 0.52f, 0.68f);
+    Vec3 ambient_ground = Vec3(0.16f, 0.15f, 0.13f);
+    Vec3 fog_color = Vec3(0.62f, 0.70f, 0.82f);
+    float fog_density = 0.0016f;
+    Vec3 sky_zenith = Vec3(0.35f, 0.55f, 0.85f);  // 天空渐变三段（已解码到线性空间）供 GPU 后端使用
+    Vec3 sky_ground = Vec3(0.55f, 0.55f, 0.55f);
+    GroundOverlay overlay;
+};
+
+struct Material {
+    Vec3 albedo = Vec3(0.8f, 0.8f, 0.8f);
+    bool use_vertex_color = false;
+    bool unlit = false;
+    bool wireframe = false;
+    bool double_sided = true;
+    float alpha = 1.0f;
+    float specular = 0.0f;
+    float shininess = 32.0f;
+    // 地表是否叠加「地面着色层」（行政区划），只有地形网格会打开。
+    bool ground_overlay = false;
+    // 深度偏移（视空间单位，正值更靠近相机）：贴合地表的覆盖层用它避免被地形微小凸起戳穿。
+    float depth_bias = 0.0f;
+};
+
+// CPU framebuffer: float RGB + 1/z depth buffer.
+struct CEC_CORE_API FrameBuffer {
+    int width = 0;
+    int height = 0;
+    float exposure = 1.15f;
+    std::vector<Vec3> color;
+    std::vector<float> depth;
+
+    void resize(int w, int h);
+    void clear(const Vec3& c);
+    // 填充天空渐变并重置深度缓冲，作为每帧的 begin 使用。
+    void fillSkyGradient(const Vec3& zenith, const Vec3& horizon, const Vec3& ground);
+    // 轻量 FXAA：只对高对比像素按边缘方向做加权平均，消掉几何边缘与材质色带的锯齿。
+    void applyAntiAlias(float threshold = 0.055f);
+
+    // FXAA 用的临时缓冲（复用，避免每帧分配）
+    std::vector<Vec3> scratch;
+    std::vector<float> luma;
+    // Converts to 8-bit BGRA with a simple ACES-ish tone map, ready for GDI presentation.
+    // The target surface may be larger than the framebuffer; offset_y/offset_x positions the blit.
+    void resolveToBgra(unsigned char* out_bgra, int dst_width, int dst_height, int offset_x = 0,
+                       int offset_y = 0) const;
+};
+
+class CEC_CORE_API Rasterizer {
+public:
+    Rasterizer();
+    ~Rasterizer();
+    Rasterizer(const Rasterizer&) = delete;
+    Rasterizer& operator=(const Rasterizer&) = delete;
+    void begin(FrameBuffer& fb, const ShadeEnv& env, const Mat4& view, const Mat4& projection);
+    void end();
+
+    // GPU 后端是否可用。
+    bool usingGpu() const { return gpu_ready_; }
+    bool copyGpuCanvasTo(unsigned char* surface, int surface_w, int surface_h, int offset_x, int offset_y) const;
+
+    void drawMesh(const Mesh& world_mesh, const Material& material);
+    // depth_bias: 视空间深度偏移（正值更靠前），用于贴地线/覆盖层避免被地表细节切碎。
+    void drawLine(const Vec3& a, const Vec3& b, const Vec3& color, float alpha = 1.0f, bool depth_test = true,
+                  float offset_x = 0.0f, float offset_y = 0.0f, float depth_bias = 0.0f);
+    // 屏幕空间等宽折线：宽度按像素恒定，适合画贴合地表的轮廓/边界。
+    void drawPolyline(const std::vector<Vec3>& points, bool closed, const Vec3& color, float alpha, int width_px,
+                      float depth_bias = 0.0f);
+    void drawCircleXZ(const Vec3& center, float radius, const Vec3& color, float alpha = 1.0f, int segments = 48);
+    void drawAabbWire(const Aabb& box, const Vec3& color, float alpha = 1.0f);
+
+    // view_distance 为像素的视空间深度（用于雾），<=0 时退化为按欧氏距离计算。
+    Vec3 shade(const Vec3& world_pos, const Vec3& normal, const Vec3& albedo, const Material& material,
+               float view_distance = 0.0f) const;
+
+private:
+    struct ClipVertex {
+        Vec4 clip;
+        Vec3 world_pos;
+        Vec3 world_normal;
+        Vec3 color;
+    };
+
+    // 裁剪完成的三角形：光栅阶段按屏幕水平条带并行，互不重叠地写自己的像素行。
+    struct QueuedTriangle {
+        ClipVertex v[3];
+        int y_min = 0;
+        int y_max = 0;
+    };
+
+    ClipVertex makeClipVertex(const Vec3& p, const Vec3& n, const Vec3& c) const;
+    bool projectToScreen(const Vec3& world, float* out_x, float* out_y) const;
+    // 裁剪并登记三角形；out 可以是共享队列，也可以是某个线程的私有队列（并行裁剪用）。
+    void clipTriangle(const ClipVertex& a, const ClipVertex& b, const ClipVertex& c,
+                      std::vector<QueuedTriangle>& out);
+    void queueTriangle(const ClipVertex& a, const ClipVertex& b, const ClipVertex& c,
+                       std::vector<QueuedTriangle>& out);
+    void rasterizeTriangle(const ClipVertex& a, const ClipVertex& b, const ClipVertex& c, const Material& material,
+                           int band_y0 = -1, int band_y1 = -1);
+    void writePixel(int x, int y, float depth, const Vec3& color, const Material& material);
+
+    FrameBuffer* fb_ = nullptr;
+    ShadeEnv env_;
+    Vec3 sun_to_light_ = Vec3(0.0f, 1.0f, 0.0f);
+    Mat4 view_;
+    Mat4 projection_;
+    Mat4 view_projection_;
+    std::vector<QueuedTriangle> queue_;
+    std::vector<std::vector<QueuedTriangle>> thread_queues_;  // 并行裁剪时各线程的私有队列
+
+    // GPU 后端（D3D11）：定义放在 .cpp 里，这里只前置声明，避免头文件互相包含
+    // GPU 后端的实现放在 RasterizerGpu.cpp（那里才看得到完整类型），这里只留转发声明
+    struct GpuBackend;
+    bool gpuBegin(int width, int height, const ShadeEnv& env, const Mat4& view, const Mat4& projection);
+    void gpuDrawMesh(const Mesh& mesh, const Material& material);
+    void gpuDrawLine(const Vec3& a, const Vec3& b, const Vec3& color, float alpha, bool depth_test);
+    void gpuEnd();
+    std::unique_ptr<GpuBackend> gpu_;
+    bool gpu_ready_ = false;
+    std::vector<unsigned char> gpu_canvas_;  // GPU 画完回读出来的画布（BGRA）
+    int gpu_w_ = 0;
+    int gpu_h_ = 0;
+};
+
+}  // namespace core
+}  // namespace cec

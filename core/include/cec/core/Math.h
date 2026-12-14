@@ -1,0 +1,242 @@
+#pragma once
+
+#include <cmath>
+#include <algorithm>
+
+namespace cec {
+namespace core {
+
+constexpr float kPi = 3.14159265358979323846f;
+constexpr float kDegToRad = kPi / 180.0f;
+constexpr float kRadToDeg = 180.0f / kPi;
+
+inline float clampf(float v, float lo, float hi) { return v < lo ? lo : (v > hi ? hi : v); }
+inline float lerpf(float a, float b, float t) { return a + (b - a) * t; }
+inline float smoothstepf(float t) { t = clampf(t, 0.0f, 1.0f); return t * t * (3.0f - 2.0f * t); }
+
+// Authored colours are sRGB-ish; lighting happens in linear space.
+// A gamma 2.0 encode/decode pair is used so the hot paths stay cheap (no powf per pixel).
+inline float decodeColor(float c) { return c * c; }
+inline float encodeColor(float c) { return c <= 0.0f ? 0.0f : std::sqrt(c); }
+
+struct Vec2 {
+    float x = 0.0f;
+    float y = 0.0f;
+
+    Vec2() = default;
+    Vec2(float vx, float vy) : x(vx), y(vy) {}
+};
+
+struct Vec3 {
+    float x = 0.0f;
+    float y = 0.0f;
+    float z = 0.0f;
+
+    Vec3() = default;
+    Vec3(float vx, float vy, float vz) : x(vx), y(vy), z(vz) {}
+    explicit Vec3(float s) : x(s), y(s), z(s) {}
+
+    Vec3 operator+(const Vec3& o) const { return Vec3(x + o.x, y + o.y, z + o.z); }
+    Vec3 operator-(const Vec3& o) const { return Vec3(x - o.x, y - o.y, z - o.z); }
+    Vec3 operator*(float s) const { return Vec3(x * s, y * s, z * s); }
+    Vec3 operator*(const Vec3& o) const { return Vec3(x * o.x, y * o.y, z * o.z); }
+    Vec3 operator/(float s) const { float inv = 1.0f / s; return Vec3(x * inv, y * inv, z * inv); }
+    Vec3 operator-() const { return Vec3(-x, -y, -z); }
+    Vec3& operator+=(const Vec3& o) { x += o.x; y += o.y; z += o.z; return *this; }
+    Vec3& operator-=(const Vec3& o) { x -= o.x; y -= o.y; z -= o.z; return *this; }
+    Vec3& operator*=(float s) { x *= s; y *= s; z *= s; return *this; }
+};
+
+inline float dot(const Vec3& a, const Vec3& b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
+inline Vec3 cross(const Vec3& a, const Vec3& b) {
+    return Vec3(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x);
+}
+inline float length(const Vec3& v) { return std::sqrt(dot(v, v)); }
+inline Vec3 normalize(const Vec3& v) {
+    float len = length(v);
+    if (len < 1e-8f) return Vec3(0.0f, 1.0f, 0.0f);
+    return v / len;
+}
+inline Vec3 lerp(const Vec3& a, const Vec3& b, float t) { return a + (b - a) * t; }
+inline float maxComponent(const Vec3& v) { return std::max(v.x, std::max(v.y, v.z)); }
+inline Vec3 reflect(const Vec3& i, const Vec3& n) { return i - n * (2.0f * dot(i, n)); }
+inline Vec3 decodeColor(const Vec3& c) { return Vec3(c.x * c.x, c.y * c.y, c.z * c.z); }
+
+struct Vec4 {
+    float x = 0.0f;
+    float y = 0.0f;
+    float z = 0.0f;
+    float w = 0.0f;
+
+    Vec4() = default;
+    Vec4(float vx, float vy, float vz, float vw) : x(vx), y(vy), z(vz), w(vw) {}
+    Vec4(const Vec3& v, float vw) : x(v.x), y(v.y), z(v.z), w(vw) {}
+    Vec3 xyz() const { return Vec3(x, y, z); }
+};
+
+// Row major storage, column vector convention: v' = M * v.
+struct Mat4 {
+    float m[4][4];
+
+    Mat4() { identity(); }
+
+    void identity() {
+        for (int r = 0; r < 4; ++r)
+            for (int c = 0; c < 4; ++c) m[r][c] = (r == c) ? 1.0f : 0.0f;
+    }
+
+    static Mat4 translation(const Vec3& t) {
+        Mat4 o;
+        o.m[0][3] = t.x;
+        o.m[1][3] = t.y;
+        o.m[2][3] = t.z;
+        return o;
+    }
+
+    static Mat4 scaling(const Vec3& s) {
+        Mat4 o;
+        o.m[0][0] = s.x;
+        o.m[1][1] = s.y;
+        o.m[2][2] = s.z;
+        return o;
+    }
+
+    static Mat4 rotationX(float rad) {
+        Mat4 o;
+        float c = std::cos(rad), s = std::sin(rad);
+        o.m[1][1] = c; o.m[1][2] = -s;
+        o.m[2][1] = s; o.m[2][2] = c;
+        return o;
+    }
+
+    static Mat4 rotationY(float rad) {
+        Mat4 o;
+        float c = std::cos(rad), s = std::sin(rad);
+        o.m[0][0] = c; o.m[0][2] = s;
+        o.m[2][0] = -s; o.m[2][2] = c;
+        return o;
+    }
+
+    static Mat4 rotationZ(float rad) {
+        Mat4 o;
+        float c = std::cos(rad), s = std::sin(rad);
+        o.m[0][0] = c; o.m[0][1] = -s;
+        o.m[1][0] = s; o.m[1][1] = c;
+        return o;
+    }
+
+    // 欧拉角（X/Y/Z 弧度）→ 旋转矩阵，按 Z→X→Y 顺序应用（yaw-pitch-roll 的常用约定）。
+    static Mat4 rotationEuler(const Vec3& euler) {
+        return rotationY(euler.y) * rotationX(euler.x) * rotationZ(euler.z);
+    }
+
+    static Mat4 perspective(float fovYRad, float aspect, float zNear, float zFar) {
+        Mat4 o;
+        for (int r = 0; r < 4; ++r)
+            for (int c = 0; c < 4; ++c) o.m[r][c] = 0.0f;
+        float t = 1.0f / std::tan(fovYRad * 0.5f);
+        o.m[0][0] = t / aspect;
+        o.m[1][1] = t;
+        o.m[2][2] = (zFar + zNear) / (zNear - zFar);
+        o.m[2][3] = (2.0f * zFar * zNear) / (zNear - zFar);
+        o.m[3][2] = -1.0f;
+        return o;
+    }
+
+    static Mat4 lookAt(const Vec3& eye, const Vec3& target, const Vec3& up_in) {
+        Vec3 f = normalize(target - eye);
+        // 视线与 up 平行时叉积退化成零向量，会让整条管线产出 NaN；这里换一个参考上方向。
+        Vec3 up = up_in;
+        if (std::fabs(dot(f, normalize(up_in))) > 0.9995f) {
+            up = (std::fabs(f.y) > 0.9f) ? Vec3(0.0f, 0.0f, 1.0f) : Vec3(0.0f, 1.0f, 0.0f);
+        }
+        Vec3 s = normalize(cross(f, up));
+        Vec3 u = cross(s, f);
+        Mat4 o;
+        o.m[0][0] = s.x; o.m[0][1] = s.y; o.m[0][2] = s.z; o.m[0][3] = -dot(s, eye);
+        o.m[1][0] = u.x; o.m[1][1] = u.y; o.m[1][2] = u.z; o.m[1][3] = -dot(u, eye);
+        o.m[2][0] = -f.x; o.m[2][1] = -f.y; o.m[2][2] = -f.z; o.m[2][3] = dot(f, eye);
+        o.m[3][0] = 0.0f; o.m[3][1] = 0.0f; o.m[3][2] = 0.0f; o.m[3][3] = 1.0f;
+        return o;
+    }
+
+    Mat4 operator*(const Mat4& o) const {
+        Mat4 r;
+        for (int i = 0; i < 4; ++i) {
+            for (int j = 0; j < 4; ++j) {
+                r.m[i][j] = m[i][0] * o.m[0][j] + m[i][1] * o.m[1][j] + m[i][2] * o.m[2][j] + m[i][3] * o.m[3][j];
+            }
+        }
+        return r;
+    }
+
+    Vec4 operator*(const Vec4& v) const {
+        return Vec4(m[0][0] * v.x + m[0][1] * v.y + m[0][2] * v.z + m[0][3] * v.w,
+                    m[1][0] * v.x + m[1][1] * v.y + m[1][2] * v.z + m[1][3] * v.w,
+                    m[2][0] * v.x + m[2][1] * v.y + m[2][2] * v.z + m[2][3] * v.w,
+                    m[3][0] * v.x + m[3][1] * v.y + m[3][2] * v.z + m[3][3] * v.w);
+    }
+
+    Vec3 transformPoint(const Vec3& p) const {
+        Vec4 r = (*this) * Vec4(p, 1.0f);
+        float inv = (std::fabs(r.w) > 1e-8f) ? 1.0f / r.w : 0.0f;
+        return Vec3(r.x * inv, r.y * inv, r.z * inv);
+    }
+
+    Vec3 transformVector(const Vec3& v) const {
+        Vec4 r = (*this) * Vec4(v, 0.0f);
+        return Vec3(r.x, r.y, r.z);
+    }
+};
+
+struct Ray {
+    Vec3 origin;
+    Vec3 dir;
+};
+
+struct Aabb {
+    Vec3 min;
+    Vec3 max;
+
+    bool valid() const { return min.x <= max.x && min.y <= max.y && min.z <= max.z; }
+
+    void grow(const Vec3& p) {
+        min.x = std::min(min.x, p.x); min.y = std::min(min.y, p.y); min.z = std::min(min.z, p.z);
+        max.x = std::max(max.x, p.x); max.y = std::max(max.y, p.y); max.z = std::max(max.z, p.z);
+    }
+};
+
+// Slab test, returns true when the ray hits the box; out_t is the entry distance.
+inline bool rayAabb(const Ray& r, const Aabb& b, float* out_t) {
+    float tmin = 0.0f;
+    float tmax = 1e30f;
+    const float o[3] = {r.origin.x, r.origin.y, r.origin.z};
+    const float d[3] = {r.dir.x, r.dir.y, r.dir.z};
+    const float lo[3] = {b.min.x, b.min.y, b.min.z};
+    const float hi[3] = {b.max.x, b.max.y, b.max.z};
+    for (int i = 0; i < 3; ++i) {
+        if (std::fabs(d[i]) < 1e-8f) {
+            if (o[i] < lo[i] || o[i] > hi[i]) return false;
+        } else {
+            float t1 = (lo[i] - o[i]) / d[i];
+            float t2 = (hi[i] - o[i]) / d[i];
+            if (t1 > t2) std::swap(t1, t2);
+            tmin = std::max(tmin, t1);
+            tmax = std::min(tmax, t2);
+            if (tmin > tmax) return false;
+        }
+    }
+    if (out_t) *out_t = tmin;
+    return true;
+}
+
+inline bool rayPlaneY(const Ray& r, float plane_y, Vec3* out_hit) {
+    if (std::fabs(r.dir.y) < 1e-8f) return false;
+    float t = (plane_y - r.origin.y) / r.dir.y;
+    if (t < 0.0f) return false;
+    if (out_hit) *out_hit = r.origin + r.dir * t;
+    return true;
+}
+
+}  // namespace core
+}  // namespace cec

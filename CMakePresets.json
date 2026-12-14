@@ -8,10 +8,7 @@
       "description": "生成 .sln，Visual Studio / VS Code CMake Tools 可直接打开调试",
       "generator": "Visual Studio 18 2026",
       "architecture": { "value": "x64", "strategy": "set" },
-      "binaryDir": "${sourceDir}/build-vs",
-      "cacheVariables": {
-        "CEC_ROOT": "${sourceDir}/../CreatorEngineCore"
-      }
+      "binaryDir": "${sourceDir}/build-vs"
     },
     {
       "name": "ninja-release",
@@ -21,7 +18,7 @@
       "binaryDir": "${sourceDir}/build",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Release",
-        "CEC_ROOT": "${sourceDir}/../CreatorEngineCore"
+        "CMAKE_EXPORT_COMPILE_COMMANDS": "ON"
       }
     }
   ],

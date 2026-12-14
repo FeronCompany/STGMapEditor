@@ -8,7 +8,7 @@
 namespace cec {
 namespace editor {
 
-namespace {
+namespace detail_editorgizmo {
 
 const core::Vec3 kAxisX(1.0f, 0.0f, 0.0f);
 const core::Vec3 kAxisY(0.0f, 1.0f, 0.0f);
@@ -43,7 +43,8 @@ float distanceToSegment(float px, float py, float ax, float ay, float bx, float 
     return std::sqrt((px - cx) * (px - cx) + (py - cy) * (py - cy));
 }
 
-}  // namespace
+}  // namespace detail_editorgizmo
+using namespace detail_editorgizmo;
 
 bool EditorApp::projectToCanvas(const core::Vec3& world, float* out_x, float* out_y) const {
     core::Vec4 clip = camera_.projection() * camera_.view() * core::Vec4(world, 1.0f);

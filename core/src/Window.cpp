@@ -1,0 +1,559 @@
+#include "cec/core/Window.h"
+#include "cec/core/UiRenderer.h"
+
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#include <windowsx.h>
+#include <dwmapi.h>
+
+#include <d3d11.h>
+#include <dxgi1_2.h>
+
+#include <chrono>
+#include <thread>
+#include <cstring>
+#include <string>
+
+#include "cec/core/Log.h"
+
+namespace cec {
+namespace core {
+
+namespace detail_window {
+
+InputState* g_input = nullptr;
+const wchar_t* kWindowClass = L"CecEditorWindow";
+
+std::wstring utf8ToWide(const std::string& text) {
+    if (text.empty()) return std::wstring();
+    int size = MultiByteToWideChar(CP_UTF8, 0, text.c_str(), -1, nullptr, 0);
+    std::wstring out(static_cast<size_t>(size > 0 ? size - 1 : 0), L'\0');
+    if (size > 0) MultiByteToWideChar(CP_UTF8, 0, text.c_str(), -1, &out[0], size);
+    return out;
+}
+
+void syncMousePosition(InputState& io, LPARAM lparam) {
+    io.mouse.x = GET_X_LPARAM(lparam);
+    io.mouse.y = GET_Y_LPARAM(lparam);
+}
+
+LRESULT CALLBACK windowProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
+    if (g_input) {
+        InputState& io = *g_input;
+        switch (msg) {
+            case WM_MOUSEMOVE: {
+                int x = GET_X_LPARAM(lparam);
+                int y = GET_Y_LPARAM(lparam);
+                io.mouse.delta_x += x - io.mouse.x;
+                io.mouse.delta_y += y - io.mouse.y;
+                io.mouse.x = x;
+                io.mouse.y = y;
+                return 0;
+            }
+            case WM_LBUTTONDOWN:
+                // 按下时同步一次坐标：避免「上次移动位置」与真实点击点不一致（合成消息、滚轮后点击等）。
+                syncMousePosition(io, lparam);
+                io.mouse.left = true;
+                io.mouse.left_pressed = true;
+                SetCapture(hwnd);
+                return 0;
+            case WM_LBUTTONUP:
+                syncMousePosition(io, lparam);
+                io.mouse.left = false;
+                io.mouse.left_released = true;
+                ReleaseCapture();
+                return 0;
+            case WM_RBUTTONDOWN:
+                syncMousePosition(io, lparam);
+                io.mouse.right = true;
+                io.mouse.right_pressed = true;
+                SetCapture(hwnd);
+                return 0;
+            case WM_RBUTTONUP:
+                syncMousePosition(io, lparam);
+                io.mouse.right = false;
+                io.mouse.right_released = true;
+                ReleaseCapture();
+                return 0;
+            case WM_MBUTTONDOWN:
+                syncMousePosition(io, lparam);
+                io.mouse.middle = true;
+                SetCapture(hwnd);
+                return 0;
+            case WM_MBUTTONUP:
+                syncMousePosition(io, lparam);
+                io.mouse.middle = false;
+                ReleaseCapture();
+                return 0;
+            case WM_LBUTTONDBLCLK:
+                syncMousePosition(io, lparam);
+                io.mouse.double_click = true;
+                return 0;
+            case WM_MOUSEWHEEL:
+                io.mouse.wheel += GET_WHEEL_DELTA_WPARAM(wparam) / WHEEL_DELTA;
+                return 0;
+            case WM_KEYDOWN: {
+                int key = static_cast<int>(wparam);
+                if (key >= 0 && key < 256) {
+                    if ((lparam & (1 << 30)) == 0) io.key_pressed[key] = true;
+                    io.key_down[key] = true;
+                }
+                io.ctrl = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
+                io.shift = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
+                io.alt = (GetKeyState(VK_MENU) & 0x8000) != 0;
+                return 0;
+            }
+            case WM_CHAR: {
+                unsigned int ch = static_cast<unsigned int>(wparam);
+                if (ch >= 32 && ch < 127 && io.text_count < static_cast<int>(sizeof(io.text) - 1)) {
+                    io.text[io.text_count++] = static_cast<char>(ch);
+                    io.text[io.text_count] = 0;
+                }
+                return 0;
+            }
+            case WM_KEYUP: {
+                int key = static_cast<int>(wparam);
+                if (key >= 0 && key < 256) io.key_down[key] = false;
+                return 0;
+            }
+            case WM_CLOSE:
+                io.quit = true;
+                DestroyWindow(hwnd);
+                return 0;
+            case WM_DESTROY:
+                io.quit = true;
+                PostQuitMessage(0);
+                return 0;
+            case WM_ERASEBKGND:
+                return 1;
+            default:
+                break;
+        }
+    }
+    return DefWindowProcW(hwnd, msg, wparam, lparam);
+}
+
+}  // namespace detail_window
+using namespace detail_window;
+
+int Win32Window::init(const char* title_utf8, int width, int height) {
+    HINSTANCE instance = GetModuleHandleW(nullptr);
+
+    WNDCLASSEXW wc = {};
+    wc.cbSize = sizeof(WNDCLASSEXW);
+    wc.style = CS_HREDRAW | CS_VREDRAW | CS_DBLCLKS | CS_OWNDC;
+    wc.lpfnWndProc = windowProc;
+    wc.hInstance = instance;
+    wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
+    wc.hbrBackground = nullptr;
+    wc.lpszClassName = kWindowClass;
+    if (!RegisterClassExW(&wc)) {
+        LOG_FILE_ERROR("RegisterClassEx failed");
+        return -1;
+    }
+
+    RECT rect = {0, 0, width, height};
+    AdjustWindowRect(&rect, WS_OVERLAPPEDWINDOW, FALSE);
+
+    std::wstring wide_title = utf8ToWide(title_utf8);
+    HWND hwnd = CreateWindowExW(0, kWindowClass, wide_title.c_str(), WS_OVERLAPPEDWINDOW, CW_USEDEFAULT,
+                                CW_USEDEFAULT, rect.right - rect.left, rect.bottom - rect.top, nullptr, nullptr,
+                                instance, nullptr);
+    if (!hwnd) {
+        LOG_FILE_ERROR("CreateWindowEx failed");
+        return -1;
+    }
+
+    hwnd_ = hwnd;
+
+    // 分层子窗口专门用来上屏：UpdateLayeredWindow 由 DWM 原子地换上一整张位图，
+    // 不会像 BitBlt 那样出现「合成器读到一半」的半新半旧画面（快速旋转时的撕裂）。
+    // WS_EX_TRANSPARENT 让它在命中测试里被跳过，鼠标/键盘仍然由父窗口处理。
+    // 记录显示器刷新率：上屏按「一个刷新周期最多一次」节流，
+    // 否则同一个刷新周期内写两次窗口表面，合成器必然读到半新半旧的画面（撕裂）。
+    {
+        HDC screen = GetDC(nullptr);
+        const int hz = screen ? GetDeviceCaps(screen, VREFRESH) : 0;
+        if (screen) ReleaseDC(nullptr, screen);
+        refresh_hz_ = (hz > 1) ? hz : 60;
+        LOG_FILE_INFO("display refresh: {} Hz", refresh_hz_);
+    }
+
+    createSurface(width, height);
+    ShowWindow(hwnd, SW_SHOW);
+    UpdateWindow(hwnd);
+
+    LARGE_INTEGER counter = {};
+    QueryPerformanceCounter(&counter);
+    last_time_ = counter.QuadPart;
+
+    LOG_FILE_INFO("window created {}x{}", width, height);
+    return 0;
+}
+
+int Win32Window::destroy() {
+    destroyPresent();
+    destroySurface();
+    if (hwnd_) {
+        DestroyWindow(static_cast<HWND>(hwnd_));
+        hwnd_ = nullptr;
+    }
+    return 0;
+}
+
+bool Win32Window::initPresent() {
+    if (!hwnd_ || width_ <= 0 || height_ <= 0) return false;
+
+    ID3D11Device* device = nullptr;
+    ID3D11DeviceContext* context = nullptr;
+    D3D_FEATURE_LEVEL level = D3D_FEATURE_LEVEL_11_0;
+    const UINT flags = D3D11_CREATE_DEVICE_BGRA_SUPPORT;
+    if (FAILED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, flags, nullptr, 0, D3D11_SDK_VERSION,
+                                 &device, &level, &context))) {
+        LOG_FILE_INFO("D3D11 device creation failed; present falls back to GDI BitBlt");
+        return false;
+    }
+
+    IDXGIDevice* dxgi_device = nullptr;
+    IDXGIAdapter* adapter = nullptr;
+    IDXGIFactory2* factory = nullptr;
+    IDXGISwapChain1* chain = nullptr;
+    bool ok = false;
+    do {
+        if (FAILED(device->QueryInterface(__uuidof(IDXGIDevice), reinterpret_cast<void**>(&dxgi_device)))) break;
+        if (FAILED(dxgi_device->GetAdapter(&adapter))) break;
+        if (FAILED(adapter->GetParent(__uuidof(IDXGIFactory2), reinterpret_cast<void**>(&factory)))) break;
+
+        DXGI_SWAP_CHAIN_DESC1 desc = {};
+        desc.Width = static_cast<UINT>(width_);
+        desc.Height = static_cast<UINT>(height_);
+        desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;  // 与我们的 BGRA DIB 一致，拷贝即 memcpy
+        desc.SampleDesc.Count = 1;
+        desc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
+        desc.BufferCount = 2;
+        desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;  // flip 模型：Present 自带 vsync 同步
+        desc.Scaling = DXGI_SCALING_STRETCH;
+        desc.AlphaMode = DXGI_ALPHA_MODE_IGNORE;
+        if (FAILED(factory->CreateSwapChainForHwnd(device, static_cast<HWND>(hwnd_), &desc, nullptr, nullptr, &chain)))
+            break;
+
+        // 后台缓冲 RTV：GPU UI 直接画在上面
+        ID3D11Texture2D* back_texture = nullptr;
+        if (SUCCEEDED(chain->GetBuffer(0, __uuidof(ID3D11Texture2D), reinterpret_cast<void**>(&back_texture)))) {
+            ID3D11RenderTargetView* rtv = nullptr;
+            if (SUCCEEDED(device->CreateRenderTargetView(back_texture, nullptr, &rtv))) backbuffer_rtv_ = rtv;
+            back_texture->Release();
+        }
+
+        D3D11_TEXTURE2D_DESC td = {};
+        td.Width = static_cast<UINT>(width_);
+        td.Height = static_cast<UINT>(height_);
+        td.MipLevels = 1;
+        td.ArraySize = 1;
+        td.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+        td.SampleDesc.Count = 1;
+        td.Usage = D3D11_USAGE_DYNAMIC;
+        td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+        td.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+        ID3D11Texture2D* upload = nullptr;
+        if (FAILED(device->CreateTexture2D(&td, nullptr, &upload))) break;
+
+        upload_texture_ = upload;
+        swap_chain_ = chain;
+        d3d_device_ = device;
+        d3d_context_ = context;
+        dxgi_ok_ = true;
+        ok = true;
+    } while (false);
+
+    if (factory) factory->Release();
+    if (adapter) adapter->Release();
+    if (dxgi_device) dxgi_device->Release();
+    if (!ok) {
+        if (chain) chain->Release();
+        context->Release();
+        device->Release();
+        LOG_FILE_INFO("DXGI swap chain unavailable; present falls back to GDI BitBlt");
+    }
+    return ok;
+}
+
+void Win32Window::resizePresent(int width, int height) {
+    if (!dxgi_ok_ || width <= 0 || height <= 0) return;
+    auto* chain = static_cast<IDXGISwapChain1*>(swap_chain_);
+    auto* device = static_cast<ID3D11Device*>(d3d_device_);
+    if (upload_texture_) {
+        static_cast<ID3D11Texture2D*>(upload_texture_)->Release();
+        upload_texture_ = nullptr;
+    }
+    if (backbuffer_rtv_) {
+        static_cast<ID3D11RenderTargetView*>(backbuffer_rtv_)->Release();
+        backbuffer_rtv_ = nullptr;
+    }
+    if (FAILED(chain->ResizeBuffers(0, static_cast<UINT>(width), static_cast<UINT>(height), DXGI_FORMAT_UNKNOWN, 0))) {
+        LOG_FILE_INFO("ResizeBuffers failed; present falls back to GDI BitBlt");
+        destroyPresent();
+        return;
+    }
+
+    // ResizeBuffers 会重建后台缓冲，旧的 RTV 已失效，必须按新缓冲重新创建，
+    // 否则 GPU UI 没有可用的渲染目标，最大化/缩放后界面整块消失。
+    ID3D11Texture2D* back_texture = nullptr;
+    if (SUCCEEDED(chain->GetBuffer(0, __uuidof(ID3D11Texture2D), reinterpret_cast<void**>(&back_texture)))) {
+        ID3D11RenderTargetView* rtv = nullptr;
+        if (SUCCEEDED(device->CreateRenderTargetView(back_texture, nullptr, &rtv))) backbuffer_rtv_ = rtv;
+        back_texture->Release();
+    }
+    if (!backbuffer_rtv_) {
+        destroyPresent();
+        return;
+    }
+
+    D3D11_TEXTURE2D_DESC td = {};
+    td.Width = static_cast<UINT>(width);
+    td.Height = static_cast<UINT>(height);
+    td.MipLevels = 1;
+    td.ArraySize = 1;
+    td.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+    td.SampleDesc.Count = 1;
+    td.Usage = D3D11_USAGE_DYNAMIC;
+    td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+    td.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+    ID3D11Texture2D* upload = nullptr;
+    if (FAILED(device->CreateTexture2D(&td, nullptr, &upload))) {
+        destroyPresent();
+        return;
+    }
+    upload_texture_ = upload;
+}
+
+void Win32Window::destroyPresent() {
+    if (backbuffer_rtv_) {
+        static_cast<ID3D11RenderTargetView*>(backbuffer_rtv_)->Release();
+        backbuffer_rtv_ = nullptr;
+    }
+    if (upload_texture_) {
+        static_cast<ID3D11Texture2D*>(upload_texture_)->Release();
+        upload_texture_ = nullptr;
+    }
+    if (swap_chain_) {
+        static_cast<IDXGISwapChain1*>(swap_chain_)->Release();
+        swap_chain_ = nullptr;
+    }
+    if (d3d_context_) {
+        static_cast<ID3D11DeviceContext*>(d3d_context_)->Release();
+        d3d_context_ = nullptr;
+    }
+    if (d3d_device_) {
+        static_cast<ID3D11Device*>(d3d_device_)->Release();
+        d3d_device_ = nullptr;
+    }
+    dxgi_ok_ = false;
+}
+
+bool Win32Window::presentFrameDxgi() {
+    if (!dxgi_ok_ || !upload_texture_ || !pixels_) return false;
+    auto* context = static_cast<ID3D11DeviceContext*>(d3d_context_);
+    auto* chain = static_cast<IDXGISwapChain1*>(swap_chain_);
+    auto* upload = static_cast<ID3D11Texture2D*>(upload_texture_);
+
+    D3D11_MAPPED_SUBRESOURCE mapped = {};
+    if (FAILED(context->Map(upload, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped))) return false;
+    const size_t row_bytes = static_cast<size_t>(width_) * 4;
+    for (int y = 0; y < height_; ++y) {
+        std::memcpy(static_cast<unsigned char*>(mapped.pData) + static_cast<size_t>(y) * mapped.RowPitch,
+                    pixels_ + static_cast<size_t>(y) * row_bytes, row_bytes);
+    }
+    context->Unmap(upload, 0);
+
+    ID3D11Texture2D* back_buffer = nullptr;
+    if (FAILED(chain->GetBuffer(0, __uuidof(ID3D11Texture2D), reinterpret_cast<void**>(&back_buffer)))) return false;
+    context->CopyResource(back_buffer, upload);
+
+    // UI 由显卡绘制：直接在后台缓冲上叠四边形，不再走 GDI
+    if (ui_overlay_ && backbuffer_rtv_) {
+        static_cast<UiRenderer*>(ui_overlay_)->submit(backbuffer_rtv_, width_, height_);
+    }
+    back_buffer->Release();
+
+    // sync interval 1：由 DXGI 与垂直同步对齐，不会出现部分更新的一帧；
+    // 基准模式（vsync 关）传 0 以测真实渲染吞吐。
+    const HRESULT hr = chain->Present(vsync_ ? 1u : 0u, 0);
+    if (FAILED(hr)) {
+        if (hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET) {
+            LOG_FILE_INFO("DXGI device removed; present falls back to GDI BitBlt");
+            destroyPresent();
+        }
+        return false;
+    }
+    return true;
+}
+
+void Win32Window::createSurface(int width, int height) {
+    destroySurface();
+    if (width <= 0 || height <= 0) return;
+
+    HDC window_dc = GetDC(static_cast<HWND>(hwnd_));
+    HDC mem_dc = CreateCompatibleDC(window_dc);
+
+    BITMAPINFO info = {};
+    info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    info.bmiHeader.biWidth = width;
+    info.bmiHeader.biHeight = -height;  // top-down
+    info.bmiHeader.biPlanes = 1;
+    info.bmiHeader.biBitCount = 32;
+    info.bmiHeader.biCompression = BI_RGB;
+
+    void* bits = nullptr;
+    HBITMAP bitmap = CreateDIBSection(mem_dc, &info, DIB_RGB_COLORS, &bits, nullptr, 0);
+    if (!bitmap) {
+        LOG_FILE_ERROR("CreateDIBSection failed");
+        DeleteDC(mem_dc);
+        ReleaseDC(static_cast<HWND>(hwnd_), window_dc);
+        return;
+    }
+
+    SelectObject(mem_dc, bitmap);
+    mem_dc_ = mem_dc;
+    bitmap_ = bitmap;
+    pixels_ = static_cast<unsigned char*>(bits);
+    width_ = width;
+    height_ = height;
+    std::memset(pixels_, 0, static_cast<size_t>(width) * height * 4);
+
+    // 尺寸变了要跟着改上屏用的交换链
+    if (dxgi_ok_) {
+        resizePresent(width, height);
+    } else {
+        initPresent();
+    }
+
+    ReleaseDC(static_cast<HWND>(hwnd_), window_dc);
+}
+
+void Win32Window::destroySurface() {
+    if (mem_dc_) {
+        HDC dc = static_cast<HDC>(mem_dc_);
+        if (bitmap_) {
+            SelectObject(dc, nullptr);
+            DeleteObject(static_cast<HBITMAP>(bitmap_));
+            bitmap_ = nullptr;
+        }
+        DeleteDC(dc);
+        mem_dc_ = nullptr;
+    }
+    pixels_ = nullptr;
+    width_ = 0;
+    height_ = 0;
+}
+
+void Win32Window::setTitle(const char* title_utf8) {
+    if (!hwnd_) return;
+    SetWindowTextW(static_cast<HWND>(hwnd_), utf8ToWide(title_utf8).c_str());
+}
+
+bool Win32Window::pump(InputState* io) {
+    if (!io) return false;
+
+    io->mouse.delta_x = 0;
+    io->mouse.delta_y = 0;
+    io->mouse.wheel = 0;
+    io->mouse.left_pressed = false;
+    io->mouse.left_released = false;
+    io->mouse.right_pressed = false;
+    io->mouse.right_released = false;
+    io->mouse.double_click = false;
+    std::memset(io->key_pressed, 0, sizeof(io->key_pressed));
+    io->text_count = 0;
+    io->text[0] = 0;
+
+    g_input = io;
+
+    MSG msg;
+    while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
+        if (msg.message == WM_QUIT) {
+            io->quit = true;
+            break;
+        }
+        TranslateMessage(&msg);
+        DispatchMessageW(&msg);
+    }
+
+    io->ctrl = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
+    io->shift = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
+    io->alt = (GetKeyState(VK_MENU) & 0x8000) != 0;
+
+    if (hwnd_) {
+        RECT client = {};
+        GetClientRect(static_cast<HWND>(hwnd_), &client);
+        int cw = client.right - client.left;
+        int ch = client.bottom - client.top;
+        if (cw > 0 && ch > 0 && (cw != width_ || ch != height_)) {
+            createSurface(cw, ch);
+            io->surface_changed = true;
+        }
+    }
+
+    LARGE_INTEGER counter = {};
+    LARGE_INTEGER frequency = {};
+    QueryPerformanceCounter(&counter);
+    QueryPerformanceFrequency(&frequency);
+    double dt = static_cast<double>(counter.QuadPart - last_time_) / static_cast<double>(frequency.QuadPart);
+    last_time_ = counter.QuadPart;
+    io->delta_time = static_cast<float>(dt < 0.0 || dt > 0.5 ? 0.016 : dt);
+
+    if (io->quit) quit_ = true;
+    return !quit_;
+}
+
+namespace detail_window {
+double nowSeconds() {
+    static const double freq = [] {
+        LARGE_INTEGER f = {};
+        QueryPerformanceFrequency(&f);
+        return static_cast<double>(f.QuadPart);
+    }();
+    LARGE_INTEGER c = {};
+    QueryPerformanceCounter(&c);
+    return static_cast<double>(c.QuadPart) / freq;
+}
+}  // namespace detail_window
+using namespace detail_window;
+
+void Win32Window::present() {
+    if (!hwnd_ || !mem_dc_ || !pixels_) return;
+
+    // 首选 DXGI flip-model：Present 与垂直同步对齐，由合成器整帧换入，不可能出现半帧。
+    // 基准模式（vsync off）故意走 GDI：flip 模型即使 Present(0) 也会被缓冲队列限速到刷新率，
+    // 会把「渲染吞吐」测成 60 fps。
+    if (vsync_ && presentFrameDxgi()) {
+        last_present_s_ = nowSeconds();
+        return;
+    }
+
+    const double now_s = nowSeconds();
+
+    // GDI 回退路径：一个刷新周期内只允许写一次窗口表面，写两次必然有一次落在合成器读取过程中，
+    // 快速旋转（每帧差异大）时就会看到「上下半帧对不齐」的撕裂。
+    if (vsync_ && last_present_s_ > 0.0) {
+        const double period = 1.0 / static_cast<double>(refresh_hz_);
+        const double earliest = last_present_s_ + period * 0.95;
+        while (nowSeconds() < earliest) {
+            std::this_thread::yield();
+        }
+    }
+
+    HDC window_dc = GetDC(static_cast<HWND>(hwnd_));
+    BitBlt(window_dc, 0, 0, width_, height_, static_cast<HDC>(mem_dc_), 0, 0, SRCCOPY);
+    ReleaseDC(static_cast<HWND>(hwnd_), window_dc);
+    last_present_s_ = nowSeconds();
+
+    if (vsync_) {
+        // 保证这一帧的内容被本次合成取走，然后进入下一帧绘制（顺带完成按刷新率节流）。
+        DwmFlush();
+    }
+}
+
+}  // namespace core
+}  // namespace cec

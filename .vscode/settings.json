@@ -1,0 +1,30 @@
+{
+  // IntelliSense 数据源：Ninja 构建导出的编译数据库。
+  // 由 build.bat / ninja-release preset 生成；其中同时包含 core/ 子目录的引擎源文件，
+  // 所以一份 DB 就能覆盖引擎 + 编辑器全部源码。
+  "C_Cpp.default.compileCommands": "${workspaceFolder}/build/compile_commands.json",
+
+  // 未生成 DB 时的兜底（DB 生效时这两项不参与解析）。
+  "C_Cpp.default.includePath": [
+    "${workspaceFolder}/src",
+    "${workspaceFolder}/core/include"
+  ],
+
+  // 必须显式给出：VS Code 通常不是从 VS 开发者命令提示启动的，PATH 里没有 cl.exe，
+  // 缺少 compilerPath 时 MSVC 系统头（<string> / <vector> 等）无法解析。
+  // 升级 VS / MSVC 工具集后按新版本号改这一行即可。
+  "C_Cpp.default.compilerPath": "C:/Program Files/Microsoft Visual Studio/18/Community/VC/Tools/MSVC/14.51.36231/bin/Hostx64/x64/cl.exe",
+  "C_Cpp.default.intelliSenseMode": "windows-msvc-x64",
+  "C_Cpp.default.cppStandard": "c++17",
+
+  // 构建产物不参与全局搜索，避免在 build/ 里的 .obj / 生成物中命中噪音。
+  "search.exclude": {
+    "**/build": true,
+    "**/build-vs": true
+  },
+
+  // 工程里的 .h 全是 C++ 头文件。
+  "files.associations": {
+    "*.h": "cpp"
+  }
+}

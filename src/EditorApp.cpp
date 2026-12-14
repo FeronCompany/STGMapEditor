@@ -52,7 +52,19 @@ int EditorApp::init(const AppOptions& options) {
         ShowWindow(static_cast<HWND>(window_.handle()), SW_HIDE);
     }
 
+    // 基准测试要测真实渲染耗时，不能被垂直同步的等待污染；交互与截图模式则对齐合成器消除撕裂。
+    window_.setVSync(options.bench_seconds <= 0.0f);
+
     ui_.init();
+
+    // UI 也交给显卡画：字形预先栅格化成图集，每帧只是一个批次 + 一次 Draw。
+    // 截图模式仍走 GDI（导出的是 CPU 侧的窗口位图，GPU UI 不在其中）。
+    // 必须同时具备后台缓冲 RTV，否则 UI 四边形无处可画（界面会整体消失）。
+    if (!options.ui_gdi && options.screenshot_path.empty() && window_.backbufferView() &&
+        ui_renderer_.init(window_.d3dDevice(), window_.d3dContext())) {
+        ui_.setGpuRenderer(&ui_renderer_);
+        window_.setUiOverlay(&ui_renderer_);
+    }
 
     if (world_.init(128, 128, 4.0f) != 0) return -1;
     world_.buildDemoScene(options.seed);
@@ -61,6 +73,9 @@ int EditorApp::init(const AppOptions& options) {
     camera_.yaw = -2.35f;
     camera_.pitch = 0.34f;
     camera_.fov_y_deg = 52.0f;
+    if (options_.camera_distance > 1.0f) camera_.distance = options_.camera_distance;
+    if (options_.camera_target_set) camera_.target = core::Vec3(options_.camera_target[0], options_.camera_target[1], options_.camera_target[2]);
+    if (options_.camera_pitch >= 0.0f) camera_.pitch = options_.camera_pitch;
 
     syncSunAngles();
 
@@ -84,7 +99,7 @@ int EditorApp::destroy() {
     return 0;
 }
 
-namespace {
+namespace detail_editorapp {
 double elapsedMs(std::chrono::steady_clock::time_point since) {
     return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - since).count();
 }
@@ -95,7 +110,8 @@ double averageMs(const std::vector<float>& samples) {
     for (float v : samples) sum += v;
     return sum / static_cast<double>(samples.size());
 }
-}  // namespace
+}  // namespace detail_editorapp
+using namespace detail_editorapp;
 
 int EditorApp::run() {
     const bool screenshot_mode = !options_.screenshot_path.empty();
@@ -129,6 +145,7 @@ int EditorApp::run() {
         if (bench_mode) bench_ms_ui_.push_back(static_cast<float>(elapsedMs(t_stage)));
 
         t_stage = std::chrono::steady_clock::now();
+        render_ms_ = static_cast<float>(elapsedMs(frame_start));
         window_.present();
         if (bench_mode) bench_ms_present_.push_back(static_cast<float>(elapsedMs(t_stage)));
 
@@ -139,6 +156,15 @@ int EditorApp::run() {
             1000.0f;
 
         fps_accum_ += input_.delta_time;
+
+    // 保险：GPU UI 若一帧都没成功上屏（某些环境的交换链路径不同），自动退回 GDI，
+    // 否则界面会整体空白、背景发黑。
+    if (ui_.usingGpu() && ui_renderer_.presentCount() == 0 && frames_drawn_ > 30) {
+        ui_.setGpuRenderer(nullptr);
+        window_.setUiOverlay(nullptr);
+        LOG_FILE_INFO("GPU UI produced no frames; falling back to GDI UI");
+    }
+    ++frames_drawn_;
         ++fps_frames_;
         if (fps_accum_ >= 0.5f) {
             fps_ = static_cast<float>(fps_frames_) / fps_accum_;
@@ -177,8 +203,13 @@ int EditorApp::run() {
             continue;  // 基准模式不做帧率限制
         }
 
-        // 帧节奏：按固定周期对齐。Sleep 的毫秒粒度会让帧间隔忽长忽短（表现为相机移动一顿一顿），
-        // 所以大头交给 Sleep，最后 1.5ms 自旋补齐，保证每帧间隔稳定。
+        // 帧节奏：开启 vsync 时 present() 里的 DwmFlush 已经按刷新率节流，主循环不再叠加等待
+        // （叠加只会多出一次 16 ms 的 Sleep 延迟）。关掉 vsync（基准测试）时才用这套自旋补帧。
+        if (window_.vsync()) {
+            next_frame = frame_end;
+            continue;
+        }
+
         next_frame += std::chrono::microseconds(static_cast<long long>(target_frame_ms * 1000.0));
         if (next_frame > frame_end) {
             double remain_ms =
@@ -378,13 +409,15 @@ void EditorApp::drainSmoothed(float dt, float* pending_x, float* pending_y, floa
 
 void EditorApp::clampCamera() {
     // 俯仰角下限已保证相机在焦点之上；这里再兜底：视点不得低于其所在地表。
+    // 只设置本帧临时抬升量，不累加到 target.y，否则反复旋转会让焦点越抬越高。
+    camera_.collision_lift = 0.0f;
     const float margin = 10.0f;
     for (int guard = 0; guard < 4; ++guard) {
         core::Vec3 eye = camera_.position();
         float ground = world_.terrain().worldHeight(eye.x, eye.z);
         float needed = ground + margin;
         if (eye.y >= needed) return;
-        camera_.target.y += (needed - eye.y);
+        camera_.collision_lift += (needed - eye.y);
     }
 }
 

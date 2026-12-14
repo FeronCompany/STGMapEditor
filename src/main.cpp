@@ -18,7 +18,7 @@
 #include "EditorApp.h"
 #include "cec/core/SelfTest.h"
 
-namespace {
+namespace detail_main {
 
 void printUsage() {
     std::printf("STG Map Editor (CreatorEngineCore demo)\n");
@@ -41,6 +41,20 @@ std::string toUtf8(const wchar_t* wide) {
     std::string out(static_cast<size_t>(size - 1), '\0');
     WideCharToMultiByte(CP_UTF8, 0, wide, -1, &out[0], size, nullptr, nullptr);
     return out;
+}
+
+// 兜底：未处理异常时把异常码/地址写进 crash_log.txt。
+// 之前一次空指针崩溃只能靠翻 Windows 事件日志 + 反汇编定位，代价太大。
+LONG WINAPI crashHandler(EXCEPTION_POINTERS* info) {
+    const DWORD code = (info && info->ExceptionRecord) ? info->ExceptionRecord->ExceptionCode : 0;
+    const void* address = (info && info->ExceptionRecord) ? info->ExceptionRecord->ExceptionAddress : nullptr;
+    FILE* file = nullptr;
+    if (fopen_s(&file, "crash_log.txt", "a") == 0 && file) {
+        std::fprintf(file, "crash: code=0x%08lX address=%p\n", static_cast<unsigned long>(code), address);
+        std::fflush(file);
+        std::fclose(file);
+    }
+    return EXCEPTION_EXECUTE_HANDLER;
 }
 
 // stdout 已被重定向（管道/文件）时保持不动；否则尝试挂到父进程控制台。
@@ -77,6 +91,17 @@ int runEditor(const std::vector<std::string>& args) {
         } else if (arg == "--lang" && i + 1 < args.size()) {
             options.lang = cec::editor::parseLanguage(args[++i], cec::editor::Lang::Zh);
             options.lang_explicit = true;
+        } else if (arg == "--cam" && i + 1 < args.size()) {
+            options.camera_distance = static_cast<float>(std::atof(args[++i].c_str()));
+        } else if (arg == "--cam-target" && i + 3 < args.size()) {
+            options.camera_target[0] = static_cast<float>(std::atof(args[++i].c_str()));
+            options.camera_target[1] = static_cast<float>(std::atof(args[++i].c_str()));
+            options.camera_target[2] = static_cast<float>(std::atof(args[++i].c_str()));
+            options.camera_target_set = true;
+        } else if (arg == "--cam-pitch" && i + 1 < args.size()) {
+            options.camera_pitch = static_cast<float>(std::atof(args[++i].c_str()));
+        } else if (arg == "--ui-gdi") {
+            options.ui_gdi = true;
         } else if (arg == "--fps" && i + 1 < args.size()) {
             options.target_fps = static_cast<float>(std::atof(args[++i].c_str()));
         } else if (arg == "--aa" && i + 1 < args.size()) {
@@ -98,6 +123,8 @@ int runEditor(const std::vector<std::string>& args) {
 
     if (wants_console) prepareConsole();
 
+    SetUnhandledExceptionFilter(crashHandler);
+
     if (options.width < 640) options.width = 640;
     if (options.height < 480) options.height = 480;
 
@@ -112,7 +139,8 @@ int runEditor(const std::vector<std::string>& args) {
     return 0;
 }
 
-}  // namespace
+}  // namespace detail_main
+using namespace detail_main;
 
 int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     int argc = 0;

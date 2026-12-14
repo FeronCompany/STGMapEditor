@@ -1,8 +1,8 @@
 @echo off
 setlocal
 rem ============================================================================
-rem  Build CreatorEngineCore + STGMapEditor with CMake + Ninja + MSVC.
-rem  Usage: build.bat [Release^|Debug]     (default Release)
+rem  Build STGMapEditor (including the bundled core engine) with CMake + Ninja + MSVC.
+rem  Usage: build.bat [Release^|Debug] [package]     (default Release)
 rem  Dependency notes: see Readme.md, section "Build and dependencies".
 rem  NOTE: keep this file ASCII-only, cmd.exe reads .bat with the OEM codepage.
 rem ============================================================================
@@ -80,4 +80,14 @@ if errorlevel 1 (
 )
 
 echo [build] ok -^> %BUILD_DIR%\STGMapEditor.exe
-echo [build] selftest: %BUILD_DIR%\bin\cec_selftest.exe
+echo [build] core dll: %BUILD_DIR%\cec_core.dll
+echo [build] selftest: %BUILD_DIR%\cec_selftest.exe
+
+if /i "%~2"=="package" (
+    "%CMAKE_EXE%" --build "%BUILD_DIR%" --target package
+    if errorlevel 1 (
+        echo [build] package failed.
+        exit /b 1
+    )
+    echo [build] package -^> %BUILD_DIR%\dist
+)

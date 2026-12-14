@@ -10,6 +10,7 @@
 
 #include "I18n.h"
 #include "Ui.h"
+#include "cec/core/UiRenderer.h"
 
 namespace cec {
 namespace editor {
@@ -28,6 +29,11 @@ struct AppOptions {
     float bench_seconds = 0.0f;  // >0 时取消帧率限制，跑指定秒数后输出帧耗时统计并退出
     int antialias = 1;           // 0 关闭 FXAA，便于对比与排查
     float target_fps = 120.0f;   // 帧率上限（软件光栅性能足够时可跑满；--fps 可调）
+    bool ui_gdi = false;          // 强制用 GDI 画 UI（默认走 GPU）
+    float camera_distance = 0.0f;  // >0 时覆盖初始相机距离（QA/截图用）
+    float camera_target[3] = {0.0f, 0.0f, 0.0f};
+    bool camera_target_set = false;
+    float camera_pitch = -1.0f;  // >=0 时覆盖俯仰角（弧度）
     bool hidden = false;
 };
 
@@ -59,6 +65,8 @@ private:
     void drawRightPanel();
     void drawBottomBar();
     void drawCanvasOverlays();
+    // 视口左下角的 XYZ 轴向指示器：世界轴随相机旋转投影，用于辨认当前朝向。
+    void drawAxisIndicator();
 
     void drawTerrainSection(int& id);
     void drawRegionSection(int& id);
@@ -108,6 +116,8 @@ private:
     core::OrbitCamera camera_;
     core::World world_;
     Ui ui_;
+    core::UiRenderer ui_renderer_;
+    int frames_drawn_ = 0;  // GPU 版 UI 渲染（不可用则退回 GDI 像素路径）
     core::InputState input_;
 
     Rect top_bar_;
@@ -128,6 +138,8 @@ private:
     bool show_light_gizmos_ = true;
     bool show_contours_ = true;
     bool show_antialias_ = true;
+    float render_ms_ = 0.0f;         // 纯渲染耗时（不含 vsync 等待），用于区分「上屏帧率」与「渲染帧率」
+    float region_band_width_ = 0.0f;  // 当前行政区着色带宽度（状态栏显示，便于核对判据）
 
     float sun_azimuth_ = 0.0f;
     float sun_elevation_ = 45.0f;

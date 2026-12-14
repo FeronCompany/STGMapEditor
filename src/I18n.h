@@ -10,6 +10,7 @@ enum class Lang { Zh = 0, En };
 
 enum class Str {
     AppTitle,
+    TopFps,
     AppSubtitle,
     ButtonLanguage,
     ButtonShot,

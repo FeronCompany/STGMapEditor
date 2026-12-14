@@ -1,5 +1,5 @@
 @echo off
-rem 编译并启动编辑器
+rem Build then launch the editor
 call "%~dp0build.bat"
 if errorlevel 1 exit /b 1
 cd /d "%~dp0build"

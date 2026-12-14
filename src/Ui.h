@@ -8,6 +8,10 @@
 #include "cec/core/Window.h"
 
 namespace cec {
+namespace core {
+class UiRenderer;
+}  // namespace core
+
 namespace editor {
 
 struct Rgba {
@@ -78,6 +82,10 @@ public:
     // 数值输入框：点击进入编辑，可输入数字/小数点/负号，回车或点别处提交、Esc 取消。
     bool numberField(int id, int x, int y, int w, float* value, float lo, float hi, const char* suffix = "");
     bool isEditingText() const { return edit_id_ != 0; }
+
+    // 设置 GPU UI 后端，传 nullptr 退回 GDI 绘制。
+    void setGpuRenderer(core::UiRenderer* renderer) { gpu_ = renderer; }
+    bool usingGpu() const { return gpu_ != nullptr; }
     void drawPopups();
     bool popupOpen() const { return open_id_ != 0; }
     bool popupContains(int x, int y) const;
@@ -127,6 +135,7 @@ private:
     void drawPalettePopup();
 
     // 文本编辑状态（数值输入框）
+    core::UiRenderer* gpu_ = nullptr;
     int edit_id_ = 0;
     char edit_text_[32] = {};
     int edit_len_ = 0;

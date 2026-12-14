@@ -13,17 +13,15 @@ if(NOT CMAKE_CONFIGURATION_TYPES AND NOT CMAKE_BUILD_TYPE)
     set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
 endif()
 
-# CreatorEngineCore 与本仓库同级；分成独立仓库时用 -DCEC_ROOT=<path> 或环境变量 CEC_ROOT 覆盖。
-set(CEC_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../CreatorEngineCore" CACHE PATH "CreatorEngineCore 源码根目录")
-
-if(NOT TARGET cec_core)
-    if(NOT EXISTS "${CEC_ROOT}/CMakeLists.txt")
-        message(FATAL_ERROR
-            "找不到 CreatorEngineCore（当前 CEC_ROOT=${CEC_ROOT}）。\n"
-            "请用 -DCEC_ROOT=<CreatorEngineCore 路径> 指定，或把两个仓库放在同一父目录。")
-    endif()
-    add_subdirectory("${CEC_ROOT}" "${CMAKE_BINARY_DIR}/CreatorEngineCore")
+# 单配置生成器（Ninja / NMake）默认导出 compile_commands.json（含 core/ 引擎源文件），
+# 一份 DB 覆盖引擎 + 编辑器全部源码，供 clangd / VS Code C/C++ 扩展做 IntelliSense；
+# Visual Studio 生成器不支持该变量。
+if(NOT CMAKE_CONFIGURATION_TYPES)
+    set(CMAKE_EXPORT_COMPILE_COMMANDS ON CACHE BOOL "导出 compile_commands.json 供 clangd / VS Code C/C++ 扩展使用" FORCE)
 endif()
+
+# 引擎核心随仓库以 core/ 子目录提供，由 add_subdirectory 直接引入。
+add_subdirectory(core "${CMAKE_BINARY_DIR}/core")
 
 # WIN32 ⇒ /SUBSYSTEM:WINDOWS + wWinMain：双击启动不弹控制台窗口，
 # 命令行模式（--shot/--bench/--selftest）在 main.cpp 里按需挂接控制台。
@@ -52,3 +50,32 @@ endif()
 set_target_properties(STGMapEditor PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}"
 )
+
+# cec_core.dll 必须和编辑器 exe 放在同一目录，Windows 加载器按 exe 所在目录查找 DLL，
+# 这样整个目录搬到哪里都能直接运行，不依赖 PATH 或绝对路径。
+set_target_properties(cec_core PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}"
+)
+# 自检程序也同样放在根输出目录，保证加载同目录下的 cec_core.dll。
+set_target_properties(cec_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}"
+)
+
+# ---- 打包：安装目录内容（exe + cec_core.dll + 所需 VC 运行时）压成 zip --------
+# 生成的压缩包位于 build\dist\STGMapEditor-<version>-win64.zip；
+# 解压后得到单一顶层目录，整体移动到任意位置双击 STGMapEditor.exe 即可运行。
+install(TARGETS STGMapEditor cec_core
+    RUNTIME DESTINATION .
+)
+# 把 MSVC 运行时 DLL（vcruntime140 / msvcp140 等）一并放进包里，干净机器无需另装 VC Redist。
+set(CMAKE_INSTALL_SYSTEM_RUNTIME_DESTINATION ".")
+include(InstallRequiredSystemLibraries)
+
+set(CPACK_GENERATOR "ZIP")
+set(CPACK_PACKAGE_NAME "STGMapEditor")
+set(CPACK_PACKAGE_DESCRIPTION_SUMMARY "STG map editor")
+set(CPACK_PACKAGE_VERSION "${PROJECT_VERSION}")
+set(CPACK_PACKAGE_FILE_NAME "STGMapEditor-${PROJECT_VERSION}-win64")
+set(CPACK_PACKAGE_DIRECTORY "${CMAKE_BINARY_DIR}/dist")
+set(CPACK_INCLUDE_TOPLEVEL_DIRECTORY ON)
+include(CPack)

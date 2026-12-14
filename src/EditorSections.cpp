@@ -10,7 +10,7 @@ namespace editor {
 void textf(Ui& ui, int x, int y, Rgba color, int size, const char* fmt, ...);
 std::string formatString(const char* fmt, ...);
 
-namespace {
+namespace detail_editorsections {
 const core::Vec3 kObjectPresets[6] = {core::Vec3(0.82f, 0.80f, 0.78f), core::Vec3(0.86f, 0.45f, 0.34f),
                                       core::Vec3(0.42f, 0.62f, 0.86f), core::Vec3(0.48f, 0.74f, 0.46f),
                                       core::Vec3(0.92f, 0.78f, 0.36f), core::Vec3(0.66f, 0.52f, 0.82f)};
@@ -18,7 +18,8 @@ const core::Vec3 kSunPresets[4] = {core::Vec3(1.0f, 0.95f, 0.86f), core::Vec3(1.
                                    core::Vec3(1.0f, 0.62f, 0.34f), core::Vec3(0.62f, 0.72f, 1.0f)};
 const core::Vec3 kLightPresets[4] = {core::Vec3(1.0f, 0.74f, 0.42f), core::Vec3(0.48f, 0.72f, 1.0f),
                                      core::Vec3(1.0f, 0.36f, 0.32f), core::Vec3(0.72f, 1.0f, 0.62f)};
-}  // namespace
+}  // namespace detail_editorsections
+using namespace detail_editorsections;
 
 void EditorApp::drawTerrainSection(int& id) {
     int cx = left_panel_.x + 14;

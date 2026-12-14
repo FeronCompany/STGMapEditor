@@ -1,0 +1,99 @@
+#pragma once
+
+#include "cec/core/Export.h"
+
+namespace cec {
+namespace core {
+
+struct MouseState {
+    int x = 0;
+    int y = 0;
+    int delta_x = 0;
+    int delta_y = 0;
+    int wheel = 0;
+    bool left = false;
+    bool right = false;
+    bool middle = false;
+    bool left_pressed = false;
+    bool left_released = false;
+    bool right_pressed = false;
+    bool right_released = false;
+    bool double_click = false;
+};
+
+struct InputState {
+    MouseState mouse;
+    bool key_down[256] = {};
+    bool key_pressed[256] = {};
+    bool ctrl = false;
+    bool shift = false;
+    bool alt = false;
+    bool quit = false;
+    float delta_time = 0.016f;
+    bool surface_changed = false;
+
+    // 本帧输入的可见字符（WM_CHAR），供文本框使用；不包含退格/回车等控制键
+    // （它们走 key_pressed[VK_BACK] / key_pressed[VK_RETURN]）。
+    char text[32] = {};
+    int text_count = 0;
+};
+
+// Thin Win32 window with a 32bpp top-down DIB surface (also used as the GDI overlay target).
+class CEC_CORE_API Win32Window {
+public:
+    int init(const char* title_utf8, int width, int height);
+    int destroy();
+
+    bool pump(InputState* io);
+    void present();
+    // 垂直同步开关：开启时上屏与桌面合成器对齐。
+    void setUiOverlay(void* renderer) { ui_overlay_ = renderer; }
+    void* d3dDevice() const { return d3d_device_; }
+    void* d3dContext() const { return d3d_context_; }
+    void* backbufferView() const { return backbuffer_rtv_; }
+
+    void setVSync(bool enabled) { vsync_ = enabled; }
+    bool vsync() const { return vsync_; }
+
+    unsigned char* surface() const { return pixels_; }
+    void* deviceContext() const { return mem_dc_; }
+    void* handle() const { return hwnd_; }
+
+    int width() const { return width_; }
+    int height() const { return height_; }
+
+    void setTitle(const char* title_utf8);
+
+private:
+    void createSurface(int width, int height);
+    void destroySurface();
+
+    // 上屏：优先用 DXGI flip-model 交换链（与刷新同步、由合成器原子换帧，不会撕裂）；
+    // 创建失败（无 D3D11 / 老系统）时自动回退到 GDI BitBlt。
+    bool initPresent();
+    void resizePresent(int width, int height);
+    void destroyPresent();
+    bool presentFrameDxgi();
+    void* d3d_device_ = nullptr;
+    void* d3d_context_ = nullptr;
+    void* swap_chain_ = nullptr;
+    void* upload_texture_ = nullptr;
+    bool dxgi_ok_ = false;
+    void* backbuffer_rtv_ = nullptr;
+    void* ui_overlay_ = nullptr;
+
+    void* hwnd_ = nullptr;
+    void* mem_dc_ = nullptr;
+    void* bitmap_ = nullptr;
+    unsigned char* pixels_ = nullptr;
+    int width_ = 0;
+    int height_ = 0;
+    bool quit_ = false;
+    bool vsync_ = true;
+    int refresh_hz_ = 60;
+    double last_present_s_ = 0.0;
+    long long last_time_ = 0;
+};
+
+}  // namespace core
+}  // namespace cec
