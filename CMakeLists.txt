@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.21)
 
 project(STGMapEditor
     VERSION 0.1.0
-    DESCRIPTION "STG map editor demo built on CreatorEngineCore"
+    DESCRIPTION "PDCreator map editor built on CreatorEngineCore"
     LANGUAGES CXX)
 
 if(NOT WIN32)
@@ -26,23 +26,27 @@ add_subdirectory(core "${CMAKE_BINARY_DIR}/core")
 # WIN32 ⇒ /SUBSYSTEM:WINDOWS + wWinMain：双击启动不弹控制台窗口，
 # 命令行模式（--shot/--bench/--selftest）在 main.cpp 里按需挂接控制台。
 add_executable(STGMapEditor WIN32
-    src/main.cpp
-    src/EditorApp.cpp
-    src/EditorAppTools.cpp
-    src/EditorPanels.cpp
-    src/EditorGizmo.cpp
-    src/EditorScene.cpp
-    src/EditorSections.cpp
-    src/I18n.cpp
-    src/Ui.cpp
+    src/app/main.cpp
+    src/app/EditorApp.cpp
+    src/editor/EditorAppTools.cpp
+    src/editor/EditorGizmo.cpp
+    src/editor/EditorProject.cpp
+    src/editor/EditorScene.cpp
+    src/panels/EditorPanels.cpp
+    src/panels/EditorSections.cpp
+    src/ui/Ui.cpp
+    src/ui/Theme.cpp
+    src/ui/Logo.cpp
+    src/i18n/I18n.cpp
+    assets/app.rc
 )
 
-target_include_directories(STGMapEditor PRIVATE src)
-target_link_libraries(STGMapEditor PRIVATE cec::core)
+target_include_directories(STGMapEditor PRIVATE src assets)
+target_link_libraries(STGMapEditor PRIVATE cec::core comdlg32 shell32 ole32)
 
 if(MSVC)
     target_compile_options(STGMapEditor PRIVATE /utf-8 /W3 /MP /EHsc)
-    target_compile_definitions(STGMapEditor PRIVATE _CRT_SECURE_NO_WARNINGS)
+    target_compile_definitions(STGMapEditor PRIVATE _CRT_SECURE_NO_WARNINGS STG_VERSION="${PROJECT_VERSION}")
 endif()
 
 # Ninja/NMake 单配置：产物在 build\STGMapEditor.exe（run.bat 与文档沿用此路径）。
@@ -56,6 +60,34 @@ set_target_properties(STGMapEditor PROPERTIES
 set_target_properties(cec_core PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}"
 )
+
+# 默认主题配置随程序一起输出；主题以配置文件为插件，运行时可继续向 themes/ 目录增删。
+set(STG_DEFAULT_THEME_FILES
+    "${CMAKE_CURRENT_SOURCE_DIR}/themes/dark.theme"
+    "${CMAKE_CURRENT_SOURCE_DIR}/themes/light.theme"
+)
+add_custom_target(STGMapEditorThemes ALL
+    COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:STGMapEditor>/themes"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different ${STG_DEFAULT_THEME_FILES}
+            "$<TARGET_FILE_DIR:STGMapEditor>/themes/"
+    DEPENDS ${STG_DEFAULT_THEME_FILES}
+    COMMENT "Copying default theme configs"
+)
+add_dependencies(STGMapEditor STGMapEditorThemes)
+
+# 默认语言配置随程序输出；运行时可继续向 locales/ 目录添加其他语言文件。
+set(STG_DEFAULT_LOCALE_FILES
+    "${CMAKE_CURRENT_SOURCE_DIR}/locales/zh.lang"
+    "${CMAKE_CURRENT_SOURCE_DIR}/locales/en.lang"
+)
+add_custom_target(STGMapEditorLocales ALL
+    COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:STGMapEditor>/locales"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different ${STG_DEFAULT_LOCALE_FILES}
+            "$<TARGET_FILE_DIR:STGMapEditor>/locales/"
+    DEPENDS ${STG_DEFAULT_LOCALE_FILES}
+    COMMENT "Copying default locale configs"
+)
+add_dependencies(STGMapEditor STGMapEditorLocales)
 # 自检程序也同样放在根输出目录，保证加载同目录下的 cec_core.dll。
 set_target_properties(cec_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}"
@@ -67,6 +99,9 @@ set_target_properties(cec_selftest PROPERTIES
 install(TARGETS STGMapEditor cec_core
     RUNTIME DESTINATION .
 )
+# 发布包只打包默认的深浅两套主题与中英文语言配置，运行时仍可从对应目录加载额外配置。
+install(FILES ${STG_DEFAULT_THEME_FILES} DESTINATION themes)
+install(FILES ${STG_DEFAULT_LOCALE_FILES} DESTINATION locales)
 # 把 MSVC 运行时 DLL（vcruntime140 / msvcp140 等）一并放进包里，干净机器无需另装 VC Redist。
 set(CMAKE_INSTALL_SYSTEM_RUNTIME_DESTINATION ".")
 include(InstallRequiredSystemLibraries)

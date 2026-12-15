@@ -1,0 +1,176 @@
+#pragma once
+
+#include <map>
+#include <string>
+#include <vector>
+
+#include "cec/core/math/Math.h"
+#include "cec/core/platform/Window.h"
+#include "ui/Theme.h"
+
+namespace cec {
+namespace core {
+class UiRenderer;
+}  // namespace core
+
+namespace editor {
+
+// Minimal immediate mode UI drawn straight into the 32bpp BGRA window surface (GDI for text).
+class Ui {
+public:
+    int init();
+    int destroy();
+
+    // 开始一帧 UI 绘制；device_context 为当前窗口的设备上下文。
+    void beginFrame(unsigned char* pixels, int width, int height, const core::InputState& input,
+                    void* device_context);
+    void endFrame();
+
+    void blockRect(int x, int y, int w, int h);
+    bool isOverUi(int x, int y) const;
+
+    void fill(int x, int y, int w, int h, Rgba color);
+    void stroke(int x, int y, int w, int h, Rgba color);
+    void line(int x0, int y0, int x1, int y1, Rgba color);
+    void circle(int cx, int cy, int radius, Rgba color, int segments = 48);
+    void panel(int x, int y, int w, int h);
+    void text(int x, int y, const char* utf8, Rgba color, int size = 14, bool bold = false, int max_width = 4096);
+    int textWidth(const char* utf8, int size = 14, bool bold = false);
+    void header(int x, int y, int w, const char* utf8);
+
+    bool button(int id, int x, int y, int w, int h, const char* label, bool active = false);
+    // 标签页按钮；active 表示当前激活页签。
+    bool tab(int id, int x, int y, int w, int h, const char* label, bool active = false);
+    // 垂直列表行；active 表示当前选中项。
+    bool listRow(int id, int x, int y, int w, int h, const char* label, bool active = false);
+    bool slider(int id, int x, int y, int w, int h, const char* label, float* value, float lo, float hi,
+                const char* suffix = "");
+    bool checkbox(int id, int x, int y, int w, const char* label, bool* value);
+    bool colorSwatch(int id, int x, int y, int w, int h, core::Vec3* color, bool active = false);
+
+    // 下拉框；选择结果写回 selected。
+    void dropdown(int id, int x, int y, int w, int h, const char* const* items, int count, int* selected);
+    // 取色器；颜色写回 color，选色后的下一帧返回 true。
+    bool colorPicker(int id, int x, int y, int w, int h, core::Vec3* color);
+    // 可折叠区域的标题栏；expanded 表示展开状态，点击返回 true。
+    bool collapseHeader(int id, int x, int y, int w, const char* label, bool expanded);
+    // 数值输入框；value 为编辑值，范围 [lo, hi]，suffix 为显示后缀。
+    bool numberField(int id, int x, int y, int w, float* value, float lo, float hi, const char* suffix = "");
+    // 文本输入框；out_text 为编辑文本。
+    bool textField(int id, int x, int y, int w, int h, std::string* out_text);
+    bool isEditingText() const { return edit_id_ != 0 || text_id_ != 0 || palette_edit_channel_ >= 0; }
+
+    // 设置 GPU UI 后端；renderer 为空时使用 GDI 绘制。
+    void setGpuRenderer(core::UiRenderer* renderer) { gpu_ = renderer; }
+    bool usingGpu() const { return gpu_ != nullptr; }
+    void drawPopups();
+    bool popupOpen() const { return open_id_ != 0; }
+    bool popupContains(int x, int y) const;
+    void closePopup() {
+        open_id_ = 0;
+        popup_kind_ = PopupKind::None;
+        palette_edit_channel_ = -1;
+    }
+    void cancelEditing() {
+        edit_id_ = 0;
+        text_id_ = 0;
+        palette_edit_channel_ = -1;
+    }
+
+    void setCursorHand(bool hand) { cursor_hand_ = hand; }
+    bool wantsHandCursor() const { return cursor_hand_; }
+    void suppressInputForBackground();
+    void restoreInputAfterBackground();
+
+private:
+    void blendPixel(int x, int y, Rgba color);
+    void* fontFor(int size, bool bold);
+    void releaseFonts();
+
+    void* device_context_ = nullptr;
+    unsigned char* pixels_ = nullptr;
+    int width_ = 0;
+    int height_ = 0;
+    core::MouseState mouse_;
+    bool mouse_down_ = false;
+    bool mouse_pressed_ = false;
+    bool mouse_released_ = false;
+    // 有效按下：浮层（下拉框/调色盘）展开且光标在浮层内时为 false，
+    // 否则同一次点击会既选中浮层条目、又点到浮层下方被遮挡的控件。
+    bool press_ = false;
+    int hot_id_ = 0;
+    int active_id_ = 0;
+    bool over_ui_ = false;
+    bool cursor_hand_ = false;
+    std::vector<int> blocked_;
+    std::map<int, void*> fonts_;
+
+    // 浮层（下拉框 / 调色盘）状态
+    enum class PopupKind { None, List, Palette };
+    int open_id_ = 0;
+    PopupKind popup_kind_ = PopupKind::None;
+    int popup_x_ = 0;
+    int popup_y_ = 0;
+    int popup_w_ = 0;
+    int popup_h_ = 0;
+    int popup_item_h_ = 22;
+    const char* const* popup_items_ = nullptr;
+    int popup_count_ = 0;
+    int* popup_selected_ = nullptr;
+    core::Vec3* popup_color_ = nullptr;
+    int color_pick_event_id_ = 0;
+    int palette_slider_ = -1;
+    int palette_edit_channel_ = -1;
+    char palette_edit_text_[8] = {};
+    int palette_edit_len_ = 0;
+    int palette_edit_cursor_ = 0;
+    bool palette_edit_fresh_ = false;
+    bool popup_just_opened_ = false;
+
+    void openPopup(int id, PopupKind kind, int x, int y, int w, int h);
+    void drawPalettePopup();
+
+    // 文本编辑状态（数值输入框）
+    core::UiRenderer* gpu_ = nullptr;
+    int edit_id_ = 0;
+    char edit_text_[32] = {};
+    int edit_len_ = 0;
+    int edit_cursor_ = 0;  // 光标位置（0..edit_len_），点击后默认放在最右侧
+    bool edit_fresh_ = false;  // 刚点开：第一次输入直接覆盖原值，省得手动清空
+    int pending_focus_id_ = 0;  // 点击另一个数值框时延迟到帧尾切换，先让旧框提交本帧值
+    char pending_text_[32] = {};
+    int pending_len_ = 0;
+    int text_id_ = 0;
+    char text_edit_[64] = {};
+    int text_edit_len_ = 0;
+    int text_edit_cursor_ = 0;
+    char typed_[64] = {};
+    int typed_count_ = 0;
+    bool key_backspace_ = false;
+    bool key_delete_ = false;
+    bool key_left_ = false;
+    bool key_right_ = false;
+    bool key_home_ = false;
+    bool key_end_ = false;
+    bool key_return_ = false;
+    bool key_escape_ = false;
+
+    core::MouseState saved_mouse_;
+    bool saved_mouse_down_ = false;
+    bool saved_mouse_pressed_ = false;
+    bool saved_mouse_released_ = false;
+    bool saved_press_ = false;
+    int saved_active_id_ = 0;
+    int saved_typed_count_ = 0;
+    bool saved_key_backspace_ = false;
+    bool saved_key_delete_ = false;
+    bool saved_key_left_ = false;
+    bool saved_key_right_ = false;
+    bool saved_key_home_ = false;
+    bool saved_key_end_ = false;
+    bool saved_key_return_ = false;
+    bool saved_key_escape_ = false;
+};
+
+}  // namespace editor
+}  // namespace cec

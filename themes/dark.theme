@@ -1,0 +1,68 @@
+# STGMapEditor theme config
+# Colors use #RRGGBB or #RRGGBBAA (alpha optional, default FF).
+id = dark
+name_zh = 深色
+name_en = Dark
+
+panel_bg = #14181EFF
+panel_bg_soft = #1C222AFF
+panel_border = #404A58FF
+bar_bg = #0D1015F4
+
+text = #DEE4ECFF
+text_dim = #8C96A4FF
+text_faint = #646E7CFF
+text_bright = #F0F6FFFF
+text_on_active = #F0F6FFFF
+
+accent = #54A4FFFF
+accent_soft = #54A4FF5A
+accent_hover = #467CC6FF
+accent_pressed = #305C98FF
+
+button = #282F39FF
+button_hover = #38414EFF
+button_pressed = #2E3642FF
+button_border = #3A4350FF
+button_active = #3A6AACFF
+button_active_border = #78B8FFFF
+
+tab_bg = #1B2129FF
+tab_bg_active = #26303EFF
+tab_hover = #303E50FF
+tab_pressed = #2A4C7AFF
+tab_border = #343D4AFF
+tab_active_border = #6084B2FF
+list_hover_bg = #202834FF
+
+input_bg = #202630FF
+input_bg_focus = #18202CFF
+input_border = #3A4350FF
+caret = #E2ECF8FF
+track_bg = #343C48FF
+knob = #E2ECF8FF
+knob_outline = #141A22FF
+
+check_off = #303844FF
+check_border = #5A6474FF
+check_mark = #0C121CFF
+
+arrow = #B0C0D0EB
+popup_shadow = #0000005A
+popup_hover = #38414EFF
+swatch_border = #12161CDC
+palette_hover_outline = #FFFFFFEB
+palette_selected_outline = #FFD878F0
+
+marker_stroke = #0A0C10C8
+light_marker_ring = #ECE0AEDC
+canvas_badge_bg = #0A0D12AA
+canvas_badge_text = #D8E2F0EB
+canvas_text = #E2EAF6DC
+light_handle_bg = #0F1218D7
+light_handle_ring = #FFFFFFF0
+light_handle_fill = #FFFFFFFF
+axis_bg = #0E1218BE
+axis_ring = #4A5668AA
+warning = #F0B24AFF
+modal_backdrop = #000000A0

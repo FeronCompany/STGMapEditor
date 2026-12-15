@@ -23,19 +23,20 @@ endif()
 
 # 核心引擎以 DLL 形式交付（头文件 Export.h 内的 CEC_CORE_API 负责导出/导入）。
 add_library(cec_core SHARED
-    src/Camera.cpp
-    src/Image.cpp
-    src/Log.cpp
-    src/Mesh.cpp
-    src/Rasterizer.cpp
-    src/UiRenderer.cpp
-    src/RasterizerGpu.cpp
-    src/TaskPool.cpp
-    src/RegionMap.cpp
-    src/SelfTest.cpp
-    src/Terrain.cpp
-    src/Window.cpp
-    src/World.cpp
+    src/concurrency/TaskPool.cpp
+    src/diagnostics/Log.cpp
+    src/diagnostics/SelfTest.cpp
+    src/platform/Window.cpp
+    src/render/Camera.cpp
+    src/render/Image.cpp
+    src/render/Mesh.cpp
+    src/render/Rasterizer.cpp
+    src/render/RasterizerGpu.cpp
+    src/scene/Project.cpp
+    src/scene/RegionMap.cpp
+    src/scene/Terrain.cpp
+    src/scene/World.cpp
+    src/ui/UiRenderer.cpp
 )
 
 add_library(cec::core ALIAS cec_core)
@@ -64,7 +65,7 @@ if(MSVC)
 endif()
 
 # Win32 窗口 + GDI 表面依赖系统库，随目标一起传递给上层，使用方无需重复声明。
-target_link_libraries(cec_core PUBLIC user32 gdi32 dwmapi d3d11 dxgi d3dcompiler)
+target_link_libraries(cec_core PUBLIC user32 gdi32 dwmapi d3d11 dxgi d3dcompiler dwrite)
 
 # 无界面自检（地形/行政区/几何体/存读档），CI 可直接跑：cec_selftest.exe
 add_executable(cec_selftest tools/selftest_main.cpp)

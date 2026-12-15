@@ -8,20 +8,22 @@ STG 游戏与特化编辑器共用的核心引擎库（纯 C++17，零第三方�
 ## 目录结构
 
 ```
-include/cec/core/          对外头文件（命名空间 cec::core）
-  Export.h                 DLL 导出宏 CEC_CORE_API（构建 DLL 时 dllexport，使用方 dllimport）
-  Math.h                   Vec2/Vec3/Vec4/Mat4/AABB/Ray，sRGB<->线性色彩辅助
-  Log.h                    轻量日志：{} 占位符格式化 + LOG_SCREEN_* / LOG_FILE_* 宏
-  Mesh.h                   Vertex/Mesh + 程序化几何体（立方体/球/圆柱/圆锥/棱锥/圆环/平面）
-  Terrain.h                高度场地形：雕刻笔刷、双线性采样、射线拾取、法线与地形着色
-  RegionMap.h              行政区划图层：格子 ID、笔刷涂绘、边界缎带、面积统计
-  World.h                  可编辑文档：地形 + 行政区 + 几何体 + 光照 + 存读档
-  Camera.h                 轨道相机（旋转/平移/缩放/屏幕射线）
-  Rasterizer.h             软件光栅器：近裁剪、Z-Buffer、半透明混合、平行光/点光源、雾
-  Image.h                  无依赖 PNG 写出（用于无窗口截图）
-  Window.h                 Win32 窗口 + 32bpp DIB 表面 + 键鼠输入
-  SelfTest.h               无界面自检入口
-src/                       对应实现
+include/cec/core/            对外头文件（命名空间 cec::core）
+  Export.h                   DLL 导出宏 CEC_CORE_API（构建 DLL 时 dllexport，使用方 dllimport）
+  math/Math.h                Vec2/Vec3/Vec4/Mat4/AABB/Ray，sRGB<->线性色彩辅助
+  diagnostics/Log.h          轻量日志：{} 占位符格式化 + LOG_SCREEN_* / LOG_FILE_* 宏
+  render/Mesh.h              Vertex/Mesh + 程序化几何体（立方体/球/圆柱/圆锥/棱锥/圆环/平面）
+  scene/Terrain.h            高度场地形：雕刻笔刷、双线性采样、射线拾取、法线与地形着色
+  scene/RegionMap.h          行政区划图层：格子 ID、笔刷涂绘、边界缎带、面积统计
+  scene/World.h              可编辑文档：地形 + 行政区 + 几何体 + 光照 + 存读档
+  render/Camera.h            轨道相机（旋转/平移/缩放/屏幕射线）
+  render/Rasterizer.h        软件光栅器：近裁剪、Z-Buffer、半透明混合、平行光/点光源、雾
+  render/Image.h             无依赖 PNG 写出（用于无窗口截图）
+  platform/Window.h          Win32 窗口 + 32bpp DIB 表面 + 键鼠输入
+  ui/UiRenderer.h            GPU UI 绘制器（字形图集 + 四边形批）
+  concurrency/TaskPool.h     持久线程池
+  diagnostics/SelfTest.h     无界面自检入口
+src/                         对应实现（按 concurrency / diagnostics / platform / render / scene / ui 分组）
 ```
 
 ## 渲染管线要点

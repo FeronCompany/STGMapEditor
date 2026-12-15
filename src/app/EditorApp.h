@@ -1,0 +1,293 @@
+#pragma once
+
+#include <string>
+#include <vector>
+
+#include "cec/core/render/Camera.h"
+#include "cec/core/render/Rasterizer.h"
+#include "cec/core/platform/Window.h"
+#include "cec/core/scene/Project.h"
+#include "cec/core/scene/World.h"
+
+#include "i18n/I18n.h"
+#include "ui/Ui.h"
+#include "cec/core/ui/UiRenderer.h"
+
+namespace cec {
+namespace editor {
+
+enum class ToolMode { Terrain = 0, Region, Object };
+enum class TransformMode { Move = 0, Rotate, Scale };
+enum class ObjectCategory { Basic = 0, Light, Custom };
+
+struct AppOptions {
+    std::string screenshot_path;  // when set the editor renders one frame, dumps a PNG and exits
+    int width = 1440;
+    int height = 860;
+    int seed = 20261213;
+    int tool = 2;  // 0 terrain / 1 region / 2 object（光源并入物体面板）；默认打开物体
+    bool tool_explicit = false;
+    bool width_explicit = false;
+    bool height_explicit = false;
+    Lang lang = "zh";
+    bool lang_explicit = false;  // 命令行显式指定语言时不跟随系统
+    float bench_seconds = 0.0f;  // >0 时取消帧率限制，跑指定秒数后输出帧耗时统计并退出
+    int antialias = 1;           // 0 关闭 FXAA，便于对比与排查
+    float target_fps = 120.0f;   // 帧率上限（软件光栅性能足够时可跑满；--fps 可调）
+    bool ui_gdi = false;          // 强制用 GDI 画 UI（默认走 GPU）
+    float camera_distance = 0.0f;  // >0 时覆盖初始相机距离（QA/截图用）
+    float camera_target[3] = {0.0f, 0.0f, 0.0f};
+    bool camera_target_set = false;
+    float camera_pitch = -1.0f;  // >=0 时覆盖俯仰角（弧度）
+    bool hidden = false;
+};
+
+class EditorApp {
+public:
+    int init(const AppOptions& options);
+    int destroy();
+    int run();
+
+private:
+    struct Rect {
+        int x = 0, y = 0, w = 0, h = 0;
+        bool contains(int px, int py) const { return px >= x && py >= y && px < x + w && py < y + h; }
+    };
+
+    struct Snapshot {
+        std::vector<float> heights;
+        std::vector<int> cells;
+        std::vector<core::SceneObject> objects;
+        std::vector<core::PointLight> lights;
+        core::DirectionalLight sun;
+        Str label = Str::UndoSculpt;
+    };
+
+    enum class ConfirmAction { None, DeleteMap };
+
+    struct UserSettings {
+        bool loaded = false;
+        bool maximized = false;
+        int window_width = 0;
+        int window_height = 0;
+        bool has_tool = false;
+        int tool = 2;
+        int object_category = 0;
+        bool has_lang = false;
+        std::string lang = "zh";
+        bool show_regions = true;
+        bool show_contours = true;
+        bool show_light_gizmos = true;
+        bool overview_expanded = true;
+        std::string theme_id = "dark";
+        std::string last_project;
+        std::string last_map;
+    };
+
+    void layout();
+    void handleInput();
+    void renderScene();
+    void drawUi();
+    static const char* toolLabel(ToolMode tool);
+    void drawTopBar();
+    void drawLeftPanel();
+    void drawRightPanel();
+    void drawBottomBar();
+    void drawCanvasOverlays();
+    void deleteSelectedObject();
+    void deleteSelectedLight();
+    void requestDeleteMap();
+    void confirmPendingDelete();
+    void cancelPendingDelete();
+    void drawConfirmDialog();
+    void openAboutDialog();
+    void drawAboutDialog();
+    // 绘制视口左下角的 XYZ 轴向指示器。
+    void drawAxisIndicator();
+
+    void drawTerrainSection(int& id);
+    void drawRegionSection(int& id);
+    void drawObjectSection(int& id);
+    void drawLightControls(int& id, int cx, int cw, int& cy);
+
+    void drawBrushRing();
+    void drawPlacementGhost();
+    core::Vec3 lightPlacementPosition() const;
+    void drawLightGizmos();
+    void drawSelectionGizmo();
+
+    // 物体 / 光源变换工具（拖动 / 旋转 / 缩放三轴 gizmo）
+    bool selectedTransformCenter(core::Vec3* out_center, bool* out_is_light) const;
+    bool selectedTransformEditable(core::Vec3** out_pos, core::Vec3** out_rot, core::Vec3** out_scale,
+                                   bool* out_is_light);
+    void drawTransformGizmo();
+    int pickGizmoAxis(int canvas_x, int canvas_y) const;
+    void beginGizmoDrag(int axis, int canvas_x, int canvas_y);
+    void updateGizmoDrag(int canvas_x, int canvas_y);
+    bool projectToCanvas(const core::Vec3& world, float* out_x, float* out_y) const;
+    // 获取选中光源范围球手柄的屏幕位置与像素-世界比例。
+    bool lightRangeHandleScreen(float* out_cx, float* out_cy, float* out_hx, float* out_hy, float* out_ppm) const;
+    float gizmoLength(const core::Vec3& center) const;
+    bool axisParameter(const core::Vec3& center, int axis, int canvas_x, int canvas_y, float* out_t) const;
+    bool planeHitPoint(const core::Vec3& center, int axis_a, int axis_b, int canvas_x, int canvas_y,
+                       core::Vec3* out_hit) const;
+    bool ringAngle(const core::Vec3& center, int axis, int canvas_x, int canvas_y, float* out_angle) const;
+
+    void applyTerrainStroke();
+    void applyRegionStroke();
+    void handleObjectTool();
+
+    bool pickObject(int canvas_x, int canvas_y, int* out_object_id) const;
+    int pickHoverObject(int canvas_x, int canvas_y) const;
+    bool pickLight(int canvas_x, int canvas_y, int* out_light_index) const;
+    void loadSettings();
+    void saveSettings() const;
+    void pushUndo(Str label);
+    void pushUndoWithSun(Str label, const core::DirectionalLight& sun);
+    void pollSunUndo();
+    void undo();
+    void initDefaultProject();
+    void refreshMapLabels();
+    void syncActiveMap();
+    bool loadMapIntoWorld(int index);
+    void switchMap(int index);
+    void createNewMap();
+    void deleteActiveMap();
+    void renameActiveMap(const std::string& name);
+    void resetAfterWorldLoaded();
+    void saveProjectWithDialog();
+    void loadProjectWithDialog();
+    bool saveProjectToFile(const std::string& path);
+    bool loadProjectFromFile(const std::string& path, const std::string& preferred_map = std::string());
+    void exportScreenshot(const std::string& path);
+    void syncSunAngles();
+    void applyLanguage();
+    void syncLanguageFromUi();
+    // 约束相机位置，避免视点低于地表。
+    void clampCamera();
+    // 平滑消耗累积的拖拽增量，输出本帧位移。
+    void drainSmoothed(float dt, float* pending_x, float* pending_y, float* out_x, float* out_y);
+
+    void setStatus(const std::string& message) {
+        status_ = message;
+        status_ttl_ = 0.0f;
+    }
+    void setStatusTransient(const std::string& message, float seconds = 3.0f) {
+        status_ = message;
+        status_ttl_ = seconds;
+    }
+
+    AppOptions options_;
+    core::Win32Window window_;
+    core::FrameBuffer frame_;
+    core::Rasterizer rasterizer_;
+    core::OrbitCamera camera_;
+    core::World world_;
+    Ui ui_;
+    core::UiRenderer ui_renderer_;
+    int frames_drawn_ = 0;  // GPU 版 UI 渲染（不可用则退回 GDI 像素路径）
+    core::InputState input_;
+
+    Rect top_bar_;
+    Rect left_panel_;
+    Rect right_panel_;
+    Rect bottom_bar_;
+    Rect canvas_;
+
+    ToolMode tool_ = ToolMode::Object;
+    ObjectCategory object_category_ = ObjectCategory::Basic;
+    UserSettings settings_;
+    bool interactive_mode_ = false;
+    bool window_maximized_ = false;
+    int window_normal_width_ = 1440;
+    int window_normal_height_ = 860;
+    core::SculptMode sculpt_mode_ = core::SculptMode::Raise;
+    float brush_radius_ = 24.0f;
+    float brush_strength_ = 0.9f;
+    int active_region_id_ = 1;
+    core::PrimitiveKind place_kind_ = core::PrimitiveKind::Cube;
+    bool place_enabled_ = false;  // 未选择待放置类型时为 false，避免误放
+    float place_size_ = 6.0f;
+    float place_rotation_y_ = 0.0f;  // 放置虚影的水平朝向（弧度）
+    bool show_regions_ = true;
+    bool show_light_gizmos_ = true;
+    bool scene_overview_expanded_ = true;
+    bool show_contours_ = true;
+    bool show_antialias_ = true;
+    float render_ms_ = 0.0f;         // 纯渲染耗时（不含 vsync 等待），用于区分「上屏帧率」与「渲染帧率」
+    float region_band_width_ = 0.0f;  // 当前行政区着色带宽度（状态栏显示，便于核对判据）
+
+    float sun_azimuth_ = 0.0f;
+    float sun_elevation_ = 45.0f;
+    core::DirectionalLight sun_last_state_;
+    bool sun_change_active_ = false;
+
+    bool hover_valid_ = false;
+    core::Vec3 hover_point_ = core::Vec3(0.0f);
+    int hover_region_id_ = 0;
+    int hover_object_id_ = 0;
+    bool stroke_active_ = false;
+    float flatten_target_ = 0.0f;
+    int selected_object_id_ = 0;
+    int selected_light_ = -1;
+    bool dragging_object_ = false;
+
+    TransformMode transform_mode_ = TransformMode::Move;
+    int gizmo_axis_ = -1;       // 悬停到的轴（-1 表示没有）
+    int gizmo_drag_axis_ = -1;  // 正在拖动的轴
+    bool gizmo_drag_undo_ = false;
+    core::Vec3 gizmo_start_pos_ = core::Vec3(0.0f);
+    core::Vec3 gizmo_start_scale_ = core::Vec3(1.0f);
+    core::Vec3 gizmo_start_rot_ = core::Vec3(0.0f);
+    core::Vec3 gizmo_start_plane_hit_ = core::Vec3(0.0f);
+    float gizmo_start_t_ = 0.0f;
+    float gizmo_start_angle_ = 0.0f;
+    // 光源拖动：按下只「抓取」，指针移动超过阈值才真正拖动，
+    // 并且保持按下时的相对偏移，避免一按就把灯吸到光标正下方。
+    bool dragging_light_ = false;
+    bool light_drag_active_ = false;
+    bool light_drag_undo_ = false;
+    float light_drag_accum_ = 0.0f;
+    core::Vec3 light_drag_offset_ = core::Vec3(0.0f, 12.0f, 0.0f);
+    bool dragging_light_radius_ = false;
+    bool light_radius_undo_ = false;
+    core::Vec3 drag_start_object_pos_ = core::Vec3(0.0f);
+    core::Vec3 drag_start_hit_ = core::Vec3(0.0f);
+    bool orbiting_ = false;
+    bool panning_ = false;
+    float orbit_pending_x_ = 0.0f;
+    float orbit_pending_y_ = 0.0f;
+    float pan_pending_x_ = 0.0f;
+    float pan_pending_y_ = 0.0f;
+
+    core::Project project_;
+    std::string project_path_;
+    std::vector<std::string> map_label_storage_;
+    std::vector<const char*> map_label_ptrs_;
+    int map_selector_index_ = 0;
+
+    ConfirmAction confirm_action_ = ConfirmAction::None;
+    std::string confirm_message_;
+    bool about_open_ = false;
+
+    std::string status_;
+    float status_ttl_ = 0.0f;  // >0 表示临时提示，倒计时结束后恢复“就绪”
+    int lang_index_ = 0;  // 语言下拉框的选中项（对应已加载语言索引）
+    std::vector<const char*> lang_items_;  // 语言下拉框条目
+    int theme_index_ = 0;  // 主题下拉框的选中项（对应 theme 模块中的主题索引）
+    std::vector<const char*> theme_items_;  // 主题下拉框条目（保持稳定存储供浮层引用）
+    float fps_ = 0.0f;
+    float fps_accum_ = 0.0f;
+    int fps_frames_ = 0;
+    float last_frame_ms_ = 0.0f;
+
+    std::vector<Snapshot> undo_stack_;
+
+    // 基准模式（--bench）下记录的分阶段耗时
+    std::vector<float> bench_ms_render_;
+    std::vector<float> bench_ms_ui_;
+    std::vector<float> bench_ms_present_;
+};
+
+}  // namespace editor
+}  // namespace cec

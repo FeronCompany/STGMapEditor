@@ -1,6 +1,6 @@
 # STGMapEditor
 
-STG 地图编辑器 Demo（基于 `CreatorEngineCore`，纯 C++17 + Win32，无第三方依赖）。
+PDCreator 地图编辑器 Demo（基于 `CreatorEngineCore`，纯 C++17 + Win32，无第三方依赖）。
 
 ## 已实现功能
 
@@ -12,7 +12,7 @@ STG 地图编辑器 Demo（基于 `CreatorEngineCore`，纯 C++17 + Win32，无�
 | 光照 | 平行光（方位角、高度角、强度、色温预设 + **调色盘**，随太阳角度改变天空与雾色）+ 可增删的点光源（强度、半径、颜色调色盘）；太阳方向箭头、点光源影响范围可视化。点光源交互遵循「一次点击一个动作」：左键点击只选中、按住拖动才移动、Shift+左键新建 |
 | 画面 | 内置轻量 FXAA 抗锯齿（可开关），消除地形/边界/物体轮廓的锯齿；GUI 子系统，双击启动不弹控制台窗口 |
 | 场景 IO | `Ctrl+S` 保存 / `Ctrl+O` 读取 `stg_demo_map.stgmap`（纯文本，可读可 diff） |
-| 界面多语言 | 中文 / English 双语，默认跟随系统语言；右上角**下拉框**或 `F2` 实时切换，`--lang zh|en` 指定启动语言；新增语言只需加一份字符串表 |
+| 界面多语言 | `locales/*.lang` 配置文件按语言分类保存文案，插件式扫描加载；右上角下拉框或 `F2` 实时切换，`--lang zh|en` 指定启动语言；新增语言只需向 `locales/` 放入语言文件，缺失键自动回退英文 |
 | 边界平滑 | 行政区边界用 marching squares 提取等值线 + Chaikin 三次细分，得到平滑闭合曲线而非格子台阶 |
 | 交互手感 | 鼠标增量按 30 ms 时间常数摊到多帧 + 固定周期帧节奏（Sleep 粗睡 + 1.5 ms 自旋补齐），消除「一帧大、一帧小」的顿挫 |
 | 截图 | `F12` 输出 `screenshot.png`；`--shot <path>` 无窗口渲染一帧后退出，便于 CI 生成预览图 |
@@ -100,7 +100,7 @@ Ninja 构建会自动导出 `build\compile_commands.json`（`CMAKE_EXPORT_COMPIL
 构建产物：`build\STGMapEditor.exe`（编辑器）、`build\cec_core.dll`（引擎 DLL，与 exe 同目录）、`build\cec_selftest.exe`（无界面自检）、`build\CreatorEngineCore\cec_core.lib`（导入库）。
 
 - 界面文字走 GDI，字体按 `Microsoft YaHei UI → Microsoft YaHei → SimHei → Segoe UI` 顺序探测，缺字体时自动降级。
-- 生成的 exe 直接双击即可，`stg_editor_log.txt` 为运行日志。
+- 生成的 exe 直接双击即可，`stg_editor_log.txt` 为运行日志；用户偏好保存在系统文档库下 `PDCreator/stg_editor_settings.txt`。
 
 ### 发布包（zip）
 
@@ -169,7 +169,7 @@ cec_selftest.exe                         # 同一个自检的独立入口，适�
 
 ## 本地化（i18n）
 
-- 文案集中在 `src/I18n.cpp` 的两张表 `kZh` / `kEn` 里，索引与 `src/I18n.h` 的 `enum class Str` 一一对应；`static_assert` 保证表长与枚举同步，漏加文案会直接编译失败。
+- 文案集中在 `src/i18n/I18n.cpp` 的两张表 `kZh` / `kEn` 里，索引与 `src/i18n/I18n.h` 的 `enum class Str` 一一对应；`static_assert` 保证表长与枚举同步，漏加文案会直接编译失败。
 - 取值统一用 `tr(Str::X)`，带格式化的用 `trf(Str::X, ...)`（表里写 `%d` / `%.1f` 等）。
 - 语言优先级：`--lang zh|en` > 系统 UI 语言（`GetUserDefaultUILanguage`，中文系统 → 中文，其余 → 英文）；运行期可用右上角下拉框（`Ui::dropdown`，浮层由 `Ui::drawPopups` 在帧尾绘制）/ `F2` 切换。
 - 布局不写死宽度：顶栏按钮、工具按钮的宽度都由 `ui_.textWidth()` 测量后摆放，中英文都可完整显示。
@@ -215,14 +215,15 @@ lights 2
 ## 源码结构
 
 ```
-src/EditorApp.h/.cpp        应用生命周期、主循环、布局、输入分发
-src/EditorAppTools.cpp      各工具的笔刷/放置/拾取逻辑、撤销、存读档、截图
-src/EditorScene.cpp         3D 渲染（天空、地面、地形、网格、对象、行政区、Gizmo）
-src/EditorPanels.cpp        顶栏/左栏/右栏/底栏与画布叠加文字
-src/EditorSections.cpp      左栏各工具参数面板（地形/行政区/几何体/光源）
-src/Ui.h/.cpp               立即模式 UI：直接写 BGRA 缓冲区，文字走 GDI（支持中文）
-src/I18n.h/.cpp             中英文案表、语言切换与系统语言探测
-src/main.cpp                命令行解析
+src/app/main.cpp            命令行解析与程序入口
+src/app/EditorApp.h/.cpp    应用生命周期、主循环、布局、输入分发、用户设置
+src/editor/EditorAppTools.cpp 各工具的笔刷/放置/拾取逻辑、撤销、存读档、截图
+src/editor/EditorGizmo.cpp  物体/光源变换 gizmo（移动/旋转/缩放）
+src/editor/EditorScene.cpp  3D 渲染（天空、地面、地形、网格、对象、行政区、悬停高亮）
+src/panels/EditorPanels.cpp 顶栏/左栏/右栏/底栏与画布叠加文字
+src/panels/EditorSections.cpp 左栏各面板参数（地形/行政区/物体/光源）
+src/ui/Ui.h/.cpp            立即模式 UI：直接写 BGRA 缓冲区，文字走 GDI（支持中文）
+src/i18n/I18n.h/.cpp        中英文案表、语言切换与系统语言探测
 CMakeLists.txt              CMake 构建定义（引入 ../CreatorEngineCore，产出编辑器、cec_core.dll 与 zip 发布包）
 CMakePresets.json           vs / ninja-release 两个 preset，供 IDE 直接导入
 .vscode/settings.json       IntelliSense 配置，指向 build\compile_commands.json
