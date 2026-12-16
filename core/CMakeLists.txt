@@ -36,7 +36,11 @@ add_library(cec_core SHARED
     src/scene/RegionMap.cpp
     src/scene/Terrain.cpp
     src/scene/World.cpp
+    src/ui/Ui.cpp
+    src/ui/UiInput.cpp
+    src/ui/UiPopups.cpp
     src/ui/UiRenderer.cpp
+    src/ui/UiWidgets.cpp
 )
 
 add_library(cec::core ALIAS cec_core)

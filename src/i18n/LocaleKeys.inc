@@ -191,5 +191,9 @@ const char* const kStrKeys[kStrCount] = {
     "MenuNewProject",
     "MenuSaveAs",
     "StatusProjectCreated",
+    "DialogLoadFailedTitle",
+    "DialogLoadFailedPath",
+    "DialogLoadFailedHint",
+    "ButtonOk",
 };
 

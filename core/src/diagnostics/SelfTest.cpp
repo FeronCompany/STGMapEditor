@@ -2,6 +2,7 @@
 
 #include <cmath>
 #include <cstdio>
+#include <filesystem>
 #include <vector>
 
 #include "cec/core/diagnostics/Log.h"
@@ -132,6 +133,8 @@ int runCoreSelfTest() {
         project.setActiveMap(1);
         const std::string path = "selftest_project.stgproj";
         check(project.saveToFile(path) == 0, "project saved");
+        check(std::filesystem::exists(std::filesystem::u8path("selftest_project_data/maps/Map A.stgmap")),
+              "project map resource file written");
         Project loaded;
         check(loaded.loadFromFile(path) == 0, "project loaded");
         check(loaded.name() == "SelfTest Project", "project name restored");
@@ -139,11 +142,15 @@ int runCoreSelfTest() {
         check(loaded.maps().size() == 2 && loaded.maps()[0].name == "Map A" && loaded.maps()[1].name == "Map B",
               "project map names restored");
         check(loaded.activeMap() == 1, "project active map restored");
+        check(loaded.resourceDirectory() == "selftest_project_data", "project resource directory restored");
+        check(loaded.maps().size() == 2 && !loaded.maps()[0].resource_path.empty(), "project map resource path stored");
         World reloaded;
         reloaded.init(8, 8, 1.0f);
         check(loaded.maps().size() == 2 && reloaded.loadSceneFromString(loaded.maps()[1].scene_text) == 0,
               "project map scene loads");
         std::remove(path.c_str());
+        std::error_code cleanup_ec;
+        std::filesystem::remove_all(std::filesystem::u8path("selftest_project_data"), cleanup_ec);
     }
 
     std::printf("---- core self test: %d failure(s) ----\n", g_failures);

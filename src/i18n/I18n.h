@@ -212,6 +212,10 @@ enum class Str {
     MenuNewProject,
     MenuSaveAs,
     StatusProjectCreated,
+    DialogLoadFailedTitle,
+    DialogLoadFailedPath,
+    DialogLoadFailedHint,
+    ButtonOk,
 
     Count
 };

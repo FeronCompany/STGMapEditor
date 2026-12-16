@@ -1,0 +1,25 @@
+#pragma once
+
+#include <string>
+
+#include "cec/core/math/Math.h"
+#include "cec/core/scene/World.h"
+#include "ui/Theme.h"
+#include "ui/Ui.h"
+
+namespace cec {
+namespace editor {
+
+extern const core::Vec3 kObjectPresets[6];
+extern const core::Vec3 kSunPresets[4];
+extern const core::Vec3 kLightPresets[4];
+
+// 去掉名称首尾空白。
+std::string trimName(const std::string& name);
+// ASCII 转小写，用于名称去重比较。
+std::string lowerAscii(std::string text);
+// 绘制基础几何体列表图标。
+void drawPrimitiveIcon(Ui& ui, int kind, int x, int y, Rgba color);
+
+}  // namespace editor
+}  // namespace cec

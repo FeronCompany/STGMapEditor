@@ -1,0 +1,407 @@
+#include "cec/core/ui/Ui.h"
+
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+#include <map>
+#include <string>
+
+#include "cec/core/diagnostics/Log.h"
+#include "cec/core/ui/UiRenderer.h"
+
+namespace cec {
+namespace core {
+
+namespace detail_ui {
+
+// Ui 的颜色是 (r,g,b,a)，GPU 批渲染用 0xAARRGGBB
+inline unsigned int toArgb(Rgba c) {
+    return (static_cast<unsigned int>(c.a) << 24) | (static_cast<unsigned int>(c.r) << 16) |
+           (static_cast<unsigned int>(c.g) << 8) | static_cast<unsigned int>(c.b);
+}
+
+std::wstring toWide(const char* utf8) {
+    if (!utf8 || !*utf8) return std::wstring();
+    int size = MultiByteToWideChar(CP_UTF8, 0, utf8, -1, nullptr, 0);
+    if (size <= 1) return std::wstring();
+    std::wstring out(static_cast<size_t>(size - 1), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, utf8, -1, &out[0], size);
+    return out;
+}
+
+// 定点混合：UI 每帧要混合几十万像素，整数版比浮点版快 2~3 倍。
+inline unsigned char blendChannel(unsigned char dst, unsigned char src, int alpha) {
+    unsigned int value = static_cast<unsigned int>(dst) * static_cast<unsigned int>(255 - alpha) +
+                         static_cast<unsigned int>(src) * static_cast<unsigned int>(alpha);
+    return static_cast<unsigned char>((value + 128u) / 255u);
+}
+
+int CALLBACK enumFontProc(const LOGFONTW*, const TEXTMETRICW*, DWORD, LPARAM param) {
+    *reinterpret_cast<bool*>(param) = true;
+    return 0;
+}
+
+// 按可用性挑选中文字体，避免在缺字体的系统上按钮只剩底色、没有文案。
+const wchar_t* pickFontFace(HDC dc) {
+    static std::wstring cached;
+    if (!cached.empty()) return cached.c_str();
+    if (!dc) {
+        cached = L"Segoe UI";
+        return cached.c_str();
+    }
+
+    const wchar_t* candidates[] = {L"Microsoft YaHei UI", L"Microsoft YaHei", L"SimHei", L"Segoe UI"};
+    for (const wchar_t* name : candidates) {
+        LOGFONTW query = {};
+        query.lfCharSet = DEFAULT_CHARSET;
+        lstrcpynW(query.lfFaceName, name, LF_FACESIZE);
+        bool found = false;
+        EnumFontFamiliesExW(dc, &query, enumFontProc, reinterpret_cast<LPARAM>(&found), 0);
+        if (found) {
+            cached = name;
+            return cached.c_str();
+        }
+    }
+    cached = L"Segoe UI";
+    return cached.c_str();
+}
+
+}  // namespace detail_ui
+using namespace detail_ui;
+
+const UiStyle& Ui::style() const { return style_ ? *style_ : default_style_; }
+
+int Ui::init() { return 0; }
+
+int Ui::destroy() {
+    releaseFonts();
+    device_context_ = nullptr;
+    return 0;
+}
+
+void Ui::releaseFonts() {
+    for (auto& entry : fonts_) {
+        if (entry.second) DeleteObject(static_cast<HFONT>(entry.second));
+    }
+    fonts_.clear();
+}
+
+void Ui::beginFrame(unsigned char* pixels, int width, int height, const InputState& input,
+                    void* device_context) {
+    if (device_context_ != device_context) {
+        // 窗口重建过表面（缩放 / DPI 变化），旧 HDC 已失效，字体对象本身可以继续复用。
+        device_context_ = device_context;
+    }
+    pixels_ = pixels;
+    if (gpu_) gpu_->begin(width, height);
+    width_ = width;
+    height_ = height;
+    mouse_ = input.mouse;
+    mouse_down_ = input.mouse.left;
+    mouse_pressed_ = input.mouse.left_pressed;
+    mouse_released_ = input.mouse.left_released;
+    press_ = mouse_pressed_ && !popupContains(mouse_.x, mouse_.y);
+    over_ui_ = false;
+    cursor_hand_ = false;
+    blocked_.clear();
+
+    HDC dc = static_cast<HDC>(device_context_);
+    if (dc) SetBkMode(dc, TRANSPARENT);
+
+    // 本帧键盘输入（供数值输入框消费）
+    typed_count_ = input.text_count;
+    for (int i = 0; i < typed_count_ && i < static_cast<int>(sizeof(typed_) - 1); ++i) typed_[i] = input.text[i];
+    key_backspace_ = input.key_pressed[VK_BACK];
+    key_delete_ = input.key_pressed[VK_DELETE];
+    key_left_ = input.key_pressed[VK_LEFT];
+    key_right_ = input.key_pressed[VK_RIGHT];
+    key_home_ = input.key_pressed[VK_HOME];
+    key_end_ = input.key_pressed[VK_END];
+    key_return_ = input.key_pressed[VK_RETURN];
+    key_escape_ = input.key_pressed[VK_ESCAPE];
+    pending_focus_id_ = 0;
+}
+
+void Ui::suppressInputForBackground() {
+    saved_mouse_ = mouse_;
+    saved_mouse_down_ = mouse_down_;
+    saved_mouse_pressed_ = mouse_pressed_;
+    saved_mouse_released_ = mouse_released_;
+    saved_press_ = press_;
+    saved_active_id_ = active_id_;
+    saved_typed_count_ = typed_count_;
+    saved_key_backspace_ = key_backspace_;
+    saved_key_delete_ = key_delete_;
+    saved_key_left_ = key_left_;
+    saved_key_right_ = key_right_;
+    saved_key_home_ = key_home_;
+    saved_key_end_ = key_end_;
+    saved_key_return_ = key_return_;
+    saved_key_escape_ = key_escape_;
+    mouse_.x = -100000;
+    mouse_.y = -100000;
+    mouse_down_ = false;
+    mouse_pressed_ = false;
+    mouse_released_ = false;
+    press_ = false;
+    active_id_ = 0;
+    typed_count_ = 0;
+    key_backspace_ = false;
+    key_delete_ = false;
+    key_left_ = false;
+    key_right_ = false;
+    key_home_ = false;
+    key_end_ = false;
+    key_return_ = false;
+    key_escape_ = false;
+}
+
+void Ui::restoreInputAfterBackground() {
+    mouse_ = saved_mouse_;
+    mouse_down_ = saved_mouse_down_;
+    mouse_pressed_ = saved_mouse_pressed_;
+    mouse_released_ = saved_mouse_released_;
+    press_ = saved_press_;
+    active_id_ = saved_active_id_;
+    typed_count_ = saved_typed_count_;
+    key_backspace_ = saved_key_backspace_;
+    key_delete_ = saved_key_delete_;
+    key_left_ = saved_key_left_;
+    key_right_ = saved_key_right_;
+    key_home_ = saved_key_home_;
+    key_end_ = saved_key_end_;
+    key_return_ = saved_key_return_;
+    key_escape_ = saved_key_escape_;
+}
+
+void Ui::endFrame() {
+    if (!mouse_down_) active_id_ = 0;
+    if (pending_focus_id_ != 0) {
+        edit_id_ = pending_focus_id_;
+        edit_fresh_ = true;
+        std::memcpy(edit_text_, pending_text_, sizeof(edit_text_));
+        edit_len_ = pending_len_;
+        edit_cursor_ = edit_len_;
+        pending_focus_id_ = 0;
+    }
+}
+
+void Ui::blockRect(int x, int y, int w, int h) {
+    blocked_.push_back(x);
+    blocked_.push_back(y);
+    blocked_.push_back(w);
+    blocked_.push_back(h);
+}
+
+bool Ui::isOverUi(int x, int y) const {
+    for (size_t i = 0; i + 3 < blocked_.size(); i += 4) {
+        if (x >= blocked_[i] && y >= blocked_[i + 1] && x < blocked_[i] + blocked_[i + 2] &&
+            y < blocked_[i + 1] + blocked_[i + 3]) {
+            return true;
+        }
+    }
+    return false;
+}
+
+void Ui::blendPixel(int x, int y, Rgba color) {
+    if (!pixels_ || x < 0 || y < 0 || x >= width_ || y >= height_) return;
+    unsigned char* px = pixels_ + (static_cast<size_t>(y) * width_ + x) * 4;
+    const int alpha = color.a;
+    px[0] = blendChannel(px[0], color.b, static_cast<unsigned char>(alpha));
+    px[1] = blendChannel(px[1], color.g, static_cast<unsigned char>(alpha));
+    px[2] = blendChannel(px[2], color.r, static_cast<unsigned char>(alpha));
+    px[3] = 255;
+}
+
+void Ui::fill(int x, int y, int w, int h, Rgba color) {
+    if (gpu_) {
+        gpu_->fillRect(static_cast<float>(x), static_cast<float>(y), static_cast<float>(w), static_cast<float>(h),
+                       toArgb(color));
+        blockRect(x, y, w, h);
+        return;
+    }
+    int x0 = std::max(0, x);
+    int y0 = std::max(0, y);
+    int x1 = std::min(width_, x + w);
+    int y1 = std::min(height_, y + h);
+    if (x0 >= x1 || y0 >= y1) return;
+
+    if (color.a >= 255) {
+        for (int py = y0; py < y1; ++py) {
+            unsigned char* row = pixels_ + (static_cast<size_t>(py) * width_ + x0) * 4;
+            for (int px = x0; px < x1; ++px) {
+                row[0] = color.b;
+                row[1] = color.g;
+                row[2] = color.r;
+                row[3] = 255;
+                row += 4;
+            }
+        }
+    } else {
+        for (int py = y0; py < y1; ++py) {
+            for (int px = x0; px < x1; ++px) blendPixel(px, py, color);
+        }
+    }
+}
+
+void Ui::stroke(int x, int y, int w, int h, Rgba color) {
+    fill(x, y, w, 1, color);
+    fill(x, y + h - 1, w, 1, color);
+    fill(x, y, 1, h, color);
+    fill(x + w - 1, y, 1, h, color);
+}
+
+void Ui::line(int x0, int y0, int x1, int y1, Rgba color) {
+    if (gpu_) {
+        gpu_->line(static_cast<float>(x0) + 0.5f, static_cast<float>(y0) + 0.5f, static_cast<float>(x1) + 0.5f,
+                   static_cast<float>(y1) + 0.5f, toArgb(color));
+        return;
+    }
+    int dx = std::abs(x1 - x0);
+    int dy = -std::abs(y1 - y0);
+    int sx = (x0 < x1) ? 1 : -1;
+    int sy = (y0 < y1) ? 1 : -1;
+    int err = dx + dy;
+    int guard = 0;
+    while (guard++ < 100000) {
+        blendPixel(x0, y0, color);
+        if (x0 == x1 && y0 == y1) break;
+        int e2 = 2 * err;
+        if (e2 >= dy) {
+            err += dy;
+            x0 += sx;
+        }
+        if (e2 <= dx) {
+            err += dx;
+            y0 += sy;
+        }
+    }
+}
+
+void Ui::circle(int cx, int cy, int radius, Rgba color, int segments) {
+    if (segments < 3) segments = 3;
+    const float step = 6.2831853f / static_cast<float>(segments);
+    int px = cx + radius;
+    int py = cy;
+    for (int i = 1; i <= segments; ++i) {
+        float angle = step * static_cast<float>(i);
+        int nx = cx + static_cast<int>(radius * std::cos(angle));
+        int ny = cy + static_cast<int>(radius * std::sin(angle));
+        line(px, py, nx, ny, color);
+        px = nx;
+        py = ny;
+    }
+}
+
+void Ui::roundedRect(int x, int y, int w, int h, int radius, Rgba color) {
+    if (w <= 0 || h <= 0) return;
+    radius = std::min(radius, std::min(w, h) / 2);
+    for (int row = 0; row < h; ++row) {
+        float inset = 0.0f;
+        if (row < radius) {
+            const float dy = static_cast<float>(radius - row) - 0.5f;
+            inset = static_cast<float>(radius) -
+                    std::sqrt(std::max(0.0f, static_cast<float>(radius * radius) - dy * dy));
+        } else if (row >= h - radius) {
+            const float dy = static_cast<float>(row - (h - radius)) + 0.5f;
+            inset = static_cast<float>(radius) -
+                    std::sqrt(std::max(0.0f, static_cast<float>(radius * radius) - dy * dy));
+        }
+        const int left = static_cast<int>(std::lround(inset));
+        fill(x + left, y + row, w - left * 2, 1, color);
+    }
+}
+
+void Ui::disk(int cx, int cy, int radius, Rgba color) {
+    for (int dy = -radius; dy <= radius; ++dy) {
+        const int half = static_cast<int>(std::sqrt(static_cast<float>(radius * radius - dy * dy)));
+        fill(cx - half, cy + dy, half * 2 + 1, 1, color);
+    }
+}
+
+void Ui::lineThick(float ax, float ay, float bx, float by, Rgba color, int thickness) {
+    const int half = thickness / 2;
+    for (int oy = -half; oy <= half; ++oy) {
+        for (int ox = -half; ox <= half; ++ox) {
+            if (ox * ox + oy * oy > half * half + 1) continue;
+            line(static_cast<int>(ax) + ox, static_cast<int>(ay) + oy, static_cast<int>(bx) + ox,
+                 static_cast<int>(by) + oy, color);
+        }
+    }
+}
+
+void Ui::panel(int x, int y, int w, int h) {
+    fill(x, y, w, h, style().panel_bg);
+    stroke(x, y, w, h, style().panel_border);
+    blockRect(x, y, w, h);
+}
+
+void* Ui::fontFor(int size, bool bold) {
+    int key = size * 2 + (bold ? 1 : 0);
+    auto found = fonts_.find(key);
+    if (found != fonts_.end()) return found->second;
+
+    HDC dc = static_cast<HDC>(device_context_);
+    if (!dc) return nullptr;
+    HFONT font = CreateFontW(-size, 0, 0, 0, bold ? FW_SEMIBOLD : FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+                             OUT_TT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_SWISS,
+                             pickFontFace(dc));
+    fonts_[key] = font;
+    return font;
+}
+
+int Ui::textWidth(const char* utf8, int size, bool bold) {
+    if (gpu_ && utf8) return static_cast<int>(std::lround(gpu_->textWidth(std::string(utf8), size, bold)));
+    HDC dc = static_cast<HDC>(device_context_);
+    if (!dc || !utf8) return 0;
+    std::wstring wide = toWide(utf8);
+    if (wide.empty()) return 0;
+    void* font = fontFor(size, bold);
+    if (font) SelectObject(dc, static_cast<HFONT>(font));
+    SIZE extent = {};
+    GetTextExtentPoint32W(dc, wide.c_str(), static_cast<int>(wide.size()), &extent);
+    return static_cast<int>(extent.cx);
+}
+
+void Ui::text(int x, int y, const char* utf8, Rgba color, int size, bool bold, int max_width) {
+    if (gpu_) {
+        if (utf8) gpu_->text(static_cast<float>(x), static_cast<float>(y), std::string(utf8), toArgb(color), size, bold,
+                             max_width);
+        return;
+    }
+    HDC dc = static_cast<HDC>(device_context_);
+    if (!dc || !utf8 || !*utf8) return;
+
+    std::wstring wide = toWide(utf8);
+    if (wide.empty()) return;
+
+    void* font = fontFor(size, bold);
+    if (font) SelectObject(dc, static_cast<HFONT>(font));
+
+    SIZE extent = {};
+    GetTextExtentPoint32W(dc, wide.c_str(), static_cast<int>(wide.size()), &extent);
+    if (max_width > 0 && extent.cx > max_width) {
+        std::wstring truncated = wide;
+        while (!truncated.empty()) {
+            truncated.pop_back();
+            GetTextExtentPoint32W(dc, truncated.c_str(), static_cast<int>(truncated.size()), &extent);
+            if (extent.cx <= max_width - 12) break;
+        }
+        truncated += L"..";
+        wide = truncated;
+    }
+
+    SetTextColor(dc, RGB(color.r, color.g, color.b));
+    TextOutW(dc, x, y, wide.c_str(), static_cast<int>(wide.size()));
+}
+
+void Ui::header(int x, int y, int w, const char* utf8) {
+    text(x, y, utf8, style().text_dim, 12, true, w);
+}
+
+}  // namespace core
+}  // namespace cec

@@ -7,12 +7,10 @@
 
 #include "cec/core/render/Image.h"
 #include "cec/core/diagnostics/Log.h"
+#include "app/EditorFormat.h"
 
 namespace cec {
 namespace editor {
-
-std::string formatString(const char* fmt, ...);
-void textf(Ui& ui, int x, int y, Rgba color, int size, const char* fmt, ...);
 
 void EditorApp::applyTerrainStroke() {
     const core::MouseState& m = input_.mouse;

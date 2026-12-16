@@ -218,8 +218,16 @@ void EditorApp::renameActiveMap(const std::string& name) {
 
 bool EditorApp::saveProjectToFile(const std::string& path) {
     syncActiveMap();
-    const std::string stem = std::filesystem::u8path(path).stem().u8string();
+    const std::filesystem::path project_file = std::filesystem::u8path(path);
+    const std::string stem = project_file.stem().u8string();
     if (!stem.empty()) project_.setName(stem);
+    const bool same_file =
+        !project_path_.empty() &&
+        std::filesystem::u8path(project_path_).lexically_normal() == project_file.lexically_normal();
+    if (!same_file || project_.resourceDirectory().empty()) {
+        const std::string resource_stem = sanitizeFileStem(stem.empty() ? std::string("project") : stem);
+        project_.setResourceDirectory(resource_stem + "_data");
+    }
     if (project_.saveToFile(path) == 0) {
         project_path_ = path;
         setStatusTransient(trf(Str::StatusProjectSaved, path.c_str()), 3.0f);
@@ -233,6 +241,7 @@ bool EditorApp::loadProjectFromFile(const std::string& path, const std::string& 
     core::Project loaded;
     if (loaded.loadFromFile(path) != 0) {
         setStatusTransient(trf(Str::StatusProjectLoadFailed, path.c_str()), 3.0f);
+        showErrorDialog(path);
         return false;
     }
     int active = loaded.activeMap();
@@ -248,6 +257,7 @@ bool EditorApp::loadProjectFromFile(const std::string& path, const std::string& 
     }
     if (world_.loadSceneFromString(loaded.maps()[static_cast<size_t>(active)].scene_text) != 0) {
         setStatusTransient(trf(Str::StatusProjectLoadFailed, path.c_str()), 3.0f);
+        showErrorDialog(path);
         return false;
     }
     loaded.setActiveMap(active);

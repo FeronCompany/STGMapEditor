@@ -196,3 +196,7 @@ MenuFile = File
 MenuNewProject = New Project
 MenuSaveAs = Save As
 StatusProjectCreated = New project created
+DialogLoadFailedTitle = Load Project Failed
+DialogLoadFailedPath = Cannot load project file: %s
+DialogLoadFailedHint = Check that the project file is valid and its map resources exist.
+ButtonOk = OK

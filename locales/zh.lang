@@ -196,3 +196,7 @@ MenuFile = 文件
 MenuNewProject = 新建项目
 MenuSaveAs = 另存为
 StatusProjectCreated = 已新建项目
+DialogLoadFailedTitle = 读取项目失败
+DialogLoadFailedPath = 无法读取项目文件：%s
+DialogLoadFailedHint = 请确认项目文件有效，且地图资源目录存在且完整。
+ButtonOk = 确定

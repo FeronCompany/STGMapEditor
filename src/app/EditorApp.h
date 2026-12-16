@@ -10,6 +10,7 @@
 #include "cec/core/scene/World.h"
 
 #include "i18n/I18n.h"
+#include "ui/Theme.h"
 #include "ui/Ui.h"
 #include "cec/core/ui/UiRenderer.h"
 
@@ -110,6 +111,8 @@ private:
     void drawConfirmDialog();
     void openAboutDialog();
     void drawAboutDialog();
+    void showErrorDialog(const std::string& path);
+    void drawErrorDialog();
     // 绘制视口左下角的 XYZ 轴向指示器。
     void drawAxisIndicator();
 
@@ -288,6 +291,8 @@ private:
     ConfirmAction confirm_action_ = ConfirmAction::None;
     std::string confirm_message_;
     bool about_open_ = false;
+    bool error_dialog_open_ = false;
+    std::string error_dialog_path_;
 
     std::string status_;
     float status_ttl_ = 0.0f;  // >0 表示临时提示，倒计时结束后恢复“就绪”

@@ -28,13 +28,21 @@ add_subdirectory(core "${CMAKE_BINARY_DIR}/core")
 add_executable(STGMapEditor WIN32
     src/app/main.cpp
     src/app/EditorApp.cpp
+    src/app/EditorFormat.cpp
+    src/app/EditorSettings.cpp
     src/editor/EditorAppTools.cpp
     src/editor/EditorGizmo.cpp
     src/editor/EditorProject.cpp
     src/editor/EditorScene.cpp
-    src/panels/EditorPanels.cpp
-    src/panels/EditorSections.cpp
-    src/ui/Ui.cpp
+    src/panels/EditorTopBar.cpp
+    src/panels/EditorDock.cpp
+    src/panels/EditorRightPanel.cpp
+    src/panels/EditorOverlays.cpp
+    src/panels/EditorSectionShared.cpp
+    src/panels/EditorTerrainSection.cpp
+    src/panels/EditorRegionSection.cpp
+    src/panels/EditorObjectSection.cpp
+    src/panels/EditorLightSection.cpp
     src/ui/Theme.cpp
     src/ui/Logo.cpp
     src/i18n/I18n.cpp

@@ -291,8 +291,9 @@ ShadeEnv World::makeShadeEnv(const Vec3& eye) const {
     env.eye = eye;
     env.sun = sun_;
     env.points = point_lights_;
-    env.ambient_sky = decodeColor(skyZenith()) * 0.60f + Vec3(0.025f);
-    env.ambient_ground = decodeColor(skyGround()) * 0.45f;
+    const float sun_scale = clampf(sun_.intensity / 1.45f, 0.06f, 1.0f);
+    env.ambient_sky = (decodeColor(skyZenith()) * 0.60f + Vec3(0.025f)) * sun_scale;
+    env.ambient_ground = decodeColor(skyGround()) * 0.45f * sun_scale;
     env.fog_color = decodeColor(skyHorizon()) * 0.95f;
     env.fog_density = 0.00040f;
     env.sky_zenith = decodeColor(skyZenith());

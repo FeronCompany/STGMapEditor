@@ -21,6 +21,7 @@
 #include "cec/core/render/Image.h"
 #include "cec/core/diagnostics/Log.h"
 #include "ui/Logo.h"
+#include "app/EditorFormat.h"
 
 #ifndef STG_VERSION
 #define STG_VERSION "0.1.0"
@@ -28,187 +29,6 @@
 
 namespace cec {
 namespace editor {
-
-void textf(Ui& ui, int x, int y, Rgba color, int size, const char* fmt, ...) {
-    char buffer[512];
-    va_list args;
-    va_start(args, fmt);
-    vsnprintf(buffer, sizeof(buffer), fmt, args);
-    va_end(args);
-    ui.text(x, y, buffer, color, size);
-}
-
-std::string formatString(const char* fmt, ...) {
-    char buffer[512];
-    va_list args;
-    va_start(args, fmt);
-    vsnprintf(buffer, sizeof(buffer), fmt, args);
-    va_end(args);
-    return std::string(buffer);
-}
-
-namespace detail_editorapp {
-
-std::string wideToUtf8(const wchar_t* text) {
-    if (!text || !*text) return std::string();
-    const int len = WideCharToMultiByte(CP_UTF8, 0, text, -1, nullptr, 0, nullptr, nullptr);
-    if (len <= 0) return std::string();
-    std::string out(static_cast<size_t>(len), '\0');
-    WideCharToMultiByte(CP_UTF8, 0, text, -1, &out[0], len, nullptr, nullptr);
-    out.resize(static_cast<size_t>(len - 1));
-    return out;
-}
-
-std::filesystem::path documentsRoot() {
-    PWSTR docs = nullptr;
-    std::filesystem::path base;
-    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Documents, KF_FLAG_CREATE, nullptr, &docs)) && docs) {
-        const std::string utf8 = wideToUtf8(docs);
-        CoTaskMemFree(docs);
-        if (!utf8.empty()) base = std::filesystem::u8path(utf8);
-    }
-    if (base.empty()) {
-        wchar_t buffer[MAX_PATH] = {};
-        if (SUCCEEDED(SHGetFolderPathW(nullptr, CSIDL_PERSONAL | CSIDL_FLAG_CREATE, nullptr, 0, buffer)) &&
-            buffer[0] != L'\0') {
-            const std::string utf8 = wideToUtf8(buffer);
-            if (!utf8.empty()) base = std::filesystem::u8path(utf8);
-        }
-    }
-    if (base.empty()) {
-        const char* profile = std::getenv("USERPROFILE");
-        if (profile && *profile) base = std::filesystem::u8path(profile) / "Documents";
-    }
-    if (base.empty()) {
-        std::error_code ec;
-        base = std::filesystem::current_path(ec);
-    }
-    return base;
-}
-
-std::filesystem::path documentsDirectory() {
-    return documentsRoot() / "PDCreator";
-}
-
-std::filesystem::path settingsFilePath() {
-    return documentsDirectory() / "stg_editor_settings.txt";
-}
-
-std::filesystem::path legacySettingsFilePath() {
-    return documentsRoot() / "STGMapEditor" / "stg_editor_settings.txt";
-}
-
-std::string trimSpaces(const std::string& text) {
-    const size_t first = text.find_first_not_of(" \t\r\n");
-    if (first == std::string::npos) return std::string();
-    const size_t last = text.find_last_not_of(" \t\r\n");
-    return text.substr(first, last - first + 1);
-}
-
-}  // namespace detail_editorapp
-using namespace detail_editorapp;
-
-void EditorApp::loadSettings() {
-    std::ifstream in(settingsFilePath());
-    if (!in.is_open()) in.open(legacySettingsFilePath());
-    if (!in.is_open()) return;
-    UserSettings s;
-    std::string line;
-    while (std::getline(in, line)) {
-        std::istringstream ss(line);
-        std::string key;
-        if (!(ss >> key)) continue;
-        std::string raw;
-        std::getline(ss, raw);
-        std::string val = trimSpaces(raw);
-        if (val.size() >= 2 && val.front() == '"' && val.back() == '"') {
-            std::istringstream quoted_stream(val);
-            std::string unquoted;
-            if (quoted_stream >> std::quoted(unquoted)) val = unquoted;
-        }
-        if (key == "maximized") {
-            s.maximized = (val == "1");
-        } else if (key == "window_width") {
-            s.window_width = std::atoi(val.c_str());
-        } else if (key == "window_height") {
-            s.window_height = std::atoi(val.c_str());
-        } else if (key == "tool") {
-            s.has_tool = true;
-            s.tool = std::atoi(val.c_str());
-        } else if (key == "object_category") {
-            s.object_category = std::atoi(val.c_str());
-        } else if (key == "lang") {
-            s.has_lang = true;
-            if (val == "0") s.lang = "zh";
-            else if (val == "1") s.lang = "en";
-            else s.lang = val;
-        } else if (key == "show_regions") {
-            s.show_regions = (val == "1");
-        } else if (key == "show_contours") {
-            s.show_contours = (val == "1");
-        } else if (key == "show_light_gizmos") {
-            s.show_light_gizmos = (val == "1");
-        } else if (key == "overview_expanded") {
-            s.overview_expanded = (val == "1");
-        } else if (key == "dock_terrain") {
-            s.dock_terrain = (val == "1");
-        } else if (key == "dock_region") {
-            s.dock_region = (val == "1");
-        } else if (key == "dock_object") {
-            s.dock_object = (val == "1");
-        } else if (key == "left_panel_width") {
-            s.left_panel_width = std::atoi(val.c_str());
-        } else if (key == "right_panel_collapsed") {
-            s.right_panel_collapsed = (val == "1");
-        } else if (key == "theme") {
-            s.theme_id = val;
-        } else if (key == "last_project") {
-            s.last_project = val;
-        } else if (key == "last_map") {
-            s.last_map = val;
-        }
-    }
-    s.loaded = true;
-    settings_ = s;
-}
-
-void EditorApp::saveSettings() const {
-    const std::filesystem::path path = settingsFilePath();
-    std::error_code ec;
-    std::filesystem::create_directories(path.parent_path(), ec);
-    std::ofstream out(path, std::ios::binary);
-    if (!out.is_open()) {
-        LOG_FILE_WARN("cannot write editor preferences: {}", path.u8string());
-        return;
-    }
-    out << "maximized " << (window_maximized_ ? 1 : 0) << "\n";
-    out << "window_width " << window_normal_width_ << "\n";
-    out << "window_height " << window_normal_height_ << "\n";
-    out << "tool " << static_cast<int>(tool_) << "\n";
-    out << "object_category " << static_cast<int>(object_category_) << "\n";
-    out << "lang " << std::quoted(languageCode(language())) << "\n";
-    out << "show_regions " << (show_regions_ ? 1 : 0) << "\n";
-    out << "show_contours " << (show_contours_ ? 1 : 0) << "\n";
-    out << "show_light_gizmos " << (show_light_gizmos_ ? 1 : 0) << "\n";
-    out << "overview_expanded " << (scene_overview_expanded_ ? 1 : 0) << "\n";
-    out << "dock_terrain " << (dock_open_[static_cast<int>(ToolMode::Terrain)] ? 1 : 0) << "\n";
-    out << "dock_region " << (dock_open_[static_cast<int>(ToolMode::Region)] ? 1 : 0) << "\n";
-    out << "dock_object " << (dock_open_[static_cast<int>(ToolMode::Object)] ? 1 : 0) << "\n";
-    out << "left_panel_width " << left_panel_width_ << "\n";
-    out << "right_panel_collapsed " << (right_panel_collapsed_ ? 1 : 0) << "\n";
-    out << "theme " << theme::id(theme::currentIndex()) << "\n";
-    out << "last_project " << std::quoted(project_path_) << "\n";
-    std::string active_map_name;
-    if (!project_.maps().empty()) {
-        int active = project_.activeMap();
-        if (active < 0) active = 0;
-        if (active >= static_cast<int>(project_.maps().size())) active = static_cast<int>(project_.maps().size()) - 1;
-        active_map_name = project_.maps()[static_cast<size_t>(active)].name;
-    }
-    out << "last_map " << std::quoted(active_map_name) << "\n";
-    out.flush();
-    if (out.good()) LOG_FILE_INFO("editor preferences saved to {}", path.u8string());
-}
 
 int EditorApp::init(const AppOptions& options) {
     options_ = options;
@@ -254,6 +74,7 @@ int EditorApp::init(const AppOptions& options) {
     window_.setVSync(options_.bench_seconds <= 0.0f);
 
     ui_.init();
+    ui_.setColorPickerRandomLabel(pick("随机取色", "Random color"));
 
     // UI 也交给显卡画：字形预先栅格化成图集，每帧只是一个批次 + 一次 Draw。
     // 截图模式仍走 GDI（导出的是 CPU 侧的窗口位图，GPU UI 不在其中）。
@@ -272,7 +93,6 @@ int EditorApp::init(const AppOptions& options) {
             LOG_FILE_INFO("auto-loaded last project {} (map {})", settings_.last_project, settings_.last_map);
         } else {
             LOG_FILE_WARN("failed to auto-load last project {}", settings_.last_project);
-            setStatus(tr(Str::StatusReady));
         }
     }
 
@@ -385,6 +205,7 @@ int EditorApp::run() {
         if (bench_mode) bench_ms_render_.push_back(static_cast<float>(elapsedMs(t_stage)));
 
         t_stage = std::chrono::steady_clock::now();
+        ui_.setStyle(&theme::palette());
         ui_.beginFrame(window_.surface(), window_.width(), window_.height(), input_, window_.deviceContext());
         drawUi();
         ui_.endFrame();
@@ -601,6 +422,40 @@ void EditorApp::drawConfirmDialog() {
     }
 }
 
+void EditorApp::showErrorDialog(const std::string& path) {
+    error_dialog_path_ = path;
+    error_dialog_open_ = true;
+    ui_.closePopup();
+    ui_.cancelEditing();
+}
+
+void EditorApp::drawErrorDialog() {
+    const int w = window_.width();
+    const int h = window_.height();
+    ui_.fill(0, 0, w, h, theme::palette().modal_backdrop);
+    ui_.blockRect(0, 0, w, h);
+
+    const int box_w = 520;
+    const int box_h = 204;
+    const int bx = (w - box_w) / 2;
+    const int by = (h - box_h) / 2;
+    ui_.fill(bx + 4, by + 4, box_w, box_h, theme::palette().popup_shadow);
+    ui_.fill(bx, by, box_w, box_h, theme::palette().panel_bg_soft);
+    ui_.stroke(bx, by, box_w, box_h, theme::palette().panel_border);
+    ui_.blockRect(bx, by, box_w, box_h);
+
+    ui_.text(bx + 20, by + 18, tr(Str::DialogLoadFailedTitle), theme::palette().text, 15, true, box_w - 40);
+    ui_.text(bx + 20, by + 56, trf(Str::DialogLoadFailedPath, error_dialog_path_.c_str()).c_str(),
+             theme::palette().text, 13, false, box_w - 40);
+    ui_.text(bx + 20, by + 84, tr(Str::DialogLoadFailedHint), theme::palette().text_dim, 12, false, box_w - 40);
+
+    const int btn_w = 108;
+    const int btn_h = 28;
+    if (ui_.button(6400, bx + box_w - 20 - btn_w, by + box_h - 46, btn_w, btn_h, tr(Str::ButtonOk))) {
+        error_dialog_open_ = false;
+    }
+}
+
 void EditorApp::openAboutDialog() {
     about_open_ = true;
     ui_.closePopup();
@@ -663,6 +518,10 @@ void EditorApp::handleInput() {
             status_ttl_ = 0.0f;
             status_ = tr(Str::StatusReady);
         }
+    }
+    if (error_dialog_open_) {
+        if (input_.key_pressed[VK_ESCAPE] || input_.key_pressed[VK_RETURN]) error_dialog_open_ = false;
+        return;
     }
     if (about_open_) {
         if (input_.key_pressed[VK_ESCAPE] || input_.key_pressed[VK_RETURN]) about_open_ = false;
@@ -832,7 +691,7 @@ void EditorApp::drawUi() {
     core::Vec3 to_sun(std::cos(el) * std::sin(az), std::sin(el), std::cos(el) * std::cos(az));
     world_.sun().direction = core::normalize(-to_sun);
     pollSunUndo();
-    if (confirm_action_ != ConfirmAction::None || about_open_) {
+    if (confirm_action_ != ConfirmAction::None || about_open_ || error_dialog_open_) {
         ui_.suppressInputForBackground();
         drawCanvasOverlays();
         drawTopBar();
@@ -842,6 +701,8 @@ void EditorApp::drawUi() {
         ui_.restoreInputAfterBackground();
         if (confirm_action_ != ConfirmAction::None) {
             drawConfirmDialog();
+        } else if (error_dialog_open_) {
+            drawErrorDialog();
         } else {
             drawAboutDialog();
         }
@@ -869,6 +730,7 @@ void EditorApp::applyLanguage() {
     window_.setTitle(tr(Str::AppTitle));
     status_ = tr(Str::StatusReady);
     lang_index_ = currentLanguageIndex();
+    ui_.setColorPickerRandomLabel(pick("随机取色", "Random color"));
     LOG_FILE_INFO("language switched to {}", languageCode(language()));
 }
 

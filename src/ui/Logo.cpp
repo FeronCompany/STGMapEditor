@@ -1,4 +1,5 @@
 #include "ui/Logo.h"
+#include "ui/Theme.h"
 
 #include <algorithm>
 #include <cmath>
