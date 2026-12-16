@@ -185,5 +185,11 @@ const char* const kStrKeys[kStrCount] = {
     "AboutEngineLabel",
     "AboutDescription",
     "ButtonClose",
+    "MenuWindow",
+    "DockEmptyHint",
+    "MenuFile",
+    "MenuNewProject",
+    "MenuSaveAs",
+    "StatusProjectCreated",
 };
 

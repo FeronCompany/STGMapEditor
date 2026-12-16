@@ -51,6 +51,25 @@ static void fillRoundedRect(Ui& ui, int x, int y, int w, int h, int radius, Rgba
     }
 }
 
+// 折叠/展开按钮：高亮按钮底 + 实心三角箭头，point_left 为 true 时箭头朝左。
+static bool chevronButton(Ui& ui, int id, int x, int y, int w, int h, bool point_left) {
+    const bool clicked = ui.button(id, x, y, w, h, "", true);
+    const int mx = x + w / 2;
+    const int my = y + h / 2;
+    const int dir = point_left ? -1 : 1;
+    const Rgba color = theme::palette().text_on_active;
+    const int half_h = 6;
+    const int len = 9;
+    const int base_x = mx - dir * (len / 2);
+    for (int dy = -half_h; dy <= half_h; ++dy) {
+        const float t = 1.0f - static_cast<float>(std::abs(dy)) / static_cast<float>(half_h + 1);
+        const int reach = static_cast<int>(std::lround(t * static_cast<float>(len)));
+        const int x0 = std::min(base_x, base_x + dir * reach);
+        ui.fill(x0, my + dy, std::abs(reach) + 1, 1, color);
+    }
+    return clicked;
+}
+
 // 指示器画在不透明像素上：按远近把轴色往底盘底色上压，避免半透明叠加出重影。
 static Rgba axisShade(const core::Vec3& color, float t) {
     const Rgba base = theme::palette().axis_bg;
@@ -80,15 +99,47 @@ void EditorApp::drawTopBar() {
 
     drawLogoIcon(ui_, 16, 8, 30);
     ui_.text(title_x, 11, title, theme::palette().text, 19, true);
-    int subtitle_x = badge_right + 14;
+
+    // 项目/地图文案区，右侧依次是“文件”“窗口”下拉菜单。
+    const int subtitle_x = badge_right + 14;
     std::string subtitle = tr(Str::AppSubtitle);
     if (!project_.maps().empty()) {
         const int active = std::max(0, std::min(project_.activeMap(), static_cast<int>(project_.maps().size()) - 1));
         subtitle = project_.name() + " / " + project_.maps()[static_cast<size_t>(active)].name;
     }
-    ui_.text(subtitle_x, 18, subtitle.c_str(), theme::palette().text_faint, 12, false, 360);
+    const int subtitle_max_w = 360;
+    const int subtitle_w = std::min(ui_.textWidth(subtitle.c_str(), 12, false), subtitle_max_w);
+    ui_.text(subtitle_x, 18, subtitle.c_str(), theme::palette().text_faint, 12, false, subtitle_max_w);
 
-    // 右侧操作按钮从右往左排：语言下拉框 / 主题下拉框 / 截图 / 读取 / 保存，再往左是 FPS。
+    const int file_menu_w = std::max(52, ui_.textWidth(tr(Str::MenuFile), 12) + 26);
+    const int file_menu_x = subtitle_x + subtitle_w + 14;
+    file_menu_items_[0] = tr(Str::MenuNewProject);
+    file_menu_items_[1] = tr(Str::ButtonLoad);
+    file_menu_items_[2] = tr(Str::ButtonSave);
+    file_menu_items_[3] = tr(Str::MenuSaveAs);
+    const int file_pick = ui_.menu(2119, file_menu_x, 10, file_menu_w, 26, tr(Str::MenuFile), file_menu_items_, nullptr,
+                                   4);
+    if (file_pick == 0) newProject();
+    else if (file_pick == 1) loadProjectWithDialog();
+    else if (file_pick == 2) saveProject();
+    else if (file_pick == 3) saveProjectWithDialog();
+
+    // 顶部“窗口”下拉菜单：勾选状态对应左侧 docker 中已打开的页签，点击条目添加并激活页签。
+    window_menu_items_[0] = tr(Str::ToolObject);
+    window_menu_items_[1] = tr(Str::ToolTerrain);
+    window_menu_items_[2] = tr(Str::ToolRegion);
+    window_menu_checked_[0] = dock_open_[static_cast<int>(ToolMode::Object)];
+    window_menu_checked_[1] = dock_open_[static_cast<int>(ToolMode::Terrain)];
+    window_menu_checked_[2] = dock_open_[static_cast<int>(ToolMode::Region)];
+    const int menu_w = std::max(52, ui_.textWidth(tr(Str::MenuWindow), 12) + 26);
+    const int menu_x = file_menu_x + file_menu_w + 6;
+    const int menu_pick = ui_.menu(2120, menu_x, 10, menu_w, 26, tr(Str::MenuWindow), window_menu_items_,
+                                   window_menu_checked_, 3);
+    if (menu_pick == 0) openDockPanel(ToolMode::Object);
+    else if (menu_pick == 1) openDockPanel(ToolMode::Terrain);
+    else if (menu_pick == 2) openDockPanel(ToolMode::Region);
+
+    // 右侧操作按钮从右往左排：语言下拉框 / 主题下拉框 / 截图 / 关于，再往左是 FPS。
     const int lang_count = languageCount();
     if (static_cast<int>(lang_items_.size()) != lang_count) {
         lang_items_.clear();
@@ -113,16 +164,14 @@ void EditorApp::drawTopBar() {
                  &theme_index_);
     bx -= 8;
 
-    const Str right_labels[4] = {Str::ButtonShot, Str::ButtonLoad, Str::ButtonSave, Str::ButtonAbout};
-    for (int i = 0; i < 4; ++i) {
+    const Str right_labels[2] = {Str::ButtonShot, Str::ButtonAbout};
+    for (int i = 0; i < 2; ++i) {
         const char* label = tr(right_labels[i]);
         int bw = std::max(64, ui_.textWidth(label, 12) + 24);
         bx -= bw;
         if (ui_.button(2100 + i, bx, 10, bw, 26, label)) {
             if (i == 0) exportScreenshot("screenshot.png");
-            if (i == 1) loadProjectWithDialog();
-            if (i == 2) saveProjectWithDialog();
-            if (i == 3) openAboutDialog();
+            if (i == 1) openAboutDialog();
         }
         bx -= 8;
     }
@@ -137,21 +186,59 @@ void EditorApp::drawTopBar() {
 
 void EditorApp::drawLeftPanel() {
     ui_.panel(left_panel_.x, left_panel_.y, left_panel_.w, left_panel_.h);
-    int cx = left_panel_.x + 14;
-    int cw = left_panel_.w - 28;
-    int cy = left_panel_.y + 10;
+    // 右边缘拖拽手柄：悬停/拖动时高亮，提示可横向调整面板宽度。
+    const bool grip_hot = resizing_left_panel_ || left_panel_resize_hover_;
+    const int grip_x = left_panel_.x + left_panel_.w - 4;
+    const int grip_y = left_panel_.y + left_panel_.h / 2 - 28;
+    ui_.fill(grip_x, grip_y, 3, 56, grip_hot ? theme::palette().accent : theme::palette().accent_soft);
+    const int cx = left_panel_.x + 14;
+    const int cw = left_panel_.w - 28;
+    const int tab_h = 26;
+    const int gap = 4;
+    const int row_y = left_panel_.y + 8;
 
-    // 左侧面板顶部页签：物体放在最前面，作为默认打开的面板。
-    const ToolMode tab_modes[3] = {ToolMode::Object, ToolMode::Terrain, ToolMode::Region};
-    const int tab_w = cw / 3 - 4;
+    int open_count = 0;
     for (int i = 0; i < 3; ++i) {
-        ToolMode mode = tab_modes[i];
-        if (ui_.tab(3000 + i, cx + i * (tab_w + 6), cy, tab_w, 28, toolLabel(mode), tool_ == mode)) {
+        if (dock_open_[i]) ++open_count;
+    }
+    if (open_count == 0) {
+        docker_content_y_ = left_panel_.y + 16;
+        ui_.text(cx, docker_content_y_, tr(Str::DockEmptyHint), theme::palette().text_dim, 12, false, cw);
+        return;
+    }
+
+    // 左侧 docker 页签：物体 / 地形 / 行政区，均分整行宽度，可点击切换、点 × 关闭。
+    const ToolMode tab_order[3] = {ToolMode::Object, ToolMode::Terrain, ToolMode::Region};
+    const int tab_w = std::max(48, (cw - gap * (open_count - 1)) / open_count);
+    int x = cx;
+    for (int i = 0; i < 3; ++i) {
+        const ToolMode mode = tab_order[i];
+        const int index = static_cast<int>(mode);
+        if (!dock_open_[index]) continue;
+        bool closed = false;
+        const bool clicked =
+            ui_.dockTab(3100 + i, x, row_y, tab_w, tab_h, toolLabel(mode), tool_ == mode, &closed);
+        if (closed) {
+            closeDockPanel(mode);
+        } else if (clicked) {
             tool_ = mode;
         }
+        x += tab_w + gap;
     }
-    cy += 34;
-    ui_.fill(cx, cy + 2, cw, 1, theme::palette().panel_border);
+
+    bool any_open = false;
+    for (int i = 0; i < 3; ++i) {
+        if (dock_open_[i]) any_open = true;
+    }
+    if (!any_open) {
+        docker_content_y_ = left_panel_.y + 16;
+        ui_.text(cx, docker_content_y_, tr(Str::DockEmptyHint), theme::palette().text_dim, 12, false, cw);
+        return;
+    }
+    normalizeDockPanels();
+
+    docker_content_y_ = row_y + tab_h + 12;
+    ui_.fill(cx, docker_content_y_ - 7, cw, 1, theme::palette().panel_border);
 
     int id = 100;
     switch (tool_) {
@@ -163,6 +250,19 @@ void EditorApp::drawLeftPanel() {
 
 void EditorApp::drawRightPanel() {
     ui_.panel(right_panel_.x, right_panel_.y, right_panel_.w, right_panel_.h);
+    if (right_panel_collapsed_) {
+        // 折叠后只保留右侧窄条与展开标志，点击即可重新展开。
+        const int bw = right_panel_.w - 6;
+        if (chevronButton(ui_, 5901, right_panel_.x + 3, right_panel_.y + 8, bw, 22, true)) {
+            right_panel_collapsed_ = false;
+        }
+        return;
+    }
+    // 右上角折叠按钮。
+    if (chevronButton(ui_, 5900, right_panel_.x + right_panel_.w - 14 - 26, right_panel_.y + 8, 26, 22, false)) {
+        right_panel_collapsed_ = true;
+        return;
+    }
     int cx = right_panel_.x + 14;
     int cw = right_panel_.w - 28;
     int cy = right_panel_.y + 12;
@@ -173,7 +273,7 @@ void EditorApp::drawRightPanel() {
         switchMap(map_selector_index_);
     }
     const int map_count = static_cast<int>(project_.maps().size());
-    ui_.header(cx, cy, cw, trf(Str::HeaderProjectMaps, map_count).c_str());
+    ui_.header(cx, cy, cw - 30, trf(Str::HeaderProjectMaps, map_count).c_str());
     cy += 18;
     ui_.dropdown(5000, cx, cy, cw, 24, map_label_ptrs_.data(), map_count, &map_selector_index_);
     cy += 30;
@@ -233,7 +333,7 @@ void EditorApp::drawRightPanel() {
             if (ui_.listRow(id++, cx, cy, cw, 20, label.c_str(), selected)) {
                 selected_object_id_ = obj.id;
                 selected_light_ = -1;
-                tool_ = ToolMode::Object;
+                openDockPanel(ToolMode::Object);
                 object_category_ = ObjectCategory::Basic;
                 setStatus(trf(Str::StatusObjectSelected, obj.id));
             }
@@ -251,7 +351,7 @@ void EditorApp::drawRightPanel() {
             if (ui_.listRow(id++, cx, cy, cw, 20, label.c_str(), selected)) {
                 selected_light_ = static_cast<int>(i);
                 selected_object_id_ = 0;
-                tool_ = ToolMode::Object;
+                openDockPanel(ToolMode::Object);
                 object_category_ = ObjectCategory::Light;
                 if (transform_mode_ == TransformMode::Scale) transform_mode_ = TransformMode::Move;
                 setStatus(trf(Str::StatusLightSelected, selected_light_ + 1));

@@ -41,6 +41,11 @@ public:
     bool button(int id, int x, int y, int w, int h, const char* label, bool active = false);
     // 标签页按钮；active 表示当前激活页签。
     bool tab(int id, int x, int y, int w, int h, const char* label, bool active = false);
+    // 可关闭的 docker 页签；返回值表示页签被点击，closed 置 true 表示点击了关闭按钮。
+    bool dockTab(int id, int x, int y, int w, int h, const char* label, bool active, bool* closed);
+    // 顶部菜单按钮；items 为菜单项，checked 为勾选状态，返回本帧被点击的条目下标（无则 -1）。
+    int menu(int id, int x, int y, int w, int h, const char* label, const char* const* items, const bool* checked,
+             int count);
     // 垂直列表行；active 表示当前选中项。
     bool listRow(int id, int x, int y, int w, int h, const char* label, bool active = false);
     bool slider(int id, int x, int y, int w, int h, const char* label, float* value, float lo, float hi,
@@ -105,8 +110,8 @@ private:
     std::vector<int> blocked_;
     std::map<int, void*> fonts_;
 
-    // 浮层（下拉框 / 调色盘）状态
-    enum class PopupKind { None, List, Palette };
+    // 浮层（下拉框 / 菜单 / 调色盘）状态
+    enum class PopupKind { None, List, Menu, Palette };
     int open_id_ = 0;
     PopupKind popup_kind_ = PopupKind::None;
     int popup_x_ = 0;
@@ -117,6 +122,8 @@ private:
     const char* const* popup_items_ = nullptr;
     int popup_count_ = 0;
     int* popup_selected_ = nullptr;
+    const bool* menu_checked_ = nullptr;
+    int menu_pending_ = -1;
     core::Vec3* popup_color_ = nullptr;
     int color_pick_event_id_ = 0;
     int palette_slider_ = -1;
@@ -128,6 +135,7 @@ private:
     bool popup_just_opened_ = false;
 
     void openPopup(int id, PopupKind kind, int x, int y, int w, int h);
+    void drawMenuPopup();
     void drawPalettePopup();
 
     // 文本编辑状态（数值输入框）

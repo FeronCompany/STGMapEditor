@@ -260,6 +260,14 @@ bool EditorApp::loadProjectFromFile(const std::string& path, const std::string& 
     return true;
 }
 
+void EditorApp::saveProject() {
+    if (!project_path_.empty()) {
+        saveProjectToFile(project_path_);
+        return;
+    }
+    saveProjectWithDialog();
+}
+
 void EditorApp::saveProjectWithDialog() {
     std::string initial;
     if (!project_path_.empty()) {
@@ -271,6 +279,29 @@ void EditorApp::saveProjectWithDialog() {
     std::string path;
     if (!pickProjectFile(static_cast<HWND>(window_.handle()), true, initial, &path)) return;
     saveProjectToFile(path);
+}
+
+void EditorApp::newProject() {
+    core::World fresh;
+    if (fresh.init(world_.terrain().cellsX(), world_.terrain().cellsZ(), world_.terrain().cellSize()) != 0) {
+        setStatusTransient(trf(Str::StatusProjectSaveFailed, "new project"), 3.0f);
+        return;
+    }
+    fresh.sun() = world_.sun();
+    const std::string scene_text = fresh.saveSceneToString();
+    project_.clear();
+    project_.setName(tr(Str::DefaultProjectName));
+    project_.addMap(tr(Str::DefaultMapName), scene_text);
+    project_.setActiveMap(0);
+    project_path_.clear();
+    map_selector_index_ = 0;
+    if (world_.loadSceneFromString(scene_text) != 0) {
+        setStatusTransient(trf(Str::StatusProjectLoadFailed, "new project"), 3.0f);
+        return;
+    }
+    resetAfterWorldLoaded();
+    refreshMapLabels();
+    setStatusTransient(tr(Str::StatusProjectCreated), 3.0f);
 }
 
 void EditorApp::loadProjectWithDialog() {

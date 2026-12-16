@@ -24,6 +24,15 @@ namespace detail_window {
 
 InputState* g_input = nullptr;
 const wchar_t* kWindowClass = L"CecEditorWindow";
+CursorKind g_cursor_kind = CursorKind::Arrow;
+
+const wchar_t* cursorResource(CursorKind kind) {
+    switch (kind) {
+        case CursorKind::Hand: return MAKEINTRESOURCEW(32649);    // IDC_HAND
+        case CursorKind::SizeWE: return MAKEINTRESOURCEW(32644);  // IDC_SIZEWE
+        default: return MAKEINTRESOURCEW(32512);                  // IDC_ARROW
+    }
+}
 
 std::wstring utf8ToWide(const std::string& text) {
     if (text.empty()) return std::wstring();
@@ -68,6 +77,10 @@ void appendTextChar(InputState& io, unsigned int ch) {
 }
 
 LRESULT CALLBACK windowProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
+    if (msg == WM_SETCURSOR && LOWORD(lparam) == HTCLIENT) {
+        SetCursor(LoadCursorW(nullptr, cursorResource(g_cursor_kind)));
+        return TRUE;
+    }
     if (g_input) {
         InputState& io = *g_input;
         switch (msg) {
@@ -490,6 +503,17 @@ void Win32Window::destroySurface() {
 void Win32Window::setTitle(const char* title_utf8) {
     if (!hwnd_) return;
     SetWindowTextW(static_cast<HWND>(hwnd_), utf8ToWide(title_utf8).c_str());
+}
+
+void Win32Window::setCursorKind(CursorKind kind) {
+    if (kind == g_cursor_kind) return;
+    g_cursor_kind = kind;
+    if (!hwnd_) return;
+    POINT p = {};
+    if (!GetCursorPos(&p) || !ScreenToClient(static_cast<HWND>(hwnd_), &p)) return;
+    RECT rc = {};
+    if (!GetClientRect(static_cast<HWND>(hwnd_), &rc) || !PtInRect(&rc, p)) return;
+    SetCursor(LoadCursorW(nullptr, cursorResource(kind)));
 }
 
 bool Win32Window::pump(InputState* io) {

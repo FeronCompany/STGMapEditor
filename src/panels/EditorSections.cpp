@@ -81,7 +81,7 @@ using namespace detail_editorsections;
 void EditorApp::drawTerrainSection(int& id) {
     int cx = left_panel_.x + 14;
     int cw = left_panel_.w - 28;
-    int cy = left_panel_.y + 54;
+    int cy = docker_content_y_;
 
     ui_.header(cx, cy, cw, tr(Str::HeaderSculpt));
     cy += 18;
@@ -143,7 +143,7 @@ void EditorApp::drawTerrainSection(int& id) {
 void EditorApp::drawRegionSection(int& id) {
     int cx = left_panel_.x + 14;
     int cw = left_panel_.w - 28;
-    int cy = left_panel_.y + 54;
+    int cy = docker_content_y_;
 
     ui_.header(cx, cy, cw, tr(Str::HeaderRegionLayer));
     cy += 18;
@@ -260,7 +260,7 @@ void EditorApp::drawRegionSection(int& id) {
 void EditorApp::drawObjectSection(int& id) {
     int cx = left_panel_.x + 14;
     int cw = left_panel_.w - 28;
-    int cy = left_panel_.y + 54;
+    int cy = docker_content_y_;
 
     // 物体面板分类：基础物体 / 光源 / 自定义物体
     const int tab_w = cw / 3 - 4;

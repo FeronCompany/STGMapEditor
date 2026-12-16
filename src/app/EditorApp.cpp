@@ -150,6 +150,16 @@ void EditorApp::loadSettings() {
             s.show_light_gizmos = (val == "1");
         } else if (key == "overview_expanded") {
             s.overview_expanded = (val == "1");
+        } else if (key == "dock_terrain") {
+            s.dock_terrain = (val == "1");
+        } else if (key == "dock_region") {
+            s.dock_region = (val == "1");
+        } else if (key == "dock_object") {
+            s.dock_object = (val == "1");
+        } else if (key == "left_panel_width") {
+            s.left_panel_width = std::atoi(val.c_str());
+        } else if (key == "right_panel_collapsed") {
+            s.right_panel_collapsed = (val == "1");
         } else if (key == "theme") {
             s.theme_id = val;
         } else if (key == "last_project") {
@@ -181,6 +191,11 @@ void EditorApp::saveSettings() const {
     out << "show_contours " << (show_contours_ ? 1 : 0) << "\n";
     out << "show_light_gizmos " << (show_light_gizmos_ ? 1 : 0) << "\n";
     out << "overview_expanded " << (scene_overview_expanded_ ? 1 : 0) << "\n";
+    out << "dock_terrain " << (dock_open_[static_cast<int>(ToolMode::Terrain)] ? 1 : 0) << "\n";
+    out << "dock_region " << (dock_open_[static_cast<int>(ToolMode::Region)] ? 1 : 0) << "\n";
+    out << "dock_object " << (dock_open_[static_cast<int>(ToolMode::Object)] ? 1 : 0) << "\n";
+    out << "left_panel_width " << left_panel_width_ << "\n";
+    out << "right_panel_collapsed " << (right_panel_collapsed_ ? 1 : 0) << "\n";
     out << "theme " << theme::id(theme::currentIndex()) << "\n";
     out << "last_project " << std::quoted(project_path_) << "\n";
     std::string active_map_name;
@@ -288,6 +303,16 @@ int EditorApp::init(const AppOptions& options) {
         show_contours_ = settings_.show_contours;
         show_light_gizmos_ = settings_.show_light_gizmos;
         scene_overview_expanded_ = settings_.overview_expanded;
+        dock_open_[static_cast<int>(ToolMode::Terrain)] = settings_.dock_terrain;
+        dock_open_[static_cast<int>(ToolMode::Region)] = settings_.dock_region;
+        dock_open_[static_cast<int>(ToolMode::Object)] = settings_.dock_object;
+        left_panel_width_ = std::max(272, settings_.left_panel_width);
+        right_panel_collapsed_ = settings_.right_panel_collapsed;
+    }
+    if (options_.tool_explicit) {
+        dock_open_[static_cast<int>(tool_)] = true;
+    } else {
+        normalizeDockPanels();
     }
 
     layout();
@@ -353,6 +378,9 @@ int EditorApp::run() {
 
         auto t_stage = std::chrono::steady_clock::now();
         handleInput();
+        // 拖拽左侧面板右边界时切换为水平双向箭头，提示可以左右调整宽度。
+        const bool resize_cursor = resizing_left_panel_ || left_panel_resize_hover_;
+        window_.setCursorKind(resize_cursor ? core::CursorKind::SizeWE : core::CursorKind::Arrow);
         renderScene();
         if (bench_mode) bench_ms_render_.push_back(static_cast<float>(elapsedMs(t_stage)));
 
@@ -450,8 +478,12 @@ void EditorApp::layout() {
     const int h = window_.height();
     const int top_h = 46;
     const int bottom_h = 30;
-    const int left_w = 272;
-    const int right_w = 296;
+    const int right_full_w = 296;
+    const int right_w = right_panel_collapsed_ ? 28 : right_full_w;
+    const int min_left_w = 272;
+    const int max_left_w = std::max(min_left_w, w / 2);
+    left_panel_width_ = std::clamp(std::max(min_left_w, left_panel_width_), min_left_w, max_left_w);
+    const int left_w = left_panel_width_;
 
     top_bar_ = Rect{0, 0, w, top_h};
     bottom_bar_ = Rect{0, h - bottom_h, w, bottom_h};
@@ -459,6 +491,37 @@ void EditorApp::layout() {
     right_panel_ = Rect{w - right_w, top_h, right_w, h - top_h - bottom_h};
     int cw = w - left_w - right_w;
     canvas_ = Rect{left_w, top_h, cw > 40 ? cw : 40, h - top_h - bottom_h};
+}
+
+void EditorApp::openDockPanel(ToolMode mode) {
+    const int index = static_cast<int>(mode);
+    if (index < 0 || index >= 3) return;
+    dock_open_[index] = true;
+    tool_ = mode;
+}
+
+void EditorApp::closeDockPanel(ToolMode mode) {
+    const int index = static_cast<int>(mode);
+    if (index < 0 || index >= 3 || !dock_open_[index]) return;
+    dock_open_[index] = false;
+    if (tool_ != mode) return;
+    for (int step = 1; step <= 3; ++step) {
+        const int candidate = (index + step) % 3;
+        if (dock_open_[candidate]) {
+            tool_ = static_cast<ToolMode>(candidate);
+            return;
+        }
+    }
+}
+
+void EditorApp::normalizeDockPanels() {
+    if (dock_open_[static_cast<int>(tool_)]) return;
+    for (int i = 0; i < 3; ++i) {
+        if (dock_open_[i]) {
+            tool_ = static_cast<ToolMode>(i);
+            return;
+        }
+    }
 }
 
 void EditorApp::deleteSelectedObject() {
@@ -593,6 +656,7 @@ void EditorApp::drawAboutDialog() {
 }
 
 void EditorApp::handleInput() {
+    left_panel_resize_hover_ = false;
     if (status_ttl_ > 0.0f) {
         status_ttl_ -= core::clampf(input_.delta_time, 0.0f, 0.1f);
         if (status_ttl_ <= 0.0f) {
@@ -613,9 +677,23 @@ void EditorApp::handleInput() {
         return;
     }
     const core::MouseState& m = input_.mouse;
-    // 下拉浮层展开时，浮层区域内的点击不能被画布工具吃掉。
+
+    // 左侧面板右边缘拖动：调整宽度（最小 272，最大窗口宽度的一半）。
+    const int resize_x0 = left_panel_.x + left_panel_.w - 5;
+    const bool over_resize_handle = m.x >= resize_x0 && m.x < resize_x0 + 10 &&
+                                    m.y >= left_panel_.y && m.y < left_panel_.y + left_panel_.h;
+    left_panel_resize_hover_ = over_resize_handle;
+    if (m.left_pressed && over_resize_handle) resizing_left_panel_ = true;
+    if (!m.left) resizing_left_panel_ = false;
+    if (resizing_left_panel_) {
+        const int max_left_w = std::max(272, window_.width() / 2);
+        left_panel_width_ = std::clamp(m.x, 272, max_left_w);
+        return;
+    }
+
+    // 下拉浮层展开时，浮层区域内的点击不能被画布工具吃掉；面板右边缘拖拽区同理。
     const bool over_popup = ui_.popupOpen() && ui_.popupContains(m.x, m.y);
-    const bool over_canvas = canvas_.contains(m.x, m.y) && !over_popup;
+    const bool over_canvas = canvas_.contains(m.x, m.y) && !over_popup && !over_resize_handle;
 
     // ---- camera navigation -------------------------------------------------
     // 鼠标消息频率（~125Hz）与渲染帧率不一致，直接用 delta 会在画面上出现一帧大、一帧小的台阶。
@@ -706,9 +784,9 @@ void EditorApp::handleInput() {
 
     // ---- shortcuts ---------------------------------------------------------
     if (!typing) {
-        if (input_.key_pressed['1']) tool_ = ToolMode::Terrain;
-        if (input_.key_pressed['2']) tool_ = ToolMode::Region;
-        if (input_.key_pressed['3']) tool_ = ToolMode::Object;
+        if (input_.key_pressed['1']) openDockPanel(ToolMode::Terrain);
+        if (input_.key_pressed['2']) openDockPanel(ToolMode::Region);
+        if (input_.key_pressed['3']) openDockPanel(ToolMode::Object);
         if (input_.key_pressed['G']) show_regions_ = !show_regions_;
         if (input_.key_pressed['R']) show_light_gizmos_ = !show_light_gizmos_;
         if (input_.key_pressed['H']) show_contours_ = !show_contours_;
@@ -726,10 +804,7 @@ void EditorApp::handleInput() {
     }
 
     if (!typing && input_.ctrl && input_.key_pressed['Z']) undo();
-    if (!typing && input_.ctrl && input_.key_pressed['S']) {
-        if (!project_path_.empty()) saveProjectToFile(project_path_);
-        else saveProjectWithDialog();
-    }
+    if (!typing && input_.ctrl && input_.key_pressed['S']) saveProject();
     if (!typing && input_.ctrl && input_.key_pressed['O']) loadProjectWithDialog();
 
     if (!typing && input_.key_pressed[VK_DELETE]) {

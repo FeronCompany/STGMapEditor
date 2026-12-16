@@ -206,6 +206,12 @@ enum class Str {
     AboutEngineLabel,
     AboutDescription,
     ButtonClose,
+    MenuWindow,
+    DockEmptyHint,
+    MenuFile,
+    MenuNewProject,
+    MenuSaveAs,
+    StatusProjectCreated,
 
     Count
 };

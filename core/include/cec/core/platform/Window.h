@@ -38,6 +38,9 @@ struct InputState {
     int text_count = 0;
 };
 
+// 标准鼠标指针形状（由窗口在 WM_SETCURSOR 时应用）。
+enum class CursorKind { Arrow = 0, Hand, SizeWE };
+
 // Thin Win32 window with a 32bpp top-down DIB surface (also used as the GDI overlay target).
 class CEC_CORE_API Win32Window {
 public:
@@ -46,6 +49,8 @@ public:
 
     bool pump(InputState* io);
     void present();
+    // 设置当前鼠标指针形状；鼠标位于窗口内时立即生效。
+    void setCursorKind(CursorKind kind);
     // 垂直同步开关：开启时上屏与桌面合成器对齐。
     void setUiOverlay(void* renderer) { ui_overlay_ = renderer; }
     void* d3dDevice() const { return d3d_device_; }

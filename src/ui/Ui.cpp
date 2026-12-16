@@ -416,6 +416,59 @@ bool Ui::tab(int id, int x, int y, int w, int h, const char* label, bool active)
     return clicked;
 }
 
+bool Ui::dockTab(int id, int x, int y, int w, int h, const char* label, bool active, bool* closed) {
+    if (closed) *closed = false;
+    const int close_id = id + 500000;
+    const int close_size = 16;
+    const int close_x = x + w - close_size - 3;
+    const int close_y = y + (h - close_size) / 2;
+    const bool inside = mouse_.x >= x && mouse_.y >= y && mouse_.x < x + w && mouse_.y < y + h;
+    const bool close_inside = mouse_.x >= close_x && mouse_.y >= close_y && mouse_.x < close_x + close_size &&
+                              mouse_.y < close_y + close_size;
+    if (inside) {
+        hot_id_ = id;
+        over_ui_ = true;
+        setCursorHand(true);
+        if (press_) active_id_ = close_inside ? close_id : id;
+    }
+    bool clicked = false;
+    if (active_id_ == id && mouse_released_) {
+        if (inside && !close_inside) clicked = true;
+        active_id_ = 0;
+    }
+    if (active_id_ == close_id && mouse_released_) {
+        if (close_inside && closed) *closed = true;
+        active_id_ = 0;
+    }
+
+    const bool pressing = (active_id_ == id || active_id_ == close_id) && inside;
+    Rgba background = active ? theme::palette().tab_bg_active : theme::palette().tab_bg;
+    if (inside && !pressing) background = active ? theme::palette().tab_hover : theme::palette().button_hover;
+    if (pressing && active_id_ == id) background = theme::palette().tab_pressed;
+    fill(x, y, w, h, background);
+    stroke(x, y, w, h, active ? theme::palette().tab_active_border : theme::palette().tab_border);
+    if (active) fill(x, y, w, 2, theme::palette().accent);
+
+    const int label_w = textWidth(label, 12, active);
+    const int label_area = w - close_size - 10;
+    const int tx = x + std::max(4, (label_area - label_w) / 2);
+    const int ty = y + (h - 17) / 2;
+    text(tx, ty, label, active ? theme::palette().text_bright : theme::palette().text_dim, 12, active, 0);
+
+    if (close_inside) {
+        fill(close_x, close_y, close_size, close_size,
+             active_id_ == close_id ? theme::palette().tab_pressed : theme::palette().button_hover);
+        stroke(close_x, close_y, close_size, close_size, theme::palette().tab_border);
+    }
+    const Rgba glyph = close_inside ? theme::palette().text_bright : theme::palette().text_dim;
+    const int gx = close_x + 5;
+    const int gy = close_y + 5;
+    line(gx, gy, gx + 5, gy + 5, glyph);
+    line(gx + 5, gy, gx, gy + 5, glyph);
+    if (inside) setCursorHand(true);
+    return clicked;
+}
+
 bool Ui::listRow(int id, int x, int y, int w, int h, const char* label, bool active) {
     const bool inside = mouse_.x >= x && mouse_.y >= y && mouse_.x < x + w && mouse_.y < y + h;
     if (inside) {
@@ -597,6 +650,63 @@ void Ui::dropdown(int id, int x, int y, int w, int h, const char* const* items, 
     }
 }
 
+int Ui::menu(int id, int x, int y, int w, int h, const char* label, const char* const* items, const bool* checked,
+             int count) {
+    const bool inside = mouse_.x >= x && mouse_.y >= y && mouse_.x < x + w && mouse_.y < y + h;
+    blockRect(x, y, w, h);
+    if (inside) {
+        over_ui_ = true;
+        setCursorHand(true);
+        if (press_) {
+            if (open_id_ == id) {
+                open_id_ = 0;
+                popup_kind_ = PopupKind::None;
+            } else if (items && count > 0) {
+                const int extra = (checked != nullptr) ? 40 : 24;
+                int pw = w;
+                for (int i = 0; i < count; ++i) {
+                    pw = std::max(pw, textWidth(items[i], 12) + extra);
+                }
+                popup_items_ = items;
+                popup_count_ = count;
+                menu_checked_ = checked;
+                popup_selected_ = nullptr;
+                popup_item_h_ = h;
+                menu_pending_ = -1;
+                openPopup(id, PopupKind::Menu, x, y + h + 2, pw, count * h);
+            }
+        }
+    }
+
+    // 菜单按钮采用淡化背景与边框的轻量样式，不绘制下拉三角。
+    const bool open = (open_id_ == id);
+    Rgba background = theme::palette().panel_bg;
+    background.a = 118;
+    Rgba border = theme::palette().panel_border;
+    border.a = 84;
+    Rgba text_color = theme::palette().text_dim;
+    if (open) {
+        background = theme::palette().accent_soft;
+        border = theme::palette().accent;
+        border.a = 150;
+        text_color = theme::palette().text_bright;
+    } else if (inside) {
+        background = theme::palette().button_hover;
+        background.a = 150;
+        border = theme::palette().panel_border;
+        border.a = 140;
+        text_color = theme::palette().text;
+    }
+    fill(x, y, w, h, background);
+    stroke(x, y, w, h, border);
+    const int label_w = textWidth(label, 12, open);
+    text(x + (w - label_w) / 2, y + (h - 17) / 2, label, text_color, 12, open);
+
+    const int picked = menu_pending_;
+    menu_pending_ = -1;
+    return picked;
+}
+
 bool Ui::popupContains(int x, int y) const {
     if (!open_id_) return false;
     return x >= popup_x_ && x < popup_x_ + popup_w_ && y >= popup_y_ && y < popup_y_ + popup_h_;
@@ -624,6 +734,10 @@ void Ui::drawPopups() {
     }
     if (popup_kind_ == PopupKind::Palette) {
         drawPalettePopup();
+        return;
+    }
+    if (popup_kind_ == PopupKind::Menu) {
+        drawMenuPopup();
         return;
     }
     if (!popup_items_ || !popup_selected_) return;
@@ -987,6 +1101,51 @@ bool Ui::colorPicker(int id, int x, int y, int w, int h, core::Vec3* color) {
     if (open_id_ == id || inside) stroke(x - 1, y - 1, w + 2, h + 2, theme::palette().accent);
     if (inside) setCursorHand(true);
     return picked;
+}
+
+void Ui::drawMenuPopup() {
+    if (!popup_items_ || popup_count_ <= 0) return;
+
+    fill(popup_x_ + 2, popup_y_ + 3, popup_w_, popup_h_, theme::palette().popup_shadow);
+    fill(popup_x_, popup_y_, popup_w_, popup_h_, theme::palette().panel_bg_soft);
+    stroke(popup_x_, popup_y_, popup_w_, popup_h_, theme::palette().panel_border);
+    blockRect(popup_x_, popup_y_, popup_w_, popup_h_);
+
+    int picked = -1;
+    bool inside_any = false;
+    for (int i = 0; i < popup_count_; ++i) {
+        const int iy = popup_y_ + i * popup_item_h_;
+        const bool hot = mouse_.x >= popup_x_ && mouse_.x < popup_x_ + popup_w_ && mouse_.y >= iy &&
+                         mouse_.y < iy + popup_item_h_;
+        if (hot) {
+            inside_any = true;
+            over_ui_ = true;
+            setCursorHand(true);
+            fill(popup_x_ + 1, iy, popup_w_ - 2, popup_item_h_, theme::palette().popup_hover);
+        }
+        const bool has_checks = menu_checked_ != nullptr;
+        if (has_checks) {
+            const bool checked = menu_checked_[i];
+            const int box_x = popup_x_ + 10;
+            const int box_y = iy + (popup_item_h_ - 12) / 2;
+            fill(box_x, box_y, 12, 12, checked ? theme::palette().accent : theme::palette().check_off);
+            stroke(box_x, box_y, 12, 12, theme::palette().check_border);
+            if (checked) fill(box_x + 3, box_y + 3, 6, 6, theme::palette().check_mark);
+        }
+        text(popup_x_ + (has_checks ? 30 : 12), iy + (popup_item_h_ - 17) / 2, popup_items_[i],
+             theme::palette().text, 12);
+        if (hot && mouse_pressed_ && !popup_just_opened_) picked = i;
+    }
+
+    if (picked >= 0) {
+        menu_pending_ = picked;
+        open_id_ = 0;
+        popup_kind_ = PopupKind::None;
+    } else if (mouse_pressed_ && !popup_just_opened_ && !inside_any) {
+        open_id_ = 0;
+        popup_kind_ = PopupKind::None;
+    }
+    popup_just_opened_ = false;
 }
 
 void Ui::drawPalettePopup() {

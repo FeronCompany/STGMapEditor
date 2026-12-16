@@ -79,6 +79,11 @@ private:
         bool show_contours = true;
         bool show_light_gizmos = true;
         bool overview_expanded = true;
+        bool dock_terrain = true;
+        bool dock_region = true;
+        bool dock_object = true;
+        int left_panel_width = 272;
+        bool right_panel_collapsed = false;
         std::string theme_id = "dark";
         std::string last_project;
         std::string last_map;
@@ -88,6 +93,9 @@ private:
     void handleInput();
     void renderScene();
     void drawUi();
+    void openDockPanel(ToolMode mode);
+    void closeDockPanel(ToolMode mode);
+    void normalizeDockPanels();
     static const char* toolLabel(ToolMode tool);
     void drawTopBar();
     void drawLeftPanel();
@@ -155,8 +163,10 @@ private:
     void deleteActiveMap();
     void renameActiveMap(const std::string& name);
     void resetAfterWorldLoaded();
+    void saveProject();
     void saveProjectWithDialog();
     void loadProjectWithDialog();
+    void newProject();
     bool saveProjectToFile(const std::string& path);
     bool loadProjectFromFile(const std::string& path, const std::string& preferred_map = std::string());
     void exportScreenshot(const std::string& path);
@@ -196,6 +206,15 @@ private:
 
     ToolMode tool_ = ToolMode::Object;
     ObjectCategory object_category_ = ObjectCategory::Basic;
+    bool dock_open_[3] = {true, true, true};  // 下标对应 ToolMode：地形 / 行政区 / 物体
+    int docker_content_y_ = 0;
+    int left_panel_width_ = 272;  // 左侧 docker 面板宽度，最小 272，最大窗口一半
+    bool resizing_left_panel_ = false;
+    bool left_panel_resize_hover_ = false;
+    bool right_panel_collapsed_ = false;
+    const char* window_menu_items_[3] = {nullptr, nullptr, nullptr};
+    bool window_menu_checked_[3] = {false, false, false};
+    const char* file_menu_items_[4] = {nullptr, nullptr, nullptr, nullptr};
     UserSettings settings_;
     bool interactive_mode_ = false;
     bool window_maximized_ = false;
