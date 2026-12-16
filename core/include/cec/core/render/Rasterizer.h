@@ -18,13 +18,32 @@ struct DirectionalLight {
     float intensity = 1.35f;
 };
 
-struct PointLight {
+enum class LightType { Point = 0, Spot, Directional };
+
+struct Light {
     std::string name;
+    LightType type = LightType::Point;
     Vec3 position = Vec3(0.0f, 12.0f, 0.0f);
+    Vec3 direction = Vec3(0.0f, -1.0f, 0.0f);  // 光的传播方向（Spot / Directional）
     Vec3 color = Vec3(1.0f, 0.72f, 0.42f);
     float intensity = 2.0f;
-    float radius = 40.0f;
+    float radius = 40.0f;      // 照射范围（Directional 用作照射距离）
+    float cone_angle = 30.0f;  // 圆锥半角（度，仅 Spot 使用）
+    float attenuation = 2.0f;  // 衰减指数：falloff = (1 - d / radius) ^ attenuation
 };
+
+// 定向光源胶囊范围的端盖半径（与可视化、CPU/GPU 着色共用同一比例）。
+inline float directionalLightCapRadius(float radius) {
+    const float cap = radius * 0.22f;
+    return cap < 2.0f ? 2.0f : cap;
+}
+
+// 各类光源允许的最大覆盖范围。
+inline float maxLightRange(LightType type) {
+    return type == LightType::Directional ? 3000.0f : 1400.0f;
+}
+
+constexpr int kLocalShadowSlots = 4;
 
     // 地面着色层：贴地表颜色的覆盖图与距离场。
 struct GroundOverlay {
@@ -45,13 +64,15 @@ struct GroundOverlay {
 struct ShadeEnv {
     Vec3 eye;
     DirectionalLight sun;
-    std::vector<PointLight> points;
+    std::vector<Light> lights;
     Vec3 ambient_sky = Vec3(0.42f, 0.52f, 0.68f);
     Vec3 ambient_ground = Vec3(0.16f, 0.15f, 0.13f);
     Vec3 fog_color = Vec3(0.62f, 0.70f, 0.82f);
     float fog_density = 0.0016f;
     Vec3 sky_zenith = Vec3(0.35f, 0.55f, 0.85f);  // 天空渐变三段（已解码到线性空间）供 GPU 后端使用
     Vec3 sky_ground = Vec3(0.55f, 0.55f, 0.55f);
+    Vec3 shadow_center = Vec3(0.0f, 30.0f, 0.0f);  // 太阳阴影正交投影覆盖的场景中心
+    float shadow_extent = 420.0f;                  // 太阳阴影正交投影半边长
     GroundOverlay overlay;
 };
 
@@ -115,6 +136,14 @@ public:
     Rasterizer& operator=(const Rasterizer&) = delete;
     void begin(FrameBuffer& fb, const ShadeEnv& env, const Mat4& view, const Mat4& projection);
     void end();
+
+    // 太阳阴影预通道：先渲染投影物深度，随后 begin() 的主通道会采样该阴影图。
+    bool beginShadow(const ShadeEnv& env);
+    // 局部光源阴影预通道：light_index 为 env.lights 下标，shadow_slot 为阴影槽位，face 为点光源立方体面（其他类型传 0）。
+    bool beginLocalShadow(const ShadeEnv& env, int light_index, int shadow_slot, int face);
+    void drawShadowMesh(const Mesh& mesh);
+    void drawShadowInstancedMesh(const Mesh& base_mesh, const std::vector<MeshInstance>& instances);
+    void endShadow();
 
     // GPU 后端是否可用。
     bool usingGpu() const { return gpu_ready_; }
@@ -182,6 +211,11 @@ private:
     void gpuDrawLine(const Vec3& a, const Vec3& b, const Vec3& color, float alpha, bool depth_test, float offset_x,
                      float offset_y);
     void gpuEnd();
+    bool gpuBeginShadow(const ShadeEnv& env);
+    bool gpuBeginLocalShadow(const ShadeEnv& env, int light_index, int shadow_slot, int face);
+    void gpuDrawShadowMesh(const Mesh& mesh);
+    void gpuDrawShadowInstancedMesh(const Mesh& base_mesh, const std::vector<MeshInstance>& instances);
+    void gpuEndShadow();
     std::unique_ptr<GpuBackend> gpu_;
     bool gpu_ready_ = false;
     std::vector<unsigned char> gpu_canvas_;  // GPU 画完回读出来的画布（BGRA）

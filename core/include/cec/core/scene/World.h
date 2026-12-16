@@ -17,6 +17,8 @@ CEC_CORE_API int primitiveKindCount();
 CEC_CORE_API const char* primitiveKindName(PrimitiveKind kind);
 CEC_CORE_API const char* primitiveKindKey(PrimitiveKind kind);
 CEC_CORE_API PrimitiveKind primitiveKindFromKey(const std::string& key);
+// 按光源类型生成默认参数（名称为空、位置为零），编辑器与演示场景共用。
+CEC_CORE_API Light defaultLight(LightType type);
 
 struct SceneObject {
     int id = 0;
@@ -50,10 +52,10 @@ public:
 
     DirectionalLight& sun() { return sun_; }
     const DirectionalLight& sun() const { return sun_; }
-    std::vector<PointLight>& pointLights() { return point_lights_; }
-    const std::vector<PointLight>& pointLights() const { return point_lights_; }
-    PointLight& addPointLight(const Vec3& position);
-    void removePointLight(int index);
+    std::vector<Light>& lights() { return lights_; }
+    const std::vector<Light>& lights() const { return lights_; }
+    Light& addLight(LightType type, const Vec3& position);
+    void removeLight(int index);
 
     // 物体/光源重名校验与唯一默认名生成（忽略被重命名对象自身）。
     bool isNameTaken(const std::string& name, int ignore_object_id, int ignore_light_index) const;
@@ -79,7 +81,7 @@ private:
     RegionMap region_map_;
     std::vector<SceneObject> objects_;
     DirectionalLight sun_;
-    std::vector<PointLight> point_lights_;
+    std::vector<Light> lights_;
     Mesh primitives_[static_cast<int>(PrimitiveKind::Count)];
     int next_object_id_ = 1;
 };

@@ -195,5 +195,14 @@ const char* const kStrKeys[kStrCount] = {
     "DialogLoadFailedPath",
     "DialogLoadFailedHint",
     "ButtonOk",
+    "LightTypePoint",
+    "LightTypeSpot",
+    "LightTypeDirectional",
+    "HeaderLightType",
+    "HeaderLightDirection",
+    "SliderLightCone",
+    "SliderLightAttenuation",
+    "SliderLightDistance",
+    "StatusLightDirection",
 };
 

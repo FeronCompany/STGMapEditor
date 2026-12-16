@@ -217,6 +217,16 @@ enum class Str {
     DialogLoadFailedHint,
     ButtonOk,
 
+    LightTypePoint,
+    LightTypeSpot,
+    LightTypeDirectional,
+    HeaderLightType,
+    HeaderLightDirection,
+    SliderLightCone,
+    SliderLightAttenuation,
+    SliderLightDistance,
+    StatusLightDirection,
+
     Count
 };
 

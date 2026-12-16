@@ -124,9 +124,9 @@ bool EditorApp::projectToCanvas(const core::Vec3& world, float* out_x, float* ou
 
 bool EditorApp::lightRangeHandleScreen(float* out_cx, float* out_cy, float* out_hx, float* out_hy,
                                        float* out_ppm) const {
-    const auto& lights = world_.pointLights();
+    const auto& lights = world_.lights();
     if (selected_light_ < 0 || selected_light_ >= static_cast<int>(lights.size())) return false;
-    const core::PointLight& light = lights[static_cast<size_t>(selected_light_)];
+    const core::Light& light = lights[static_cast<size_t>(selected_light_)];
     core::Vec3 forward = camera_.target - camera_.position();
     if (core::length(forward) < 1e-5f) return false;
     forward = core::normalize(forward);
@@ -149,6 +149,25 @@ bool EditorApp::lightRangeHandleScreen(float* out_cx, float* out_cy, float* out_
     return true;
 }
 
+float EditorApp::lightDirectionHandleLength(const core::Vec3& position) const {
+    return gizmoLength(position) * 1.25f;
+}
+
+bool EditorApp::lightDirectionHandleScreen(float* out_hx, float* out_hy) const {
+    const auto& lights = world_.lights();
+    if (selected_light_ < 0 || selected_light_ >= static_cast<int>(lights.size())) return false;
+    const core::Light& light = lights[static_cast<size_t>(selected_light_)];
+    if (light.type == core::LightType::Point) return false;
+    const float dir_len = core::length(light.direction);
+    if (dir_len <= 1e-5f) return false;
+    const core::Vec3 handle = light.position + light.direction * (lightDirectionHandleLength(light.position) / dir_len);
+    float hx = 0.0f, hy = 0.0f;
+    if (!projectToCanvas(handle, &hx, &hy)) return false;
+    if (out_hx) *out_hx = hx;
+    if (out_hy) *out_hy = hy;
+    return true;
+}
+
 float EditorApp::gizmoLength(const core::Vec3& center) const {
     float dist = core::length(camera_.position() - center);
     return core::clampf(dist * 0.11f, 5.0f, 60.0f);
@@ -161,9 +180,19 @@ bool EditorApp::selectedTransformCenter(core::Vec3* out_center, bool* out_is_lig
         if (out_is_light) *out_is_light = false;
         return true;
     }
-    const auto& lights = world_.pointLights();
+    const auto& lights = world_.lights();
     if (selected_light_ >= 0 && selected_light_ < static_cast<int>(lights.size())) {
-        *out_center = lights[static_cast<size_t>(selected_light_)].position;
+        const core::Light& light = lights[static_cast<size_t>(selected_light_)];
+        if (light_axes_hidden_ && light.type != core::LightType::Point) {
+            const float dir_len = core::length(light.direction);
+            if (dir_len > 1e-5f) {
+                *out_center = light.position + light.direction * (lightDirectionHandleLength(light.position) / dir_len);
+            } else {
+                *out_center = light.position;
+            }
+        } else {
+            *out_center = light.position;
+        }
         if (out_is_light) *out_is_light = true;
         return true;
     }
@@ -180,9 +209,9 @@ bool EditorApp::selectedTransformEditable(core::Vec3** out_pos, core::Vec3** out
         if (out_is_light) *out_is_light = false;
         return true;
     }
-    auto& lights = world_.pointLights();
+    auto& lights = world_.lights();
     if (selected_light_ >= 0 && selected_light_ < static_cast<int>(lights.size())) {
-        core::PointLight& light = lights[static_cast<size_t>(selected_light_)];
+        core::Light& light = lights[static_cast<size_t>(selected_light_)];
         if (out_pos) *out_pos = &light.position;
         if (out_rot) *out_rot = nullptr;
         if (out_scale) *out_scale = nullptr;
@@ -192,13 +221,22 @@ bool EditorApp::selectedTransformEditable(core::Vec3** out_pos, core::Vec3** out
     return false;
 }
 
+core::Light* EditorApp::selectedDirectionLight() {
+    if (!light_axes_hidden_) return nullptr;
+    auto& lights = world_.lights();
+    if (selected_light_ < 0 || selected_light_ >= static_cast<int>(lights.size())) return nullptr;
+    core::Light& light = lights[static_cast<size_t>(selected_light_)];
+    if (light.type == core::LightType::Point) return nullptr;
+    return &light;
+}
+
 void EditorApp::drawTransformGizmo() {
     if (tool_ != ToolMode::Object) return;
     core::Vec3 center(0.0f);
     bool is_light = false;
     if (!selectedTransformCenter(&center, &is_light)) return;
 
-    // 点光源只保留 XYZ 移动轴线，不提供旋转/缩放 gizmo。
+    // 光源只保留 XYZ 移动轴线，不提供旋转/缩放 gizmo。
     const TransformMode mode = is_light ? TransformMode::Move : transform_mode_;
     const float len = gizmoLength(center);
     const int hot = (gizmo_drag_axis_ >= 0) ? gizmo_drag_axis_ : gizmo_axis_;
@@ -418,7 +456,16 @@ void EditorApp::beginGizmoDrag(int axis, int canvas_x, int canvas_y) {
     if (!selectedTransformEditable(&pos, &rot, &scale, &is_light)) return;
 
     gizmo_drag_axis_ = axis;
-    gizmo_start_pos_ = *pos;
+    core::Light* dir_light = selectedDirectionLight();
+    gizmo_drag_direction_ = dir_light != nullptr;
+    if (dir_light) {
+        const float dir_len = core::length(dir_light->direction);
+        const core::Vec3 dir =
+            dir_len > 1e-5f ? dir_light->direction * (1.0f / dir_len) : core::Vec3(0.0f, -1.0f, 0.0f);
+        gizmo_start_pos_ = dir_light->position + dir * lightDirectionHandleLength(dir_light->position);
+    } else {
+        gizmo_start_pos_ = *pos;
+    }
     gizmo_start_scale_ = (scale && !is_light) ? *scale : core::Vec3(1.0f);
     gizmo_start_rot_ = rot ? *rot : core::Vec3(0.0f);
     gizmo_start_t_ = 0.0f;
@@ -427,15 +474,15 @@ void EditorApp::beginGizmoDrag(int axis, int canvas_x, int canvas_y) {
 
     const TransformMode mode = is_light ? TransformMode::Move : transform_mode_;
     if (mode == TransformMode::Rotate) {
-        ringAngle(*pos, axis, canvas_x, canvas_y, &gizmo_start_angle_);
+        ringAngle(gizmo_start_pos_, axis, canvas_x, canvas_y, &gizmo_start_angle_);
     } else if (axis >= kHandleXY) {
         int a = 0, b = 1;
         dualHandleAxes(axis, &a, &b);
-        if (!planeHitPoint(*pos, a, b, canvas_x, canvas_y, &gizmo_start_plane_hit_)) {
-            gizmo_start_plane_hit_ = *pos;
+        if (!planeHitPoint(gizmo_start_pos_, a, b, canvas_x, canvas_y, &gizmo_start_plane_hit_)) {
+            gizmo_start_plane_hit_ = gizmo_start_pos_;
         }
     } else {
-        axisParameter(*pos, axis, canvas_x, canvas_y, &gizmo_start_t_);
+        axisParameter(gizmo_start_pos_, axis, canvas_x, canvas_y, &gizmo_start_t_);
     }
 }
 
@@ -470,6 +517,24 @@ void EditorApp::updateGizmoDrag(int canvas_x, int canvas_y) {
             float delta = t - gizmo_start_t_;
             if (snap) delta = std::round(delta);
             target = gizmo_start_pos_ + axisVector(axis) * delta;
+        }
+        if (gizmo_drag_direction_) {
+            if (core::Light* dir_light = selectedDirectionLight()) {
+                const core::Vec3 delta_dir = target - dir_light->position;
+                if (core::length(delta_dir) > 1e-5f) {
+                    const core::Vec3 new_dir = core::normalize(delta_dir);
+                    if (core::length(new_dir - dir_light->direction) > 1e-4f) {
+                        if (!gizmo_drag_undo_) {
+                            pushUndo(Str::UndoTransformLight);
+                            gizmo_drag_undo_ = true;
+                        }
+                        dir_light->direction = new_dir;
+                        setStatus(trf(Str::StatusLightDirection, selected_light_ + 1, static_cast<double>(new_dir.x),
+                                      static_cast<double>(new_dir.y), static_cast<double>(new_dir.z)));
+                    }
+                }
+            }
+            return;
         }
         if (core::length(target - *pos) > 1e-4f) {
             if (!gizmo_drag_undo_) {

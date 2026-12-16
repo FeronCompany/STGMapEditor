@@ -39,6 +39,8 @@ struct InstanceVertex {
 struct GpuLight {
     float pos_radius[4];
     float color_intensity[4];
+    float dir_type[4];  // xyz = 传播方向，w = 类型（0 点 / 1 圆锥 / 2 定向）
+    float params[4];    // x = 圆锥半角（弧度），y = 衰减指数
 };
 struct TileHeader {
     unsigned int offset;
@@ -57,6 +59,14 @@ cbuffer Frame : register(b0)
     float4 g_skyZenith; float4 g_skyHorizon; float4 g_skyGround; float4 g_screen;
     float4 g_hiColor;
     float4 g_tileParams; // x=列数 y=行数 z=瓦片像素尺寸
+    row_major float4x4 g_shadowVP;
+    float4 g_shadowParams; // x=1/尺寸 y=基础偏移 z=斜率偏移 w=启用
+    row_major float4x4 g_localShadowVP[4];
+    float4 g_localShadowBias;
+};
+cbuffer Shadow : register(b2)
+{
+    row_major float4x4 g_shadowPassVP;
 };
 cbuffer Draw : register(b1)
 {
@@ -68,6 +78,8 @@ struct GpuLight
 {
     float4 posRadius;
     float4 colorIntensity;
+    float4 dirKind;
+    float4 params;
 };
 Texture2D g_ovTex : register(t0);
 Texture2D<float> g_distTex : register(t1);
@@ -75,7 +87,44 @@ Texture2D<float> g_hiTex : register(t2);
 StructuredBuffer<GpuLight> g_lights : register(t3);
 StructuredBuffer<uint2> g_tileHeaders : register(t4);
 StructuredBuffer<uint> g_tileIndices : register(t5);
+Texture2D<float> g_shadowTex : register(t6);
+Texture2DArray<float> g_localShadowTex : register(t7);
 SamplerState g_samp : register(s0);
+SamplerComparisonState g_shadowSamp : register(s1);
+
+// 16 点圆盘 PCF 核：各向同性分布，避免方格采样的折纸/块状感。
+static const float2 kPcfDisk[16] = {
+    float2(-0.94201624, -0.39906216), float2(0.94558609, -0.76890725),
+    float2(-0.09418410, -0.92938870), float2(0.34495938, 0.29387760),
+    float2(-0.91588581, 0.45771432),  float2(-0.81544232, -0.87912464),
+    float2(-0.38277543, 0.27676845),  float2(0.97484398, 0.75648379),
+    float2(0.44323325, -0.97511554),  float2(0.53742981, -0.47373420),
+    float2(-0.26496911, -0.41893023), float2(0.79197514, 0.19090188),
+    float2(-0.24188840, 0.99706507),  float2(-0.81409955, 0.91437590),
+    float2(0.19984126, 0.78641367),   float2(0.14383161, -0.14100790)
+};
+
+float SampleSunShadowPCF(float2 suv, float compare, float radius)
+{
+    float sum = 0.0;
+    [unroll]
+    for (int k = 0; k < 16; ++k)
+    {
+        sum += g_shadowTex.SampleCmpLevelZero(g_shadowSamp, suv + kPcfDisk[k] * radius, compare);
+    }
+    return sum / 16.0;
+}
+
+float SampleLocalShadowPCF(float2 suv, float layer, float compare, float radius)
+{
+    float sum = 0.0;
+    [unroll]
+    for (int k = 0; k < 16; ++k)
+    {
+        sum += g_localShadowTex.SampleCmpLevelZero(g_shadowSamp, float3(suv + kPcfDisk[k] * radius, layer), compare);
+    }
+    return sum / 16.0;
+}
 
 struct VSIn { float3 pos : POSITION; float3 nrm : NORMAL; float3 col : COLOR; };
 struct VSOut { float4 pos : SV_POSITION; float3 wpos : TEXCOORD0; float3 nrm : TEXCOORD1; float3 col : TEXCOORD2; float4 instColor : TEXCOORD3; float4 instDraw : TEXCOORD4; };
@@ -119,6 +168,27 @@ VSOut VS_MeshInstanced(VSInstIn v)
     o.instColor = v.instColor;
     o.instDraw = v.instDraw;
     return o;
+}
+
+float4 VS_Shadow(float3 pos : POSITION) : SV_POSITION
+{
+    return mul(g_shadowPassVP, float4(pos, 1.0));
+}
+
+struct VSShadowInstIn
+{
+    float3 pos : POSITION;
+    float4 m0 : INST_ROW0;
+    float4 m1 : INST_ROW1;
+    float4 m2 : INST_ROW2;
+    float4 m3 : INST_ROW3;
+};
+
+float4 VS_ShadowInstanced(VSShadowInstIn v) : SV_POSITION
+{
+    row_major float4x4 model = float4x4(v.m0, v.m1, v.m2, v.m3);
+    float4 wp = mul(model, float4(v.pos, 1.0));
+    return mul(g_shadowPassVP, wp);
 }
 
 float3 toneMap(float3 c)
@@ -169,13 +239,30 @@ float4 PS_Mesh(VSOut i) : SV_Target
     if (unlitFlag < 0.5)
     {
         float3 lighting = lerp(g_ambGround.rgb, g_ambSky.rgb, n.y * 0.5 + 0.5);
-        float ndl = saturate(dot(n, -g_sunDir.xyz));
-        lighting += g_sunColor.rgb * (g_sunDir.w * ndl);
+        float rawNdl = dot(n, -g_sunDir.xyz);
+        float ndl = saturate((rawNdl + 0.25) / 1.25);
+        float shadow = 1.0;
+        if (g_shadowParams.w > 0.5)
+        {
+            float4 sclip = mul(g_shadowVP, float4(i.wpos, 1.0));
+            if (sclip.w > 1e-5)
+            {
+                float3 sndc = sclip.xyz / sclip.w;
+                if (sndc.x > -1.0 && sndc.x < 1.0 && sndc.y > -1.0 && sndc.y < 1.0 &&
+                    sndc.z > 0.0 && sndc.z < 1.0)
+                {
+                    float2 suv = float2(sndc.x * 0.5 + 0.5, 0.5 - sndc.y * 0.5);
+                    float bias = g_shadowParams.y + g_shadowParams.z * (1.0 - saturate(rawNdl));
+                    shadow = SampleSunShadowPCF(suv, sndc.z - bias, 3.0 * g_shadowParams.x);
+                }
+            }
+        }
+        lighting += g_sunColor.rgb * (g_sunDir.w * ndl * shadow);
         float spec = 0.0;
-        if (specularStrength > 0.0 && ndl > 0.0)
+        if (specularStrength > 0.0 && rawNdl > 0.0)
         {
             float3 h = normalize(-g_sunDir.xyz + eyeDelta / dist);
-            spec += pow(saturate(dot(n, h)), shininess) * specularStrength * g_sunDir.w;
+            spec += pow(saturate(dot(n, h)), shininess) * specularStrength * g_sunDir.w * shadow;
         }
         uint2 tileCoord = uint2(
             min((uint)(i.pos.x / g_tileParams.z), (uint)g_tileParams.x - 1),
@@ -185,29 +272,134 @@ float4 PS_Mesh(VSOut i) : SV_Target
         for (uint k = 0; k < tileHeader.y; ++k)
         {
             uint li = g_tileIndices[tileHeader.x + k];
-            GpuLight light = g_lights[li];
-            float4 lpInfo = light.posRadius;
+            GpuLight lt = g_lights[li];
+            float4 lpInfo = lt.posRadius;
             float3 lp = lpInfo.xyz;
             float radius = lpInfo.w;
-            float4 lc = light.colorIntensity;
+            float4 lc = lt.colorIntensity;
             float3 delta = lp - i.wpos;
             float d2 = dot(delta, delta);
-            if (d2 > radius * radius || d2 < 1e-10) continue;
-            float dl = sqrt(d2);
-            float falloff = 1.0 - dl / radius;
-            falloff *= falloff;
-            lighting += lc.rgb * (lc.w * falloff * saturate(dot(n, delta / dl)));
+            float atten = max(lt.params.y, 0.05);
+            float kind = lt.dirKind.w;
+            float falloff = 0.0;
+            float3 lDir = float3(0.0, 1.0, 0.0);
+            float factor = 1.0;
+            if (kind > 1.5)
+            {
+                float3 emitDir = normalize(lt.dirKind.xyz);
+                float capR = max(lt.params.z, 0.001);
+                float axisLen = max(radius - capR, 0.0);
+                float proj = clamp(dot(i.wpos - lp, emitDir), 0.0, axisLen);
+                float3 closest = lp + emitDir * proj;
+                float capDist = length(i.wpos - closest);
+                if (capDist >= capR) continue;
+                falloff = pow(saturate(1.0 - capDist / capR), atten);
+                lDir = -emitDir;
+            }
+            else
+            {
+                if (d2 > radius * radius || d2 < 1e-10) continue;
+                float dl = sqrt(d2);
+                falloff = pow(saturate(1.0 - dl / radius), atten);
+                lDir = delta / dl;
+                if (kind > 0.5)
+                {
+                    float3 emitDir = normalize(lt.dirKind.xyz);
+                    float cutoff = cos(lt.params.x);
+                    float inner = cos(lt.params.x * 0.75);
+                    factor = smoothstep(cutoff, inner, dot(-lDir, emitDir));
+                    if (factor <= 0.001) continue;
+                }
+            }
+            float localShadow = 1.0;
+            float rawLocalNdl = dot(n, lDir);
+            float localNdl = saturate((rawLocalNdl + 0.25) / 1.25);
+            float localSlope = 1.0 + 8.0 * (1.0 - saturate(rawLocalNdl));
+            float3 shadowWpos = i.wpos + n * 0.12;
+            float shadowSlotVal = lt.params.w;
+            if (shadowSlotVal > 0.5)
+            {
+                int sslot = (int)(shadowSlotVal - 0.5);
+                if (kind < 0.5)
+                {
+                    float3 rel = shadowWpos - lp;
+                    float ax = abs(rel.x), ay = abs(rel.y), az = abs(rel.z);
+                    float vx, vy, distAxis;
+                    int face;
+                    if (ax >= ay && ax >= az)
+                    {
+                        distAxis = ax;
+                        if (rel.x >= 0.0) { face = 0; vx = rel.z / ax; }
+                        else { face = 1; vx = -rel.z / ax; }
+                        vy = rel.y / ax;
+                    }
+                    else if (ay >= az)
+                    {
+                        distAxis = ay;
+                        if (rel.y >= 0.0) { face = 2; vx = rel.x / ay; vy = rel.z / ay; }
+                        else { face = 3; vx = -rel.x / ay; vy = rel.z / ay; }
+                    }
+                    else
+                    {
+                        distAxis = az;
+                        if (rel.z >= 0.0) { face = 4; vx = -rel.x / az; vy = rel.y / az; }
+                        else { face = 5; vx = rel.x / az; vy = rel.y / az; }
+                    }
+                    float farZ = max(radius, 1.0);
+                    float nearZ = 0.5;
+                    float projZ = (farZ / (farZ - nearZ)) * (1.0 - nearZ / max(distAxis, nearZ));
+                    float linD = nearZ / max(1.0 - projZ * (farZ - nearZ) / farZ, 1e-4);
+                    float localBias =
+                        (farZ / (farZ - nearZ)) * nearZ * 0.4 * localSlope / max(linD * linD, 1e-4);
+                    float2 suv = float2(vx * 0.5 + 0.5, 0.5 - vy * 0.5);
+                    float layer = (float)(sslot * 7 + face);
+                    localShadow = SampleLocalShadowPCF(suv, layer, projZ - localBias, 3.0 * 0.0009765625);
+                }
+                else
+                {
+                    float4 lclip = mul(g_localShadowVP[sslot], float4(shadowWpos, 1.0));
+                    if (lclip.w > 1e-5)
+                    {
+                        float3 lndc = lclip.xyz / lclip.w;
+                        if (lndc.x > -1.0 && lndc.x < 1.0 && lndc.y > -1.0 && lndc.y < 1.0 &&
+                            lndc.z > 0.0 && lndc.z < 1.0)
+                        {
+                            float2 suv = float2(lndc.x * 0.5 + 0.5, 0.5 - lndc.y * 0.5);
+                            float layer = (float)(sslot * 7 + 6);
+                            float localBias;
+                            if (kind > 1.5)
+                            {
+                                localBias = g_localShadowBias[sslot] * localSlope;
+                            }
+                            else
+                            {
+                                float farZ = max(radius, 1.0);
+                                float nearZ = 0.5;
+                                float linD = nearZ / max(1.0 - lndc.z * (farZ - nearZ) / farZ, 1e-4);
+                                localBias = (farZ / (farZ - nearZ)) * nearZ * 0.4 * localSlope /
+                                            max(linD * linD, 1e-4);
+                            }
+                            localShadow = SampleLocalShadowPCF(suv, layer, lndc.z - localBias, 3.0 * 0.0009765625);
+                        }
+                    }
+                }
+            }
+            float weight = lc.w * falloff * factor * localShadow;
+            lighting += lc.rgb * (weight * localNdl);
             if (specularStrength > 0.0)
             {
-                float3 h = normalize(delta / dl + eyeDelta / dist);
-                spec += pow(saturate(dot(n, h)), shininess) * specularStrength * lc.w * falloff;
+                float3 h = normalize(lDir + eyeDelta / dist);
+                spec += pow(saturate(dot(n, h)), shininess) * specularStrength * weight;
             }
         }
         rgb = albedo * lighting + spec;
         float fogX = dist * g_fogParams.x * 1.13;
         rgb = lerp(rgb, g_fogColor.rgb, min(fogX / (1.0 + fogX), 0.85));
     }
-    return float4(toneMap(rgb), alpha);
+    float3 col = toneMap(rgb);
+    // 轻微抖动消除 8 位输出在光滑曲面渐变上的条带。
+    float dither = (frac(52.9829189 * frac(dot(i.pos.xy, float2(0.06711056, 0.00583715)))) - 0.5) / 255.0;
+    return float4(saturate(col + dither), alpha);
 }
 
 struct LineIn { float3 pos : POSITION; float4 col : COLOR; float2 offs : TEXCOORD0; };
@@ -250,6 +442,127 @@ void release(T*& ptr) {
     }
 }
 
+constexpr int kShadowMapSize = 2048;
+constexpr int kLocalShadowSize = 1024;
+constexpr int kLocalShadowLayersPerSlot = 7;
+constexpr int kLocalShadowLayerCount = kLocalShadowSlots * kLocalShadowLayersPerSlot;
+
+struct ShadowCB {
+    float vp[16];
+};
+
+Mat4 makeD3DOrtho(float extent, float near_plane, float far_plane) {
+    Mat4 proj;
+    for (int r = 0; r < 4; ++r) {
+        for (int c = 0; c < 4; ++c) proj.m[r][c] = 0.0f;
+    }
+    proj.m[0][0] = 1.0f / extent;
+    proj.m[1][1] = 1.0f / extent;
+    proj.m[2][2] = -1.0f / (far_plane - near_plane);
+    proj.m[2][3] = -near_plane / (far_plane - near_plane);
+    proj.m[3][3] = 1.0f;
+    return proj;
+}
+
+Mat4 makeD3DPerspective(float fov_y_rad, float aspect, float near_plane, float far_plane) {
+    Mat4 proj;
+    for (int r = 0; r < 4; ++r) {
+        for (int c = 0; c < 4; ++c) proj.m[r][c] = 0.0f;
+    }
+    const float t = 1.0f / std::tan(fov_y_rad * 0.5f);
+    proj.m[0][0] = t / aspect;
+    proj.m[1][1] = t;
+    proj.m[2][2] = -far_plane / (far_plane - near_plane);
+    proj.m[2][3] = -far_plane * near_plane / (far_plane - near_plane);
+    proj.m[3][2] = -1.0f;
+    return proj;
+}
+
+void pointLightFaceBasis(int face, Vec3* out_forward, Vec3* out_up) {
+    const Vec3 forwards[6] = {Vec3(1.0f, 0.0f, 0.0f),  Vec3(-1.0f, 0.0f, 0.0f), Vec3(0.0f, 1.0f, 0.0f),
+                              Vec3(0.0f, -1.0f, 0.0f), Vec3(0.0f, 0.0f, 1.0f),  Vec3(0.0f, 0.0f, -1.0f)};
+    const Vec3 ups[6] = {Vec3(0.0f, 1.0f, 0.0f), Vec3(0.0f, 1.0f, 0.0f), Vec3(0.0f, 0.0f, 1.0f),
+                         Vec3(0.0f, 0.0f, 1.0f), Vec3(0.0f, 1.0f, 0.0f), Vec3(0.0f, 1.0f, 0.0f)};
+    const int index = face < 0 || face >= 6 ? 0 : face;
+    if (out_forward) *out_forward = forwards[index];
+    if (out_up) *out_up = ups[index];
+}
+
+// 以太阳方向构建正交投影，覆盖地形与物体的场景范围。
+bool computeSunShadowVP(const ShadeEnv& env, Mat4* out) {
+    const float dir_len = length(env.sun.direction);
+    if (dir_len <= 1e-5f) return false;
+    const Vec3 dir = env.sun.direction * (1.0f / dir_len);
+    const float extent = env.shadow_extent > 10.0f ? env.shadow_extent : 10.0f;
+    const Vec3 center = env.shadow_center;
+    const float dist = extent * 2.0f;
+    const Vec3 eye = center - dir * dist;
+    const Mat4 view = Mat4::lookAt(eye, center, Vec3(0.0f, 1.0f, 0.0f));
+    const Mat4 proj = makeD3DOrtho(extent, extent, extent * 3.0f);
+    *out = proj * view;
+    return true;
+}
+
+// 计算局部光源（圆锥/定向）的阴影投影矩阵与正交深度偏移。
+bool computeLocalShadowVP(const Light& light, Mat4* out, float* out_bias) {
+    const float dir_len = length(light.direction);
+    const Vec3 dir =
+        dir_len > 1e-5f ? light.direction * (1.0f / dir_len) : Vec3(0.0f, -1.0f, 0.0f);
+    if (light.type == LightType::Spot) {
+        const float near_plane = 0.5f;
+        const float far_plane = light.radius > 1.0f ? light.radius : 1.0f;
+        const float half = clampf(light.cone_angle, 1.0f, 60.0f) * kDegToRad;
+        const Mat4 proj = makeD3DPerspective(2.0f * half, 1.0f, near_plane, far_plane);
+        const Mat4 view = Mat4::lookAt(light.position, light.position + dir, Vec3(0.0f, 1.0f, 0.0f));
+        *out = proj * view;
+        if (out_bias) *out_bias = 0.0f;
+        return true;
+    }
+    if (light.type == LightType::Directional) {
+        const float radius = light.radius > 1.0f ? light.radius : 1.0f;
+        const float cap_radius = directionalLightCapRadius(radius);
+        const float axis_len = radius > cap_radius ? radius - cap_radius : 0.0f;
+        const Vec3 center = light.position + dir * (axis_len * 0.5f);
+        float extent = (axis_len * 0.5f + cap_radius) * 1.05f;
+        if (extent < 10.0f) extent = 10.0f;
+        const Vec3 eye = center - dir * (extent * 2.0f);
+        const Mat4 view = Mat4::lookAt(eye, center, Vec3(0.0f, 1.0f, 0.0f));
+        const Mat4 proj = makeD3DOrtho(extent, extent, extent * 3.0f);
+        *out = proj * view;
+        if (out_bias) *out_bias = 0.4f / (2.0f * extent);
+        return true;
+    }
+    *out = Mat4();
+    if (out_bias) *out_bias = 0.0f;
+    return false;
+}
+
+InstanceVertex makeInstanceVertex(const MeshInstance& inst) {
+    const Mat4 rot = Mat4::rotationEuler(inst.rotation);
+    const Mat4 model = Mat4::translation(inst.position) * rot * Mat4::scaling(inst.scale);
+    const Vec3 inv_scale(std::fabs(inst.scale.x) > 1e-6f ? 1.0f / inst.scale.x : 1e6f,
+                         std::fabs(inst.scale.y) > 1e-6f ? 1.0f / inst.scale.y : 1e6f,
+                         std::fabs(inst.scale.z) > 1e-6f ? 1.0f / inst.scale.z : 1e6f);
+    const Mat4 normal_mat = rot * Mat4::scaling(inv_scale);
+    InstanceVertex dst = {};
+    for (int r = 0; r < 4; ++r) {
+        for (int c = 0; c < 4; ++c) dst.model[r * 4 + c] = model.m[r][c];
+    }
+    for (int r = 0; r < 3; ++r) {
+        for (int c = 0; c < 3; ++c) dst.normal[r * 4 + c] = normal_mat.m[r][c];
+        dst.normal[r * 4 + 3] = 0.0f;
+    }
+    dst.color[0] = inst.albedo.x;
+    dst.color[1] = inst.albedo.y;
+    dst.color[2] = inst.albedo.z;
+    dst.color[3] = 1.0f;
+    dst.draw[0] = inst.specular;
+    dst.draw[1] = inst.shininess;
+    dst.draw[2] = inst.unlit ? 1.0f : 0.0f;
+    dst.draw[3] = 0.0f;
+    return dst;
+}
+
 }  // namespace detail_rasterizergpu
 using namespace detail_rasterizergpu;
 
@@ -283,6 +596,20 @@ struct Rasterizer::GpuBackend {
     ID3D11InputLayout* line_layout = nullptr;
     ID3D11Buffer* cb_frame = nullptr;
     ID3D11Buffer* cb_draw = nullptr;
+    ID3D11Buffer* cb_shadow = nullptr;
+    ID3D11Texture2D* shadow_tex = nullptr;
+    ID3D11ShaderResourceView* shadow_srv = nullptr;
+    ID3D11DepthStencilView* shadow_dsv = nullptr;
+    ID3D11Texture2D* local_shadow_tex = nullptr;
+    ID3D11ShaderResourceView* local_shadow_srv = nullptr;
+    ID3D11DepthStencilView* local_shadow_dsv[kLocalShadowLayerCount] = {};
+    ID3D11VertexShader* shadow_mesh_vs = nullptr;
+    ID3D11VertexShader* shadow_inst_vs = nullptr;
+    ID3D11InputLayout* shadow_mesh_layout = nullptr;
+    ID3D11InputLayout* shadow_inst_layout = nullptr;
+    Mat4 shadow_vp_;
+    bool shadow_rendered_ = false;
+    bool in_shadow_pass_ = false;
     ID3D11Buffer* vb_mesh = nullptr;
     ID3D11Buffer* vb_instance = nullptr;
     UINT vb_instance_capacity = 0;
@@ -313,6 +640,7 @@ struct Rasterizer::GpuBackend {
     std::vector<unsigned int> tile_counts_scratch;
     std::vector<unsigned int> tile_indices_scratch;
     ID3D11SamplerState* samp = nullptr;
+    ID3D11SamplerState* samp_cmp = nullptr;
 
     int width = 0, height = 0, ov_w = 0, ov_h = 0;
     int hi_w = 0, hi_h = 0, cached_hi_revision = -2;
@@ -332,6 +660,10 @@ struct Rasterizer::GpuBackend {
         float sky_zenith[4], sky_horizon[4], sky_ground[4], screen[4];
         float hi_color[4];
         float tile_params[4];
+        float shadow_vp[16];
+        float shadow_params[4];
+        float local_shadow_vp[kLocalShadowSlots][16];
+        float local_shadow_bias[4];
     };
     struct DrawCB {
         float albedo[4], draw[4], flags[4];
@@ -345,6 +677,12 @@ struct Rasterizer::GpuBackend {
     void uploadStructuredBuffer(ID3D11Buffer* buffer, const void* data, size_t bytes);
     void updateLightsAndTiles(const ShadeEnv& env, const Mat4& view, const Mat4& projection);
     void begin(const ShadeEnv& env, const Mat4& view, const Mat4& projection);
+    bool shadowBegin(const ShadeEnv& env);
+    bool localShadowBegin(const ShadeEnv& env, int light_index, int shadow_slot, int face);
+    void shadowDrawMesh(const Mesh& mesh);
+    void shadowDrawInstancedMesh(const Mesh& base_mesh, const std::vector<MeshInstance>& instances);
+    void shadowEnd();
+    bool ensureInstanceBuffer(UINT instance_count);
     ID3D11Buffer* cachedMeshBuffer(const Mesh& mesh, UINT vertex_count);
     void drawMesh(const Mesh& mesh, const Material& material);
     void drawInstancedMesh(const Mesh& base_mesh, const std::vector<MeshInstance>& instances);
@@ -434,6 +772,84 @@ bool Rasterizer::GpuBackend::init() {
     device->CreatePixelShader(ps->GetBufferPointer(), ps->GetBufferSize(), nullptr, &line_ps);
     ps->Release();
 
+    if (!compile("VS_Shadow", "vs_5_0", &vs)) return false;
+    device->CreateVertexShader(vs->GetBufferPointer(), vs->GetBufferSize(), nullptr, &shadow_mesh_vs);
+    const D3D11_INPUT_ELEMENT_DESC shadow_mesh_desc[] = {
+        {"POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 0, D3D11_INPUT_PER_VERTEX_DATA, 0},
+    };
+    if (FAILED(device->CreateInputLayout(shadow_mesh_desc, 1, vs->GetBufferPointer(), vs->GetBufferSize(),
+                                         &shadow_mesh_layout))) {
+        LOG_FILE_ERROR("GPU: shadow mesh input layout creation failed");
+        vs->Release();
+        return false;
+    }
+    vs->Release();
+
+    if (!compile("VS_ShadowInstanced", "vs_5_0", &vs)) return false;
+    device->CreateVertexShader(vs->GetBufferPointer(), vs->GetBufferSize(), nullptr, &shadow_inst_vs);
+    const D3D11_INPUT_ELEMENT_DESC shadow_inst_desc[] = {
+        {"POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 0, D3D11_INPUT_PER_VERTEX_DATA, 0},
+        {"INST_ROW", 0, DXGI_FORMAT_R32G32B32A32_FLOAT, 1, 0, D3D11_INPUT_PER_INSTANCE_DATA, 1},
+        {"INST_ROW", 1, DXGI_FORMAT_R32G32B32A32_FLOAT, 1, 16, D3D11_INPUT_PER_INSTANCE_DATA, 1},
+        {"INST_ROW", 2, DXGI_FORMAT_R32G32B32A32_FLOAT, 1, 32, D3D11_INPUT_PER_INSTANCE_DATA, 1},
+        {"INST_ROW", 3, DXGI_FORMAT_R32G32B32A32_FLOAT, 1, 48, D3D11_INPUT_PER_INSTANCE_DATA, 1},
+    };
+    if (FAILED(device->CreateInputLayout(shadow_inst_desc, 5, vs->GetBufferPointer(), vs->GetBufferSize(),
+                                        &shadow_inst_layout))) {
+        LOG_FILE_ERROR("GPU: shadow instanced input layout creation failed");
+        vs->Release();
+        return false;
+    }
+    vs->Release();
+
+    D3D11_TEXTURE2D_DESC std = {};
+    std.Width = static_cast<UINT>(kShadowMapSize);
+    std.Height = static_cast<UINT>(kShadowMapSize);
+    std.MipLevels = 1;
+    std.ArraySize = 1;
+    std.Format = DXGI_FORMAT_R32_TYPELESS;
+    std.SampleDesc.Count = 1;
+    std.Usage = D3D11_USAGE_DEFAULT;
+    std.BindFlags = D3D11_BIND_DEPTH_STENCIL | D3D11_BIND_SHADER_RESOURCE;
+    if (FAILED(device->CreateTexture2D(&std, nullptr, &shadow_tex))) return false;
+    D3D11_DEPTH_STENCIL_VIEW_DESC sdsv = {};
+    sdsv.Format = DXGI_FORMAT_D32_FLOAT;
+    sdsv.ViewDimension = D3D11_DSV_DIMENSION_TEXTURE2D;
+    if (FAILED(device->CreateDepthStencilView(shadow_tex, &sdsv, &shadow_dsv))) return false;
+    D3D11_SHADER_RESOURCE_VIEW_DESC ssrv = {};
+    ssrv.Format = DXGI_FORMAT_R32_FLOAT;
+    ssrv.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
+    ssrv.Texture2D.MipLevels = 1;
+    if (FAILED(device->CreateShaderResourceView(shadow_tex, &ssrv, &shadow_srv))) return false;
+
+    D3D11_TEXTURE2D_DESC lstd = {};
+    lstd.Width = static_cast<UINT>(kLocalShadowSize);
+    lstd.Height = static_cast<UINT>(kLocalShadowSize);
+    lstd.MipLevels = 1;
+    lstd.ArraySize = static_cast<UINT>(kLocalShadowLayerCount);
+    lstd.Format = DXGI_FORMAT_R32_TYPELESS;
+    lstd.SampleDesc.Count = 1;
+    lstd.Usage = D3D11_USAGE_DEFAULT;
+    lstd.BindFlags = D3D11_BIND_DEPTH_STENCIL | D3D11_BIND_SHADER_RESOURCE;
+    if (FAILED(device->CreateTexture2D(&lstd, nullptr, &local_shadow_tex))) return false;
+    for (int layer = 0; layer < kLocalShadowLayerCount; ++layer) {
+        D3D11_DEPTH_STENCIL_VIEW_DESC ldsv = {};
+        ldsv.Format = DXGI_FORMAT_D32_FLOAT;
+        ldsv.ViewDimension = D3D11_DSV_DIMENSION_TEXTURE2DARRAY;
+        ldsv.Texture2DArray.MipSlice = 0;
+        ldsv.Texture2DArray.FirstArraySlice = static_cast<UINT>(layer);
+        ldsv.Texture2DArray.ArraySize = 1;
+        if (FAILED(device->CreateDepthStencilView(local_shadow_tex, &ldsv, &local_shadow_dsv[layer]))) return false;
+    }
+    D3D11_SHADER_RESOURCE_VIEW_DESC lsrv = {};
+    lsrv.Format = DXGI_FORMAT_R32_FLOAT;
+    lsrv.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2DARRAY;
+    lsrv.Texture2DArray.MostDetailedMip = 0;
+    lsrv.Texture2DArray.MipLevels = 1;
+    lsrv.Texture2DArray.FirstArraySlice = 0;
+    lsrv.Texture2DArray.ArraySize = static_cast<UINT>(kLocalShadowLayerCount);
+    if (FAILED(device->CreateShaderResourceView(local_shadow_tex, &lsrv, &local_shadow_srv))) return false;
+
     D3D11_BUFFER_DESC bd = {};
     bd.Usage = D3D11_USAGE_DYNAMIC;
     bd.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
@@ -442,6 +858,8 @@ bool Rasterizer::GpuBackend::init() {
     if (FAILED(device->CreateBuffer(&bd, nullptr, &cb_frame))) return false;
     bd.ByteWidth = sizeof(DrawCB);
     if (FAILED(device->CreateBuffer(&bd, nullptr, &cb_draw))) return false;
+    bd.ByteWidth = sizeof(ShadowCB);
+    if (FAILED(device->CreateBuffer(&bd, nullptr, &cb_shadow))) return false;
     // 非缓存临时网格（放置虚影等）走 DEFAULT 顶点缓冲，支持局部 UpdateSubresource。
     D3D11_BUFFER_DESC vbd = {};
     vbd.Usage = D3D11_USAGE_DEFAULT;
@@ -491,6 +909,10 @@ bool Rasterizer::GpuBackend::init() {
     sd.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
     sd.MaxLOD = D3D11_FLOAT32_MAX;
     if (FAILED(device->CreateSamplerState(&sd, &samp))) return false;
+    D3D11_SAMPLER_DESC scd = sd;
+    scd.Filter = D3D11_FILTER_COMPARISON_MIN_MAG_LINEAR_MIP_POINT;
+    scd.ComparisonFunc = D3D11_COMPARISON_LESS_EQUAL;
+    if (FAILED(device->CreateSamplerState(&scd, &samp_cmp))) return false;
 
     LOG_FILE_INFO("GPU: D3D11 backend ready (feature level {}.{})", (level >> 12) & 0xF, (level >> 8) & 0xF);
     return true;
@@ -691,13 +1113,13 @@ void Rasterizer::GpuBackend::uploadStructuredBuffer(ID3D11Buffer* buffer, const 
 }
 
 void Rasterizer::GpuBackend::updateLightsAndTiles(const ShadeEnv& env, const Mat4& view, const Mat4& projection) {
-    int light_count = static_cast<int>(env.points.size());
+    int light_count = static_cast<int>(env.lights.size());
     if (light_count > kMaxGpuLights) {
         light_count = kMaxGpuLights;
         if (!light_overflow_warned) {
             light_overflow_warned = true;
-            LOG_FILE_WARN("GPU: point light count {} exceeds limit {}, extra lights ignored",
-                          env.points.size(), kMaxGpuLights);
+            LOG_FILE_WARN("GPU: light count {} exceeds limit {}, extra lights ignored",
+                          env.lights.size(), kMaxGpuLights);
         }
     }
     if (!ensureStructuredBuffer(&light_buffer, &light_srv, &light_capacity, sizeof(GpuLight),
@@ -706,16 +1128,26 @@ void Rasterizer::GpuBackend::updateLightsAndTiles(const ShadeEnv& env, const Mat
     }
     gpu_lights_scratch.resize(static_cast<size_t>(light_count));
     for (int i = 0; i < light_count; ++i) {
-        const PointLight& pl = env.points[static_cast<size_t>(i)];
+        const Light& light = env.lights[static_cast<size_t>(i)];
         GpuLight& dst = gpu_lights_scratch[static_cast<size_t>(i)];
-        dst.pos_radius[0] = pl.position.x;
-        dst.pos_radius[1] = pl.position.y;
-        dst.pos_radius[2] = pl.position.z;
-        dst.pos_radius[3] = pl.radius;
-        dst.color_intensity[0] = pl.color.x;
-        dst.color_intensity[1] = pl.color.y;
-        dst.color_intensity[2] = pl.color.z;
-        dst.color_intensity[3] = pl.intensity;
+        dst.pos_radius[0] = light.position.x;
+        dst.pos_radius[1] = light.position.y;
+        dst.pos_radius[2] = light.position.z;
+        dst.pos_radius[3] = light.radius;
+        dst.color_intensity[0] = light.color.x;
+        dst.color_intensity[1] = light.color.y;
+        dst.color_intensity[2] = light.color.z;
+        dst.color_intensity[3] = light.intensity;
+        const float dir_len = length(light.direction);
+        const Vec3 dir = dir_len > 1e-5f ? light.direction * (1.0f / dir_len) : Vec3(0.0f, -1.0f, 0.0f);
+        dst.dir_type[0] = dir.x;
+        dst.dir_type[1] = dir.y;
+        dst.dir_type[2] = dir.z;
+        dst.dir_type[3] = static_cast<float>(static_cast<int>(light.type));
+        dst.params[0] = light.cone_angle * kDegToRad;
+        dst.params[1] = light.attenuation;
+        dst.params[2] = directionalLightCapRadius(light.radius);
+        dst.params[3] = i < kLocalShadowSlots ? static_cast<float>(i + 1) : 0.0f;
     }
     if (light_count > 0) {
         uploadStructuredBuffer(light_buffer, gpu_lights_scratch.data(),
@@ -739,11 +1171,11 @@ void Rasterizer::GpuBackend::updateLightsAndTiles(const ShadeEnv& env, const Mat
     const Mat4 vp = projection * view;
     const float focal = std::fabs(projection.m[1][1]) * static_cast<float>(height) * 0.5f;
     for (int i = 0; i < light_count; ++i) {
-        const PointLight& pl = env.points[static_cast<size_t>(i)];
+        const Light& light = env.lights[static_cast<size_t>(i)];
         TileRange range;
-        const Vec4 clip = vp * Vec4(pl.position, 1.0f);
+        const Vec4 clip = vp * Vec4(light.position, 1.0f);
         if (clip.w <= 0.01f) {
-            if (clip.w > -pl.radius) {
+            if (clip.w > -light.radius) {
                 range.min_tx = 0;
                 range.max_tx = tiles_x - 1;
                 range.min_ty = 0;
@@ -755,7 +1187,7 @@ void Rasterizer::GpuBackend::updateLightsAndTiles(const ShadeEnv& env, const Mat
             const float ndc_y = clip.y / clip.w;
             const float sx = (ndc_x * 0.5f + 0.5f) * static_cast<float>(width);
             const float sy = (0.5f - ndc_y * 0.5f) * static_cast<float>(height);
-            const float radius_px = pl.radius * focal / clip.w * 1.1f + 2.0f;
+            const float radius_px = light.radius * focal / clip.w * 1.1f + 2.0f;
             const int min_tx = static_cast<int>(std::floor((sx - radius_px) / static_cast<float>(kLightTileSize)));
             const int max_tx = static_cast<int>(std::floor((sx + radius_px) / static_cast<float>(kLightTileSize)));
             const int min_ty = static_cast<int>(std::floor((sy - radius_px) / static_cast<float>(kLightTileSize)));
@@ -840,6 +1272,29 @@ void Rasterizer::GpuBackend::begin(const ShadeEnv& env, const Mat4& view, const 
     cb.tile_params[0] = static_cast<float>(tiles_x > 0 ? tiles_x : 1);
     cb.tile_params[1] = static_cast<float>(tiles_y > 0 ? tiles_y : 1);
     cb.tile_params[2] = static_cast<float>(kLightTileSize);
+    Mat4 sun_vp;
+    const bool shadow_matrix_ok = computeSunShadowVP(env, &sun_vp);
+    const bool use_shadow = shadow_rendered_ && shadow_matrix_ok && env.sun.intensity > 1e-4f;
+    shadow_rendered_ = false;
+    if (shadow_matrix_ok) shadow_vp_ = sun_vp;
+    for (int r = 0; r < 4; ++r) {
+        for (int c = 0; c < 4; ++c) cb.shadow_vp[r * 4 + c] = shadow_vp_.m[r][c];
+    }
+    cb.shadow_params[0] = 1.0f / static_cast<float>(kShadowMapSize);
+    cb.shadow_params[1] = 0.001f;
+    cb.shadow_params[2] = 0.002f;
+    cb.shadow_params[3] = use_shadow ? 1.0f : 0.0f;
+    for (int slot = 0; slot < kLocalShadowSlots; ++slot) {
+        Mat4 local_vp;
+        float local_bias = 0.0f;
+        if (slot < static_cast<int>(env.lights.size())) {
+            computeLocalShadowVP(env.lights[static_cast<size_t>(slot)], &local_vp, &local_bias);
+        }
+        for (int r = 0; r < 4; ++r) {
+            for (int c = 0; c < 4; ++c) cb.local_shadow_vp[slot][r * 4 + c] = local_vp.m[r][c];
+        }
+        cb.local_shadow_bias[slot] = local_bias;
+    }
     cb.ov_origin[0] = env.overlay.world_origin.x; cb.ov_origin[1] = env.overlay.world_origin.z;
     cb.ov_origin[2] = env.overlay.world_size.x; cb.ov_origin[3] = env.overlay.world_size.z;
     cb.ov_dim[0] = static_cast<float>(env.overlay.width);
@@ -914,6 +1369,176 @@ ID3D11Buffer* Rasterizer::GpuBackend::cachedMeshBuffer(const Mesh& mesh, UINT ve
     return cache.vb;
 }
 
+bool Rasterizer::GpuBackend::ensureInstanceBuffer(UINT instance_count) {
+    if (instance_count <= vb_instance_capacity) return true;
+    UINT next_capacity = std::max<UINT>(64, vb_instance_capacity);
+    while (next_capacity < instance_count) next_capacity *= 2;
+    if (vb_instance) {
+        vb_instance->Release();
+        vb_instance = nullptr;
+    }
+    D3D11_BUFFER_DESC ibd = {};
+    ibd.Usage = D3D11_USAGE_DYNAMIC;
+    ibd.BindFlags = D3D11_BIND_VERTEX_BUFFER;
+    ibd.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+    ibd.ByteWidth = sizeof(InstanceVertex) * next_capacity;
+    if (FAILED(device->CreateBuffer(&ibd, nullptr, &vb_instance))) {
+        vb_instance_capacity = 0;
+        return false;
+    }
+    vb_instance_capacity = next_capacity;
+    return true;
+}
+
+bool Rasterizer::GpuBackend::shadowBegin(const ShadeEnv& env) {
+    if (!shadow_dsv || !cb_shadow || !shadow_mesh_vs || !shadow_inst_vs) return false;
+    Mat4 vp;
+    if (!computeSunShadowVP(env, &vp)) return false;
+    shadow_vp_ = vp;
+    ShadowCB cb = {};
+    for (int r = 0; r < 4; ++r) {
+        for (int c = 0; c < 4; ++c) cb.vp[r * 4 + c] = vp.m[r][c];
+    }
+    D3D11_MAPPED_SUBRESOURCE mapped = {};
+    if (SUCCEEDED(context->Map(cb_shadow, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped))) {
+        std::memcpy(mapped.pData, &cb, sizeof(cb));
+        context->Unmap(cb_shadow, 0);
+    }
+    ID3D11ShaderResourceView* null_srv = nullptr;
+    context->PSSetShaderResources(6, 1, &null_srv);
+    context->OMSetRenderTargets(0, nullptr, shadow_dsv);
+    D3D11_VIEWPORT svp = {0.0f, 0.0f, static_cast<float>(kShadowMapSize), static_cast<float>(kShadowMapSize), 0.0f, 1.0f};
+    context->RSSetViewports(1, &svp);
+    context->RSSetState(rs);
+    context->OMSetDepthStencilState(dss_write, 0);
+    context->OMSetBlendState(nullptr, nullptr, 0xFFFFFFFF);
+    context->VSSetConstantBuffers(2, 1, &cb_shadow);
+    context->PSSetShader(nullptr, nullptr, 0);
+    context->ClearDepthStencilView(shadow_dsv, D3D11_CLEAR_DEPTH, 1.0f, 0);
+    in_shadow_pass_ = true;
+    shadow_rendered_ = true;
+    return true;
+}
+
+bool Rasterizer::GpuBackend::localShadowBegin(const ShadeEnv& env, int light_index, int shadow_slot, int face) {
+    if (!local_shadow_srv || light_index < 0 || light_index >= static_cast<int>(env.lights.size())) return false;
+    if (shadow_slot < 0 || shadow_slot >= kLocalShadowSlots) return false;
+    const Light& light = env.lights[static_cast<size_t>(light_index)];
+    Mat4 vp;
+    int layer = shadow_slot * kLocalShadowLayersPerSlot + 6;
+    if (light.type == LightType::Point) {
+        if (face < 0 || face >= 6 || !local_shadow_dsv[shadow_slot * kLocalShadowLayersPerSlot + face]) return false;
+        Vec3 forward(1.0f, 0.0f, 0.0f), up(0.0f, 1.0f, 0.0f);
+        pointLightFaceBasis(face, &forward, &up);
+        const float near_plane = 0.5f;
+        const float far_plane = light.radius > 1.0f ? light.radius : 1.0f;
+        const Mat4 proj = makeD3DPerspective(90.0f * kDegToRad, 1.0f, near_plane, far_plane);
+        const Mat4 view = Mat4::lookAt(light.position, light.position + forward, up);
+        vp = proj * view;
+        layer = shadow_slot * kLocalShadowLayersPerSlot + face;
+    } else {
+        float bias = 0.0f;
+        if (!computeLocalShadowVP(light, &vp, &bias)) return false;
+    }
+    if (layer < 0 || layer >= kLocalShadowLayerCount || !local_shadow_dsv[layer]) return false;
+    ShadowCB cb = {};
+    for (int r = 0; r < 4; ++r) {
+        for (int c = 0; c < 4; ++c) cb.vp[r * 4 + c] = vp.m[r][c];
+    }
+    D3D11_MAPPED_SUBRESOURCE mapped = {};
+    if (SUCCEEDED(context->Map(cb_shadow, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped))) {
+        std::memcpy(mapped.pData, &cb, sizeof(cb));
+        context->Unmap(cb_shadow, 0);
+    }
+    ID3D11ShaderResourceView* null_srv = nullptr;
+    context->PSSetShaderResources(7, 1, &null_srv);
+    context->OMSetRenderTargets(0, nullptr, local_shadow_dsv[layer]);
+    D3D11_VIEWPORT svp = {0.0f, 0.0f, static_cast<float>(kLocalShadowSize), static_cast<float>(kLocalShadowSize), 0.0f,
+                          1.0f};
+    context->RSSetViewports(1, &svp);
+    context->RSSetState(rs);
+    context->OMSetDepthStencilState(dss_write, 0);
+    context->OMSetBlendState(nullptr, nullptr, 0xFFFFFFFF);
+    context->VSSetConstantBuffers(2, 1, &cb_shadow);
+    context->PSSetShader(nullptr, nullptr, 0);
+    context->ClearDepthStencilView(local_shadow_dsv[layer], D3D11_CLEAR_DEPTH, 1.0f, 0);
+    in_shadow_pass_ = true;
+    return true;
+}
+
+void Rasterizer::GpuBackend::shadowDrawMesh(const Mesh& mesh) {
+    if (!in_shadow_pass_) return;
+    const size_t tri_count = mesh.indices.size() / 3;
+    if (tri_count == 0) return;
+    const size_t vertex_count_sz = tri_count * 3;
+    if (vertex_count_sz > 4000000) return;
+    const UINT vertex_count = static_cast<UINT>(vertex_count_sz);
+    ID3D11Buffer* bound_vb = nullptr;
+    if (mesh.revision > 0) {
+        bound_vb = cachedMeshBuffer(mesh, vertex_count);
+        if (!bound_vb) return;
+    } else {
+        if (vertex_count > 400000) return;
+        std::vector<MeshVertex> verts(vertex_count);
+        for (size_t i = 0; i < vertex_count; ++i) {
+            const Vertex& v = mesh.vertices[mesh.indices[i]];
+            MeshVertex& mv = verts[i];
+            mv.pos[0] = v.position.x; mv.pos[1] = v.position.y; mv.pos[2] = v.position.z;
+            mv.nrm[0] = v.normal.x; mv.nrm[1] = v.normal.y; mv.nrm[2] = v.normal.z;
+            mv.col[0] = v.color.x; mv.col[1] = v.color.y; mv.col[2] = v.color.z;
+        }
+        D3D11_BOX box = {0, 0, 0, static_cast<UINT>(sizeof(MeshVertex) * vertex_count), 1, 1};
+        context->UpdateSubresource(vb_mesh, 0, &box, verts.data(), 0, 0);
+        bound_vb = vb_mesh;
+    }
+    const UINT stride = sizeof(MeshVertex);
+    const UINT offset = 0;
+    context->IASetVertexBuffers(0, 1, &bound_vb, &stride, &offset);
+    context->IASetInputLayout(shadow_mesh_layout);
+    context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    context->VSSetShader(shadow_mesh_vs, nullptr, 0);
+    context->PSSetShader(nullptr, nullptr, 0);
+    context->Draw(vertex_count, 0);
+}
+
+void Rasterizer::GpuBackend::shadowDrawInstancedMesh(const Mesh& base_mesh,
+                                                     const std::vector<MeshInstance>& instances) {
+    if (!in_shadow_pass_ || instances.empty()) return;
+    const size_t tri_count = base_mesh.indices.size() / 3;
+    if (tri_count == 0) return;
+    const size_t vertex_count_sz = tri_count * 3;
+    if (vertex_count_sz > 4000000) return;
+    const UINT vertex_count = static_cast<UINT>(vertex_count_sz);
+    ID3D11Buffer* base_vb = cachedMeshBuffer(base_mesh, vertex_count);
+    if (!base_vb) return;
+    std::vector<InstanceVertex> data;
+    data.reserve(instances.size());
+    for (const MeshInstance& inst : instances) {
+        if (inst.unlit) continue;
+        data.push_back(makeInstanceVertex(inst));
+    }
+    const UINT shadow_count = static_cast<UINT>(data.size());
+    if (shadow_count == 0) return;
+    if (!ensureInstanceBuffer(shadow_count)) return;
+    D3D11_MAPPED_SUBRESOURCE mapped = {};
+    if (FAILED(context->Map(vb_instance, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped))) return;
+    std::memcpy(mapped.pData, data.data(), data.size() * sizeof(InstanceVertex));
+    context->Unmap(vb_instance, 0);
+    ID3D11Buffer* buffers[2] = {base_vb, vb_instance};
+    const UINT strides[2] = {sizeof(MeshVertex), sizeof(InstanceVertex)};
+    const UINT offsets[2] = {0, 0};
+    context->IASetVertexBuffers(0, 2, buffers, strides, offsets);
+    context->IASetInputLayout(shadow_inst_layout);
+    context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    context->VSSetShader(shadow_inst_vs, nullptr, 0);
+    context->PSSetShader(nullptr, nullptr, 0);
+    context->DrawInstanced(vertex_count, shadow_count, 0, 0);
+}
+
+void Rasterizer::GpuBackend::shadowEnd() {
+    in_shadow_pass_ = false;
+}
+
 void Rasterizer::GpuBackend::drawMesh(const Mesh& mesh, const Material& material) {
     flushLines();
     const size_t tri_count = mesh.indices.size() / 3;
@@ -976,9 +1601,11 @@ void Rasterizer::GpuBackend::drawMesh(const Mesh& mesh, const Material& material
     context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     context->VSSetShader(mesh_vs, nullptr, 0);
     context->PSSetShader(mesh_ps, nullptr, 0);
-    ID3D11ShaderResourceView* srvs[6] = {ov_srv, dist_srv, hi_srv, light_srv, tile_header_srv, tile_index_srv};
-    context->PSSetShaderResources(0, 6, srvs);
+    ID3D11ShaderResourceView* srvs[8] = {ov_srv,    dist_srv,           hi_srv,           light_srv,
+                                         tile_header_srv, tile_index_srv, shadow_srv, local_shadow_srv};
+    context->PSSetShaderResources(0, 8, srvs);
     context->PSSetSamplers(0, 1, &samp);
+    context->PSSetSamplers(1, 1, &samp_cmp);
     if (!material.depth_test) {
         context->OMSetDepthStencilState(dss_none, 0);
     } else {
@@ -1006,50 +1633,11 @@ void Rasterizer::GpuBackend::drawInstancedMesh(const Mesh& base_mesh, const std:
     if (!base_vb) return;
 
     const UINT instance_count = static_cast<UINT>(instances.size());
-    if (instance_count > vb_instance_capacity) {
-        UINT next_capacity = std::max<UINT>(64, vb_instance_capacity);
-        while (next_capacity < instance_count) next_capacity *= 2;
-        if (vb_instance) {
-            vb_instance->Release();
-            vb_instance = nullptr;
-        }
-        D3D11_BUFFER_DESC ibd = {};
-        ibd.Usage = D3D11_USAGE_DYNAMIC;
-        ibd.BindFlags = D3D11_BIND_VERTEX_BUFFER;
-        ibd.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
-        ibd.ByteWidth = sizeof(InstanceVertex) * next_capacity;
-        if (FAILED(device->CreateBuffer(&ibd, nullptr, &vb_instance))) {
-            vb_instance_capacity = 0;
-            return;
-        }
-        vb_instance_capacity = next_capacity;
-    }
+    if (!ensureInstanceBuffer(instance_count)) return;
 
     std::vector<InstanceVertex> data(instance_count);
     for (UINT i = 0; i < instance_count; ++i) {
-        const MeshInstance& inst = instances[i];
-        const Mat4 rot = Mat4::rotationEuler(inst.rotation);
-        const Mat4 model = Mat4::translation(inst.position) * rot * Mat4::scaling(inst.scale);
-        const Vec3 inv_scale(std::fabs(inst.scale.x) > 1e-6f ? 1.0f / inst.scale.x : 1e6f,
-                             std::fabs(inst.scale.y) > 1e-6f ? 1.0f / inst.scale.y : 1e6f,
-                             std::fabs(inst.scale.z) > 1e-6f ? 1.0f / inst.scale.z : 1e6f);
-        const Mat4 normal_mat = rot * Mat4::scaling(inv_scale);
-        InstanceVertex& dst = data[i];
-        for (int r = 0; r < 4; ++r) {
-            for (int c = 0; c < 4; ++c) dst.model[r * 4 + c] = model.m[r][c];
-        }
-        for (int r = 0; r < 3; ++r) {
-            for (int c = 0; c < 3; ++c) dst.normal[r * 4 + c] = normal_mat.m[r][c];
-            dst.normal[r * 4 + 3] = 0.0f;
-        }
-        dst.color[0] = inst.albedo.x;
-        dst.color[1] = inst.albedo.y;
-        dst.color[2] = inst.albedo.z;
-        dst.color[3] = 1.0f;
-        dst.draw[0] = inst.specular;
-        dst.draw[1] = inst.shininess;
-        dst.draw[2] = inst.unlit ? 1.0f : 0.0f;
-        dst.draw[3] = 0.0f;
+        data[i] = makeInstanceVertex(instances[i]);
     }
 
     D3D11_MAPPED_SUBRESOURCE mapped = {};
@@ -1073,9 +1661,11 @@ void Rasterizer::GpuBackend::drawInstancedMesh(const Mesh& base_mesh, const std:
     context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     context->VSSetShader(mesh_inst_vs, nullptr, 0);
     context->PSSetShader(mesh_ps, nullptr, 0);
-    ID3D11ShaderResourceView* srvs[6] = {ov_srv, dist_srv, hi_srv, light_srv, tile_header_srv, tile_index_srv};
-    context->PSSetShaderResources(0, 6, srvs);
+    ID3D11ShaderResourceView* srvs[8] = {ov_srv,    dist_srv,           hi_srv,           light_srv,
+                                         tile_header_srv, tile_index_srv, shadow_srv, local_shadow_srv};
+    context->PSSetShaderResources(0, 8, srvs);
     context->PSSetSamplers(0, 1, &samp);
+    context->PSSetSamplers(1, 1, &samp_cmp);
     context->OMSetDepthStencilState(dss_write, 0);
     context->DrawInstanced(vertex_count, instance_count, 0, 0);
 }
@@ -1154,8 +1744,15 @@ void Rasterizer::GpuBackend::shutdown() {
     release(tile_header_srv); release(tile_header_buffer);
     release(tile_index_srv); release(tile_index_buffer);
     release(samp);
+    release(samp_cmp);
     release(bs); release(dss_write); release(dss_test); release(dss_none); release(rs);
     release(vb_mesh); release(vb_instance); release(vb_line); release(cb_frame); release(cb_draw);
+    release(cb_shadow); release(shadow_srv); release(shadow_dsv); release(shadow_tex);
+    release(local_shadow_srv);
+    for (int layer = 0; layer < kLocalShadowLayerCount; ++layer) release(local_shadow_dsv[layer]);
+    release(local_shadow_tex);
+    release(shadow_mesh_layout); release(shadow_inst_layout);
+    release(shadow_mesh_vs); release(shadow_inst_vs);
     release(mesh_layout); release(instance_layout); release(line_layout);
     release(mesh_ps); release(mesh_vs); release(mesh_inst_vs); release(line_ps); release(line_vs);
     release(staging); release(resolve_target); release(depth_view); release(depth_target); release(color_view); release(color_target);
@@ -1213,6 +1810,52 @@ void Rasterizer::gpuDrawLine(const Vec3& a, const Vec3& b, const Vec3& color, fl
 
 void Rasterizer::gpuEnd() {
     if (gpu_ && gpu_->ready) gpu_->end(&gpu_canvas_, &gpu_w_, &gpu_h_);
+}
+
+bool Rasterizer::beginShadow(const ShadeEnv& env) { return gpuBeginShadow(env); }
+
+void Rasterizer::drawShadowMesh(const Mesh& mesh) { gpuDrawShadowMesh(mesh); }
+
+void Rasterizer::drawShadowInstancedMesh(const Mesh& base_mesh, const std::vector<MeshInstance>& instances) {
+    gpuDrawShadowInstancedMesh(base_mesh, instances);
+}
+
+void Rasterizer::endShadow() { gpuEndShadow(); }
+
+bool Rasterizer::gpuBeginShadow(const ShadeEnv& env) {
+    if (!gpu_) return false;
+    if (!gpu_->init_attempted) {
+        gpu_->init_attempted = true;
+        gpu_->ready = gpu_->init();
+    }
+    if (!gpu_->ready) return false;
+    return gpu_->shadowBegin(env);
+}
+
+bool Rasterizer::beginLocalShadow(const ShadeEnv& env, int light_index, int shadow_slot, int face) {
+    return gpuBeginLocalShadow(env, light_index, shadow_slot, face);
+}
+
+bool Rasterizer::gpuBeginLocalShadow(const ShadeEnv& env, int light_index, int shadow_slot, int face) {
+    if (!gpu_) return false;
+    if (!gpu_->init_attempted) {
+        gpu_->init_attempted = true;
+        gpu_->ready = gpu_->init();
+    }
+    if (!gpu_->ready) return false;
+    return gpu_->localShadowBegin(env, light_index, shadow_slot, face);
+}
+
+void Rasterizer::gpuDrawShadowMesh(const Mesh& mesh) {
+    if (gpu_ && gpu_->ready) gpu_->shadowDrawMesh(mesh);
+}
+
+void Rasterizer::gpuDrawShadowInstancedMesh(const Mesh& base_mesh, const std::vector<MeshInstance>& instances) {
+    if (gpu_ && gpu_->ready) gpu_->shadowDrawInstancedMesh(base_mesh, instances);
+}
+
+void Rasterizer::gpuEndShadow() {
+    if (gpu_ && gpu_->ready) gpu_->shadowEnd();
 }
 }  // namespace core
 }  // namespace cec

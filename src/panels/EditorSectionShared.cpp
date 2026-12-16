@@ -68,5 +68,35 @@ void drawPrimitiveIcon(Ui& ui, int kind, int x, int y, Rgba color) {
     }
 }
 
+void drawLightTypeIcon(Ui& ui, core::LightType type, int x, int y, Rgba color) {
+    switch (type) {
+        case core::LightType::Point:
+            ui.disk(x + 8, y + 8, 3, color);
+            ui.line(x + 8, y + 1, x + 8, y + 4, color);
+            ui.line(x + 8, y + 12, x + 8, y + 15, color);
+            ui.line(x + 1, y + 8, x + 4, y + 8, color);
+            ui.line(x + 12, y + 8, x + 15, y + 8, color);
+            ui.line(x + 3, y + 3, x + 5, y + 5, color);
+            ui.line(x + 11, y + 11, x + 13, y + 13, color);
+            ui.line(x + 13, y + 3, x + 11, y + 5, color);
+            ui.line(x + 5, y + 11, x + 3, y + 13, color);
+            break;
+        case core::LightType::Spot:
+            ui.disk(x + 3, y + 8, 2, color);
+            ui.line(x + 3, y + 8, x + 15, y + 2, color);
+            ui.line(x + 3, y + 8, x + 15, y + 14, color);
+            ui.line(x + 15, y + 2, x + 15, y + 14, color);
+            break;
+        case core::LightType::Directional:
+            for (int row = 0; row < 3; ++row) {
+                const int yy = y + 3 + row * 5;
+                ui.line(x + 2, yy, x + 14, yy, color);
+                ui.line(x + 14, yy, x + 10, yy - 3, color);
+                ui.line(x + 14, yy, x + 10, yy + 3, color);
+            }
+            break;
+    }
+}
+
 }  // namespace editor
 }  // namespace cec

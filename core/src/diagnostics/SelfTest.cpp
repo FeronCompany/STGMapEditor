@@ -97,7 +97,13 @@ int runCoreSelfTest() {
     // --- save / load round trip --------------------------------------------
     {
         const std::string path = "selftest_scene.stgmap";
-        world.addPointLight(Vec3(5.0f, 20.0f, 5.0f));
+        world.addLight(LightType::Point, Vec3(5.0f, 20.0f, 5.0f));
+        Light& spot_light = world.addLight(LightType::Spot, Vec3(1.0f, 22.0f, 3.0f));
+        spot_light.direction = Vec3(0.0f, 0.0f, -1.0f);
+        spot_light.cone_angle = 42.0f;
+        spot_light.attenuation = 1.25f;
+        Light& dir_light = world.addLight(LightType::Directional, Vec3(4.0f, 24.0f, 6.0f));
+        dir_light.attenuation = 0.75f;
         check(world.saveScene(path) == 0, "scene saved");
 
         World loaded;
@@ -107,11 +113,20 @@ int runCoreSelfTest() {
         check(loaded.objects().size() == world.objects().size(), "object count restored");
         check(loaded.regions().regions().size() == world.regions().regions().size(), "region definitions restored");
         check(loaded.regions().cellCount(1) == world.regions().cellCount(1), "region cells restored");
-        check(loaded.pointLights().size() == world.pointLights().size(), "point lights restored");
+        check(loaded.lights().size() == world.lights().size(), "lights restored");
         check(!loaded.objects().empty() && loaded.objects().front().name == world.objects().front().name,
               "object names restored");
-        check(!loaded.pointLights().empty() && loaded.pointLights().front().name == world.pointLights().front().name,
+        check(!loaded.lights().empty() && loaded.lights().front().name == world.lights().front().name,
               "light names restored");
+        bool light_params_ok = loaded.lights().size() == world.lights().size();
+        for (size_t i = 0; light_params_ok && i < loaded.lights().size(); ++i) {
+            const Light& a = loaded.lights()[i];
+            const Light& b = world.lights()[i];
+            light_params_ok = a.type == b.type && std::fabs(a.cone_angle - b.cone_angle) < 0.01f &&
+                              std::fabs(a.attenuation - b.attenuation) < 0.01f &&
+                              std::fabs(a.direction.z - b.direction.z) < 0.01f;
+        }
+        check(light_params_ok, "light types and parameters restored");
 
         float diff = 0.0f;
         for (size_t i = 0; i < loaded.terrain().heights().size() && i < world.terrain().heights().size(); ++i) {

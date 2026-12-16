@@ -59,7 +59,7 @@ void EditorApp::drawRightPanel() {
     const int content_bottom = help_y - 12;
     const core::Terrain& terrain = world_.terrain();
     const auto& regions = world_.regions().regions();
-    const auto& lights = world_.pointLights();
+    const auto& lights = world_.lights();
 
     if (ui_.collapseHeader(id++, cx, cy, cw, tr(Str::HeaderScene), scene_overview_expanded_)) {
         scene_overview_expanded_ = !scene_overview_expanded_;
@@ -93,6 +93,7 @@ void EditorApp::drawRightPanel() {
             if (ui_.listRow(id++, cx, cy, cw, 20, label.c_str(), selected)) {
                 selected_object_id_ = obj.id;
                 selected_light_ = -1;
+                light_axes_hidden_ = false;
                 openDockPanel(ToolMode::Object);
                 object_category_ = ObjectCategory::Basic;
                 setStatus(trf(Str::StatusObjectSelected, obj.id));
@@ -104,7 +105,7 @@ void EditorApp::drawRightPanel() {
         }
         for (size_t i = 0; i < lights.size(); ++i) {
             if (cy + 20 > object_limit) break;
-            const core::PointLight& light = lights[i];
+            const core::Light& light = lights[i];
             const std::string name =
                 light.name.empty() ? formatString("Light %d", static_cast<int>(i) + 1) : light.name;
             std::string label = formatString("L%d  %s", static_cast<int>(i) + 1, name.c_str());
@@ -112,6 +113,7 @@ void EditorApp::drawRightPanel() {
             if (ui_.listRow(id++, cx, cy, cw, 20, label.c_str(), selected)) {
                 selected_light_ = static_cast<int>(i);
                 selected_object_id_ = 0;
+                light_axes_hidden_ = false;
                 openDockPanel(ToolMode::Object);
                 object_category_ = ObjectCategory::Light;
                 if (transform_mode_ == TransformMode::Scale) transform_mode_ = TransformMode::Move;

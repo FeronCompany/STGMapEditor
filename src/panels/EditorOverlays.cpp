@@ -83,6 +83,18 @@ void EditorApp::drawCanvasOverlays() {
             ui_.stroke(sx - 6, sy - 6, 12, 12, hot ? theme::palette().accent : theme::palette().light_handle_ring);
             ui_.fill(sx - 2, sy - 2, 4, 4, theme::palette().light_handle_fill);
         }
+        float dhx = 0.0f, dhy = 0.0f;
+        if (!light_axes_hidden_ && lightDirectionHandleScreen(&dhx, &dhy)) {
+            const int dx_px = canvas_.x + static_cast<int>(dhx + 0.5f);
+            const int dy_px = canvas_.y + static_cast<int>(dhy + 0.5f);
+            const core::MouseState& m = input_.mouse;
+            const float mx = static_cast<float>(m.x - dx_px);
+            const float my = static_cast<float>(m.y - dy_px);
+            const bool hot = (mx * mx + my * my <= 14.0f * 14.0f);
+            ui_.fill(dx_px - 6, dy_px - 6, 12, 12, theme::palette().light_handle_bg);
+            ui_.stroke(dx_px - 6, dy_px - 6, 12, 12, hot ? theme::palette().accent : theme::palette().accent_soft);
+            ui_.fill(dx_px - 2, dy_px - 2, 4, 4, theme::palette().accent);
+        }
     }
 
     drawAxisIndicator();

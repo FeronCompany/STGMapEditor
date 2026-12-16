@@ -354,32 +354,61 @@ Vec3 Rasterizer::shade(const Vec3& world_pos, const Vec3& normal, const Vec3& al
     Vec3 ambient = lerp(env_.ambient_ground, env_.ambient_sky, n.y * 0.5f + 0.5f);
     Vec3 lighting = ambient;
 
-    float ndl = std::max(0.0f, dot(n, sun_to_light_));
+    const float raw_ndl = dot(n, sun_to_light_);
+    const float ndl = clampf((raw_ndl + 0.25f) / 1.25f, 0.0f, 1.0f);
     lighting += env_.sun.color * (env_.sun.intensity * ndl);
 
     Vec3 specular(0.0f);
-    if (want_specular && ndl > 0.0f) {
+    if (want_specular && raw_ndl > 0.0f) {
         Vec3 half_vec = normalize(sun_to_light_ + to_eye);
         float spec = std::pow(std::max(0.0f, dot(n, half_vec)), material.shininess);
         specular += env_.sun.color * (spec * material.specular * env_.sun.intensity);
     }
 
-    for (size_t i = 0; i < env_.points.size(); ++i) {
-        const PointLight& pl = env_.points[i];
-        Vec3 delta = pl.position - world_pos;
-        // 先用平方距离筛掉范围外的点光源，避免每个像素都做一次 sqrt。
-        float dist2 = dot(delta, delta);
-        if (dist2 > pl.radius * pl.radius || dist2 < 1e-10f) continue;
-        float dist = std::sqrt(dist2);
-        float falloff = 1.0f - dist / pl.radius;
-        falloff = falloff * falloff;
-        Vec3 l = delta * (1.0f / dist);
-        float lambert = std::max(0.0f, dot(n, l));
-        lighting += pl.color * (pl.intensity * falloff * lambert);
-        if (want_specular) {
+    for (size_t i = 0; i < env_.lights.size(); ++i) {
+        const Light& light = env_.lights[i];
+        const float radius = std::max(light.radius, 1e-3f);
+        const float atten = std::max(light.attenuation, 0.05f);
+        Vec3 delta = light.position - world_pos;
+        Vec3 l(0.0f, 1.0f, 0.0f);
+        float falloff = 0.0f;
+        float spot_factor = 1.0f;
+        if (light.type == LightType::Directional) {
+            // 定向光源：有效范围为沿传播方向的胶囊体，距离取到胶囊轴线的最近距离。
+            const float dir_len = length(light.direction);
+            const Vec3 dir = dir_len > 1e-5f ? light.direction * (1.0f / dir_len) : Vec3(0.0f, -1.0f, 0.0f);
+            const float cap_radius = directionalLightCapRadius(radius);
+            const float axis_len = std::max(0.0f, radius - cap_radius);
+            const float proj = clampf(dot(world_pos - light.position, dir), 0.0f, axis_len);
+            const Vec3 closest = light.position + dir * proj;
+            const float cap_dist = length(world_pos - closest);
+            if (cap_dist >= cap_radius) continue;
+            falloff = std::pow(std::max(0.0f, 1.0f - cap_dist / cap_radius), atten);
+            l = dir * -1.0f;
+        } else {
+            // 先用平方距离筛掉范围外的光源，避免每个像素都做一次 sqrt。
+            float dist2 = dot(delta, delta);
+            if (dist2 > radius * radius || dist2 < 1e-10f) continue;
+            float dist = std::sqrt(dist2);
+            l = delta * (1.0f / dist);
+            falloff = std::pow(std::max(0.0f, 1.0f - dist / radius), atten);
+            if (light.type == LightType::Spot) {
+                const float dir_len = length(light.direction);
+                const Vec3 dir = dir_len > 1e-5f ? light.direction * (1.0f / dir_len) : Vec3(0.0f, -1.0f, 0.0f);
+                const float half_angle = clampf(light.cone_angle, 1.0f, 89.0f) * kDegToRad;
+                const float cos_outer = std::cos(half_angle);
+                const float cos_inner = std::cos(half_angle * 0.75f);
+                const float cos_theta = dot(-l, dir);
+                spot_factor = smoothstepf((cos_theta - cos_outer) / std::max(1e-4f, cos_inner - cos_outer));
+            }
+        }
+        float lambert = clampf((dot(n, l) + 0.25f) / 1.25f, 0.0f, 1.0f);
+        const float weight = light.intensity * falloff * spot_factor;
+        lighting += light.color * (weight * lambert);
+        if (want_specular && weight > 0.0f) {
             Vec3 half_vec = normalize(l + to_eye);
             float spec = std::pow(std::max(0.0f, dot(n, half_vec)), material.shininess);
-            specular += pl.color * (spec * material.specular * pl.intensity * falloff);
+            specular += light.color * (spec * material.specular * weight);
         }
     }
 

@@ -11,6 +11,126 @@ namespace editor {
 
 namespace detail_editorscene {
 
+// 为方向向量构造一组正交基（camera-independent，用于绘制圆锥/定向箭头）。
+void lightBasis(const core::Vec3& dir, core::Vec3* out_right, core::Vec3* out_up) {
+    const core::Vec3 up_hint =
+        std::fabs(dir.y) > 0.95f ? core::Vec3(1.0f, 0.0f, 0.0f) : core::Vec3(0.0f, 1.0f, 0.0f);
+    const core::Vec3 right = core::normalize(core::cross(dir, up_hint));
+    if (out_right) *out_right = right;
+    if (out_up) *out_up = core::normalize(core::cross(right, dir));
+}
+
+// 以光源位置为球心的范围球线框（三组相互垂直的大圆），用于点光源与定向光源的范围标识。
+void drawRangeSphereWire(core::Rasterizer& rasterizer, const core::Vec3& origin, float radius,
+                         const core::Vec3& color, float alpha, int width_px) {
+    const int segments = 48;
+    for (int plane = 0; plane < 3; ++plane) {
+        std::vector<core::Vec3> points;
+        points.reserve(static_cast<size_t>(segments));
+        for (int k = 0; k < segments; ++k) {
+            const float angle = 6.2831853f * static_cast<float>(k) / static_cast<float>(segments);
+            const float c = std::cos(angle) * radius;
+            const float s = std::sin(angle) * radius;
+            if (plane == 0) points.push_back(origin + core::Vec3(c, 0.0f, s));
+            else if (plane == 1) points.push_back(origin + core::Vec3(c, s, 0.0f));
+            else points.push_back(origin + core::Vec3(0.0f, c, s));
+        }
+        rasterizer.drawPolyline(points, true, color, alpha, width_px, 0.0f);
+    }
+}
+
+// 定向光源范围标识：沿照射方向拉伸的胶囊体线框（圆柱 + 两端半球盖）。
+void drawCapsuleWire(core::Rasterizer& rasterizer, const core::Vec3& origin, const core::Vec3& dir,
+                     const core::Vec3& right, const core::Vec3& up, float length, float cap_radius,
+                     const core::Vec3& color, float alpha, int width_px) {
+    const core::Vec3 a = origin;
+    const core::Vec3 b = origin + dir * length;
+    const int ring_segments = 32;
+    for (int cap = 0; cap < 2; ++cap) {
+        const core::Vec3 c = cap == 0 ? a : b;
+        std::vector<core::Vec3> ring;
+        ring.reserve(static_cast<size_t>(ring_segments));
+        for (int k = 0; k < ring_segments; ++k) {
+            const float angle = 6.2831853f * static_cast<float>(k) / static_cast<float>(ring_segments);
+            ring.push_back(c + (right * std::cos(angle) + up * std::sin(angle)) * cap_radius);
+        }
+        rasterizer.drawPolyline(ring, true, color, alpha, width_px, 0.0f);
+    }
+    for (int k = 0; k < 4; ++k) {
+        const float angle = 1.5707963f * static_cast<float>(k);
+        const core::Vec3 radial = right * std::cos(angle) + up * std::sin(angle);
+        rasterizer.drawLine(a + radial * cap_radius, b + radial * cap_radius, color, alpha, true, 0.0f, 0.0f, 0.0f,
+                            width_px);
+    }
+    const int arc_segments = 12;
+    for (int cap = 0; cap < 2; ++cap) {
+        const core::Vec3 c = cap == 0 ? a : b;
+        const core::Vec3 axis = cap == 0 ? dir * -1.0f : dir;
+        for (int plane = 0; plane < 2; ++plane) {
+            const core::Vec3 radial_axis = plane == 0 ? right : up;
+            std::vector<core::Vec3> arc;
+            arc.reserve(static_cast<size_t>(arc_segments + 1));
+            for (int k = 0; k <= arc_segments; ++k) {
+                const float t = 1.5707963f * static_cast<float>(k) / static_cast<float>(arc_segments);
+                arc.push_back(c + axis * (cap_radius * std::sin(t)) + radial_axis * (cap_radius * std::cos(t)));
+            }
+            rasterizer.drawPolyline(arc, false, color, alpha, width_px, 0.0f);
+        }
+    }
+}
+
+// 按光源类型绘制范围可视化：点光源为三组大圆，圆锥光源为锥体线框，定向光源为胶囊体加平行箭头。
+void drawLightScopeWire(core::Rasterizer& rasterizer, const core::Light& light, const core::Vec3& color, float alpha,
+                        int width_px) {
+    const core::Vec3 origin = light.position;
+    const float radius = std::max(1.0f, light.radius);
+    if (light.type == core::LightType::Point) {
+        drawRangeSphereWire(rasterizer, origin, radius, color, alpha, width_px);
+        return;
+    }
+
+    core::Vec3 dir = light.direction;
+    const float dir_len = core::length(dir);
+    dir = dir_len > 1e-5f ? dir * (1.0f / dir_len) : core::Vec3(0.0f, -1.0f, 0.0f);
+    core::Vec3 right(1.0f, 0.0f, 0.0f), up(0.0f, 1.0f, 0.0f);
+    lightBasis(dir, &right, &up);
+
+    if (light.type == core::LightType::Spot) {
+        const float half = core::clampf(light.cone_angle, 1.0f, 89.0f) * core::kDegToRad;
+        const int segments = 32;
+        std::vector<core::Vec3> boundary;
+        boundary.reserve(static_cast<size_t>(segments));
+        for (int k = 0; k < segments; ++k) {
+            const float angle = 6.2831853f * static_cast<float>(k) / static_cast<float>(segments);
+            const core::Vec3 radial = right * std::cos(angle) + up * std::sin(angle);
+            const core::Vec3 ray_dir = dir * std::cos(half) + radial * std::sin(half);
+            boundary.push_back(origin + ray_dir * radius);
+        }
+        rasterizer.drawPolyline(boundary, true, color, alpha, width_px, 0.0f);
+        for (int k = 0; k < 8; ++k) {
+            rasterizer.drawLine(origin, boundary[static_cast<size_t>(k * segments / 8)], color, alpha, true, 0.0f,
+                                0.0f, 0.0f, width_px);
+        }
+        rasterizer.drawLine(origin, origin + dir * radius, color, alpha * 0.8f, true, 0.0f, 0.0f, 0.0f, width_px);
+        return;
+    }
+
+    const float cap_radius = core::directionalLightCapRadius(radius);
+    const float axis_len = std::max(0.0f, radius - cap_radius);
+    drawCapsuleWire(rasterizer, origin, dir, right, up, axis_len, cap_radius, color, alpha * 0.8f, width_px);
+    const float arrow_len = std::max(8.0f, std::min(radius, 120.0f) * 0.55f);
+    const float spread = std::max(2.0f, radius * 0.12f);
+    const core::Vec3 offsets[3] = {core::Vec3(0.0f), right * spread, up * spread};
+    for (int i = 0; i < 3; ++i) {
+        const core::Vec3 start = origin + offsets[i] - dir * (arrow_len * 0.2f);
+        const core::Vec3 tip = start + dir * arrow_len;
+        rasterizer.drawLine(start, tip, color, alpha, true, 0.0f, 0.0f, 0.0f, width_px);
+        const core::Vec3 back = tip - dir * (arrow_len * 0.25f);
+        rasterizer.drawLine(tip, back + right * (arrow_len * 0.14f), color, alpha, true, 0.0f, 0.0f, 0.0f, width_px);
+        rasterizer.drawLine(tip, back - right * (arrow_len * 0.14f), color, alpha, true, 0.0f, 0.0f, 0.0f, width_px);
+    }
+}
+
 // 绘制随物体一起旋转的定向包围盒（局部 AABB 经旋转/缩放/平移后的 12 条棱边）。
 void drawObjectWireBox(core::Rasterizer& rasterizer, const core::World& world, const core::SceneObject& obj,
                        const core::Vec3& color, float alpha, int width_px) {
@@ -73,6 +193,61 @@ void EditorApp::renderScene() {
         env.overlay.strength = 0.0f;
     }
 
+    // Placed primitives：按图元种类分批实例化绘制。
+    // 基础网格常驻 GPU，每帧只上传逐实例变换与材质参数，同图元物体合并为一次 DrawInstanced。
+    const int kind_count = core::primitiveKindCount();
+    std::vector<std::vector<core::MeshInstance>> batches(static_cast<size_t>(kind_count));
+    const core::SceneObject* hovered_obj = nullptr;
+    for (const core::SceneObject& obj : world_.objects()) {
+        const core::Vec3 base = core::decodeColor(obj.color);
+        const bool hovered = (hover_object_id_ != 0 && obj.id == hover_object_id_);
+        core::MeshInstance inst;
+        inst.position = obj.position;
+        inst.rotation = obj.rotation;
+        inst.scale = obj.scale;
+        inst.albedo = base;
+        inst.specular = 0.35f;
+        inst.shininess = 42.0f;
+        if (hovered) {
+            inst.albedo = core::Vec3(std::min(1.0f, base.x * 1.55f + 0.18f),
+                                     std::min(1.0f, base.y * 1.55f + 0.14f),
+                                     std::min(1.0f, base.z * 1.55f + 0.05f));
+            inst.specular = 0.85f;
+            inst.shininess = 64.0f;
+            hovered_obj = &obj;
+        }
+        const int kind = static_cast<int>(obj.kind);
+        if (kind >= 0 && kind < kind_count) batches[static_cast<size_t>(kind)].push_back(inst);
+    }
+
+    // 太阳阴影预通道：先渲染地形与物体的投影深度，主通道着色时采样。
+    if (rasterizer_.beginShadow(env)) {
+        rasterizer_.drawShadowMesh(world_.terrain().renderMesh());
+        for (int kind = 0; kind < kind_count; ++kind) {
+            const auto& list = batches[static_cast<size_t>(kind)];
+            if (list.empty()) continue;
+            rasterizer_.drawShadowInstancedMesh(world_.primitive(static_cast<core::PrimitiveKind>(kind)), list);
+        }
+        rasterizer_.endShadow();
+    }
+
+    // 局部光源阴影预通道：前 kLocalShadowSlots 个点/圆锥/定向光源各自渲染阴影图。
+    const int local_shadow_slots = std::min<int>(core::kLocalShadowSlots, static_cast<int>(env.lights.size()));
+    for (int slot = 0; slot < local_shadow_slots; ++slot) {
+        const core::Light& light = env.lights[static_cast<size_t>(slot)];
+        const int face_count = light.type == core::LightType::Point ? 6 : 1;
+        for (int face = 0; face < face_count; ++face) {
+            if (!rasterizer_.beginLocalShadow(env, slot, slot, face)) continue;
+            rasterizer_.drawShadowMesh(world_.terrain().renderMesh());
+            for (int kind = 0; kind < kind_count; ++kind) {
+                const auto& list = batches[static_cast<size_t>(kind)];
+                if (list.empty()) continue;
+                rasterizer_.drawShadowInstancedMesh(world_.primitive(static_cast<core::PrimitiveKind>(kind)), list);
+            }
+            rasterizer_.endShadow();
+        }
+    }
+
     rasterizer_.begin(frame_, env, camera_.view(), camera_.projection());
 
     // 先画地形再画底平面：底平面几乎覆盖全屏，后画时绝大部分像素会被早深测直接刷掉，
@@ -115,41 +290,14 @@ void EditorApp::renderScene() {
         }
     }
 
-    // Placed primitives：按图元种类分批实例化绘制。
-    // 基础网格常驻 GPU，每帧只上传逐实例变换与材质参数，同图元物体合并为一次 DrawInstanced。
-    {
-        const int kind_count = core::primitiveKindCount();
-        std::vector<std::vector<core::MeshInstance>> batches(static_cast<size_t>(kind_count));
-        const core::SceneObject* hovered_obj = nullptr;
-        for (const core::SceneObject& obj : world_.objects()) {
-            const core::Vec3 base = core::decodeColor(obj.color);
-            const bool hovered = (hover_object_id_ != 0 && obj.id == hover_object_id_);
-            core::MeshInstance inst;
-            inst.position = obj.position;
-            inst.rotation = obj.rotation;
-            inst.scale = obj.scale;
-            inst.albedo = base;
-            inst.specular = 0.35f;
-            inst.shininess = 42.0f;
-            if (hovered) {
-                inst.albedo = core::Vec3(std::min(1.0f, base.x * 1.55f + 0.18f),
-                                         std::min(1.0f, base.y * 1.55f + 0.14f),
-                                         std::min(1.0f, base.z * 1.55f + 0.05f));
-                inst.specular = 0.85f;
-                inst.shininess = 64.0f;
-                hovered_obj = &obj;
-            }
-            const int kind = static_cast<int>(obj.kind);
-            if (kind >= 0 && kind < kind_count) batches[static_cast<size_t>(kind)].push_back(inst);
-        }
-        for (int kind = 0; kind < kind_count; ++kind) {
-            const auto& list = batches[static_cast<size_t>(kind)];
-            if (list.empty()) continue;
-            rasterizer_.drawInstancedMesh(world_.primitive(static_cast<core::PrimitiveKind>(kind)), list);
-        }
-        if (hovered_obj && hovered_obj->id != selected_object_id_) {
-            drawObjectWireBox(rasterizer_, world_, *hovered_obj, core::Vec3(1.0f, 0.86f, 0.40f), 0.80f, 2);
-        }
+    // 绘制已分批的物体（批次已在阴影预通道前构建好）。
+    for (int kind = 0; kind < kind_count; ++kind) {
+        const auto& list = batches[static_cast<size_t>(kind)];
+        if (list.empty()) continue;
+        rasterizer_.drawInstancedMesh(world_.primitive(static_cast<core::PrimitiveKind>(kind)), list);
+    }
+    if (hovered_obj && hovered_obj->id != selected_object_id_) {
+        drawObjectWireBox(rasterizer_, world_, *hovered_obj, core::Vec3(1.0f, 0.86f, 0.40f), 0.80f, 2);
     }
 
     // Administrative region overlay.
@@ -266,23 +414,10 @@ void EditorApp::drawPlacementGhost() {
                                                  core::Vec3(bulb * 0.58f, bulb * 0.68f, bulb * 0.58f));
         rasterizer_.drawMesh(base, mat);
 
-        const core::PointLight defaults;
-        const float radius = std::max(1.0f, defaults.radius);
-        const int segments = 48;
+        core::Light preview = core::defaultLight(place_light_type_);
+        preview.position = pos;
         const core::Vec3 white(1.0f, 1.0f, 1.0f);
-        for (int plane = 0; plane < 3; ++plane) {
-            std::vector<core::Vec3> points;
-            points.reserve(static_cast<size_t>(segments));
-            for (int k = 0; k < segments; ++k) {
-                const float angle = 6.2831853f * static_cast<float>(k) / static_cast<float>(segments);
-                const float c = std::cos(angle) * radius;
-                const float s = std::sin(angle) * radius;
-                if (plane == 0) points.push_back(pos + core::Vec3(c, 0.0f, s));
-                else if (plane == 1) points.push_back(pos + core::Vec3(c, s, 0.0f));
-                else points.push_back(pos + core::Vec3(0.0f, c, s));
-            }
-            rasterizer_.drawPolyline(points, true, white, 0.20f, 1, 0.0f);
-        }
+        drawLightScopeWire(rasterizer_, preview, white, 0.20f, 1);
         const core::Terrain& terrain = world_.terrain();
         const core::Vec3 ground(hover_point_.x, terrain.worldHeight(hover_point_.x, hover_point_.z) + 0.35f,
                                 hover_point_.z);
@@ -343,15 +478,15 @@ void EditorApp::drawSelectionGizmo() {
 }
 
 void EditorApp::drawLightGizmos() {
-    const auto& lights = world_.pointLights();
+    const auto& lights = world_.lights();
 
-    // 点光源本体：白色灯泡（白色发光球体 + 灯座），统一使用实例化绘制。
+    // 光源本体：白色灯泡（白色发光球体 + 灯座），统一使用实例化绘制。
     if (!lights.empty()) {
         std::vector<core::MeshInstance> globes;
         std::vector<core::MeshInstance> bases;
         globes.reserve(lights.size());
         bases.reserve(lights.size());
-        for (const core::PointLight& light : lights) {
+        for (const core::Light& light : lights) {
             // 灯泡大小随相机距离缩放，保证拉远时依然清晰可见（类似引擎里的图标/公告板）。
             const float dist = core::length(camera_.position() - light.position);
             const float bulb = core::clampf(dist * 0.018f, 2.0f, 30.0f);
@@ -375,27 +510,21 @@ void EditorApp::drawLightGizmos() {
         rasterizer_.drawInstancedMesh(world_.primitive(core::PrimitiveKind::Cylinder), bases);
     }
 
-    // 白色球状辅助线：三组相互垂直的大圆表示点光源的辐射范围（半径 = light.radius）。
-    const int segments = 48;
+    // 范围辅助线：按类型绘制点光源大圆 / 圆锥锥体 / 定向范围球与平行箭头。
     for (size_t i = 0; i < lights.size(); ++i) {
-        const core::PointLight& light = lights[i];
+        const core::Light& light = lights[i];
         const bool selected = (static_cast<int>(i) == selected_light_);
-        const core::Vec3 white(1.0f, 1.0f, 1.0f);
-        const float radius = std::max(1.0f, light.radius);
         const float alpha = selected ? 0.62f : 0.22f;
         const int width = selected ? 2 : 1;
-        for (int plane = 0; plane < 3; ++plane) {
-            std::vector<core::Vec3> points;
-            points.reserve(static_cast<size_t>(segments));
-            for (int k = 0; k < segments; ++k) {
-                const float angle = 6.2831853f * static_cast<float>(k) / static_cast<float>(segments);
-                const float c = std::cos(angle) * radius;
-                const float s = std::sin(angle) * radius;
-                if (plane == 0) points.push_back(light.position + core::Vec3(c, 0.0f, s));
-                else if (plane == 1) points.push_back(light.position + core::Vec3(c, s, 0.0f));
-                else points.push_back(light.position + core::Vec3(0.0f, c, s));
+        drawLightScopeWire(rasterizer_, light, core::Vec3(1.0f, 1.0f, 1.0f), alpha, width);
+        if (selected && light.type != core::LightType::Point) {
+            const float dir_len = core::length(light.direction);
+            if (dir_len > 1e-5f) {
+                const core::Vec3 handle =
+                    light.position + light.direction * (lightDirectionHandleLength(light.position) / dir_len);
+                rasterizer_.drawLine(light.position, handle, core::Vec3(0.45f, 0.88f, 1.0f), 0.85f, true, 0.0f, 0.0f,
+                                     0.0f, 2);
             }
-            rasterizer_.drawPolyline(points, true, white, alpha, width, 0.0f);
         }
     }
 

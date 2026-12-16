@@ -18,6 +18,20 @@ namespace detail_world {
 
 const char* kKindNames[] = {"Cube", "Sphere", "Cylinder", "Cone", "Pyramid", "Torus"};
 const char* kKindKeys[] = {"cube", "sphere", "cylinder", "cone", "pyramid", "torus"};
+const char* kLightTypeKeys[] = {"point", "spot", "directional"};
+
+const char* lightTypeKey(LightType type) {
+    const int index = static_cast<int>(type);
+    if (index < 0 || index >= 3) return kLightTypeKeys[0];
+    return kLightTypeKeys[index];
+}
+
+LightType lightTypeFromKey(const std::string& key) {
+    for (int i = 0; i < 3; ++i) {
+        if (key == kLightTypeKeys[i]) return static_cast<LightType>(i);
+    }
+    return LightType::Point;
+}
 
 std::string sanitizeName(const std::string& name) {
     std::string out = name;
@@ -60,6 +74,26 @@ PrimitiveKind primitiveKindFromKey(const std::string& key) {
     return PrimitiveKind::Cube;
 }
 
+Light defaultLight(LightType type) {
+    Light light;
+    light.type = type;
+    if (type == LightType::Spot) {
+        light.color = Vec3(1.0f, 0.86f, 0.62f);
+        light.intensity = 3.0f;
+        light.radius = 55.0f;
+        light.cone_angle = 32.0f;
+        light.attenuation = 2.0f;
+        light.direction = normalize(Vec3(0.0f, -1.0f, 0.0f));
+    } else if (type == LightType::Directional) {
+        light.color = Vec3(0.86f, 0.92f, 1.0f);
+        light.intensity = 2.0f;
+        light.radius = 120.0f;
+        light.attenuation = 1.5f;
+        light.direction = normalize(Vec3(-0.35f, -0.85f, -0.4f));
+    }
+    return light;
+}
+
 int World::init(int cells_x, int cells_z, float cell_size) {
     int ret = terrain_.init(cells_x, cells_z, cell_size);
     if (ret != 0) return ret;
@@ -77,7 +111,7 @@ int World::init(int cells_x, int cells_z, float cell_size) {
     sun_.color = Vec3(1.0f, 0.94f, 0.82f);
     sun_.intensity = 1.45f;
 
-    point_lights_.clear();
+    lights_.clear();
     objects_.clear();
     next_object_id_ = 1;
     LOG_FILE_INFO("world created {}x{} cells", cells_x, cells_z);
@@ -88,7 +122,7 @@ int World::destroy() {
     terrain_.destroy();
     region_map_.destroy();
     objects_.clear();
-    point_lights_.clear();
+    lights_.clear();
     for (auto& mesh : primitives_) mesh.clear();
     return 0;
 }
@@ -112,7 +146,7 @@ int World::buildDemoScene(int seed) {
     region_map_.paintWorld(terrain_, Vec3(-half * 0.62f, 0.0f, half * 0.52f), half * 0.34f, id_west);
 
     objects_.clear();
-    point_lights_.clear();
+    lights_.clear();
     next_object_id_ = 1;
 
     auto place = [&](PrimitiveKind kind, float wx, float wz, float size, const Vec3& color) {
@@ -145,26 +179,26 @@ int World::buildDemoScene(int seed) {
         return Vec3(x, base + lift, z);
     };
 
-    PointLight lamp;
+    Light lamp;
     lamp.name = makeUniqueName("Light 1");
     lamp.position = lightAt(-18.0f, 28.0f, 26.0f);
     lamp.color = Vec3(1.0f, 0.74f, 0.42f);
     lamp.intensity = 3.6f;
     lamp.radius = 75.0f;
-    point_lights_.push_back(lamp);
+    lights_.push_back(lamp);
 
-    PointLight cool;
+    Light cool;
     cool.name = makeUniqueName("Light 2");
     cool.position = lightAt(30.0f, 38.0f, 32.0f);
     cool.color = Vec3(0.48f, 0.72f, 1.0f);
     cool.intensity = 2.8f;
     cool.radius = 65.0f;
-    point_lights_.push_back(cool);
+    lights_.push_back(cool);
 
     region_map_.markDirty();
     terrain_.markDirty();
     LOG_FILE_INFO("demo scene built: {} objects, {} regions, {} lights", objects_.size(),
-                  region_map_.regions().size() - 1, point_lights_.size());
+                  region_map_.regions().size() - 1, lights_.size());
     return 0;
 }
 
@@ -202,17 +236,17 @@ const SceneObject* World::findObject(int object_id) const {
     return nullptr;
 }
 
-PointLight& World::addPointLight(const Vec3& position) {
-    PointLight light;
-    light.name = makeUniqueName("Light " + std::to_string(point_lights_.size() + 1));
+Light& World::addLight(LightType type, const Vec3& position) {
+    Light light = defaultLight(type);
     light.position = position;
-    point_lights_.push_back(light);
-    return point_lights_.back();
+    light.name = makeUniqueName("Light " + std::to_string(lights_.size() + 1));
+    lights_.push_back(light);
+    return lights_.back();
 }
 
-void World::removePointLight(int index) {
-    if (index < 0 || index >= static_cast<int>(point_lights_.size())) return;
-    point_lights_.erase(point_lights_.begin() + index);
+void World::removeLight(int index) {
+    if (index < 0 || index >= static_cast<int>(lights_.size())) return;
+    lights_.erase(lights_.begin() + index);
 }
 
 bool World::isNameTaken(const std::string& name, int ignore_object_id, int ignore_light_index) const {
@@ -222,9 +256,9 @@ bool World::isNameTaken(const std::string& name, int ignore_object_id, int ignor
         if (obj.id == ignore_object_id) continue;
         if (canonicalName(obj.name) == key) return true;
     }
-    for (int i = 0; i < static_cast<int>(point_lights_.size()); ++i) {
+    for (int i = 0; i < static_cast<int>(lights_.size()); ++i) {
         if (i == ignore_light_index) continue;
-        if (canonicalName(point_lights_[static_cast<size_t>(i)].name) == key) return true;
+        if (canonicalName(lights_[static_cast<size_t>(i)].name) == key) return true;
     }
     return false;
 }
@@ -290,7 +324,7 @@ ShadeEnv World::makeShadeEnv(const Vec3& eye) const {
     ShadeEnv env;
     env.eye = eye;
     env.sun = sun_;
-    env.points = point_lights_;
+    env.lights = lights_;
     const float sun_scale = clampf(sun_.intensity / 1.45f, 0.06f, 1.0f);
     env.ambient_sky = (decodeColor(skyZenith()) * 0.60f + Vec3(0.025f)) * sun_scale;
     env.ambient_ground = decodeColor(skyGround()) * 0.45f * sun_scale;
@@ -298,6 +332,8 @@ ShadeEnv World::makeShadeEnv(const Vec3& eye) const {
     env.fog_density = 0.00040f;
     env.sky_zenith = decodeColor(skyZenith());
     env.sky_ground = decodeColor(skyGround());
+    env.shadow_center = Vec3(0.0f, 20.0f, 0.0f);
+    env.shadow_extent = std::max(terrain_.sizeX(), terrain_.sizeZ()) * 0.75f + 160.0f;
 
     // 地面着色层（行政区划）：直接把覆盖图交给着色器，逐像素调制地表反照率。
     env.overlay.texels = region_map_.overlayTexels();
@@ -336,7 +372,7 @@ int World::saveScene(const std::string& path) const {
 
 std::string World::saveSceneToString() const {
     std::ostringstream out;
-    out << "cec_scene 4\n";
+    out << "cec_scene 5\n";
     out << "grid " << terrain_.cellsX() << ' ' << terrain_.cellsZ() << ' ' << terrain_.cellSize() << "\n";
 
     const std::vector<float>& heights = terrain_.heights();
@@ -371,10 +407,12 @@ std::string World::saveSceneToString() const {
     out << "sun " << sun_.direction.x << ' ' << sun_.direction.y << ' ' << sun_.direction.z << ' ' << sun_.color.x
         << ' ' << sun_.color.y << ' ' << sun_.color.z << ' ' << sun_.intensity << "\n";
 
-    out << "lights " << point_lights_.size() << "\n";
-    for (const PointLight& pl : point_lights_) {
-        out << pl.position.x << ' ' << pl.position.y << ' ' << pl.position.z << ' ' << pl.color.x << ' '
-            << pl.color.y << ' ' << pl.color.z << ' ' << pl.intensity << ' ' << pl.radius << ' ' << std::quoted(pl.name)
+    out << "lights " << lights_.size() << "\n";
+    for (const Light& light : lights_) {
+        out << lightTypeKey(light.type) << ' ' << light.position.x << ' ' << light.position.y << ' '
+            << light.position.z << ' ' << light.direction.x << ' ' << light.direction.y << ' ' << light.direction.z
+            << ' ' << light.color.x << ' ' << light.color.y << ' ' << light.color.z << ' ' << light.intensity << ' '
+            << light.radius << ' ' << light.cone_angle << ' ' << light.attenuation << ' ' << std::quoted(light.name)
             << "\n";
     }
 
@@ -476,25 +514,38 @@ int World::loadSceneFromString(const std::string& text) {
     size_t light_count = 0;
     in >> token >> light_count;
     if (token == "lights") {
-        point_lights_.clear();
+        lights_.clear();
         std::string line;
         std::getline(in, line);  // 吃掉 lights 行尾
         for (size_t i = 0; i < light_count; ++i) {
             if (!std::getline(in, line)) break;
             std::istringstream row(line);
-            PointLight pl;
-            row >> pl.position.x >> pl.position.y >> pl.position.z >> pl.color.x >> pl.color.y >> pl.color.z >>
-                pl.intensity >> pl.radius;
-            if (version >= 4) {
-                row >> std::quoted(pl.name);
+            Light light;
+            if (version >= 5) {
+                std::string type_key;
+                row >> type_key >> light.position.x >> light.position.y >> light.position.z >> light.direction.x >>
+                    light.direction.y >> light.direction.z >> light.color.x >> light.color.y >> light.color.z >>
+                    light.intensity >> light.radius >> light.cone_angle >> light.attenuation >> std::quoted(light.name);
+                light.type = lightTypeFromKey(type_key);
+                if (length(light.direction) > 1e-5f) light.direction = normalize(light.direction);
             } else {
-                // 旧版本光源带 3 个旋转分量，读取时跳过（点光源不再支持旋转）。
-                float rx = 0.0f, ry = 0.0f, rz = 0.0f;
-                row >> rx >> ry >> rz;
-                if (version >= 3) row >> std::quoted(pl.name);
+                row >> light.position.x >> light.position.y >> light.position.z >> light.color.x >> light.color.y >>
+                    light.color.z >> light.intensity >> light.radius;
+                if (version >= 4) {
+                    row >> std::quoted(light.name);
+                } else {
+                    // 旧版本光源带 3 个旋转分量，读取时跳过（点光源不再支持旋转）。
+                    float rx = 0.0f, ry = 0.0f, rz = 0.0f;
+                    row >> rx >> ry >> rz;
+                    if (version >= 3) row >> std::quoted(light.name);
+                }
+                light.type = LightType::Point;
+                light.direction = Vec3(0.0f, -1.0f, 0.0f);
             }
-            if (pl.name.empty()) pl.name = "Light " + std::to_string(i + 1);
-            point_lights_.push_back(pl);
+            if (light.name.empty()) light.name = "Light " + std::to_string(i + 1);
+            if (light.radius < 1.0f) light.radius = 1.0f;
+            if (light.attenuation < 0.05f) light.attenuation = 0.05f;
+            lights_.push_back(light);
         }
     }
 

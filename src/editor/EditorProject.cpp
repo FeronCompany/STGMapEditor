@@ -130,6 +130,8 @@ void EditorApp::resetAfterWorldLoaded() {
     light_drag_undo_ = false;
     dragging_light_radius_ = false;
     light_radius_undo_ = false;
+    light_axes_hidden_ = false;
+    gizmo_drag_direction_ = false;
     gizmo_drag_axis_ = -1;
     place_enabled_ = false;
     camera_.focus(core::Vec3(0.0f, 20.0f, 0.0f), 305.0f);

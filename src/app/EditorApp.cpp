@@ -354,10 +354,11 @@ void EditorApp::deleteSelectedObject() {
 }
 
 void EditorApp::deleteSelectedLight() {
-    if (selected_light_ < 0 || selected_light_ >= static_cast<int>(world_.pointLights().size())) return;
+    if (selected_light_ < 0 || selected_light_ >= static_cast<int>(world_.lights().size())) return;
     pushUndo(Str::UndoDeleteLight);
-    world_.removePointLight(selected_light_);
+    world_.removeLight(selected_light_);
     selected_light_ = -1;
+    light_axes_hidden_ = false;
     setStatus(tr(Str::StatusLightDeleted));
 }
 

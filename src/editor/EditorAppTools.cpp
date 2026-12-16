@@ -68,7 +68,7 @@ void EditorApp::handleObjectTool() {
     const core::MouseState& m = input_.mouse;
     const int canvas_x = m.x - canvas_.x;
     const int canvas_y = m.y - canvas_.y;
-    const int light_count = static_cast<int>(world_.pointLights().size());
+    const int light_count = static_cast<int>(world_.lights().size());
 
     // 正在拖动光源范围球手柄：按鼠标到光源中心投影的距离调整辐射半径。
     if (dragging_light_radius_) {
@@ -78,12 +78,14 @@ void EditorApp::handleObjectTool() {
             return;
         }
         if (selected_light_ >= 0 && selected_light_ < light_count) {
+            core::Light& light = world_.lights()[static_cast<size_t>(selected_light_)];
+            const float max_radius = core::maxLightRange(light.type);
             float cx = 0.0f, cy = 0.0f, hx = 0.0f, hy = 0.0f, ppm = 1.0f;
             if (lightRangeHandleScreen(&cx, &cy, &hx, &hy, &ppm)) {
                 const float dx = static_cast<float>(canvas_x) - cx;
                 const float dy = static_cast<float>(canvas_y) - cy;
-                const float radius = core::clampf(std::sqrt(dx * dx + dy * dy) / std::max(ppm, 1e-4f), 5.0f, 140.0f);
-                core::PointLight& light = world_.pointLights()[static_cast<size_t>(selected_light_)];
+                const float radius = core::clampf(std::sqrt(dx * dx + dy * dy) / std::max(ppm, 1e-4f), 5.0f,
+                                                  max_radius);
                 if (std::fabs(radius - light.radius) > 0.01f) {
                     if (!light_radius_undo_) {
                         pushUndo(Str::UndoResizeLight);
@@ -100,6 +102,7 @@ void EditorApp::handleObjectTool() {
     if (!canvas_.contains(m.x, m.y)) {
         if (!m.left) {
             gizmo_drag_axis_ = -1;
+            gizmo_drag_direction_ = false;
             dragging_light_ = false;
             light_drag_active_ = false;
             light_drag_undo_ = false;
@@ -120,7 +123,7 @@ void EditorApp::handleObjectTool() {
         light_drag_accum_ += std::fabs(static_cast<float>(m.delta_x)) + std::fabs(static_cast<float>(m.delta_y));
         if (!light_drag_active_ && light_drag_accum_ > 4.0f) light_drag_active_ = true;
         if (light_drag_active_ && hover_valid_ && selected_light_ >= 0 && selected_light_ < light_count) {
-            core::PointLight& light = world_.pointLights()[selected_light_];
+            core::Light& light = world_.lights()[static_cast<size_t>(selected_light_)];
             core::Vec3 target = hover_point_ + light_drag_offset_;
             if (core::length(target - light.position) > 0.01f) {
                 if (!light_drag_undo_) {
@@ -150,6 +153,19 @@ void EditorApp::handleObjectTool() {
     }
 
     if (m.left_pressed) {
+        // 方向柄激活前点击方向柄会切换到方向编辑模式；激活后该位置由 XYZ 轴接管交互。
+        if (!light_axes_hidden_ && selected_light_ >= 0 && selected_light_ < light_count) {
+            float hx = 0.0f, hy = 0.0f;
+            if (lightDirectionHandleScreen(&hx, &hy)) {
+                const float dx = static_cast<float>(canvas_x) - hx;
+                const float dy = static_cast<float>(canvas_y) - hy;
+                if (dx * dx + dy * dy <= 14.0f * 14.0f) {
+                    light_axes_hidden_ = true;
+                    return;
+                }
+            }
+        }
+
         // 优先命中 gizmo 的轴（只有已选中物体时才有）
         int axis = pickGizmoAxis(canvas_x, canvas_y);
         if (axis >= 0) {
@@ -175,10 +191,11 @@ void EditorApp::handleObjectTool() {
         // Shift + 左键：沿用原光源工具的手势，在地面落点新建点光源（仅非放置模式）
         if (input_.shift && hover_valid_ && !place_enabled_) {
             pushUndo(Str::UndoAddLight);
-            world_.addPointLight(lightPlacementPosition());
+            world_.addLight(place_light_type_, lightPlacementPosition());
             selected_light_ = light_count;
             selected_object_id_ = 0;
             object_category_ = ObjectCategory::Light;
+            light_axes_hidden_ = false;
             if (transform_mode_ == TransformMode::Scale) transform_mode_ = TransformMode::Move;
             dragging_light_ = false;
             light_drag_active_ = false;
@@ -192,12 +209,13 @@ void EditorApp::handleObjectTool() {
             selected_light_ = picked_light;
             selected_object_id_ = 0;
             object_category_ = ObjectCategory::Light;
+            light_axes_hidden_ = false;
             if (transform_mode_ == TransformMode::Scale) transform_mode_ = TransformMode::Move;
             dragging_light_ = true;
             light_drag_active_ = false;
             light_drag_undo_ = false;
             light_drag_accum_ = 0.0f;
-            const core::PointLight& light = world_.pointLights()[picked_light];
+            const core::Light& light = world_.lights()[static_cast<size_t>(picked_light)];
             light_drag_offset_ = hover_valid_
                                      ? (light.position - hover_point_)
                                      : core::Vec3(0.0f, std::max(6.0f, light.position.y), 0.0f);
@@ -209,6 +227,7 @@ void EditorApp::handleObjectTool() {
         if (pickObject(canvas_x, canvas_y, &picked)) {
             selected_object_id_ = picked;
             selected_light_ = -1;
+            light_axes_hidden_ = false;
             if (object_category_ == ObjectCategory::Light) object_category_ = ObjectCategory::Basic;
             core::SceneObject* obj = world_.findObject(picked);
             if (obj && hover_valid_) {
@@ -220,9 +239,10 @@ void EditorApp::handleObjectTool() {
         } else if (hover_valid_ && place_enabled_) {
             if (object_category_ == ObjectCategory::Light) {
                 pushUndo(Str::UndoAddLight);
-                world_.addPointLight(lightPlacementPosition());
-                selected_light_ = static_cast<int>(world_.pointLights().size()) - 1;
+                world_.addLight(place_light_type_, lightPlacementPosition());
+                selected_light_ = static_cast<int>(world_.lights().size()) - 1;
                 selected_object_id_ = 0;
+                light_axes_hidden_ = false;
                 dragging_light_ = false;
                 light_drag_active_ = false;
                 setStatus(trf(Str::StatusLightAdded, selected_light_ + 1));
@@ -242,6 +262,7 @@ void EditorApp::handleObjectTool() {
             // 未选择放置类型时，点空地只是取消选中，绝不会新建物体。
             selected_object_id_ = 0;
             selected_light_ = -1;
+            light_axes_hidden_ = false;
             dragging_object_ = false;
         }
     }
@@ -256,6 +277,7 @@ void EditorApp::handleObjectTool() {
     if (!m.left) {
         dragging_object_ = false;
         gizmo_drag_axis_ = -1;
+        gizmo_drag_direction_ = false;
         gizmo_drag_undo_ = false;
         dragging_light_ = false;
         light_drag_active_ = false;
@@ -264,7 +286,7 @@ void EditorApp::handleObjectTool() {
 }
 
 bool EditorApp::pickLight(int canvas_x, int canvas_y, int* out_light_index) const {
-    const auto& lights = world_.pointLights();
+    const auto& lights = world_.lights();
     if (lights.empty()) return false;
 
     // 屏幕空间命中：光源本体是小光点，用 20px 半径做拾取最直观。
@@ -329,7 +351,7 @@ void EditorApp::pushUndo(Str label) {
     snapshot.heights = world_.terrain().heights();
     snapshot.cells = world_.regions().cells();
     snapshot.objects = world_.objects();
-    snapshot.lights = world_.pointLights();
+    snapshot.lights = world_.lights();
     snapshot.sun = world_.sun();
     snapshot.label = label;
     undo_stack_.push_back(snapshot);
@@ -341,7 +363,7 @@ void EditorApp::pushUndoWithSun(Str label, const core::DirectionalLight& sun) {
     snapshot.heights = world_.terrain().heights();
     snapshot.cells = world_.regions().cells();
     snapshot.objects = world_.objects();
-    snapshot.lights = world_.pointLights();
+    snapshot.lights = world_.lights();
     snapshot.sun = sun;
     snapshot.label = label;
     undo_stack_.push_back(snapshot);
@@ -378,9 +400,10 @@ void EditorApp::undo() {
     world_.terrain().setHeights(snapshot.heights);
     world_.regions().setCells(snapshot.cells);
     world_.objects() = snapshot.objects;
-    world_.pointLights() = snapshot.lights;
+    world_.lights() = snapshot.lights;
     if (selected_object_id_ != 0 && world_.findObject(selected_object_id_) == nullptr) selected_object_id_ = 0;
-    if (selected_light_ >= static_cast<int>(world_.pointLights().size())) selected_light_ = -1;
+    if (selected_light_ >= static_cast<int>(world_.lights().size())) selected_light_ = -1;
+    light_axes_hidden_ = false;
     world_.sun() = snapshot.sun;
     syncSunAngles();
     sun_last_state_ = world_.sun();

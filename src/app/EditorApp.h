@@ -59,7 +59,7 @@ private:
         std::vector<float> heights;
         std::vector<int> cells;
         std::vector<core::SceneObject> objects;
-        std::vector<core::PointLight> lights;
+        std::vector<core::Light> lights;
         core::DirectionalLight sun;
         Str label = Str::UndoSculpt;
     };
@@ -131,6 +131,8 @@ private:
     bool selectedTransformCenter(core::Vec3* out_center, bool* out_is_light) const;
     bool selectedTransformEditable(core::Vec3** out_pos, core::Vec3** out_rot, core::Vec3** out_scale,
                                    bool* out_is_light);
+    // 方向柄激活时返回可编辑方向的光源，否则返回 nullptr。
+    core::Light* selectedDirectionLight();
     void drawTransformGizmo();
     int pickGizmoAxis(int canvas_x, int canvas_y) const;
     void beginGizmoDrag(int axis, int canvas_x, int canvas_y);
@@ -138,6 +140,9 @@ private:
     bool projectToCanvas(const core::Vec3& world, float* out_x, float* out_y) const;
     // 获取选中光源范围球手柄的屏幕位置与像素-世界比例。
     bool lightRangeHandleScreen(float* out_cx, float* out_cy, float* out_hx, float* out_hy, float* out_ppm) const;
+    // 获取选中圆锥/定向光源方向柄的屏幕位置与世界长度。
+    bool lightDirectionHandleScreen(float* out_hx, float* out_hy) const;
+    float lightDirectionHandleLength(const core::Vec3& position) const;
     float gizmoLength(const core::Vec3& center) const;
     bool axisParameter(const core::Vec3& center, int axis, int canvas_x, int canvas_y, float* out_t) const;
     bool planeHitPoint(const core::Vec3& center, int axis_a, int axis_b, int canvas_x, int canvas_y,
@@ -229,6 +234,7 @@ private:
     int active_region_id_ = 1;
     core::PrimitiveKind place_kind_ = core::PrimitiveKind::Cube;
     bool place_enabled_ = false;  // 未选择待放置类型时为 false，避免误放
+    core::LightType place_light_type_ = core::LightType::Point;  // 待放置的光源类型
     float place_size_ = 6.0f;
     float place_rotation_y_ = 0.0f;  // 放置虚影的水平朝向（弧度）
     bool show_regions_ = true;
@@ -273,6 +279,8 @@ private:
     core::Vec3 light_drag_offset_ = core::Vec3(0.0f, 12.0f, 0.0f);
     bool dragging_light_radius_ = false;
     bool light_radius_undo_ = false;
+    bool light_axes_hidden_ = false;  // 方向编辑模式时隐藏本体 XYZ 轴，重新点击灯泡后恢复
+    bool gizmo_drag_direction_ = false;  // 正在拖动的 XYZ 轴属于方向柄而非物体本体
     core::Vec3 drag_start_object_pos_ = core::Vec3(0.0f);
     core::Vec3 drag_start_hit_ = core::Vec3(0.0f);
     bool orbiting_ = false;
