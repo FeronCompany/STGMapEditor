@@ -46,6 +46,29 @@ std::string sanitizeFileStem(const std::string& name) {
     return out;
 }
 
+std::string normalizeMapFileStem(const std::string& name) {
+    // 将地图名归一化为下划线命名法：ASCII 转小写，空白与符号合并为单个下划线。
+    std::string out;
+    bool pending_separator = false;
+    for (char c : trimText(name)) {
+        const unsigned char ch = static_cast<unsigned char>(c);
+        const bool word_char = (ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') ||
+                               ch >= 0x80;
+        if (!word_char) {
+            pending_separator = !out.empty();
+            continue;
+        }
+        if (pending_separator) {
+            out.push_back('_');
+            pending_separator = false;
+        }
+        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+        out.push_back(c);
+    }
+    if (out.empty()) out = "map";
+    return out;
+}
+
 std::string lowerAscii(std::string text) {
     for (char& c : text) {
         if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
@@ -83,6 +106,7 @@ void Project::clear() {
     name_.clear();
     resource_dir_.clear();
     maps_.clear();
+    removed_paths_.clear();
     active_map_ = 0;
 }
 
@@ -106,6 +130,8 @@ int Project::addMap(const std::string& name, const std::string& scene_text) {
 
 void Project::removeMap(int index) {
     if (index < 0 || index >= static_cast<int>(maps_.size())) return;
+    const ProjectMap& removed = maps_[static_cast<size_t>(index)];
+    if (!removed.resource_path.empty()) removed_paths_.push_back(removed.resource_path);
     maps_.erase(maps_.begin() + index);
     if (maps_.empty()) active_map_ = 0;
     else if (active_map_ >= static_cast<int>(maps_.size())) active_map_ = static_cast<int>(maps_.size()) - 1;
@@ -209,22 +235,32 @@ int Project::saveToFile(const std::string& path) {
     }
     const std::filesystem::path resource_root = base_dir / std::filesystem::u8path(resource_dir_);
 
+    std::vector<std::string> previous_paths;
+    previous_paths.reserve(maps_.size());
+    for (const ProjectMap& map : maps_) previous_paths.push_back(map.resource_path);
+
     std::set<std::string> used_paths;
-    for (const ProjectMap& map : maps_) {
-        if (!map.resource_path.empty()) used_paths.insert(lowerAscii(map.resource_path));
+    std::vector<std::string> final_paths(maps_.size());
+    for (size_t i = 0; i < maps_.size(); ++i) {
+        const std::string expected = "maps/" + normalizeMapFileStem(maps_[i].name) + ".stgmap";
+        if (!previous_paths[i].empty() && lowerAscii(previous_paths[i]) == lowerAscii(expected)) {
+            final_paths[i] = previous_paths[i];
+            used_paths.insert(lowerAscii(final_paths[i]));
+        }
     }
-    for (ProjectMap& map : maps_) {
-        if (!map.resource_path.empty()) continue;
-        const std::string stem = sanitizeFileStem(map.name);
+    for (size_t i = 0; i < maps_.size(); ++i) {
+        if (!final_paths[i].empty()) continue;
+        const std::string stem = normalizeMapFileStem(maps_[i].name);
         std::string candidate = "maps/" + stem + ".stgmap";
         int suffix = 2;
         while (used_paths.find(lowerAscii(candidate)) != used_paths.end()) {
             candidate = "maps/" + stem + "_" + std::to_string(suffix) + ".stgmap";
             ++suffix;
         }
-        map.resource_path = candidate;
-        used_paths.insert(lowerAscii(candidate));
+        final_paths[i] = candidate;
+        used_paths.insert(lowerAscii(final_paths[i]));
     }
+    for (size_t i = 0; i < maps_.size(); ++i) maps_[i].resource_path = final_paths[i];
 
     std::error_code ec;
     for (const ProjectMap& map : maps_) {
@@ -256,6 +292,23 @@ int Project::saveToFile(const std::string& path) {
     out << saveToString();
     out.flush();
     if (!out.good()) return -1;
+
+    std::vector<std::string> stale_paths = previous_paths;
+    stale_paths.insert(stale_paths.end(), removed_paths_.begin(), removed_paths_.end());
+    for (const std::string& old_path : stale_paths) {
+        if (old_path.empty()) continue;
+        if (used_paths.find(lowerAscii(old_path)) != used_paths.end()) continue;
+        const std::filesystem::path stale_file = resource_root / std::filesystem::u8path(old_path);
+        std::error_code remove_ec;
+        const bool removed = std::filesystem::remove(stale_file, remove_ec);
+        if (remove_ec) {
+            LOG_FILE_WARN("cannot remove stale map resource: {}", stale_file.u8string());
+        } else if (removed) {
+            LOG_FILE_INFO("removed stale map resource: {}", stale_file.u8string());
+        }
+    }
+    removed_paths_.clear();
+
     LOG_FILE_INFO("project saved to {} ({} maps, resources: {})", path, maps_.size(), resource_dir_);
     return 0;
 }

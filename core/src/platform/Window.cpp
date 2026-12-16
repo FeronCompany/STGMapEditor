@@ -6,6 +6,7 @@
 #include <windows.h>
 #include <windowsx.h>
 #include <dwmapi.h>
+#include <imm.h>
 
 #include <d3d11.h>
 #include <dxgi1_2.h>
@@ -76,6 +77,29 @@ void appendTextChar(InputState& io, unsigned int ch) {
     }
 }
 
+// 按当前文本光标位置设置输入法组合窗口与候选窗口，避免候选面板跑到屏幕左上角。
+void applyImeAnchor(HWND hwnd, const InputState& io) {
+    if (!hwnd || !io.ime_active) return;
+    HIMC himc = ImmGetContext(hwnd);
+    if (!himc) return;
+    COMPOSITIONFORM compose = {};
+    compose.dwStyle = CFS_POINT;
+    compose.ptCurrentPos.x = io.ime_x;
+    compose.ptCurrentPos.y = io.ime_y + io.ime_height;
+    ImmSetCompositionWindow(himc, &compose);
+    CANDIDATEFORM candidate = {};
+    candidate.dwIndex = 0;
+    candidate.dwStyle = CFS_EXCLUDE;
+    candidate.ptCurrentPos.x = io.ime_x;
+    candidate.ptCurrentPos.y = io.ime_y;
+    candidate.rcArea.left = io.ime_x;
+    candidate.rcArea.top = io.ime_y;
+    candidate.rcArea.right = io.ime_x + 1;
+    candidate.rcArea.bottom = io.ime_y + io.ime_height;
+    ImmSetCandidateWindow(himc, &candidate);
+    ImmReleaseContext(hwnd, himc);
+}
+
 LRESULT CALLBACK windowProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
     if (msg == WM_SETCURSOR && LOWORD(lparam) == HTCLIENT) {
         SetCursor(LoadCursorW(nullptr, cursorResource(g_cursor_kind)));
@@ -139,6 +163,7 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
                 int key = static_cast<int>(wparam);
                 if (key >= 0 && key < 256) {
                     if ((lparam & (1 << 30)) == 0) io.key_pressed[key] = true;
+                    else io.key_repeat[key] = true;
                     io.key_down[key] = true;
                 }
                 io.ctrl = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
@@ -153,6 +178,26 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
             case WM_IME_CHAR: {
                 appendTextChar(io, static_cast<unsigned int>(wparam & 0xFFFF));
                 return 0;
+            }
+            case WM_IME_STARTCOMPOSITION:
+            case WM_IME_COMPOSITION: {
+                applyImeAnchor(hwnd, io);
+                break;
+            }
+            case WM_IME_REQUEST: {
+                if (wparam == IMR_QUERYCHARPOSITION && lparam != 0 && io.ime_active) {
+                    IMECHARPOSITION* char_pos = reinterpret_cast<IMECHARPOSITION*>(lparam);
+                    POINT pt = {io.ime_x, io.ime_y + io.ime_height - 3};
+                    ClientToScreen(hwnd, &pt);
+                    RECT doc_rect = {};
+                    GetClientRect(hwnd, &doc_rect);
+                    MapWindowPoints(hwnd, nullptr, reinterpret_cast<POINT*>(&doc_rect), 2);
+                    char_pos->pt = pt;
+                    char_pos->cLineHeight = static_cast<UINT>(io.ime_height);
+                    char_pos->rcDocument = doc_rect;
+                    return TRUE;
+                }
+                break;
             }
             case WM_KEYUP: {
                 int key = static_cast<int>(wparam);
@@ -528,6 +573,7 @@ bool Win32Window::pump(InputState* io) {
     io->mouse.right_released = false;
     io->mouse.double_click = false;
     std::memset(io->key_pressed, 0, sizeof(io->key_pressed));
+    std::memset(io->key_repeat, 0, sizeof(io->key_repeat));
     io->text_count = 0;
     io->text[0] = 0;
 
@@ -546,6 +592,19 @@ bool Win32Window::pump(InputState* io) {
     io->ctrl = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
     io->shift = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
     io->alt = (GetKeyState(VK_MENU) & 0x8000) != 0;
+
+    if (hwnd_ && io->ime_active) {
+        if (!ime_anchor_valid_ || ime_anchor_x_ != io->ime_x || ime_anchor_y_ != io->ime_y ||
+            ime_anchor_height_ != io->ime_height) {
+            applyImeAnchor(static_cast<HWND>(hwnd_), *io);
+            ime_anchor_valid_ = true;
+            ime_anchor_x_ = io->ime_x;
+            ime_anchor_y_ = io->ime_y;
+            ime_anchor_height_ = io->ime_height;
+        }
+    } else {
+        ime_anchor_valid_ = false;
+    }
 
     if (hwnd_) {
         RECT client = {};

@@ -58,7 +58,7 @@ private:
     struct Snapshot {
         std::vector<float> heights;
         std::vector<int> cells;
-        std::vector<core::SceneObject> objects;
+        std::vector<std::shared_ptr<core::Actor>> actors;
         std::vector<core::Light> lights;
         core::DirectionalLight sun;
         Str label = Str::UndoSculpt;
@@ -131,6 +131,23 @@ private:
     bool selectedTransformCenter(core::Vec3* out_center, bool* out_is_light) const;
     bool selectedTransformEditable(core::Vec3** out_pos, core::Vec3** out_rot, core::Vec3** out_scale,
                                    bool* out_is_light);
+    // 太阳方向旋转线：高度角环（东升西落全程 -5~185°）与南北向环（0~180°，模拟纬度倾斜）。
+    core::Vec3 sunOrbitCenter() const;
+    core::Vec3 sunToSunDir() const;
+    core::Vec3 sunUpTiltDir(float north_south_deg) const;
+    core::Vec3 sunDirectionFromAngles(float north_south_deg, float elevation_deg) const;
+    void sunAnglesFromDirection(const core::Vec3& direction, float* out_north_south, float* out_elevation) const;
+    core::Vec3 sunIconCenter() const;
+    core::Vec3 sunDirectionHandleWorld() const;
+    core::Vec3 sunElevationKnobWorld() const;
+    core::Vec3 sunNorthSouthKnobWorld() const;
+    float sunDirectionHandleLength() const;
+    bool sunDirectionHandleScreen(float* out_hx, float* out_hy) const;
+    bool sunRingAngleAt(int ring, int canvas_x, int canvas_y, float* out_angle) const;
+    bool hitSunRing(int canvas_x, int canvas_y, int* out_ring) const;
+    void beginSunRingDrag(int ring, int canvas_x, int canvas_y);
+    void updateSunRingDrag(int canvas_x, int canvas_y);
+    void drawSunDirectionRings();
     // 方向柄激活时返回可编辑方向的光源，否则返回 nullptr。
     core::Light* selectedDirectionLight();
     void drawTransformGizmo();
@@ -245,8 +262,8 @@ private:
     float render_ms_ = 0.0f;         // 纯渲染耗时（不含 vsync 等待），用于区分「上屏帧率」与「渲染帧率」
     float region_band_width_ = 0.0f;  // 当前行政区着色带宽度（状态栏显示，便于核对判据）
 
-    float sun_azimuth_ = 0.0f;
-    float sun_elevation_ = 45.0f;
+    float sun_north_south_ = 90.0f;  // 南北向角 0~180°：太阳运行轨道的南北倾斜
+    float sun_elevation_ = 45.0f;    // 高度角 -5~185°：沿东升西落弧线的位置
     core::DirectionalLight sun_last_state_;
     bool sun_change_active_ = false;
 
@@ -281,6 +298,13 @@ private:
     bool light_radius_undo_ = false;
     bool light_axes_hidden_ = false;  // 方向编辑模式时隐藏本体 XYZ 轴，重新点击灯泡后恢复
     bool gizmo_drag_direction_ = false;  // 正在拖动的 XYZ 轴属于方向柄而非物体本体
+    bool sun_direction_active_ = false;  // 太阳方向编辑模式：拖动高度/南北向旋转线调整太阳方向
+    int sun_drag_ring_ = -1;   // 正在拖动的旋转线：0=高度角环，1=南北向环
+    int sun_hover_ring_ = -1;  // 悬停高亮的旋转线
+    float sun_drag_start_ns_ = 90.0f;  // 拖拽起始南北向角（度）
+    float sun_drag_start_el_ = 0.0f;   // 拖拽起始高度角（度）
+    float sun_drag_start_angle_ = 0.0f;  // 拖拽起始射线在旋转线平面上的角度（弧度）
+    bool sun_drag_angle_valid_ = false;  // 起始角度是否有效（鼠标射线与环平面不相交时兜底）
     core::Vec3 drag_start_object_pos_ = core::Vec3(0.0f);
     core::Vec3 drag_start_hit_ = core::Vec3(0.0f);
     bool orbiting_ = false;

@@ -121,6 +121,7 @@ bool Ui::numberField(int id, int x, int y, int w, float* value, float lo, float 
         prefix[cursor] = 0;
         const int caret_x = text_x + textWidth(prefix, 12);
         fill(caret_x, y + 3, 1, 12, style().caret);
+        setImeAnchor(caret_x, y + 3, 12);
     }
     if (inside) setCursorHand(true);
     return changed;
@@ -141,10 +142,35 @@ bool Ui::textField(int id, int x, int y, int w, int h, std::string* out_text) {
         }
         text_id_ = 0;
     };
+    auto cursorForX = [&](const char* text, int len, int click_x) {
+        // 将鼠标点击位置映射到最近的 UTF-8 字符边界作为光标位置。
+        const int origin_x = x + 6;
+        if (click_x <= origin_x) return 0;
+        int best_index = 0;
+        int best_dist = click_x - origin_x;
+        int index = 0;
+        while (index < len) {
+            const unsigned char lead = static_cast<unsigned char>(text[index]);
+            int seq = 1;
+            if ((lead & 0xE0) == 0xC0) seq = 2;
+            else if ((lead & 0xF0) == 0xE0) seq = 3;
+            else if ((lead & 0xF8) == 0xF0) seq = 4;
+            index = std::min(len, index + seq);
+            char prefix[64] = {};
+            std::memcpy(prefix, text, static_cast<size_t>(index));
+            prefix[index] = 0;
+            const int dist = std::abs(click_x - (origin_x + textWidth(prefix, 12)));
+            if (dist <= best_dist) {
+                best_index = index;
+                best_dist = dist;
+            }
+        }
+        return best_index;
+    };
 
     if (inside && press_) {
         if (text_id_ == id) {
-            text_edit_cursor_ = text_edit_len_;
+            text_edit_cursor_ = cursorForX(text_edit_, text_edit_len_, mouse_.x);
         } else {
             text_id_ = id;
             const std::string src = out_text ? *out_text : std::string();
@@ -152,7 +178,7 @@ bool Ui::textField(int id, int x, int y, int w, int h, std::string* out_text) {
             for (int i = 0; i < len; ++i) text_edit_[i] = src[static_cast<size_t>(i)];
             text_edit_[len] = 0;
             text_edit_len_ = len;
-            text_edit_cursor_ = len;
+            text_edit_cursor_ = cursorForX(text_edit_, text_edit_len_, mouse_.x);
         }
     } else if (press_ && text_id_ == id && !inside) {
         commit();
@@ -227,6 +253,7 @@ bool Ui::textField(int id, int x, int y, int w, int h, std::string* out_text) {
         prefix[cursor] = 0;
         const int caret_x = x + 6 + textWidth(prefix, 12);
         fill(caret_x, y + 3, 1, h - 6, style().caret);
+        setImeAnchor(caret_x, y + 3, h - 6);
     } else {
         text(x + 6, ty, out_text ? out_text->c_str() : "", style().text, 12);
     }

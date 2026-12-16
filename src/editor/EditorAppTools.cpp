@@ -103,6 +103,8 @@ void EditorApp::handleObjectTool() {
         if (!m.left) {
             gizmo_drag_axis_ = -1;
             gizmo_drag_direction_ = false;
+            sun_drag_ring_ = -1;
+            sun_hover_ring_ = -1;
             dragging_light_ = false;
             light_drag_active_ = false;
             light_drag_undo_ = false;
@@ -115,6 +117,38 @@ void EditorApp::handleObjectTool() {
     if (m.right_pressed && place_enabled_) {
         place_enabled_ = false;
         setStatus(tr(Str::StatusPlacementCancelled));
+        return;
+    }
+
+    // 太阳方向编辑模式中右键：退出旋转线编辑。
+    if (m.right_pressed && sun_direction_active_) {
+        sun_direction_active_ = false;
+        sun_drag_ring_ = -1;
+        sun_hover_ring_ = -1;
+        return;
+    }
+
+    // 太阳方向编辑模式：拖动东西/南北旋转线上的滑块直接调整方位角与高度角。
+    if (sun_direction_active_) {
+        int ring = -1;
+        if (m.left && sun_drag_ring_ >= 0) ring = sun_drag_ring_;
+        else if (!hitSunRing(canvas_x, canvas_y, &ring)) ring = -1;
+        sun_hover_ring_ = ring;
+        if (m.left_pressed) {
+            if (ring >= 0) {
+                beginSunRingDrag(ring, canvas_x, canvas_y);
+            } else {
+                sun_direction_active_ = false;
+                sun_drag_ring_ = -1;
+                sun_hover_ring_ = -1;
+            }
+            return;
+        }
+        if (m.left && sun_drag_ring_ >= 0) {
+            updateSunRingDrag(canvas_x, canvas_y);
+            return;
+        }
+        if (!m.left) sun_drag_ring_ = -1;
         return;
     }
 
@@ -153,6 +187,35 @@ void EditorApp::handleObjectTool() {
     }
 
     if (m.left_pressed) {
+        // 太阳方向柄：点击进入太阳方向编辑模式，显示东西/南北两条旋转线。
+        if (show_light_gizmos_) {
+            float shx = 0.0f, shy = 0.0f;
+            bool hit_sun = false;
+            if (sunDirectionHandleScreen(&shx, &shy)) {
+                const float dx = static_cast<float>(canvas_x) - shx;
+                const float dy = static_cast<float>(canvas_y) - shy;
+                hit_sun = dx * dx + dy * dy <= 14.0f * 14.0f;
+            }
+            float icx = 0.0f, icy = 0.0f;
+            if (!hit_sun && projectToCanvas(sunIconCenter(), &icx, &icy)) {
+                const float dx = static_cast<float>(canvas_x) - icx;
+                const float dy = static_cast<float>(canvas_y) - icy;
+                hit_sun = dx * dx + dy * dy <= 18.0f * 18.0f;
+            }
+            if (hit_sun) {
+                sun_direction_active_ = true;
+                selected_object_id_ = 0;
+                selected_light_ = -1;
+                light_axes_hidden_ = false;
+                dragging_object_ = false;
+                dragging_light_ = false;
+                light_drag_active_ = false;
+                const core::Vec3 dir = world_.sun().direction;
+                setStatus(trf(Str::StatusSunDirection, static_cast<double>(dir.x), static_cast<double>(dir.y),
+                              static_cast<double>(dir.z)));
+                return;
+            }
+        }
         // 方向柄激活前点击方向柄会切换到方向编辑模式；激活后该位置由 XYZ 轴接管交互。
         if (!light_axes_hidden_ && selected_light_ >= 0 && selected_light_ < light_count) {
             float hx = 0.0f, hy = 0.0f;
@@ -229,10 +292,10 @@ void EditorApp::handleObjectTool() {
             selected_light_ = -1;
             light_axes_hidden_ = false;
             if (object_category_ == ObjectCategory::Light) object_category_ = ObjectCategory::Basic;
-            core::SceneObject* obj = world_.findObject(picked);
+            core::Actor* obj = world_.findActor(picked);
             if (obj && hover_valid_) {
                 dragging_object_ = true;
-                drag_start_object_pos_ = obj->position;
+                drag_start_object_pos_ = obj->position();
                 drag_start_hit_ = hover_point_;
             }
             setStatus(trf(Str::StatusObjectSelected, picked));
@@ -249,14 +312,14 @@ void EditorApp::handleObjectTool() {
             } else {
                 pushUndo(Str::UndoPlaceObject);
                 core::Vec3 position = hover_point_ + core::Vec3(0.0f, place_size_ * 0.5f, 0.0f);
-                core::SceneObject& obj = world_.addObject(place_kind_, position);
-                obj.scale = core::Vec3(place_size_);
-                obj.rotation = core::Vec3(0.0f, place_rotation_y_, 0.0f);
-                obj.color = core::Vec3(0.82f, 0.80f, 0.78f);
-                selected_object_id_ = obj.id;
+                core::Actor& obj = world_.spawnPrimitive(place_kind_, position);
+                obj.setScale(core::Vec3(place_size_));
+                obj.setRotation(core::Vec3(0.0f, place_rotation_y_, 0.0f));
+                obj.setColor(core::Vec3(0.82f, 0.80f, 0.78f));
+                selected_object_id_ = obj.id();
                 selected_light_ = -1;
                 dragging_object_ = false;
-                setStatus(trf(Str::StatusObjectPlaced, primitiveLabel(static_cast<int>(place_kind_)), obj.id));
+                setStatus(trf(Str::StatusObjectPlaced, primitiveLabel(static_cast<int>(place_kind_)), obj.id()));
             }
         } else {
             // 未选择放置类型时，点空地只是取消选中，绝不会新建物体。
@@ -268,10 +331,10 @@ void EditorApp::handleObjectTool() {
     }
 
     if (m.left && dragging_object_) {
-        core::SceneObject* obj = world_.findObject(selected_object_id_);
+        core::Actor* obj = world_.findActor(selected_object_id_);
         if (obj && hover_valid_) {
             core::Vec3 delta = hover_point_ - drag_start_hit_;
-            obj->position = drag_start_object_pos_ + core::Vec3(delta.x, 0.0f, delta.z);
+            obj->setPosition(drag_start_object_pos_ + core::Vec3(delta.x, 0.0f, delta.z));
         }
     }
     if (!m.left) {
@@ -315,12 +378,13 @@ bool EditorApp::pickObject(int canvas_x, int canvas_y, int* out_object_id) const
     core::Ray ray = camera_.rayFromScreen(canvas_x, canvas_y);
     float best_t = 1e30f;
     int best_id = 0;
-    for (const core::SceneObject& obj : world_.objects()) {
-        core::Aabb box = world_.objectBounds(obj);
+    for (const std::shared_ptr<core::Actor>& obj : world_.actors()) {
+        if (!obj) continue;
+        core::Aabb box = world_.objectBounds(*obj);
         float t = 0.0f;
         if (core::rayAabb(ray, box, &t) && t < best_t) {
             best_t = t;
-            best_id = obj.id;
+            best_id = obj->id();
         }
     }
     if (best_id != 0 && out_object_id) *out_object_id = best_id;
@@ -335,12 +399,13 @@ int EditorApp::pickHoverObject(int canvas_x, int canvas_y) const {
 
     float best_t = 1e30f;
     int best_id = 0;
-    for (const core::SceneObject& obj : world_.objects()) {
-        core::Aabb box = world_.objectBounds(obj);
+    for (const std::shared_ptr<core::Actor>& obj : world_.actors()) {
+        if (!obj) continue;
+        core::Aabb box = world_.objectBounds(*obj);
         float t = 0.0f;
         if (core::rayAabb(ray, box, &t) && t < best_t && t <= terrain_t + 0.5f) {
             best_t = t;
-            best_id = obj.id;
+            best_id = obj->id();
         }
     }
     return best_id;
@@ -350,11 +415,11 @@ void EditorApp::pushUndo(Str label) {
     Snapshot snapshot;
     snapshot.heights = world_.terrain().heights();
     snapshot.cells = world_.regions().cells();
-    snapshot.objects = world_.objects();
+    snapshot.actors = world_.cloneActors();
     snapshot.lights = world_.lights();
     snapshot.sun = world_.sun();
     snapshot.label = label;
-    undo_stack_.push_back(snapshot);
+    undo_stack_.push_back(std::move(snapshot));
     if (undo_stack_.size() > 24) undo_stack_.erase(undo_stack_.begin());
 }
 
@@ -362,11 +427,11 @@ void EditorApp::pushUndoWithSun(Str label, const core::DirectionalLight& sun) {
     Snapshot snapshot;
     snapshot.heights = world_.terrain().heights();
     snapshot.cells = world_.regions().cells();
-    snapshot.objects = world_.objects();
+    snapshot.actors = world_.cloneActors();
     snapshot.lights = world_.lights();
     snapshot.sun = sun;
     snapshot.label = label;
-    undo_stack_.push_back(snapshot);
+    undo_stack_.push_back(std::move(snapshot));
     if (undo_stack_.size() > 24) undo_stack_.erase(undo_stack_.begin());
 }
 
@@ -399,9 +464,9 @@ void EditorApp::undo() {
     undo_stack_.pop_back();
     world_.terrain().setHeights(snapshot.heights);
     world_.regions().setCells(snapshot.cells);
-    world_.objects() = snapshot.objects;
+    world_.actors() = std::move(snapshot.actors);
     world_.lights() = snapshot.lights;
-    if (selected_object_id_ != 0 && world_.findObject(selected_object_id_) == nullptr) selected_object_id_ = 0;
+    if (selected_object_id_ != 0 && world_.findActor(selected_object_id_) == nullptr) selected_object_id_ = 0;
     if (selected_light_ >= static_cast<int>(world_.lights().size())) selected_light_ = -1;
     light_axes_hidden_ = false;
     world_.sun() = snapshot.sun;
@@ -422,10 +487,7 @@ void EditorApp::exportScreenshot(const std::string& path) {
 }
 
 void EditorApp::syncSunAngles() {
-    core::Vec3 to_sun = core::normalize(-world_.sun().direction);
-    sun_azimuth_ = std::atan2(to_sun.x, to_sun.z) * core::kRadToDeg;
-    if (sun_azimuth_ < 0.0f) sun_azimuth_ += 360.0f;
-    sun_elevation_ = std::asin(core::clampf(to_sun.y, -1.0f, 1.0f)) * core::kRadToDeg;
+    sunAnglesFromDirection(world_.sun().direction, &sun_north_south_, &sun_elevation_);
 }
 
 }  // namespace editor

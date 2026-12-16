@@ -46,6 +46,8 @@ private:
     std::string name_;
     std::string resource_dir_;
     std::vector<ProjectMap> maps_;
+    // 已被删除地图遗留的资源文件路径，保存阶段统一清理。
+    std::vector<std::string> removed_paths_;
     int active_map_ = 0;
 };
 

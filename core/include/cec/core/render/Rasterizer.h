@@ -73,6 +73,8 @@ struct ShadeEnv {
     Vec3 sky_ground = Vec3(0.55f, 0.55f, 0.55f);
     Vec3 shadow_center = Vec3(0.0f, 30.0f, 0.0f);  // 太阳阴影正交投影覆盖的场景中心
     float shadow_extent = 420.0f;                  // 太阳阴影正交投影半边长
+    Vec3 shadow_near_center = Vec3(0.0f, 30.0f, 0.0f);  // 近景级联太阳阴影视锥中心
+    float shadow_near_extent = 0.0f;                    // 近景级联半边长，<=0 表示不启用
     GroundOverlay overlay;
 };
 
@@ -139,6 +141,8 @@ public:
 
     // 太阳阴影预通道：先渲染投影物深度，随后 begin() 的主通道会采样该阴影图。
     bool beginShadow(const ShadeEnv& env);
+    // 近景太阳阴影级联预通道（高分辨率覆盖相机附近区域，主通道与全局级联平滑融合）。
+    bool beginNearShadow(const ShadeEnv& env);
     // 局部光源阴影预通道：light_index 为 env.lights 下标，shadow_slot 为阴影槽位，face 为点光源立方体面（其他类型传 0）。
     bool beginLocalShadow(const ShadeEnv& env, int light_index, int shadow_slot, int face);
     void drawShadowMesh(const Mesh& mesh);
@@ -212,6 +216,7 @@ private:
                      float offset_y);
     void gpuEnd();
     bool gpuBeginShadow(const ShadeEnv& env);
+    bool gpuBeginNearShadow(const ShadeEnv& env);
     bool gpuBeginLocalShadow(const ShadeEnv& env, int light_index, int shadow_slot, int face);
     void gpuDrawShadowMesh(const Mesh& mesh);
     void gpuDrawShadowInstancedMesh(const Mesh& base_mesh, const std::vector<MeshInstance>& instances);

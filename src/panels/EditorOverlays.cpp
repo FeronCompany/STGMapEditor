@@ -95,6 +95,47 @@ void EditorApp::drawCanvasOverlays() {
             ui_.stroke(dx_px - 6, dy_px - 6, 12, 12, hot ? theme::palette().accent : theme::palette().accent_soft);
             ui_.fill(dx_px - 2, dy_px - 2, 4, 4, theme::palette().accent);
         }
+        float shx = 0.0f, shy = 0.0f;
+        if (sunDirectionHandleScreen(&shx, &shy)) {
+            const int sx = canvas_.x + static_cast<int>(shx + 0.5f);
+            const int sy = canvas_.y + static_cast<int>(shy + 0.5f);
+            const core::MouseState& m = input_.mouse;
+            const float mx = static_cast<float>(m.x - sx);
+            const float my = static_cast<float>(m.y - sy);
+            const bool hot = (mx * mx + my * my <= 14.0f * 14.0f);
+            ui_.fill(sx - 6, sy - 6, 12, 12, theme::palette().light_handle_bg);
+            ui_.stroke(sx - 6, sy - 6, 12, 12,
+                       (sun_direction_active_ || hot) ? theme::palette().accent : theme::palette().accent_soft);
+            ui_.fill(sx - 2, sy - 2, 4, 4, theme::palette().accent);
+        }
+        if (sun_direction_active_) {
+            float ehx = 0.0f, ehy = 0.0f;
+            if (projectToCanvas(sunElevationKnobWorld(), &ehx, &ehy)) {
+                const int ex = canvas_.x + static_cast<int>(ehx + 0.5f);
+                const int ey = canvas_.y + static_cast<int>(ehy + 0.5f);
+                const core::MouseState& m = input_.mouse;
+                const float mx = static_cast<float>(m.x - ex);
+                const float my = static_cast<float>(m.y - ey);
+                const bool hot = (mx * mx + my * my <= 14.0f * 14.0f) || sun_drag_ring_ == 0 ||
+                                 sun_hover_ring_ == 0;
+                ui_.fill(ex - 6, ey - 6, 12, 12, theme::palette().light_handle_bg);
+                ui_.stroke(ex - 6, ey - 6, 12, 12, hot ? theme::palette().accent : theme::palette().accent_soft);
+                ui_.fill(ex - 2, ey - 2, 4, 4, theme::palette().accent);
+            }
+            float nhx = 0.0f, nhy = 0.0f;
+            if (projectToCanvas(sunNorthSouthKnobWorld(), &nhx, &nhy)) {
+                const int nx = canvas_.x + static_cast<int>(nhx + 0.5f);
+                const int ny = canvas_.y + static_cast<int>(nhy + 0.5f);
+                const core::MouseState& m = input_.mouse;
+                const float mx = static_cast<float>(m.x - nx);
+                const float my = static_cast<float>(m.y - ny);
+                const bool hot = (mx * mx + my * my <= 14.0f * 14.0f) || sun_drag_ring_ == 1 ||
+                                 sun_hover_ring_ == 1;
+                ui_.fill(nx - 6, ny - 6, 12, 12, theme::palette().light_handle_bg);
+                ui_.stroke(nx - 6, ny - 6, 12, 12, hot ? theme::palette().accent : theme::palette().accent_soft);
+                ui_.fill(nx - 2, ny - 2, 4, 4, theme::palette().accent);
+            }
+        }
     }
 
     drawAxisIndicator();

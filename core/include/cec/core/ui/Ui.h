@@ -21,7 +21,7 @@ public:
     int destroy();
 
     // 开始一帧 UI 绘制；device_context 为当前窗口的设备上下文。
-    void beginFrame(unsigned char* pixels, int width, int height, const InputState& input,
+    void beginFrame(unsigned char* pixels, int width, int height, InputState& input,
                     void* device_context);
     void endFrame();
 
@@ -104,6 +104,10 @@ private:
     void blendPixel(int x, int y, Rgba color);
     void* fontFor(int size, bool bold);
     void releaseFonts();
+    // 记录当前文本编辑光标位置，写入 InputState 用于输入法候选窗口定位。
+    void setImeAnchor(int caret_x, int caret_y, int caret_height);
+
+    InputState* input_state_ = nullptr;
 
     void* device_context_ = nullptr;
     unsigned char* pixels_ = nullptr;

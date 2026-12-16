@@ -204,5 +204,6 @@ const char* const kStrKeys[kStrCount] = {
     "SliderLightAttenuation",
     "SliderLightDistance",
     "StatusLightDirection",
+    "StatusSunDirection",
 };
 

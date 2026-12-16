@@ -348,7 +348,7 @@ void EditorApp::normalizeDockPanels() {
 void EditorApp::deleteSelectedObject() {
     if (selected_object_id_ == 0) return;
     pushUndo(Str::UndoDeleteObject);
-    world_.removeObject(selected_object_id_);
+    world_.removeActor(selected_object_id_);
     selected_object_id_ = 0;
     setStatus(tr(Str::StatusObjectDeleted));
 }
@@ -687,10 +687,7 @@ void EditorApp::handleInput() {
 
 void EditorApp::drawUi() {
     if (theme_index_ != theme::currentIndex()) theme::setIndex(theme_index_);
-    const float az = sun_azimuth_ * core::kDegToRad;
-    const float el = sun_elevation_ * core::kDegToRad;
-    core::Vec3 to_sun(std::cos(el) * std::sin(az), std::sin(el), std::cos(el) * std::cos(az));
-    world_.sun().direction = core::normalize(-to_sun);
+    world_.sun().direction = sunDirectionFromAngles(sun_north_south_, sun_elevation_);
     pollSunUndo();
     if (confirm_action_ != ConfirmAction::None || about_open_ || error_dialog_open_) {
         ui_.suppressInputForBackground();

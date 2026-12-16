@@ -32,8 +32,11 @@ add_library(cec_core SHARED
     src/render/Mesh.cpp
     src/render/Rasterizer.cpp
     src/render/RasterizerGpu.cpp
+    src/scene/Actor.cpp
+    src/scene/Component.cpp
     src/scene/Project.cpp
     src/scene/RegionMap.cpp
+    src/scene/StaticMeshComponent.cpp
     src/scene/Terrain.cpp
     src/scene/World.cpp
     src/ui/Ui.cpp
@@ -69,7 +72,7 @@ if(MSVC)
 endif()
 
 # Win32 窗口 + GDI 表面依赖系统库，随目标一起传递给上层，使用方无需重复声明。
-target_link_libraries(cec_core PUBLIC user32 gdi32 dwmapi d3d11 dxgi d3dcompiler dwrite)
+target_link_libraries(cec_core PUBLIC user32 gdi32 dwmapi d3d11 dxgi d3dcompiler dwrite imm32)
 
 # 无界面自检（地形/行政区/几何体/存读档），CI 可直接跑：cec_selftest.exe
 add_executable(cec_selftest tools/selftest_main.cpp)

@@ -226,6 +226,7 @@ enum class Str {
     SliderLightAttenuation,
     SliderLightDistance,
     StatusLightDirection,
+    StatusSunDirection,
 
     Count
 };

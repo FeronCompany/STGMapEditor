@@ -75,30 +75,37 @@ void EditorApp::drawRightPanel() {
                      static_cast<double>(terrain.sizeZ())).c_str(), theme::palette().text, 12);
         cy += 18;
         ui_.text(cx, cy,
-                 trf(Str::SceneCounts, static_cast<int>(world_.objects().size()), static_cast<int>(regions.size()) - 1,
+                 trf(Str::SceneCounts, static_cast<int>(world_.actors().size()), static_cast<int>(regions.size()) - 1,
                      static_cast<int>(lights.size())).c_str(), theme::palette().text, 12);
         cy += 22;
 
-        const auto& objects = world_.objects();
-        const int entity_count = static_cast<int>(objects.size() + lights.size());
+        const auto& actors = world_.actors();
+        const int entity_count = static_cast<int>(actors.size() + lights.size());
         ui_.header(cx, cy, cw, trf(Str::HeaderObjectList, entity_count).c_str());
         cy += 18;
         const int object_limit = content_bottom - 96;
         int shown = 0;
-        for (const core::SceneObject& obj : objects) {
+        for (const std::shared_ptr<core::Actor>& actor_ptr : actors) {
+            if (!actor_ptr) continue;
             if (cy + 20 > object_limit) break;
-            const std::string name = obj.name.empty() ? primitiveLabel(static_cast<int>(obj.kind)) : obj.name;
-            std::string label = formatString("#%d  %s", obj.id, name.c_str());
-            const bool selected = (obj.id == selected_object_id_);
+            const core::Actor& obj = *actor_ptr;
+            const core::StaticMeshComponent* mesh_component = obj.getComponent<core::StaticMeshComponent>();
+            const int mesh_kind = mesh_component ? static_cast<int>(mesh_component->mesh()) : 0;
+            const std::string name = obj.name().empty() ? primitiveLabel(mesh_kind) : obj.name();
+            std::string label = formatString("#%d  %s", obj.id(), name.c_str());
+            const bool selected = (obj.id() == selected_object_id_);
             if (ui_.listRow(id++, cx, cy, cw, 20, label.c_str(), selected)) {
-                selected_object_id_ = obj.id;
+                selected_object_id_ = obj.id();
                 selected_light_ = -1;
                 light_axes_hidden_ = false;
+                sun_direction_active_ = false;
+                sun_drag_ring_ = -1;
+                sun_hover_ring_ = -1;
                 openDockPanel(ToolMode::Object);
                 object_category_ = ObjectCategory::Basic;
-                setStatus(trf(Str::StatusObjectSelected, obj.id));
+                setStatus(trf(Str::StatusObjectSelected, obj.id()));
             }
-            ui_.fill(cx + 12, cy + 5, 10, 10, toRgba(obj.color));
+            ui_.fill(cx + 12, cy + 5, 10, 10, toRgba(obj.color()));
             ui_.stroke(cx + 12, cy + 5, 10, 10, theme::palette().marker_stroke);
             cy += 22;
             ++shown;
@@ -114,6 +121,9 @@ void EditorApp::drawRightPanel() {
                 selected_light_ = static_cast<int>(i);
                 selected_object_id_ = 0;
                 light_axes_hidden_ = false;
+                sun_direction_active_ = false;
+                sun_drag_ring_ = -1;
+                sun_hover_ring_ = -1;
                 openDockPanel(ToolMode::Object);
                 object_category_ = ObjectCategory::Light;
                 if (transform_mode_ == TransformMode::Scale) transform_mode_ = TransformMode::Move;

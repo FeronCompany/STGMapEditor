@@ -16,8 +16,6 @@ namespace core {
 
 namespace detail_world {
 
-const char* kKindNames[] = {"Cube", "Sphere", "Cylinder", "Cone", "Pyramid", "Torus"};
-const char* kKindKeys[] = {"cube", "sphere", "cylinder", "cone", "pyramid", "torus"};
 const char* kLightTypeKeys[] = {"point", "spot", "directional"};
 
 const char* lightTypeKey(LightType type) {
@@ -52,27 +50,6 @@ std::string canonicalName(const std::string& name) {
 
 }  // namespace detail_world
 using namespace detail_world;
-
-int primitiveKindCount() { return static_cast<int>(PrimitiveKind::Count); }
-
-const char* primitiveKindName(PrimitiveKind kind) {
-    int index = static_cast<int>(kind);
-    if (index < 0 || index >= primitiveKindCount()) return "Unknown";
-    return kKindNames[index];
-}
-
-const char* primitiveKindKey(PrimitiveKind kind) {
-    int index = static_cast<int>(kind);
-    if (index < 0 || index >= primitiveKindCount()) return "cube";
-    return kKindKeys[index];
-}
-
-PrimitiveKind primitiveKindFromKey(const std::string& key) {
-    for (int i = 0; i < primitiveKindCount(); ++i) {
-        if (key == kKindKeys[i]) return static_cast<PrimitiveKind>(i);
-    }
-    return PrimitiveKind::Cube;
-}
 
 Light defaultLight(LightType type) {
     Light light;
@@ -112,8 +89,8 @@ int World::init(int cells_x, int cells_z, float cell_size) {
     sun_.intensity = 1.45f;
 
     lights_.clear();
-    objects_.clear();
-    next_object_id_ = 1;
+    actors_.clear();
+    next_actor_id_ = 1;
     LOG_FILE_INFO("world created {}x{} cells", cells_x, cells_z);
     return 0;
 }
@@ -121,7 +98,7 @@ int World::init(int cells_x, int cells_z, float cell_size) {
 int World::destroy() {
     terrain_.destroy();
     region_map_.destroy();
-    objects_.clear();
+    actors_.clear();
     lights_.clear();
     for (auto& mesh : primitives_) mesh.clear();
     return 0;
@@ -145,15 +122,15 @@ int World::buildDemoScene(int seed) {
     region_map_.paintWorld(terrain_, Vec3(half * 0.30f, 0.0f, half * 0.62f), half * 0.38f, id_south);
     region_map_.paintWorld(terrain_, Vec3(-half * 0.62f, 0.0f, half * 0.52f), half * 0.34f, id_west);
 
-    objects_.clear();
+    actors_.clear();
     lights_.clear();
-    next_object_id_ = 1;
+    next_actor_id_ = 1;
 
     auto place = [&](PrimitiveKind kind, float wx, float wz, float size, const Vec3& color) {
         Vec3 pos(wx, terrain_.worldHeight(wx, wz) + size * 0.5f, wz);
-        SceneObject& obj = addObject(kind, pos);
-        obj.scale = Vec3(size, size, size);
-        obj.color = color;
+        Actor& obj = spawnPrimitive(kind, pos);
+        obj.setScale(Vec3(size, size, size));
+        obj.setColor(color);
     };
 
     const Vec3 stone(0.72f, 0.72f, 0.74f);
@@ -169,9 +146,9 @@ int World::buildDemoScene(int seed) {
     place(PrimitiveKind::Pyramid, -66.0f, 4.0f, 26.0f, accent);
     place(PrimitiveKind::Torus, 8.0f, 74.0f, 20.0f, Vec3(0.92f, 0.78f, 0.36f));
 
-    if (objects_.size() > 2) {
-        objects_[0].rotation = Vec3(0.0f, 0.4f, 0.0f);
-        objects_[2].rotation = Vec3(0.0f, -0.7f, 0.0f);
+    if (actors_.size() > 2) {
+        actors_[0]->setRotation(Vec3(0.0f, 0.4f, 0.0f));
+        actors_[2]->setRotation(Vec3(0.0f, -0.7f, 0.0f));
     }
 
     auto lightAt = [&](float x, float z, float lift) {
@@ -197,43 +174,61 @@ int World::buildDemoScene(int seed) {
 
     region_map_.markDirty();
     terrain_.markDirty();
-    LOG_FILE_INFO("demo scene built: {} objects, {} regions, {} lights", objects_.size(),
+    LOG_FILE_INFO("demo scene built: {} objects, {} regions, {} lights", actors_.size(),
                   region_map_.regions().size() - 1, lights_.size());
     return 0;
 }
 
-SceneObject& World::addObject(PrimitiveKind kind, const Vec3& position) {
-    SceneObject obj;
-    obj.id = next_object_id_++;
-    obj.name = makeUniqueName(std::string(primitiveKindName(kind)) + " " + std::to_string(obj.id));
-    obj.kind = kind;
-    obj.position = position;
-    obj.color = Vec3(0.80f, 0.80f, 0.84f);
-    objects_.push_back(obj);
-    return objects_.back();
+Actor& World::addActor(std::shared_ptr<Actor> actor) {
+    if (!actor) actor = std::make_shared<Actor>();
+    if (actor->id() == 0) actor->setId(next_actor_id_++);
+    if (actor->name().empty()) {
+        const StaticMeshComponent* mesh_component = actor->getComponent<StaticMeshComponent>();
+        const std::string base = mesh_component ? primitiveKindName(mesh_component->mesh()) : "Actor";
+        actor->setName(makeUniqueName(base + " " + std::to_string(actor->id())));
+    }
+    actors_.push_back(std::move(actor));
+    return *actors_.back();
 }
 
-void World::removeObject(int object_id) {
-    for (size_t i = 0; i < objects_.size(); ++i) {
-        if (objects_[i].id == object_id) {
-            objects_.erase(objects_.begin() + static_cast<long>(i));
+Actor& World::spawnPrimitive(PrimitiveKind kind, const Vec3& position) {
+    std::shared_ptr<Actor> actor = std::make_shared<Actor>();
+    actor->setPosition(position);
+    actor->setColor(Vec3(0.80f, 0.80f, 0.84f));
+    actor->addComponent(std::make_shared<StaticMeshComponent>(kind));
+    return addActor(std::move(actor));
+}
+
+void World::removeActor(int actor_id) {
+    for (size_t i = 0; i < actors_.size(); ++i) {
+        if (actors_[i] && actors_[i]->id() == actor_id) {
+            actors_.erase(actors_.begin() + static_cast<long>(i));
             return;
         }
     }
 }
 
-SceneObject* World::findObject(int object_id) {
-    for (SceneObject& obj : objects_) {
-        if (obj.id == object_id) return &obj;
+Actor* World::findActor(int actor_id) {
+    for (const std::shared_ptr<Actor>& actor : actors_) {
+        if (actor && actor->id() == actor_id) return actor.get();
     }
     return nullptr;
 }
 
-const SceneObject* World::findObject(int object_id) const {
-    for (const SceneObject& obj : objects_) {
-        if (obj.id == object_id) return &obj;
+const Actor* World::findActor(int actor_id) const {
+    for (const std::shared_ptr<Actor>& actor : actors_) {
+        if (actor && actor->id() == actor_id) return actor.get();
     }
     return nullptr;
+}
+
+std::vector<std::shared_ptr<Actor>> World::cloneActors() const {
+    std::vector<std::shared_ptr<Actor>> out;
+    out.reserve(actors_.size());
+    for (const std::shared_ptr<Actor>& actor : actors_) {
+        if (actor) out.push_back(actor->clone());
+    }
+    return out;
 }
 
 Light& World::addLight(LightType type, const Vec3& position) {
@@ -249,12 +244,12 @@ void World::removeLight(int index) {
     lights_.erase(lights_.begin() + index);
 }
 
-bool World::isNameTaken(const std::string& name, int ignore_object_id, int ignore_light_index) const {
+bool World::isNameTaken(const std::string& name, int ignore_actor_id, int ignore_light_index) const {
     const std::string key = canonicalName(name);
     if (key.empty()) return false;
-    for (const SceneObject& obj : objects_) {
-        if (obj.id == ignore_object_id) continue;
-        if (canonicalName(obj.name) == key) return true;
+    for (const std::shared_ptr<Actor>& actor : actors_) {
+        if (!actor || actor->id() == ignore_actor_id) continue;
+        if (canonicalName(actor->name()) == key) return true;
     }
     for (int i = 0; i < static_cast<int>(lights_.size()); ++i) {
         if (i == ignore_light_index) continue;
@@ -275,21 +270,30 @@ const Mesh& World::primitive(PrimitiveKind kind) const {
     return primitives_[static_cast<int>(kind)];
 }
 
-Mesh World::objectMesh(const SceneObject& object) const {
-    return primitive(object.kind).transformed(object.position, object.rotation, object.scale);
+Mesh World::objectMesh(const Actor& actor) const {
+    const StaticMeshComponent* mesh_component = actor.getComponent<StaticMeshComponent>();
+    if (!mesh_component) return Mesh();
+    return primitive(mesh_component->mesh())
+        .transformed(actor.position(), actor.rotation(), actor.scale());
 }
 
-Aabb World::objectBounds(const SceneObject& object) const {
-    Aabb local = primitive(object.kind).bounds();
+Aabb World::objectBounds(const Actor& actor) const {
     Aabb box;
     box.min = Vec3(1e30f);
     box.max = Vec3(-1e30f);
-
-    Mat4 rot = Mat4::rotationEuler(object.rotation);
+    const StaticMeshComponent* mesh_component = actor.getComponent<StaticMeshComponent>();
+    if (!mesh_component) {
+        box.grow(actor.position());
+        return box;
+    }
+    const Aabb local = primitive(mesh_component->mesh()).bounds();
+    const Mat4 rot = Mat4::rotationEuler(actor.rotation());
+    const Vec3 scale = actor.scale();
+    const Vec3 position = actor.position();
     for (int i = 0; i < 8; ++i) {
         Vec3 corner(((i & 1) ? local.max.x : local.min.x), ((i & 2) ? local.max.y : local.min.y),
                     ((i & 4) ? local.max.z : local.min.z));
-        Vec3 world = rot.transformVector(corner * object.scale) + object.position;
+        Vec3 world = rot.transformVector(corner * scale) + position;
         box.grow(world);
     }
     return box;
@@ -333,7 +337,9 @@ ShadeEnv World::makeShadeEnv(const Vec3& eye) const {
     env.sky_zenith = decodeColor(skyZenith());
     env.sky_ground = decodeColor(skyGround());
     env.shadow_center = Vec3(0.0f, 20.0f, 0.0f);
-    env.shadow_extent = std::max(terrain_.sizeX(), terrain_.sizeZ()) * 0.75f + 160.0f;
+    // 阴影正交范围只需覆盖地形外接圆；收紧范围提高有效阴影像素密度，减少低角度侧光下边缘的拉伸与模糊。
+    const float half_diag = 0.5f * std::sqrt(terrain_.sizeX() * terrain_.sizeX() + terrain_.sizeZ() * terrain_.sizeZ());
+    env.shadow_extent = half_diag * 1.08f + 10.0f;
 
     // 地面着色层（行政区划）：直接把覆盖图交给着色器，逐像素调制地表反照率。
     env.overlay.texels = region_map_.overlayTexels();
@@ -372,7 +378,7 @@ int World::saveScene(const std::string& path) const {
 
 std::string World::saveSceneToString() const {
     std::ostringstream out;
-    out << "cec_scene 5\n";
+    out << "cec_scene 7\n";
     out << "grid " << terrain_.cellsX() << ' ' << terrain_.cellsZ() << ' ' << terrain_.cellSize() << "\n";
 
     const std::vector<float>& heights = terrain_.heights();
@@ -396,12 +402,42 @@ std::string World::saveSceneToString() const {
     }
     out << "\n";
 
-    out << "objects " << objects_.size() << "\n";
-    for (const SceneObject& obj : objects_) {
-        out << obj.id << ' ' << primitiveKindKey(obj.kind) << ' ' << obj.position.x << ' ' << obj.position.y << ' '
-            << obj.position.z << ' ' << obj.rotation.x << ' ' << obj.rotation.y << ' ' << obj.rotation.z << ' '
-            << obj.scale.x << ' ' << obj.scale.y << ' ' << obj.scale.z << ' ' << obj.color.x << ' '
-            << obj.color.y << ' ' << obj.color.z << ' ' << std::quoted(obj.name) << "\n";
+    size_t actor_count = 0;
+    for (const std::shared_ptr<Actor>& actor : actors_) {
+        if (actor) ++actor_count;
+    }
+    out << "actors " << actor_count << "\n";
+    for (const std::shared_ptr<Actor>& actor_ptr : actors_) {
+        if (!actor_ptr) continue;
+        const Actor& actor = *actor_ptr;
+        size_t component_count = 0;
+        for (const std::shared_ptr<Component>& component : actor.components()) {
+            if (component) ++component_count;
+        }
+        out << actor.id() << ' ' << actor.position().x << ' ' << actor.position().y << ' ' << actor.position().z
+            << ' ' << actor.rotation().x << ' ' << actor.rotation().y << ' ' << actor.rotation().z << ' '
+            << actor.scale().x << ' ' << actor.scale().y << ' ' << actor.scale().z << ' ' << actor.color().x << ' '
+            << actor.color().y << ' ' << actor.color().z << ' ' << std::quoted(actor.name()) << ' '
+            << actor.typeKey() << ' ' << component_count;
+        const std::vector<std::shared_ptr<Component>>& components = actor.components();
+        for (const std::shared_ptr<Component>& component : components) {
+            if (!component) continue;
+            int parent_index = -1;
+            for (size_t p = 0; p < components.size(); ++p) {
+                if (components[p].get() == component->parent()) {
+                    parent_index = static_cast<int>(p);
+                    break;
+                }
+            }
+            const StaticMeshComponent* mesh_component = dynamic_cast<const StaticMeshComponent*>(component.get());
+            if (mesh_component) {
+                out << ' ' << mesh_component->typeKey() << ' ' << parent_index << ' '
+                    << primitiveKindKey(mesh_component->mesh());
+            } else {
+                out << ' ' << component->typeKey() << ' ' << parent_index;
+            }
+        }
+        out << "\n";
     }
 
     out << "sun " << sun_.direction.x << ' ' << sun_.direction.y << ' ' << sun_.direction.z << ' ' << sun_.color.x
@@ -478,30 +514,108 @@ int World::loadSceneFromString(const std::string& text) {
     for (size_t i = 0; i < cell_count; ++i) in >> cells[i];
     region_map_.setCells(cells);
 
-    size_t object_count = 0;
-    in >> token >> object_count;
-    if (token != "objects") return -1;
-    objects_.clear();
-    next_object_id_ = 1;
-    for (size_t i = 0; i < object_count; ++i) {
-        SceneObject obj;
-        std::string key;
-        if (version >= 2) {
-            in >> obj.id >> key >> obj.position.x >> obj.position.y >> obj.position.z >> obj.rotation.x >>
-                obj.rotation.y >> obj.rotation.z >> obj.scale.x >> obj.scale.y >> obj.scale.z >> obj.color.x >>
-                obj.color.y >> obj.color.z;
-            if (version >= 3) in >> std::quoted(obj.name);
-        } else {
-            // v1 只存绕 Y 的旋转
-            float rotation_y = 0.0f;
-            in >> obj.id >> key >> obj.position.x >> obj.position.y >> obj.position.z >> rotation_y >> obj.scale.x >>
-                obj.scale.y >> obj.scale.z >> obj.color.x >> obj.color.y >> obj.color.z;
-            obj.rotation = Vec3(0.0f, rotation_y, 0.0f);
+    size_t actor_count = 0;
+    in >> token >> actor_count;
+    actors_.clear();
+    next_actor_id_ = 1;
+    if (version >= 6) {
+        if (token != "actors") return -1;
+        std::string line;
+        std::getline(in, line);  // 吃掉 actors 行尾
+        for (size_t i = 0; i < actor_count; ++i) {
+            if (!std::getline(in, line)) return -1;
+            std::istringstream row(line);
+            int id = 0;
+            Vec3 position(0.0f);
+            Vec3 rotation(0.0f);
+            Vec3 scale(1.0f);
+            Vec3 color(0.85f, 0.85f, 0.88f);
+            std::string name;
+            std::string type_key;
+            size_t component_count = 0;
+            row >> id >> position.x >> position.y >> position.z >> rotation.x >> rotation.y >> rotation.z >>
+                scale.x >> scale.y >> scale.z >> color.x >> color.y >> color.z >> std::quoted(name) >> type_key >>
+                component_count;
+            if (!row) return -1;
+            std::shared_ptr<Actor> actor = std::make_shared<Actor>();
+            actor->setId(id);
+            actor->setName(name);
+            actor->setPosition(position);
+            actor->setRotation(rotation);
+            actor->setScale(scale);
+            actor->setColor(color);
+            std::vector<std::shared_ptr<Component>> loaded_components;
+            std::vector<int> parent_indices;
+            loaded_components.reserve(component_count);
+            parent_indices.reserve(component_count);
+            for (size_t c = 0; c < component_count; ++c) {
+                std::string component_key;
+                int parent_index = -1;
+                row >> component_key;
+                if (version >= 7) row >> parent_index;
+                if (!row) return -1;
+                std::shared_ptr<Component> component;
+                if (component_key == "static_mesh") {
+                    std::string mesh_key;
+                    row >> mesh_key;
+                    if (!row) return -1;
+                    component = std::make_shared<StaticMeshComponent>(primitiveKindFromKey(mesh_key));
+                } else {
+                    LOG_FILE_ERROR("unknown component key in scene: {}", component_key);
+                    return -1;
+                }
+                actor->addComponent(component);
+                loaded_components.push_back(component);
+                parent_indices.push_back(parent_index);
+            }
+            for (size_t c = 0; c < loaded_components.size(); ++c) {
+                const int parent_index = parent_indices[c];
+                if (parent_index < 0 || parent_index >= static_cast<int>(loaded_components.size())) continue;
+                if (parent_index == static_cast<int>(c)) continue;
+                actor->attachComponent(loaded_components[c].get(),
+                                       loaded_components[static_cast<size_t>(parent_index)].get(), false);
+            }
+            if (actor->name().empty()) {
+                const StaticMeshComponent* mesh_component = actor->getComponent<StaticMeshComponent>();
+                const std::string base = mesh_component ? primitiveKindName(mesh_component->mesh()) : "Actor";
+                actor->setName(base + " " + std::to_string(actor->id()));
+            }
+            next_actor_id_ = std::max(next_actor_id_, actor->id() + 1);
+            actors_.push_back(actor);
         }
-        obj.kind = primitiveKindFromKey(key);
-        if (obj.name.empty()) obj.name = primitiveKindName(obj.kind) + std::string(" ") + std::to_string(obj.id);
-        next_object_id_ = std::max(next_object_id_, obj.id + 1);
-        objects_.push_back(obj);
+    } else {
+        if (token != "objects") return -1;
+        for (size_t i = 0; i < actor_count; ++i) {
+            int id = 0;
+            Vec3 position(0.0f);
+            Vec3 rotation(0.0f);
+            Vec3 scale(1.0f);
+            Vec3 color(0.85f, 0.85f, 0.88f);
+            std::string name;
+            std::string key;
+            if (version >= 2) {
+                in >> id >> key >> position.x >> position.y >> position.z >> rotation.x >> rotation.y >> rotation.z >>
+                    scale.x >> scale.y >> scale.z >> color.x >> color.y >> color.z;
+                if (version >= 3) in >> std::quoted(name);
+            } else {
+                // v1 只存绕 Y 的旋转
+                float rotation_y = 0.0f;
+                in >> id >> key >> position.x >> position.y >> position.z >> rotation_y >> scale.x >> scale.y >>
+                    scale.z >> color.x >> color.y >> color.z;
+                rotation = Vec3(0.0f, rotation_y, 0.0f);
+            }
+            const PrimitiveKind kind = primitiveKindFromKey(key);
+            std::shared_ptr<Actor> actor = std::make_shared<Actor>();
+            actor->setId(id);
+            actor->setName(name.empty() ? primitiveKindName(kind) + std::string(" ") + std::to_string(id) : name);
+            actor->setPosition(position);
+            actor->setRotation(rotation);
+            actor->setScale(scale);
+            actor->setColor(color);
+            actor->addComponent(std::make_shared<StaticMeshComponent>(kind));
+            next_actor_id_ = std::max(next_actor_id_, id + 1);
+            actors_.push_back(actor);
+        }
     }
 
     in >> token;
@@ -551,7 +665,7 @@ int World::loadSceneFromString(const std::string& text) {
 
     terrain_.markDirty();
     region_map_.markDirty();
-    LOG_FILE_INFO("scene loaded from data ({} objects)", objects_.size());
+    LOG_FILE_INFO("scene loaded from data ({} actors)", actors_.size());
     return 0;
 }
 

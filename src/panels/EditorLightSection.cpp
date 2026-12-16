@@ -50,9 +50,9 @@ using namespace detail_editorlightsection;
 void EditorApp::drawLightControls(int& id, int cx, int cw, int& cy) {
     ui_.header(cx, cy, cw, tr(Str::HeaderSun));
     cy += 16;
-    ui_.slider(id++, cx, cy, cw, 30, tr(Str::SliderAzimuth), &sun_azimuth_, 0.0f, 360.0f, "°");
+    ui_.slider(id++, cx, cy, cw, 30, tr(Str::SliderAzimuth), &sun_north_south_, 0.0f, 180.0f, "°");
     cy += 32;
-    ui_.slider(id++, cx, cy, cw, 30, tr(Str::SliderElevation), &sun_elevation_, -5.0f, 85.0f, "°");
+    ui_.slider(id++, cx, cy, cw, 30, tr(Str::SliderElevation), &sun_elevation_, -5.0f, 185.0f, "°");
     cy += 32;
     ui_.slider(id++, cx, cy, cw, 30, tr(Str::SliderIntensity), &world_.sun().intensity, 0.0f, 8.0f);
     cy += 32;

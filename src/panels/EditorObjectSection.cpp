@@ -69,7 +69,7 @@ void EditorApp::drawObjectSection(int& id) {
     ui_.fill(cx, cy, cw, 1, theme::palette().panel_border);
     cy += 10;
 
-    core::SceneObject* obj = world_.findObject(selected_object_id_);
+    core::Actor* obj = world_.findActor(selected_object_id_);
     if (!obj) {
         ui_.header(cx, cy, cw, tr(Str::HeaderSelection));
         cy += 18;
@@ -82,23 +82,24 @@ void EditorApp::drawObjectSection(int& id) {
         return;
     }
 
-    ui_.header(cx, cy, cw,
-               trf(Str::HeaderSelected, obj->id, primitiveLabel(static_cast<int>(obj->kind))).c_str());
+    const core::StaticMeshComponent* mesh_component = obj->getComponent<core::StaticMeshComponent>();
+    const int mesh_kind = mesh_component ? static_cast<int>(mesh_component->mesh()) : 0;
+    ui_.header(cx, cy, cw, trf(Str::HeaderSelected, obj->id(), primitiveLabel(mesh_kind)).c_str());
     cy += 20;
 
     ui_.header(cx, cy, cw, tr(Str::HeaderObjectName));
     cy += 16;
     {
-        std::string object_name = obj->name;
+        std::string object_name = obj->name();
         if (ui_.textField(id++, cx, cy, cw, 20, &object_name)) {
             const std::string trimmed = trimName(object_name);
             if (trimmed.empty()) {
                 setStatus(tr(Str::StatusNameEmpty));
-            } else if (world_.isNameTaken(trimmed, obj->id, -1)) {
+            } else if (world_.isNameTaken(trimmed, obj->id(), -1)) {
                 setStatus(trf(Str::StatusNameDuplicate, trimmed.c_str()));
-            } else if (trimmed != obj->name) {
+            } else if (trimmed != obj->name()) {
                 pushUndo(Str::UndoRenameObject);
-                obj->name = trimmed;
+                obj->setName(trimmed);
                 setStatus(trf(Str::StatusRenamed, trimmed.c_str()));
             }
         }
@@ -123,30 +124,31 @@ void EditorApp::drawObjectSection(int& id) {
     const int fw = (cw - 12) / 3;
     ui_.header(cx, cy, cw, tr(Str::HeaderPosition));
     cy += 16;
-    ui_.numberField(id++, cx, cy, fw, &obj->position.x, -2048.0f, 2048.0f);
-    ui_.numberField(id++, cx + fw + 6, cy, fw, &obj->position.y, -512.0f, 1024.0f);
-    ui_.numberField(id++, cx + (fw + 6) * 2, cy, fw, &obj->position.z, -2048.0f, 2048.0f);
+    ui_.numberField(id++, cx, cy, fw, &obj->position().x, -2048.0f, 2048.0f);
+    ui_.numberField(id++, cx + fw + 6, cy, fw, &obj->position().y, -512.0f, 1024.0f);
+    ui_.numberField(id++, cx + (fw + 6) * 2, cy, fw, &obj->position().z, -2048.0f, 2048.0f);
     cy += 26;
 
     ui_.header(cx, cy, cw, tr(Str::HeaderRotation));
     cy += 16;
-    float rot_deg[3] = {obj->rotation.x * core::kRadToDeg, obj->rotation.y * core::kRadToDeg,
-                        obj->rotation.z * core::kRadToDeg};
+    const core::Vec3 rotation = obj->rotation();
+    float rot_deg[3] = {rotation.x * core::kRadToDeg, rotation.y * core::kRadToDeg,
+                        rotation.z * core::kRadToDeg};
     bool rot_changed = false;
     for (int i = 0; i < 3; ++i) {
         if (ui_.numberField(id++, cx + i * (fw + 6), cy, fw, &rot_deg[i], -720.0f, 720.0f, "")) rot_changed = true;
     }
     if (rot_changed) {
-        obj->rotation = core::Vec3(rot_deg[0] * core::kDegToRad, rot_deg[1] * core::kDegToRad,
-                                   rot_deg[2] * core::kDegToRad);
+        obj->setRotation(core::Vec3(rot_deg[0] * core::kDegToRad, rot_deg[1] * core::kDegToRad,
+                                    rot_deg[2] * core::kDegToRad));
     }
     cy += 26;
 
     ui_.header(cx, cy, cw, tr(Str::HeaderScale));
     cy += 16;
-    ui_.numberField(id++, cx, cy, fw, &obj->scale.x, 0.05f, 200.0f);
-    ui_.numberField(id++, cx + fw + 6, cy, fw, &obj->scale.y, 0.05f, 200.0f);
-    ui_.numberField(id++, cx + (fw + 6) * 2, cy, fw, &obj->scale.z, 0.05f, 200.0f);
+    ui_.numberField(id++, cx, cy, fw, &obj->scale().x, 0.05f, 200.0f);
+    ui_.numberField(id++, cx + fw + 6, cy, fw, &obj->scale().y, 0.05f, 200.0f);
+    ui_.numberField(id++, cx + (fw + 6) * 2, cy, fw, &obj->scale().z, 0.05f, 200.0f);
     cy += 26;
 
     ui_.header(cx, cy, cw, tr(Str::HeaderColor));
@@ -154,9 +156,9 @@ void EditorApp::drawObjectSection(int& id) {
     for (int i = 0; i < 6; ++i) {
         int bx = cx + (i % 6) * 26;
         core::Vec3 color = kObjectPresets[i];
-        if (ui_.colorSwatch(id++, bx, cy, 22, 18, &color)) obj->color = kObjectPresets[i];
+        if (ui_.colorSwatch(id++, bx, cy, 22, 18, &color)) obj->setColor(kObjectPresets[i]);
     }
-    ui_.colorPicker(id++, cx + 6 * 26 + 2, cy, 24, 18, &obj->color);
+    ui_.colorPicker(id++, cx + 6 * 26 + 2, cy, 24, 18, &obj->color());
     cy += 28;
 
     if (ui_.button(id++, cx, cy, cw, 24, tr(Str::ButtonDeleteObject))) {

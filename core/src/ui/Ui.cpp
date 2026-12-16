@@ -90,12 +90,17 @@ void Ui::releaseFonts() {
     fonts_.clear();
 }
 
-void Ui::beginFrame(unsigned char* pixels, int width, int height, const InputState& input,
+void Ui::beginFrame(unsigned char* pixels, int width, int height, InputState& input,
                     void* device_context) {
     if (device_context_ != device_context) {
         // 窗口重建过表面（缩放 / DPI 变化），旧 HDC 已失效，字体对象本身可以继续复用。
         device_context_ = device_context;
     }
+    input_state_ = &input;
+    input.ime_active = false;
+    input.ime_x = 0;
+    input.ime_y = 0;
+    input.ime_height = 0;
     pixels_ = pixels;
     if (gpu_) gpu_->begin(width, height);
     width_ = width;
@@ -115,15 +120,23 @@ void Ui::beginFrame(unsigned char* pixels, int width, int height, const InputSta
     // 本帧键盘输入（供数值输入框消费）
     typed_count_ = input.text_count;
     for (int i = 0; i < typed_count_ && i < static_cast<int>(sizeof(typed_) - 1); ++i) typed_[i] = input.text[i];
-    key_backspace_ = input.key_pressed[VK_BACK];
-    key_delete_ = input.key_pressed[VK_DELETE];
-    key_left_ = input.key_pressed[VK_LEFT];
-    key_right_ = input.key_pressed[VK_RIGHT];
-    key_home_ = input.key_pressed[VK_HOME];
-    key_end_ = input.key_pressed[VK_END];
+    key_backspace_ = input.key_pressed[VK_BACK] || input.key_repeat[VK_BACK];
+    key_delete_ = input.key_pressed[VK_DELETE] || input.key_repeat[VK_DELETE];
+    key_left_ = input.key_pressed[VK_LEFT] || input.key_repeat[VK_LEFT];
+    key_right_ = input.key_pressed[VK_RIGHT] || input.key_repeat[VK_RIGHT];
+    key_home_ = input.key_pressed[VK_HOME] || input.key_repeat[VK_HOME];
+    key_end_ = input.key_pressed[VK_END] || input.key_repeat[VK_END];
     key_return_ = input.key_pressed[VK_RETURN];
     key_escape_ = input.key_pressed[VK_ESCAPE];
     pending_focus_id_ = 0;
+}
+
+void Ui::setImeAnchor(int caret_x, int caret_y, int caret_height) {
+    if (!input_state_) return;
+    input_state_->ime_active = true;
+    input_state_->ime_x = caret_x;
+    input_state_->ime_y = caret_y;
+    input_state_->ime_height = caret_height;
 }
 
 void Ui::suppressInputForBackground() {

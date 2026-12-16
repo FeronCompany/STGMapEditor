@@ -132,16 +132,21 @@ void drawLightScopeWire(core::Rasterizer& rasterizer, const core::Light& light, 
 }
 
 // 绘制随物体一起旋转的定向包围盒（局部 AABB 经旋转/缩放/平移后的 12 条棱边）。
-void drawObjectWireBox(core::Rasterizer& rasterizer, const core::World& world, const core::SceneObject& obj,
+void drawObjectWireBox(core::Rasterizer& rasterizer, const core::World& world, const core::Actor& obj,
                        const core::Vec3& color, float alpha, int width_px) {
-    const core::Aabb local = world.primitive(obj.kind).bounds();
-    const core::Mat4 rot = core::Mat4::rotationEuler(obj.rotation);
+    const core::StaticMeshComponent* mesh_component = obj.getComponent<core::StaticMeshComponent>();
+    if (!mesh_component) return;
+    const core::Aabb local = world.primitive(mesh_component->mesh()).bounds();
+    const core::Vec3 position = obj.position();
+    const core::Vec3 rotation = obj.rotation();
+    const core::Vec3 scale = obj.scale();
+    const core::Mat4 rot = core::Mat4::rotationEuler(rotation);
     core::Vec3 c[8];
     for (int i = 0; i < 8; ++i) {
         const core::Vec3 p(((i & 1) ? local.max.x : local.min.x), ((i & 2) ? local.max.y : local.min.y),
                            ((i & 4) ? local.max.z : local.min.z));
-        const core::Vec3 scaled(p.x * obj.scale.x, p.y * obj.scale.y, p.z * obj.scale.z);
-        c[i] = rot.transformVector(scaled) + obj.position;
+        const core::Vec3 scaled(p.x * scale.x, p.y * scale.y, p.z * scale.z);
+        c[i] = rot.transformVector(scaled) + position;
     }
     // 顶点按 (x,y,z) 位序排列：只连接仅有一位不同的顶点，组成完整长方体。
     static const int edges[12][2] = {{0, 1}, {2, 3}, {4, 5}, {6, 7},
@@ -165,6 +170,13 @@ void EditorApp::renderScene() {
     frame_.fillSkyGradient(world_.skyZenith(), world_.skyHorizon(), world_.skyGround());
 
     core::ShadeEnv env = world_.makeShadeEnv(camera_.position());
+
+    // 近景太阳阴影级联：跟随相机目标收紧正交范围，大幅提高近距离物体接触阴影的纹素密度，
+    // 避免贴图精度导致的接触边缘漏光或多出阴影；范围与全局级联平滑融合。
+    const float cam_target_dist = core::length(camera_.position() - camera_.target);
+    env.shadow_near_center = core::Vec3(camera_.target.x, camera_.target.y, camera_.target.z);
+    env.shadow_near_extent =
+        core::clampf(cam_target_dist * 0.65f + 10.0f, 24.0f, env.shadow_extent * 0.65f);
 
     // 行政区着色：拉近时只在边界带内着色（越靠边界越浓），拉远时过渡为整块实色。
     // 带宽度按相机距离缩放，屏幕上看到的宽度大致恒定。
@@ -197,14 +209,18 @@ void EditorApp::renderScene() {
     // 基础网格常驻 GPU，每帧只上传逐实例变换与材质参数，同图元物体合并为一次 DrawInstanced。
     const int kind_count = core::primitiveKindCount();
     std::vector<std::vector<core::MeshInstance>> batches(static_cast<size_t>(kind_count));
-    const core::SceneObject* hovered_obj = nullptr;
-    for (const core::SceneObject& obj : world_.objects()) {
-        const core::Vec3 base = core::decodeColor(obj.color);
-        const bool hovered = (hover_object_id_ != 0 && obj.id == hover_object_id_);
+    const core::Actor* hovered_obj = nullptr;
+    for (const std::shared_ptr<core::Actor>& actor_ptr : world_.actors()) {
+        if (!actor_ptr) continue;
+        const core::Actor& actor = *actor_ptr;
+        const core::StaticMeshComponent* mesh_component = actor.getComponent<core::StaticMeshComponent>();
+        if (!mesh_component) continue;
+        const core::Vec3 base = core::decodeColor(actor.color());
+        const bool hovered = (hover_object_id_ != 0 && actor.id() == hover_object_id_);
         core::MeshInstance inst;
-        inst.position = obj.position;
-        inst.rotation = obj.rotation;
-        inst.scale = obj.scale;
+        inst.position = actor.position();
+        inst.rotation = actor.rotation();
+        inst.scale = actor.scale();
         inst.albedo = base;
         inst.specular = 0.35f;
         inst.shininess = 42.0f;
@@ -214,14 +230,24 @@ void EditorApp::renderScene() {
                                      std::min(1.0f, base.z * 1.55f + 0.05f));
             inst.specular = 0.85f;
             inst.shininess = 64.0f;
-            hovered_obj = &obj;
+            hovered_obj = &actor;
         }
-        const int kind = static_cast<int>(obj.kind);
+        const int kind = static_cast<int>(mesh_component->mesh());
         if (kind >= 0 && kind < kind_count) batches[static_cast<size_t>(kind)].push_back(inst);
     }
 
     // 太阳阴影预通道：先渲染地形与物体的投影深度，主通道着色时采样。
     if (rasterizer_.beginShadow(env)) {
+        rasterizer_.drawShadowMesh(world_.terrain().renderMesh());
+        for (int kind = 0; kind < kind_count; ++kind) {
+            const auto& list = batches[static_cast<size_t>(kind)];
+            if (list.empty()) continue;
+            rasterizer_.drawShadowInstancedMesh(world_.primitive(static_cast<core::PrimitiveKind>(kind)), list);
+        }
+        rasterizer_.endShadow();
+    }
+    // 近景太阳阴影级联预通道
+    if (rasterizer_.beginNearShadow(env)) {
         rasterizer_.drawShadowMesh(world_.terrain().renderMesh());
         for (int kind = 0; kind < kind_count; ++kind) {
             const auto& list = batches[static_cast<size_t>(kind)];
@@ -296,7 +322,7 @@ void EditorApp::renderScene() {
         if (list.empty()) continue;
         rasterizer_.drawInstancedMesh(world_.primitive(static_cast<core::PrimitiveKind>(kind)), list);
     }
-    if (hovered_obj && hovered_obj->id != selected_object_id_) {
+    if (hovered_obj && hovered_obj->id() != selected_object_id_) {
         drawObjectWireBox(rasterizer_, world_, *hovered_obj, core::Vec3(1.0f, 0.86f, 0.40f), 0.80f, 2);
     }
 
@@ -425,11 +451,11 @@ void EditorApp::drawPlacementGhost() {
         return;
     }
 
-    core::SceneObject ghost;
-    ghost.kind = place_kind_;
-    ghost.position = hover_point_ + core::Vec3(0.0f, place_size_ * 0.5f, 0.0f);
-    ghost.rotation = core::Vec3(0.0f, place_rotation_y_, 0.0f);
-    ghost.scale = core::Vec3(place_size_);
+    core::Actor ghost;
+    ghost.setPosition(hover_point_ + core::Vec3(0.0f, place_size_ * 0.5f, 0.0f));
+    ghost.setRotation(core::Vec3(0.0f, place_rotation_y_, 0.0f));
+    ghost.setScale(core::Vec3(place_size_));
+    ghost.addComponent(std::make_shared<core::StaticMeshComponent>(place_kind_));
 
     core::Mesh mesh = world_.objectMesh(ghost);
     core::Material mat;
@@ -462,14 +488,14 @@ void EditorApp::drawPlacementGhost() {
 
 void EditorApp::drawSelectionGizmo() {
     if (selected_object_id_ == 0) return;
-    core::SceneObject* obj = world_.findObject(selected_object_id_);
+    core::Actor* obj = world_.findActor(selected_object_id_);
     if (!obj) return;
 
     // 选中框跟随物体旋转，而不是使用轴对齐的 AABB
     drawObjectWireBox(rasterizer_, world_, *obj, core::Vec3(1.0f, 0.78f, 0.22f), 0.95f, 2);
 
     // Pivot cross.
-    core::Vec3 center = obj->position;
+    core::Vec3 center = obj->position();
     float size = 2.0f;
     rasterizer_.drawLine(center - core::Vec3(size, 0.0f, 0.0f), center + core::Vec3(size, 0.0f, 0.0f),
                          core::Vec3(1.0f, 0.9f, 0.4f), 1.0f, true, 0.0f, 0.0f, 0.0f, 3);
@@ -529,8 +555,11 @@ void EditorApp::drawLightGizmos() {
     }
 
     // 太阳图标：发光圆盘 + 一圈放射状光芒，面朝相机显示。
-    const core::Vec3 to_sun = core::normalize(world_.sun().direction * -1.0f);
-    const core::Vec3 sun_center = core::Vec3(0.0f, 90.0f, 0.0f) + to_sun * 66.0f;
+    const core::Vec3 sun_center = sunIconCenter();
+    const core::Vec3 sun_handle = sunDirectionHandleWorld();
+    rasterizer_.drawLine(sun_center, sun_handle, core::Vec3(1.0f, 0.84f, 0.30f),
+                         sun_direction_active_ ? 0.95f : 0.50f, true, 0.0f, 0.0f, 0.0f,
+                         sun_direction_active_ ? 3 : 2);
     core::Vec3 cam_forward = camera_.target - camera_.position();
     if (core::length(cam_forward) > 1e-4f) {
         cam_forward = core::normalize(cam_forward);

@@ -25,6 +25,8 @@ struct InputState {
     MouseState mouse;
     bool key_down[256] = {};
     bool key_pressed[256] = {};
+    // 按键自动重复（按住时系统重复发送的 WM_KEYDOWN），用于文本编辑的光标连续移动与连续删除。
+    bool key_repeat[256] = {};
     bool ctrl = false;
     bool shift = false;
     bool alt = false;
@@ -36,6 +38,12 @@ struct InputState {
     // （它们走 key_pressed[VK_BACK] / key_pressed[VK_RETURN]）。
     char text[64] = {};
     int text_count = 0;
+
+    // 当前文本编辑光标的客户区位置，由 UI 每帧写入，供输入法定位组合/候选窗口。
+    bool ime_active = false;
+    int ime_x = 0;
+    int ime_y = 0;
+    int ime_height = 0;
 };
 
 // 标准鼠标指针形状（由窗口在 WM_SETCURSOR 时应用）。
@@ -94,6 +102,10 @@ private:
     int width_ = 0;
     int height_ = 0;
     bool quit_ = false;
+    bool ime_anchor_valid_ = false;
+    int ime_anchor_x_ = 0;
+    int ime_anchor_y_ = 0;
+    int ime_anchor_height_ = 0;
     bool vsync_ = true;
     int refresh_hz_ = 60;
     double last_present_s_ = 0.0;

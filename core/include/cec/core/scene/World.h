@@ -1,9 +1,12 @@
 #pragma once
 
+#include <memory>
 #include <string>
 #include <vector>
 
 #include "cec/core/Export.h"
+#include "cec/core/scene/Actor.h"
+#include "cec/core/scene/StaticMeshComponent.h"
 #include "cec/core/scene/RegionMap.h"
 #include "cec/core/render/Rasterizer.h"
 #include "cec/core/scene/Terrain.h"
@@ -11,26 +14,10 @@
 namespace cec {
 namespace core {
 
-enum class PrimitiveKind { Cube = 0, Sphere, Cylinder, Cone, Pyramid, Torus, Count };
-
-CEC_CORE_API int primitiveKindCount();
-CEC_CORE_API const char* primitiveKindName(PrimitiveKind kind);
-CEC_CORE_API const char* primitiveKindKey(PrimitiveKind kind);
-CEC_CORE_API PrimitiveKind primitiveKindFromKey(const std::string& key);
 // 按光源类型生成默认参数（名称为空、位置为零），编辑器与演示场景共用。
 CEC_CORE_API Light defaultLight(LightType type);
 
-struct SceneObject {
-    int id = 0;
-    std::string name;
-    PrimitiveKind kind = PrimitiveKind::Cube;
-    Vec3 position = Vec3(0.0f);
-    Vec3 rotation = Vec3(0.0f);  // 欧拉角（弧度，XYZ）
-    Vec3 scale = Vec3(1.0f);
-    Vec3 color = Vec3(0.85f, 0.85f, 0.88f);
-};
-
-// The editable document: terrain + administrative regions + placed primitives + lighting.
+// The editable document: terrain + administrative regions + placed actors + lighting.
 class CEC_CORE_API World {
 public:
     int init(int cells_x, int cells_z, float cell_size);
@@ -43,12 +30,17 @@ public:
     RegionMap& regions() { return region_map_; }
     const RegionMap& regions() const { return region_map_; }
 
-    std::vector<SceneObject>& objects() { return objects_; }
-    const std::vector<SceneObject>& objects() const { return objects_; }
-    SceneObject& addObject(PrimitiveKind kind, const Vec3& position);
-    void removeObject(int object_id);
-    SceneObject* findObject(int object_id);
-    const SceneObject* findObject(int object_id) const;
+    std::vector<std::shared_ptr<Actor>>& actors() { return actors_; }
+    const std::vector<std::shared_ptr<Actor>>& actors() const { return actors_; }
+    // 加入 Actor；id 为空时自动分配，名称为空时按网格体生成唯一名。
+    Actor& addActor(std::shared_ptr<Actor> actor);
+    // 放置基础物体：自动创建 Actor 并添加静态网格体组件，组件网格体为该基础物体。
+    Actor& spawnPrimitive(PrimitiveKind kind, const Vec3& position);
+    void removeActor(int actor_id);
+    Actor* findActor(int actor_id);
+    const Actor* findActor(int actor_id) const;
+    // 深拷贝全部 Actor，供撤销快照使用。
+    std::vector<std::shared_ptr<Actor>> cloneActors() const;
 
     DirectionalLight& sun() { return sun_; }
     const DirectionalLight& sun() const { return sun_; }
@@ -57,13 +49,14 @@ public:
     Light& addLight(LightType type, const Vec3& position);
     void removeLight(int index);
 
-    // 物体/光源重名校验与唯一默认名生成（忽略被重命名对象自身）。
-    bool isNameTaken(const std::string& name, int ignore_object_id, int ignore_light_index) const;
+    // Actor/光源重名校验与唯一默认名生成（忽略被重命名对象自身）。
+    bool isNameTaken(const std::string& name, int ignore_actor_id, int ignore_light_index) const;
     std::string makeUniqueName(const std::string& base) const;
 
     const Mesh& primitive(PrimitiveKind kind) const;
-    Mesh objectMesh(const SceneObject& object) const;
-    Aabb objectBounds(const SceneObject& object) const;
+    // Actor 的静态网格体组件决定其网格体；没有该组件时返回空网格/退化包围盒。
+    Mesh objectMesh(const Actor& actor) const;
+    Aabb objectBounds(const Actor& actor) const;
 
     // Atmosphere derived from the sun direction (used for sky dome and fog tint).
     Vec3 skyZenith() const;
@@ -79,11 +72,11 @@ public:
 private:
     Terrain terrain_;
     RegionMap region_map_;
-    std::vector<SceneObject> objects_;
+    std::vector<std::shared_ptr<Actor>> actors_;
     DirectionalLight sun_;
     std::vector<Light> lights_;
     Mesh primitives_[static_cast<int>(PrimitiveKind::Count)];
-    int next_object_id_ = 1;
+    int next_actor_id_ = 1;
 };
 
 }  // namespace core
