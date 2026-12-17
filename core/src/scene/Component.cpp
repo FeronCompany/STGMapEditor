@@ -1,4 +1,4 @@
-#include "cec/core/scene/Component.h"
+#include "scene/Component.h"
 
 namespace cec {
 namespace core {

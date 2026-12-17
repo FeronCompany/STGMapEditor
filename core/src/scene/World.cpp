@@ -1,4 +1,4 @@
-#include "cec/core/scene/World.h"
+#include "scene/World.h"
 
 #include <algorithm>
 #include <cctype>
@@ -9,7 +9,7 @@
 #include <iomanip>
 #include <sstream>
 
-#include "cec/core/diagnostics/Log.h"
+#include "diagnostics/Log.h"
 
 namespace cec {
 namespace core {

@@ -2,8 +2,8 @@
 
 #include <string>
 
-#include "cec/core/math/Math.h"
-#include "cec/core/ui/UiStyle.h"
+#include "math/Math.h"
+#include "ui/UiStyle.h"
 
 namespace cec {
 namespace editor {

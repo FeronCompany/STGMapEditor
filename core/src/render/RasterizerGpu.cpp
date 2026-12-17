@@ -1,7 +1,7 @@
 // D3D11 光栅化后端：把三角形/线段交给显卡绘制，CPU 软光栅保留作回退。
 // 仅供 Rasterizer 内部使用（见 Rasterizer.h 的前置声明）。
 
-#include "cec/core/render/Rasterizer.h"
+#include "render/Rasterizer.h"
 
 #include <windows.h>
 
@@ -14,7 +14,7 @@
 #include <unordered_map>
 #include <vector>
 
-#include "cec/core/diagnostics/Log.h"
+#include "diagnostics/Log.h"
 
 namespace cec {
 namespace core {

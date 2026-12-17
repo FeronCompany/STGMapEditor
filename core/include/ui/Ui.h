@@ -4,10 +4,10 @@
 #include <string>
 #include <vector>
 
-#include "cec/core/Export.h"
-#include "cec/core/math/Math.h"
-#include "cec/core/platform/Window.h"
-#include "cec/core/ui/UiStyle.h"
+#include "Export.h"
+#include "math/Math.h"
+#include "platform/Window.h"
+#include "ui/UiStyle.h"
 
 namespace cec {
 namespace core {

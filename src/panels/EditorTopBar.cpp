@@ -1,6 +1,7 @@
 #include "app/EditorApp.h"
 
 #include <algorithm>
+#include <cmath>
 #include <string>
 
 #include "app/EditorFormat.h"
@@ -91,6 +92,57 @@ void EditorApp::drawTopBar() {
     bx -= theme_w;
     ui_.dropdown(2111, bx, 10, theme_w, 26, theme_items_.data(), static_cast<int>(theme_items_.size()),
                  &theme_index_);
+    bx -= 8;
+
+    // 设置按钮（齿轮图标）：点击打开设置面板。
+    const int gear_w = 32;
+    const int gear_h = 26;
+    bx -= gear_w;
+    if (ui_.button(2102, bx, 10, gear_w, gear_h, "")) openSettings();
+    {
+        const int gcx = bx + gear_w / 2;
+        const int gcy = 10 + gear_h / 2;
+        // 齿轮颜色来自主题（UiStyle::gear），由各 *.theme 配置决定，便于主题扩展。
+        const Rgba gear_color = theme::palette().gear;
+        const unsigned char gear_r = gear_color.r;
+        const unsigned char gear_g = gear_color.g;
+        const unsigned char gear_b = gear_color.b;
+        // 用解析齿轮形状 + 4x4 超采样逐像素绘制：8 个齿由同一周期函数生成，大小形状完全一致，
+        // 逐像素 alpha 混合得到抗锯齿边缘，避免硬边圆盘在小尺寸下的马赛克感。
+        const float hole_r = 3.4f;
+        const float root_r = 6.0f;
+        const float tooth_h = 2.3f;
+        const int half = 10;
+        const int sub = 4;
+        const int sub_total = sub * sub;
+        const float inv_sub = 1.0f / static_cast<float>(sub);
+        for (int py = -half; py <= half; ++py) {
+            for (int px = -half; px <= half; ++px) {
+                int inside = 0;
+                for (int sy = 0; sy < sub; ++sy) {
+                    for (int sx = 0; sx < sub; ++sx) {
+                        const float x = static_cast<float>(px) + (static_cast<float>(sx) + 0.5f) * inv_sub;
+                        const float y = static_cast<float>(py) + (static_cast<float>(sy) + 0.5f) * inv_sub;
+                        const float r = std::sqrt(x * x + y * y);
+                        bool in = false;
+                        if (r > hole_r) {
+                            if (r <= root_r) {
+                                in = true;
+                            } else {
+                                const float angle = std::atan2(y, x);
+                                const float rim = root_r + tooth_h * (0.5f + 0.5f * std::cos(8.0f * angle));
+                                in = (r <= rim);
+                            }
+                        }
+                        if (in) ++inside;
+                    }
+                }
+                if (inside == 0) continue;
+                const unsigned char cover = static_cast<unsigned char>(inside * 255 / sub_total);
+                ui_.fill(gcx + px, gcy + py, 1, 1, core::rgba(gear_r, gear_g, gear_b, cover));
+            }
+        }
+    }
     bx -= 8;
 
     const Str right_labels[2] = {Str::ButtonShot, Str::ButtonAbout};

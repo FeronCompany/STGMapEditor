@@ -12,7 +12,7 @@
 #include <system_error>
 #include <vector>
 
-#include "cec/core/diagnostics/Log.h"
+#include "diagnostics/Log.h"
 #include "i18n/I18n.h"
 
 namespace cec {
@@ -114,6 +114,7 @@ bool assignColor(ThemePalette& p, const std::string& key, const Rgba& c) {
     else if (key == "axis_ring") p.axis_ring = c;
     else if (key == "warning") p.warning = c;
     else if (key == "modal_backdrop") p.modal_backdrop = c;
+    else if (key == "gear") p.gear = c;
     else return false;
     return true;
 }

@@ -1,8 +1,8 @@
-#include "cec/core/scene/Actor.h"
+#include "scene/Actor.h"
 
 #include <algorithm>
 
-#include "cec/core/scene/StaticMeshComponent.h"
+#include "scene/StaticMeshComponent.h"
 
 namespace cec {
 namespace core {

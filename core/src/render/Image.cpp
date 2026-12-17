@@ -1,4 +1,4 @@
-#include "cec/core/render/Image.h"
+#include "render/Image.h"
 
 #include <cstdio>
 #include <cstring>

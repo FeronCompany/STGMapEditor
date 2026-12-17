@@ -1,4 +1,4 @@
-#include "cec/core/scene/RegionMap.h"
+#include "scene/RegionMap.h"
 
 #include <algorithm>
 #include <cmath>
@@ -7,8 +7,8 @@
 #include <utility>
 #include <vector>
 
-#include "cec/core/diagnostics/Log.h"
-#include "cec/core/scene/Terrain.h"
+#include "diagnostics/Log.h"
+#include "scene/Terrain.h"
 
 namespace cec {
 namespace core {

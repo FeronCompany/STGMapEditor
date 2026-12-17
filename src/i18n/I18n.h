@@ -228,6 +228,32 @@ enum class Str {
     StatusLightDirection,
     StatusSunDirection,
 
+    ButtonSettings,
+    SettingsTitle,
+    SettingsShortcuts,
+    SettingsResetDefaults,
+    SettingsPressKey,
+
+    ShortcutSave,
+    ShortcutLoad,
+    ShortcutUndo,
+    ShortcutDelete,
+    ShortcutToolTerrain,
+    ShortcutToolRegion,
+    ShortcutToolObject,
+    ShortcutToggleRegions,
+    ShortcutToggleLightGizmos,
+    ShortcutToggleContours,
+    ShortcutBrushShrink,
+    ShortcutBrushGrow,
+    ShortcutFocus,
+    ShortcutScreenshot,
+    ShortcutToggleLanguage,
+    SettingsGeneral,
+    SettingsAntialias,
+    ProjectNameLabel,
+    DialogEmptyHint,
+
     Count
 };
 

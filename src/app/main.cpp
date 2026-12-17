@@ -16,7 +16,7 @@
 #include <fcntl.h>
 
 #include "app/EditorApp.h"
-#include "cec/core/diagnostics/SelfTest.h"
+#include "diagnostics/SelfTest.h"
 
 namespace detail_main {
 

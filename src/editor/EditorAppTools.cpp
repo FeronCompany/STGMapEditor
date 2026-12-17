@@ -5,8 +5,8 @@
 #include <cstdio>
 #include <string>
 
-#include "cec/core/render/Image.h"
-#include "cec/core/diagnostics/Log.h"
+#include "render/Image.h"
+#include "diagnostics/Log.h"
 #include "app/EditorFormat.h"
 
 namespace cec {

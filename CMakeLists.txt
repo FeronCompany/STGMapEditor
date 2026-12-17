@@ -30,6 +30,8 @@ add_executable(STGMapEditor WIN32
     src/app/EditorApp.cpp
     src/app/EditorFormat.cpp
     src/app/EditorSettings.cpp
+    src/app/KeyBindings.cpp
+    src/editor/EditorCamera.cpp
     src/editor/EditorAppTools.cpp
     src/editor/EditorGizmo.cpp
     src/editor/EditorProject.cpp
@@ -50,7 +52,7 @@ add_executable(STGMapEditor WIN32
 )
 
 target_include_directories(STGMapEditor PRIVATE src assets)
-target_link_libraries(STGMapEditor PRIVATE cec::core comdlg32 shell32 ole32)
+target_link_libraries(STGMapEditor PRIVATE cec::core comdlg32 shell32 ole32 uuid)
 
 if(MSVC)
     target_compile_options(STGMapEditor PRIVATE /utf-8 /W3 /MP /EHsc)

@@ -1,4 +1,4 @@
-#include "cec/core/ui/Ui.h"
+#include "ui/Ui.h"
 
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX

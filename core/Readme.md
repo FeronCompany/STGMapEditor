@@ -8,7 +8,7 @@ STG 游戏与特化编辑器共用的核心引擎库（纯 C++17，零第三方�
 ## 目录结构
 
 ```
-include/cec/core/            对外头文件（命名空间 cec::core）
+include/                     对外头文件（命名空间 cec::core，目录已扁平化）
   Export.h                   DLL 导出宏 CEC_CORE_API（构建 DLL 时 dllexport，使用方 dllimport）
   math/Math.h                Vec2/Vec3/Vec4/Mat4/AABB/Ray，sRGB<->线性色彩辅助
   diagnostics/Log.h          轻量日志：{} 占位符格式化 + LOG_SCREEN_* / LOG_FILE_* 宏
@@ -53,7 +53,7 @@ build\bin\cec_core.dll        :: 引擎 DLL，随上层安装包一起部署
 build\bin\cec_selftest.exe
 ```
 
-- 公共头文件中的类/自由函数用 `CEC_CORE_API`（定义在 `include/cec/core/Export.h`）标记；构建 DLL 时 CMake 定义 `CEC_CORE_EXPORTS` 走 `dllexport`，使用方默认走 `dllimport`。新增对外符号必须加该宏。
+- 公共头文件中的类/自由函数用 `CEC_CORE_API`（定义在 `include/Export.h`）标记；构建 DLL 时 CMake 定义 `CEC_CORE_EXPORTS` 走 `dllexport`，使用方默认走 `dllimport`。新增对外符号必须加该宏。
 - DLL 与使用它的可执行文件需要同一目录：独立构建时放 `build\bin`；被上层 `STGMapEditor` 通过 `add_subdirectory` 引入时由上层改到 exe 同目录，保证整个安装目录可任意移动。
 - 仓库根 `CMakeLists.txt` 通过 `add_subdirectory(core ...)` 直接引入本目录，无需额外下载或配置外部路径。
 

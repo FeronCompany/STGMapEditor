@@ -1,6 +1,6 @@
 #pragma once
 
-#include "cec/core/math/Math.h"
+#include "math/Math.h"
 
 namespace cec {
 namespace core {
@@ -87,6 +87,7 @@ struct UiStyle {
     Rgba axis_ring;
     Rgba warning;
     Rgba modal_backdrop;
+    Rgba gear;
 };
 
 // 内置深色默认样式（编辑器主题未加载或使用方未注入样式时使用）。
@@ -146,6 +147,7 @@ inline UiStyle defaultUiStyle() {
     p.axis_ring = rgba(74, 86, 104, 170);
     p.warning = rgba(240, 178, 74, 255);
     p.modal_backdrop = rgba(0, 0, 0, 150);
+    p.gear = rgba(245, 200, 66, 255);
     return p;
 }
 

@@ -13,7 +13,7 @@
 #include <string>
 #include <system_error>
 
-#include "cec/core/diagnostics/Log.h"
+#include "diagnostics/Log.h"
 
 namespace cec {
 namespace editor {
@@ -133,6 +133,12 @@ void EditorApp::loadSettings() {
             s.last_project = val;
         } else if (key == "last_map") {
             s.last_map = val;
+        } else if (key.rfind("shortcut.", 0) == 0) {
+            ShortcutAction action;
+            if (ShortcutBindings::fromId(key.substr(9), &action)) {
+                KeyChord chord;
+                if (KeyChord::parse(val, &chord)) shortcuts_.set(action, chord);
+            }
         }
     }
     s.loaded = true;
@@ -173,6 +179,10 @@ void EditorApp::saveSettings() const {
         active_map_name = project_.maps()[static_cast<size_t>(active)].name;
     }
     out << "last_map " << std::quoted(active_map_name) << "\n";
+    for (int i = 0; i < static_cast<int>(ShortcutAction::Count); ++i) {
+        const ShortcutAction action = static_cast<ShortcutAction>(i);
+        out << "shortcut." << ShortcutBindings::id(action) << " " << shortcuts_.get(action).toString() << "\n";
+    }
     out.flush();
     if (out.good()) LOG_FILE_INFO("editor preferences saved to {}", path.u8string());
 }

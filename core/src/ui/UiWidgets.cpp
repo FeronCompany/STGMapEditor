@@ -1,4 +1,4 @@
-#include "cec/core/ui/Ui.h"
+#include "ui/Ui.h"
 
 #include <algorithm>
 #include <cmath>

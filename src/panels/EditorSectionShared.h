@@ -2,8 +2,8 @@
 
 #include <string>
 
-#include "cec/core/math/Math.h"
-#include "cec/core/scene/World.h"
+#include "math/Math.h"
+#include "scene/World.h"
 #include "ui/Theme.h"
 #include "ui/Ui.h"
 

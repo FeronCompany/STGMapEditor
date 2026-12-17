@@ -1,18 +1,22 @@
 #pragma once
 
+#include <filesystem>
 #include <string>
+#include <utility>
 #include <vector>
 
-#include "cec/core/render/Camera.h"
-#include "cec/core/render/Rasterizer.h"
-#include "cec/core/platform/Window.h"
-#include "cec/core/scene/Project.h"
-#include "cec/core/scene/World.h"
+#include "render/Camera.h"
+#include "render/Rasterizer.h"
+#include "platform/Window.h"
+#include "scene/Project.h"
+#include "scene/World.h"
 
+#include "app/KeyBindings.h"
+#include "editor/EditorCamera.h"
 #include "i18n/I18n.h"
 #include "ui/Theme.h"
 #include "ui/Ui.h"
-#include "cec/core/ui/UiRenderer.h"
+#include "ui/UiRenderer.h"
 
 namespace cec {
 namespace editor {
@@ -111,6 +115,14 @@ private:
     void drawConfirmDialog();
     void openAboutDialog();
     void drawAboutDialog();
+    void openSettings();
+    void drawSettingsPanel();
+    // 项目文件对话框（自绘，风格与应用一致）。
+    enum class ProjectDialogMode { None, Save, Load };
+    void openProjectDialog(ProjectDialogMode mode);
+    void refreshProjectDialog();
+    void drawProjectDialog();
+    void confirmProjectDialog();
     void showErrorDialog(const std::string& path);
     void drawErrorDialog();
     // 绘制视口左下角的 XYZ 轴向指示器。
@@ -193,6 +205,7 @@ private:
     void loadProjectWithDialog();
     void newProject();
     bool saveProjectToFile(const std::string& path);
+    bool saveProjectAsName(const std::string& parent_dir, const std::string& name);
     bool loadProjectFromFile(const std::string& path, const std::string& preferred_map = std::string());
     void exportScreenshot(const std::string& path);
     void syncSunAngles();
@@ -216,7 +229,7 @@ private:
     core::Win32Window window_;
     core::FrameBuffer frame_;
     core::Rasterizer rasterizer_;
-    core::OrbitCamera camera_;
+    EditorCamera camera_;
     core::World world_;
     Ui ui_;
     core::UiRenderer ui_renderer_;
@@ -323,6 +336,20 @@ private:
     ConfirmAction confirm_action_ = ConfirmAction::None;
     std::string confirm_message_;
     bool about_open_ = false;
+    bool settings_open_ = false;
+    int capture_action_ = -1;  // 正在等待按键绑定的动作索引（-1 表示未捕获）
+    int settings_page_ = 1;    // 设置面板当前页：0 常规，1 快捷键
+    float settings_nav_scroll_ = 0.0f;
+    float settings_shortcut_scroll_ = 0.0f;
+    ShortcutBindings shortcuts_;
+
+    ProjectDialogMode project_dialog_mode_ = ProjectDialogMode::None;
+    std::filesystem::path project_dialog_dir_;
+    std::vector<std::pair<std::string, bool>> project_dialog_entries_;  // (名称, 是否是目录)
+    int project_dialog_selected_ = -1;
+    float project_dialog_scroll_ = 0.0f;
+    std::string project_dialog_name_;
+    std::string project_dialog_path_input_;
     bool error_dialog_open_ = false;
     std::string error_dialog_path_;
 

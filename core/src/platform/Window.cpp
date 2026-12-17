@@ -1,5 +1,5 @@
-#include "cec/core/platform/Window.h"
-#include "cec/core/ui/UiRenderer.h"
+#include "platform/Window.h"
+#include "ui/UiRenderer.h"
 
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
@@ -16,7 +16,7 @@
 #include <cstring>
 #include <string>
 
-#include "cec/core/diagnostics/Log.h"
+#include "diagnostics/Log.h"
 
 namespace cec {
 namespace core {

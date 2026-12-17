@@ -18,8 +18,8 @@
 #include <string>
 #include <thread>
 
-#include "cec/core/render/Image.h"
-#include "cec/core/diagnostics/Log.h"
+#include "render/Image.h"
+#include "diagnostics/Log.h"
 #include "ui/Logo.h"
 #include "app/EditorFormat.h"
 
@@ -511,6 +511,352 @@ void EditorApp::drawAboutDialog() {
     }
 }
 
+void EditorApp::openSettings() {
+    settings_open_ = true;
+    capture_action_ = -1;
+    ui_.closePopup();
+    ui_.cancelEditing();
+}
+
+void EditorApp::drawSettingsPanel() {
+    const int w = window_.width();
+    const int h = window_.height();
+    ui_.fill(0, 0, w, h, theme::palette().modal_backdrop);
+    ui_.blockRect(0, 0, w, h);
+
+    const int box_w = 760;
+    const int box_h = 560;
+    const int bx = (w - box_w) / 2;
+    const int by = (h - box_h) / 2;
+    ui_.fill(bx + 4, by + 4, box_w, box_h, theme::palette().popup_shadow);
+    ui_.fill(bx, by, box_w, box_h, theme::palette().panel_bg_soft);
+    ui_.stroke(bx, by, box_w, box_h, theme::palette().panel_border);
+    ui_.blockRect(bx, by, box_w, box_h);
+
+    ui_.text(bx + 24, by + 18, tr(Str::SettingsTitle), theme::palette().text, 16, true, box_w - 48);
+    ui_.fill(bx + 24, by + 50, box_w - 48, 1, theme::palette().panel_border);
+
+    // 左侧纵向页面列表（可滚动）。
+    const int nav_x = bx + 16;
+    const int nav_y = by + 64;
+    const int nav_w = 168;
+    const int nav_h = box_h - 64 - 68;
+    ui_.fill(nav_x, nav_y, nav_w, nav_h, theme::palette().panel_bg);
+    ui_.stroke(nav_x, nav_y, nav_w, nav_h, theme::palette().panel_border);
+
+    const Str page_labels[2] = {Str::SettingsGeneral, Str::SettingsShortcuts};
+    const int page_count = 2;
+    const int nav_row_h = 34;
+    const int nav_inner_h = nav_h - 8;
+    const float nav_max = std::max(0.0f, static_cast<float>(page_count * nav_row_h - nav_inner_h));
+    if (input_.mouse.wheel != 0 && input_.mouse.x >= nav_x && input_.mouse.x < nav_x + nav_w &&
+        input_.mouse.y >= nav_y && input_.mouse.y < nav_y + nav_h) {
+        settings_nav_scroll_ -= static_cast<float>(input_.mouse.wheel) * nav_row_h;
+    }
+    settings_nav_scroll_ = std::max(0.0f, std::min(settings_nav_scroll_, nav_max));
+    for (int i = 0; i < page_count; ++i) {
+        const int ry = nav_y + 4 + i * nav_row_h - static_cast<int>(settings_nav_scroll_);
+        if (ry + nav_row_h <= nav_y + 4 || ry >= nav_y + nav_h - 4) continue;
+        if (ui_.button(7200 + i, nav_x + 4, ry, nav_w - 8, nav_row_h - 4, tr(page_labels[i]), settings_page_ == i)) {
+            settings_page_ = i;
+            capture_action_ = -1;
+        }
+    }
+
+    const int content_x = nav_x + nav_w + 16;
+    const int content_w = bx + box_w - 24 - content_x;
+    const int content_y = by + 64;
+    const int content_h = box_h - 64 - 68;
+
+    if (settings_page_ == 0) {
+        bool aa = show_antialias_;
+        const int cb_w = ui_.textWidth(tr(Str::SettingsAntialias), 12) + 26;
+        if (ui_.checkbox(7300, content_x + 4, content_y + 10, cb_w, tr(Str::SettingsAntialias), &aa)) {
+            show_antialias_ = aa;
+            saveSettings();
+        }
+    } else {
+        const int total = static_cast<int>(ShortcutAction::Count);
+        const int row_h = 36;
+        const int inner_h = content_h - 8;
+        const float max_scroll = std::max(0.0f, static_cast<float>(total * row_h - inner_h));
+        if (input_.mouse.wheel != 0 && input_.mouse.x >= content_x && input_.mouse.x < content_x + content_w &&
+            input_.mouse.y >= content_y && input_.mouse.y < content_y + content_h) {
+            settings_shortcut_scroll_ -= static_cast<float>(input_.mouse.wheel) * row_h;
+        }
+        settings_shortcut_scroll_ = std::max(0.0f, std::min(settings_shortcut_scroll_, max_scroll));
+
+        ui_.fill(content_x, content_y, content_w, content_h, theme::palette().panel_bg);
+        ui_.stroke(content_x, content_y, content_w, content_h, theme::palette().panel_border);
+        ui_.blockRect(content_x, content_y, content_w, content_h);
+
+        const int row_x = content_x + 8;
+        const int row_w = content_w - 8 - 14;
+        const int btn_w = 132;
+        for (int i = 0; i < total; ++i) {
+            const int ry = content_y + 6 + i * row_h - static_cast<int>(settings_shortcut_scroll_);
+            if (ry + row_h - 6 <= content_y + 4 || ry >= content_y + content_h - 4) continue;
+            const ShortcutAction action = static_cast<ShortcutAction>(i);
+            ui_.fill(row_x, ry, row_w, row_h - 6,
+                     (i % 2 == 0) ? theme::palette().panel_bg_soft : theme::palette().panel_bg);
+            ui_.text(row_x + 12, ry + (row_h - 6 - 16) / 2, tr(ShortcutBindings::label(action)), theme::palette().text,
+                     12, false, row_w - btn_w - 40);
+            const int btn_h = row_h - 12;
+            const int bxx = row_x + row_w - btn_w - 8;
+            const int byy = ry + (row_h - 6 - btn_h) / 2;
+            if (capture_action_ == i) {
+                if (ui_.button(7500 + i, bxx, byy, btn_w, btn_h, tr(Str::SettingsPressKey))) {
+                    capture_action_ = -1;
+                }
+                if (ui_.button(7600 + i, bxx - 84, byy, 76, btn_h, tr(Str::ConfirmCancel))) {
+                    capture_action_ = -1;
+                }
+            } else {
+                const std::string chord = shortcuts_.get(action).toString();
+                if (ui_.button(7400 + i, bxx, byy, btn_w, btn_h, chord.c_str())) {
+                    capture_action_ = i;
+                }
+            }
+        }
+        if (max_scroll > 0.0f) {
+            const int track_x = content_x + content_w - 10;
+            const int track_y = content_y + 6;
+            const int track_h = content_h - 12;
+            const int thumb_h = std::max(24, static_cast<int>(track_h * (static_cast<float>(inner_h) /
+                                                                        static_cast<float>(total * row_h))));
+            const int thumb_y =
+                track_y + static_cast<int>((track_h - thumb_h) * (settings_shortcut_scroll_ / max_scroll));
+            ui_.fill(track_x, track_y, 4, track_h, theme::palette().panel_border);
+            ui_.fill(track_x, thumb_y, 4, thumb_h, theme::palette().text_dim);
+        }
+    }
+
+    const int footer_y = by + box_h - 46;
+    if (ui_.button(7100, bx + 24, footer_y, 150, 30, tr(Str::SettingsResetDefaults))) {
+        shortcuts_.resetDefaults();
+        capture_action_ = -1;
+        saveSettings();
+    }
+    const int cw = 108;
+    if (ui_.button(7101, bx + box_w - 24 - cw, footer_y, cw, 30, tr(Str::ButtonClose))) {
+        settings_open_ = false;
+        capture_action_ = -1;
+    }
+}
+
+void EditorApp::openProjectDialog(ProjectDialogMode mode) {
+    project_dialog_mode_ = mode;
+    project_dialog_selected_ = -1;
+    project_dialog_scroll_ = 0.0f;
+    std::error_code ec;
+    std::filesystem::path dir;
+    if (!project_path_.empty()) dir = std::filesystem::u8path(project_path_).parent_path();
+    if (dir.empty() || !std::filesystem::is_directory(dir, ec)) dir = std::filesystem::current_path(ec);
+    project_dialog_dir_ = dir;
+    project_dialog_name_ = project_.name().empty() ? std::string(tr(Str::DefaultProjectName)) : project_.name();
+    refreshProjectDialog();
+    ui_.closePopup();
+    ui_.cancelEditing();
+}
+
+void EditorApp::refreshProjectDialog() {
+    project_dialog_entries_.clear();
+    project_dialog_selected_ = -1;
+    project_dialog_scroll_ = 0.0f;
+    std::error_code ec;
+    if (project_dialog_dir_.empty()) {
+        // “此电脑”：列出所有盘符，从这里可以进入任意位置。
+        project_dialog_path_input_.clear();
+        const DWORD drives = GetLogicalDrives();
+        for (int i = 0; i < 26; ++i) {
+            if ((drives & (1u << i)) == 0) continue;
+            std::string name;
+            name.push_back(static_cast<char>('A' + i));
+            name += ":\\";
+            project_dialog_entries_.push_back({name, true});
+        }
+        return;
+    }
+    project_dialog_path_input_ = project_dialog_dir_.u8string();
+    for (std::filesystem::directory_iterator it(project_dialog_dir_, ec), end; !ec && it != end; it.increment(ec)) {
+        if (it->is_directory(ec)) {
+            const std::string name = it->path().filename().u8string();
+            if (name.empty() || name[0] == '.') continue;
+            project_dialog_entries_.push_back({name, true});
+        } else if (project_dialog_mode_ == ProjectDialogMode::Load && it->is_regular_file(ec)) {
+            if (it->path().extension().u8string() == ".stgproj") {
+                project_dialog_entries_.push_back({it->path().filename().u8string(), false});
+            }
+        }
+    }
+    std::sort(project_dialog_entries_.begin(), project_dialog_entries_.end(),
+              [](const std::pair<std::string, bool>& a, const std::pair<std::string, bool>& b) {
+                  if (a.second != b.second) return a.second;
+                  return a.first < b.first;
+              });
+}
+
+void EditorApp::confirmProjectDialog() {
+    if (project_dialog_mode_ == ProjectDialogMode::Save) {
+        const std::string parent = project_dialog_dir_.u8string();
+        const std::string name = project_dialog_name_;
+        project_dialog_mode_ = ProjectDialogMode::None;
+        saveProjectAsName(parent, name);
+    } else if (project_dialog_mode_ == ProjectDialogMode::Load) {
+        if (project_dialog_selected_ < 0 ||
+            project_dialog_selected_ >= static_cast<int>(project_dialog_entries_.size())) {
+            return;
+        }
+        const auto& entry = project_dialog_entries_[static_cast<size_t>(project_dialog_selected_)];
+        if (entry.second) return;
+        const std::string path = (project_dialog_dir_ / std::filesystem::u8path(entry.first)).u8string();
+        project_dialog_mode_ = ProjectDialogMode::None;
+        loadProjectFromFile(path);
+    }
+}
+
+void EditorApp::drawProjectDialog() {
+    const int w = window_.width();
+    const int h = window_.height();
+    ui_.fill(0, 0, w, h, theme::palette().modal_backdrop);
+    ui_.blockRect(0, 0, w, h);
+
+    const int box_w = 680;
+    const int box_h = 560;
+    const int bx = (w - box_w) / 2;
+    const int by = (h - box_h) / 2;
+    ui_.fill(bx + 4, by + 4, box_w, box_h, theme::palette().popup_shadow);
+    ui_.fill(bx, by, box_w, box_h, theme::palette().panel_bg_soft);
+    ui_.stroke(bx, by, box_w, box_h, theme::palette().panel_border);
+    ui_.blockRect(bx, by, box_w, box_h);
+
+    const bool save = (project_dialog_mode_ == ProjectDialogMode::Save);
+    ui_.text(bx + 24, by + 18, save ? tr(Str::MenuSaveAs) : tr(Str::ButtonLoad), theme::palette().text, 16, true,
+             box_w - 48);
+    ui_.fill(bx + 24, by + 50, box_w - 48, 1, theme::palette().panel_border);
+
+    const int tpc_w = 76;
+    const int up_w = 44;
+    const int path_w = box_w - 48 - tpc_w - up_w - 16;
+    if (ui_.button(8052, bx + 24, by + 56, tpc_w, 26, pick("此电脑", "This PC"))) {
+        project_dialog_dir_.clear();
+        refreshProjectDialog();
+    }
+    const int path_x = bx + 24 + tpc_w + 8;
+    // 路径栏可直接编辑：输入任意绝对路径后回车即可跳转。
+    if (ui_.textField(8101, path_x, by + 56, path_w, 26, &project_dialog_path_input_)) {
+        std::error_code ec;
+        if (project_dialog_path_input_.empty()) {
+            project_dialog_dir_.clear();
+            refreshProjectDialog();
+        } else {
+            const std::filesystem::path typed = std::filesystem::u8path(project_dialog_path_input_);
+            if (std::filesystem::is_directory(typed, ec)) {
+                project_dialog_dir_ = typed;
+                refreshProjectDialog();
+            }
+        }
+    }
+    if (ui_.button(8050, path_x + path_w + 8, by + 56, up_w, 26, "..")) {
+        if (!project_dialog_dir_.empty()) {
+            const std::filesystem::path parent = project_dialog_dir_.parent_path();
+            if (parent.empty() || parent == project_dialog_dir_) {
+                project_dialog_dir_.clear();  // 盘符根 → 此电脑
+            } else {
+                project_dialog_dir_ = parent;
+            }
+            refreshProjectDialog();
+        }
+    }
+
+    const int list_x = bx + 24;
+    const int list_y = by + 92;
+    const int list_w = box_w - 48;
+    const int list_h = 300;
+    ui_.fill(list_x, list_y, list_w, list_h, theme::palette().panel_bg);
+    ui_.stroke(list_x, list_y, list_w, list_h, theme::palette().panel_border);
+    ui_.blockRect(list_x, list_y, list_w, list_h);
+
+    const int row_h = 28;
+    const int total = static_cast<int>(project_dialog_entries_.size());
+    const int inner_h = list_h - 8;
+    const float max_scroll = std::max(0.0f, static_cast<float>(total * row_h - inner_h));
+    if (input_.mouse.wheel != 0 && input_.mouse.x >= list_x && input_.mouse.x < list_x + list_w &&
+        input_.mouse.y >= list_y && input_.mouse.y < list_y + list_h) {
+        project_dialog_scroll_ -= static_cast<float>(input_.mouse.wheel) * row_h;
+    }
+    project_dialog_scroll_ = std::max(0.0f, std::min(project_dialog_scroll_, max_scroll));
+
+    if (total == 0) {
+        ui_.text(list_x + 12, list_y + 10, tr(Str::DialogEmptyHint), theme::palette().text_faint, 12);
+    }
+    for (int i = 0; i < total; ++i) {
+        const int ry = list_y + 4 + i * row_h - static_cast<int>(project_dialog_scroll_);
+        if (ry + row_h <= list_y + 4 || ry >= list_y + list_h - 4) continue;
+        const auto& entry = project_dialog_entries_[static_cast<size_t>(i)];
+        std::string label = entry.second ? (entry.first + "/") : entry.first;
+        if (ui_.button(8000 + i, list_x + 6, ry, list_w - 12, row_h - 4, label.c_str(),
+                       project_dialog_selected_ == i)) {
+            if (entry.second) {
+                project_dialog_dir_ = project_dialog_dir_ / std::filesystem::u8path(entry.first);
+                refreshProjectDialog();
+            } else {
+                project_dialog_selected_ = i;
+            }
+        }
+    }
+    if (max_scroll > 0.0f) {
+        const int track_x = list_x + list_w - 10;
+        const int track_y = list_y + 6;
+        const int track_h = list_h - 12;
+        const int thumb_h = std::max(24, static_cast<int>(track_h * (static_cast<float>(inner_h) /
+                                                                    static_cast<float>(total * row_h))));
+        const int thumb_y = track_y + static_cast<int>((track_h - thumb_h) * (project_dialog_scroll_ / max_scroll));
+        ui_.fill(track_x, track_y, 4, track_h, theme::palette().panel_border);
+        ui_.fill(track_x, thumb_y, 4, thumb_h, theme::palette().text_dim);
+    }
+
+    int footer_y = by + box_h - 46;
+    if (save) {
+        ui_.text(bx + 24, list_y + list_h + 10, tr(Str::ProjectNameLabel), theme::palette().text_dim, 12);
+        ui_.textField(8100, bx + 114, list_y + list_h + 6, box_w - 48 - 90, 26, &project_dialog_name_);
+    } else {
+        footer_y = by + box_h - 46;
+    }
+
+    const int cw = 108;
+    if (ui_.button(8061, bx + box_w - 24 - cw, footer_y, cw, 30, tr(Str::ConfirmCancel))) {
+        project_dialog_mode_ = ProjectDialogMode::None;
+    }
+    if (ui_.button(8060, bx + box_w - 24 - cw - 116, footer_y, cw, 30, tr(Str::ButtonOk))) {
+        confirmProjectDialog();
+    }
+}
+
+namespace detail_input {
+bool isModifierKey(int vk) {
+    switch (vk) {
+        case VK_SHIFT:
+        case VK_LSHIFT:
+        case VK_RSHIFT:
+        case VK_CONTROL:
+        case VK_LCONTROL:
+        case VK_RCONTROL:
+        case VK_MENU:
+        case VK_LMENU:
+        case VK_RMENU:
+        case VK_LWIN:
+        case VK_RWIN:
+        case VK_CAPITAL:
+        case VK_NUMLOCK:
+        case VK_SCROLL:
+            return true;
+        default:
+            return false;
+    }
+}
+}  // namespace detail_input
+
 void EditorApp::handleInput() {
     left_panel_resize_hover_ = false;
     if (status_ttl_ > 0.0f) {
@@ -534,6 +880,34 @@ void EditorApp::handleInput() {
         } else if (input_.key_pressed[VK_RETURN]) {
             confirmPendingDelete();
         }
+        return;
+    }
+    if (settings_open_) {
+        if (capture_action_ >= 0) {
+            if (input_.key_pressed[VK_ESCAPE]) {
+                capture_action_ = -1;
+                return;
+            }
+            for (int vk = 1; vk < 256; ++vk) {
+                if (detail_input::isModifierKey(vk)) continue;
+                if (!input_.key_pressed[vk]) continue;
+                KeyChord chord;
+                chord.key = vk;
+                chord.ctrl = input_.ctrl;
+                chord.shift = input_.shift;
+                chord.alt = input_.alt;
+                shortcuts_.set(static_cast<ShortcutAction>(capture_action_), chord);
+                capture_action_ = -1;
+                saveSettings();
+                break;
+            }
+            return;
+        }
+        if (input_.key_pressed[VK_ESCAPE]) settings_open_ = false;
+        return;
+    }
+    if (project_dialog_mode_ != ProjectDialogMode::None) {
+        if (input_.key_pressed[VK_ESCAPE] && !ui_.isEditingText()) project_dialog_mode_ = ProjectDialogMode::None;
         return;
     }
     const core::MouseState& m = input_.mouse;
@@ -587,7 +961,7 @@ void EditorApp::handleInput() {
     if (pan_x != 0.0f || pan_y != 0.0f) camera_.pan(pan_x, pan_y);
 
     const bool wheel_rotate = place_rotate_mode && m.wheel != 0;
-    if (over_canvas && m.wheel != 0 && !wheel_rotate) camera_.dolly(static_cast<float>(m.wheel));
+    if (over_canvas && m.wheel != 0 && !wheel_rotate) camera_.advance(static_cast<float>(m.wheel));
     if (place_rotate_mode && (middle_rotate || wheel_rotate)) {
         float delta_angle = 0.0f;
         if (middle_rotate) delta_angle += static_cast<float>(m.delta_x) * 0.012f;
@@ -605,7 +979,8 @@ void EditorApp::handleInput() {
     // 正在数值输入框里打字时，屏蔽所有快捷键与相机移动，避免输入 "3" 反而切了工具。
     const bool typing = ui_.isEditingText();
 
-    if (!typing) {
+    // 按住 Ctrl 时（如 Ctrl+S 保存）暂时屏蔽 WASD/QE 的相机移动，避免组合键顺带把视角推走。
+    if (!typing && !input_.ctrl) {
         core::Vec3 forward = camera_.target - camera_.position();
         forward.y = 0.0f;
         forward = core::normalize(forward);
@@ -644,17 +1019,17 @@ void EditorApp::handleInput() {
 
     // ---- shortcuts ---------------------------------------------------------
     if (!typing) {
-        if (input_.key_pressed['1']) openDockPanel(ToolMode::Terrain);
-        if (input_.key_pressed['2']) openDockPanel(ToolMode::Region);
-        if (input_.key_pressed['3']) openDockPanel(ToolMode::Object);
-        if (input_.key_pressed['G']) show_regions_ = !show_regions_;
-        if (input_.key_pressed['R']) show_light_gizmos_ = !show_light_gizmos_;
-        if (input_.key_pressed['H']) show_contours_ = !show_contours_;
-        if (input_.key_pressed['[']) brush_radius_ = std::max(2.0f, brush_radius_ - 3.0f);
-        if (input_.key_pressed[']']) brush_radius_ = std::min(120.0f, brush_radius_ + 3.0f);
-        if (input_.key_pressed['F'] && hover_valid_) camera_.focus(hover_point_, camera_.distance);
-        if (input_.key_pressed[VK_F12]) exportScreenshot("screenshot.png");
-        if (input_.key_pressed[VK_F2]) {
+        if (shortcuts_.pressed(ShortcutAction::ToolTerrain, input_)) openDockPanel(ToolMode::Terrain);
+        if (shortcuts_.pressed(ShortcutAction::ToolRegion, input_)) openDockPanel(ToolMode::Region);
+        if (shortcuts_.pressed(ShortcutAction::ToolObject, input_)) openDockPanel(ToolMode::Object);
+        if (shortcuts_.pressed(ShortcutAction::ToggleRegions, input_)) show_regions_ = !show_regions_;
+        if (shortcuts_.pressed(ShortcutAction::ToggleLightGizmos, input_)) show_light_gizmos_ = !show_light_gizmos_;
+        if (shortcuts_.pressed(ShortcutAction::ToggleContours, input_)) show_contours_ = !show_contours_;
+        if (shortcuts_.pressed(ShortcutAction::BrushShrink, input_)) brush_radius_ = std::max(2.0f, brush_radius_ - 3.0f);
+        if (shortcuts_.pressed(ShortcutAction::BrushGrow, input_)) brush_radius_ = std::min(120.0f, brush_radius_ + 3.0f);
+        if (shortcuts_.pressed(ShortcutAction::Focus, input_) && hover_valid_) camera_.focus(hover_point_, camera_.distance);
+        if (shortcuts_.pressed(ShortcutAction::Screenshot, input_)) exportScreenshot("screenshot.png");
+        if (shortcuts_.pressed(ShortcutAction::ToggleLanguage, input_)) {
             const int count = languageCount();
             if (count > 0) {
                 setLanguageByIndex((currentLanguageIndex() + 1) % count);
@@ -663,11 +1038,11 @@ void EditorApp::handleInput() {
         }
     }
 
-    if (!typing && input_.ctrl && input_.key_pressed['Z']) undo();
-    if (!typing && input_.ctrl && input_.key_pressed['S']) saveProject();
-    if (!typing && input_.ctrl && input_.key_pressed['O']) loadProjectWithDialog();
+    if (!typing && shortcuts_.pressed(ShortcutAction::Undo, input_)) undo();
+    if (!typing && shortcuts_.pressed(ShortcutAction::Save, input_)) saveProject();
+    if (!typing && shortcuts_.pressed(ShortcutAction::Load, input_)) loadProjectWithDialog();
 
-    if (!typing && input_.key_pressed[VK_DELETE]) {
+    if (!typing && shortcuts_.pressed(ShortcutAction::Delete, input_)) {
         if (tool_ == ToolMode::Object && selected_light_ >= 0) {
             deleteSelectedLight();
         } else if (tool_ == ToolMode::Object && selected_object_id_ != 0) {
@@ -689,7 +1064,8 @@ void EditorApp::drawUi() {
     if (theme_index_ != theme::currentIndex()) theme::setIndex(theme_index_);
     world_.sun().direction = sunDirectionFromAngles(sun_north_south_, sun_elevation_);
     pollSunUndo();
-    if (confirm_action_ != ConfirmAction::None || about_open_ || error_dialog_open_) {
+    if (confirm_action_ != ConfirmAction::None || about_open_ || settings_open_ || error_dialog_open_ ||
+        project_dialog_mode_ != ProjectDialogMode::None) {
         ui_.suppressInputForBackground();
         drawCanvasOverlays();
         drawTopBar();
@@ -701,6 +1077,10 @@ void EditorApp::drawUi() {
             drawConfirmDialog();
         } else if (error_dialog_open_) {
             drawErrorDialog();
+        } else if (project_dialog_mode_ != ProjectDialogMode::None) {
+            drawProjectDialog();
+        } else if (settings_open_) {
+            drawSettingsPanel();
         } else {
             drawAboutDialog();
         }

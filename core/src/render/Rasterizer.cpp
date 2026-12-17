@@ -1,9 +1,9 @@
-#include "cec/core/render/Rasterizer.h"
+#include "render/Rasterizer.h"
 
 #include <algorithm>
 #include <cmath>
 #include <cstring>
-#include "cec/core/diagnostics/Log.h"
+#include "diagnostics/Log.h"
 
 namespace cec {
 namespace core {

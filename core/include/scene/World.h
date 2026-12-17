@@ -4,12 +4,12 @@
 #include <string>
 #include <vector>
 
-#include "cec/core/Export.h"
-#include "cec/core/scene/Actor.h"
-#include "cec/core/scene/StaticMeshComponent.h"
-#include "cec/core/scene/RegionMap.h"
-#include "cec/core/render/Rasterizer.h"
-#include "cec/core/scene/Terrain.h"
+#include "Export.h"
+#include "scene/Actor.h"
+#include "scene/StaticMeshComponent.h"
+#include "scene/RegionMap.h"
+#include "render/Rasterizer.h"
+#include "scene/Terrain.h"
 
 namespace cec {
 namespace core {

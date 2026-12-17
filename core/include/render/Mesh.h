@@ -2,8 +2,8 @@
 
 #include <vector>
 
-#include "cec/core/Export.h"
-#include "cec/core/math/Math.h"
+#include "Export.h"
+#include "math/Math.h"
 
 namespace cec {
 namespace core {

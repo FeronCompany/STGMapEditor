@@ -3,8 +3,8 @@
 #include <memory>
 #include <string>
 
-#include "cec/core/Export.h"
-#include "cec/core/scene/Component.h"
+#include "Export.h"
+#include "scene/Component.h"
 
 namespace cec {
 namespace core {

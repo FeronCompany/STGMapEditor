@@ -1,19 +1,25 @@
-#include "cec/core/render/Camera.h"
+#include "render/Camera.h"
 
+#include <algorithm>
 #include <cmath>
 
 namespace cec {
 namespace core {
 
-void OrbitCamera::setViewport(int width, int height) {
+void Camera::setViewport(int width, int height) {
     viewport_width = (width > 0) ? width : 1;
     viewport_height = (height > 0) ? height : 1;
 }
 
-void OrbitCamera::setAspect(float aspect) {
+void Camera::setAspect(float aspect) {
     if (aspect <= 0.0f) return;
     viewport_width = static_cast<int>(aspect * 1000.0f);
     viewport_height = 1000;
+}
+
+Mat4 Camera::projection() const {
+    const float aspect = static_cast<float>(viewport_width) / static_cast<float>(viewport_height);
+    return Mat4::perspective(fov_y_deg * kDegToRad, aspect, near_plane, far_plane);
 }
 
 Vec3 OrbitCamera::position() const {
@@ -26,11 +32,6 @@ Vec3 OrbitCamera::position() const {
 
 Mat4 OrbitCamera::view() const {
     return Mat4::lookAt(position(), target, Vec3(0.0f, 1.0f, 0.0f));
-}
-
-Mat4 OrbitCamera::projection() const {
-    float aspect = static_cast<float>(viewport_width) / static_cast<float>(viewport_height);
-    return Mat4::perspective(fov_y_deg * kDegToRad, aspect, near_plane, far_plane);
 }
 
 void OrbitCamera::orbit(float dx_pixels, float dy_pixels) {
@@ -53,12 +54,12 @@ void OrbitCamera::pan(float dx_pixels, float dy_pixels) {
 
 void OrbitCamera::dolly(float amount) {
     distance *= std::exp(-amount * 0.12f);
-    distance = clampf(distance, 3.0f, 1500.0f);
+    distance = clampf(distance, 1.0f, 20000.0f);
 }
 
 void OrbitCamera::focus(const Vec3& new_target, float new_distance) {
     target = new_target;
-    distance = std::max(3.0f, new_distance);
+    distance = std::max(1.0f, new_distance);
 }
 
 Ray OrbitCamera::rayFromScreen(int px, int py) const {

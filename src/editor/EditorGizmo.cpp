@@ -3,7 +3,7 @@
 #include <algorithm>
 #include <cmath>
 
-#include "cec/core/diagnostics/Log.h"
+#include "diagnostics/Log.h"
 
 namespace cec {
 namespace editor {

@@ -1,0 +1,18 @@
+#pragma once
+
+#include "render/Camera.h"
+
+namespace cec {
+namespace editor {
+
+// 编辑器相机：在通用轨道相机基础上做定制，提供滚轮 3D 推进与动态远裁剪面。
+class EditorCamera : public core::OrbitCamera {
+public:
+    // 远裁剪面随轨道半径放大，保证拉远时焦点区域仍在可视范围内。
+    core::Mat4 projection() const override;
+    // 沿完整视线方向推进/后退相机（含高度变化），推进量按视距等比缩放，不设下限。
+    void advance(float amount);
+};
+
+}  // namespace editor
+}  // namespace cec

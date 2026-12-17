@@ -1,4 +1,4 @@
-#include "cec/core/diagnostics/SelfTest.h"
+#include "diagnostics/SelfTest.h"
 
 #include <cmath>
 #include <cstdio>
@@ -6,9 +6,9 @@
 #include <sstream>
 #include <vector>
 
-#include "cec/core/diagnostics/Log.h"
-#include "cec/core/scene/Project.h"
-#include "cec/core/scene/World.h"
+#include "diagnostics/Log.h"
+#include "scene/Project.h"
+#include "scene/World.h"
 
 namespace cec {
 namespace core {
