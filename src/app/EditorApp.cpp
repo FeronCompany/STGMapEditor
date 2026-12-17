@@ -369,6 +369,17 @@ void EditorApp::deleteSelectedLight() {
     setStatus(tr(Str::StatusLightDeleted));
 }
 
+void EditorApp::deleteSun() {
+    if (!world_.sun().enabled) return;
+    pushUndo(Str::UndoDeleteSun);
+    world_.sun().enabled = false;
+    sun_selected_ = false;
+    sun_direction_active_ = false;
+    sun_drag_ring_ = -1;
+    sun_hover_ring_ = -1;
+    setStatus(tr(Str::StatusSunDeleted));
+}
+
 void EditorApp::requestDeleteMap() {
     if (project_.maps().size() <= 1) {
         setStatus(tr(Str::StatusLastMapNotDeletable));
@@ -702,6 +713,8 @@ void EditorApp::handleInput() {
             deleteSelectedLight();
         } else if (tool_ == ToolMode::Object && selected_object_id_ != 0) {
             deleteSelectedObject();
+        } else if (tool_ == ToolMode::Object && sun_selected_) {
+            deleteSun();
         }
     }
 
@@ -746,6 +759,13 @@ void EditorApp::drawUi() {
     if (theme_index_ != theme::currentIndex()) theme::setIndex(theme_index_);
     applySolarDirection();
     pollSunUndo();
+    // 未布置太阳时退出太阳方向编辑模式，避免残留旋转线/手柄交互。
+    if (!world_.sun().enabled) {
+        sun_selected_ = false;
+        sun_direction_active_ = false;
+        sun_drag_ring_ = -1;
+        sun_hover_ring_ = -1;
+    }
 
     const bool modal_open = confirm_action_ != ConfirmAction::None || about_open_ || settings_open_ ||
                             error_dialog_open_ || project_dialog_mode_ != ProjectDialogMode::None;

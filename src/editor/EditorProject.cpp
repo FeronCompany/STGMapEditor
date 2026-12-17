@@ -350,6 +350,7 @@ void EditorApp::resetAfterWorldLoaded() {
     active_region_id_ = regions.size() > 1 ? regions[1].id : 0;
     selected_object_id_ = 0;
     selected_light_ = -1;
+    sun_selected_ = false;
     undo_stack_.clear();
     dragging_object_ = false;
     dragging_light_ = false;
@@ -405,7 +406,6 @@ void EditorApp::createNewMap() {
         setStatusTransient(trf(Str::StatusProjectSaveFailed, "new map"), 3.0f);
         return;
     }
-    fresh.sun() = world_.sun();
     const std::string scene_text = fresh.saveSceneToString();
     const std::string base = std::string(tr(Str::MapNamePrefix)) + " " +
                              std::to_string(project_.maps().size() + 1);
@@ -540,7 +540,6 @@ void EditorApp::newProject() {
         setStatusTransient(trf(Str::StatusProjectSaveFailed, "new project"), 3.0f);
         return;
     }
-    fresh.sun() = world_.sun();
     const std::string scene_text = fresh.saveSceneToString();
     project_.clear();
     project_.setName(tr(Str::DefaultProjectName));

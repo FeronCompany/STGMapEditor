@@ -113,21 +113,6 @@ void EditorApp::handleObjectTool() {
         return;
     }
 
-    // 有放置虚影时右键点击画布：取消放置模式，随后左键不会再添加物体或光源。
-    if (m.right_pressed && place_enabled_) {
-        place_enabled_ = false;
-        setStatus(tr(Str::StatusPlacementCancelled));
-        return;
-    }
-
-    // 太阳方向编辑模式中右键：退出旋转线编辑。
-    if (m.right_pressed && sun_direction_active_) {
-        sun_direction_active_ = false;
-        sun_drag_ring_ = -1;
-        sun_hover_ring_ = -1;
-        return;
-    }
-
     // 太阳方向编辑模式：拖动东西/南北旋转线上的滑块直接调整方位角与高度角。
     if (sun_direction_active_) {
         int ring = -1;
@@ -137,19 +122,21 @@ void EditorApp::handleObjectTool() {
         if (m.left_pressed) {
             if (ring >= 0) {
                 beginSunRingDrag(ring, canvas_x, canvas_y);
-            } else {
-                sun_direction_active_ = false;
-                sun_drag_ring_ = -1;
-                sun_hover_ring_ = -1;
+                return;
             }
+            // 左键点击旋转线之外：退出方向编辑，并继续走下方的正常选择流程，
+            // 以便点到物体/光源时直接替换选中（而不是先取消太阳再点一次）。
+            sun_direction_active_ = false;
+            sun_drag_ring_ = -1;
+            sun_hover_ring_ = -1;
+        } else {
+            if (m.left && sun_drag_ring_ >= 0) {
+                updateSunRingDrag(canvas_x, canvas_y);
+                return;
+            }
+            if (!m.left) sun_drag_ring_ = -1;
             return;
         }
-        if (m.left && sun_drag_ring_ >= 0) {
-            updateSunRingDrag(canvas_x, canvas_y);
-            return;
-        }
-        if (!m.left) sun_drag_ring_ = -1;
-        return;
     }
 
     // 正在拖动点光源：优先处理，不让物体/放置逻辑抢走输入
@@ -188,7 +175,7 @@ void EditorApp::handleObjectTool() {
 
     if (m.left_pressed) {
         // 太阳方向柄：点击进入太阳方向编辑模式，显示东西/南北两条旋转线。
-        if (show_light_gizmos_) {
+        if (show_light_gizmos_ && world_.sun().enabled) {
             float shx = 0.0f, shy = 0.0f;
             bool hit_sun = false;
             if (sunDirectionHandleScreen(&shx, &shy)) {
@@ -203,6 +190,7 @@ void EditorApp::handleObjectTool() {
                 hit_sun = dx * dx + dy * dy <= 18.0f * 18.0f;
             }
             if (hit_sun) {
+                sun_selected_ = true;
                 sun_direction_active_ = true;
                 selected_object_id_ = 0;
                 selected_light_ = -1;
@@ -210,6 +198,8 @@ void EditorApp::handleObjectTool() {
                 dragging_object_ = false;
                 dragging_light_ = false;
                 light_drag_active_ = false;
+                // 太阳参数面板在光源分类下展示。
+                object_category_ = ObjectCategory::Light;
                 const core::Vec3 dir = world_.sun().direction;
                 setStatus(trf(Str::StatusSunDirection, static_cast<double>(dir.x), static_cast<double>(dir.y),
                               static_cast<double>(dir.z)));
@@ -257,6 +247,8 @@ void EditorApp::handleObjectTool() {
             world_.addLight(place_light_type_, lightPlacementPosition());
             selected_light_ = light_count;
             selected_object_id_ = 0;
+            sun_selected_ = false;
+            sun_direction_active_ = false;
             object_category_ = ObjectCategory::Light;
             light_axes_hidden_ = false;
             if (transform_mode_ == TransformMode::Scale) transform_mode_ = TransformMode::Move;
@@ -271,6 +263,10 @@ void EditorApp::handleObjectTool() {
         if (pickLight(canvas_x, canvas_y, &picked_light)) {
             selected_light_ = picked_light;
             selected_object_id_ = 0;
+            sun_selected_ = false;
+            sun_direction_active_ = false;
+            sun_drag_ring_ = -1;
+            sun_hover_ring_ = -1;
             object_category_ = ObjectCategory::Light;
             light_axes_hidden_ = false;
             if (transform_mode_ == TransformMode::Scale) transform_mode_ = TransformMode::Move;
@@ -290,6 +286,10 @@ void EditorApp::handleObjectTool() {
         if (pickObject(canvas_x, canvas_y, &picked)) {
             selected_object_id_ = picked;
             selected_light_ = -1;
+            sun_selected_ = false;
+            sun_direction_active_ = false;
+            sun_drag_ring_ = -1;
+            sun_hover_ring_ = -1;
             light_axes_hidden_ = false;
             if (object_category_ == ObjectCategory::Light) object_category_ = ObjectCategory::Basic;
             core::Actor* obj = world_.findActor(picked);
@@ -305,6 +305,8 @@ void EditorApp::handleObjectTool() {
                 world_.addLight(place_light_type_, lightPlacementPosition());
                 selected_light_ = static_cast<int>(world_.lights().size()) - 1;
                 selected_object_id_ = 0;
+                sun_selected_ = false;
+                sun_direction_active_ = false;
                 light_axes_hidden_ = false;
                 dragging_light_ = false;
                 light_drag_active_ = false;
@@ -318,15 +320,26 @@ void EditorApp::handleObjectTool() {
                 obj.setColor(core::Vec3(0.82f, 0.80f, 0.78f));
                 selected_object_id_ = obj.id();
                 selected_light_ = -1;
+                sun_selected_ = false;
+                sun_direction_active_ = false;
                 dragging_object_ = false;
                 setStatus(trf(Str::StatusObjectPlaced, primitiveLabel(static_cast<int>(place_kind_)), obj.id()));
             }
         } else {
-            // 未选择放置类型时，点空地只是取消选中，绝不会新建物体。
+            // 左键点空地：取消所有选中（物体/光源/太阳），并退出太阳方向编辑。
             selected_object_id_ = 0;
             selected_light_ = -1;
+            sun_selected_ = false;
+            sun_direction_active_ = false;
+            sun_drag_ring_ = -1;
+            sun_hover_ring_ = -1;
             light_axes_hidden_ = false;
             dragging_object_ = false;
+            if (place_enabled_) {
+                // 左键取消放置模式（原先由右键触发）。
+                place_enabled_ = false;
+                setStatus(tr(Str::StatusPlacementCancelled));
+            }
         }
     }
 

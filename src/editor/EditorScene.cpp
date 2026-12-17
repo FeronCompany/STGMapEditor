@@ -575,38 +575,41 @@ void EditorApp::drawLightGizmos() {
     }
 
     // 太阳图标：仅作为太阳方向与位置的可视化标识，固定外观；太阳本体由天空渲染表现。
-    const core::Vec3 sun_center = sunIconCenter();
-    const core::Vec3 sun_handle = sunDirectionHandleWorld();
-    rasterizer_.drawLine(sun_center, sun_handle, core::Vec3(1.0f, 0.84f, 0.30f),
-                         sun_direction_active_ ? 0.95f : 0.50f, true, 0.0f, 0.0f, 0.0f,
-                         sun_direction_active_ ? 3 : 2);
-    core::Vec3 cam_forward = camera_.target - camera_.position();
-    if (core::length(cam_forward) > 1e-4f) {
-        cam_forward = core::normalize(cam_forward);
-        core::Vec3 cam_right = core::cross(cam_forward, core::Vec3(0.0f, 1.0f, 0.0f));
-        if (core::length(cam_right) < 1e-4f) cam_right = core::Vec3(1.0f, 0.0f, 0.0f);
-        else cam_right = core::normalize(cam_right);
-        const core::Vec3 cam_up = core::normalize(core::cross(cam_right, cam_forward));
+    // 未布置太阳时不显示太阳图标与方向手柄。
+    if (world_.sun().enabled) {
+        const core::Vec3 sun_center = sunIconCenter();
+        const core::Vec3 sun_handle = sunDirectionHandleWorld();
+        rasterizer_.drawLine(sun_center, sun_handle, core::Vec3(1.0f, 0.84f, 0.30f),
+                             sun_direction_active_ ? 0.95f : 0.50f, true, 0.0f, 0.0f, 0.0f,
+                             sun_direction_active_ ? 3 : 2);
+        core::Vec3 cam_forward = camera_.target - camera_.position();
+        if (core::length(cam_forward) > 1e-4f) {
+            cam_forward = core::normalize(cam_forward);
+            core::Vec3 cam_right = core::cross(cam_forward, core::Vec3(0.0f, 1.0f, 0.0f));
+            if (core::length(cam_right) < 1e-4f) cam_right = core::Vec3(1.0f, 0.0f, 0.0f);
+            else cam_right = core::normalize(cam_right);
+            const core::Vec3 cam_up = core::normalize(core::cross(cam_right, cam_forward));
 
-        core::MeshInstance sun_disc;
-        sun_disc.position = sun_center;
-        sun_disc.scale = core::Vec3(14.0f);
-        sun_disc.albedo = core::Vec3(1.45f, 1.15f, 0.42f);
-        sun_disc.specular = 0.0f;
-        sun_disc.unlit = true;
-        std::vector<core::MeshInstance> discs;
-        discs.push_back(sun_disc);
-        rasterizer_.drawInstancedMesh(world_.primitive(core::PrimitiveKind::Sphere), discs);
+            core::MeshInstance sun_disc;
+            sun_disc.position = sun_center;
+            sun_disc.scale = core::Vec3(14.0f);
+            sun_disc.albedo = core::Vec3(1.45f, 1.15f, 0.42f);
+            sun_disc.specular = 0.0f;
+            sun_disc.unlit = true;
+            std::vector<core::MeshInstance> discs;
+            discs.push_back(sun_disc);
+            rasterizer_.drawInstancedMesh(world_.primitive(core::PrimitiveKind::Sphere), discs);
 
-        const core::Vec3 ray_color(1.0f, 0.84f, 0.30f);
-        const int rays = 12;
-        for (int i = 0; i < rays; ++i) {
-            const float angle = 6.2831853f * static_cast<float>(i) / static_cast<float>(rays);
-            const core::Vec3 dir = cam_right * std::cos(angle) + cam_up * std::sin(angle);
-            const bool major = (i % 2 == 0);
-            const core::Vec3 inner = sun_center + dir * (major ? 9.5f : 9.0f);
-            const core::Vec3 outer = sun_center + dir * (major ? 18.0f : 14.0f);
-            rasterizer_.drawLine(inner, outer, ray_color, 0.95f, true, 0.0f, 0.0f, 0.0f, major ? 3 : 2);
+            const core::Vec3 ray_color(1.0f, 0.84f, 0.30f);
+            const int rays = 12;
+            for (int i = 0; i < rays; ++i) {
+                const float angle = 6.2831853f * static_cast<float>(i) / static_cast<float>(rays);
+                const core::Vec3 dir = cam_right * std::cos(angle) + cam_up * std::sin(angle);
+                const bool major = (i % 2 == 0);
+                const core::Vec3 inner = sun_center + dir * (major ? 9.5f : 9.0f);
+                const core::Vec3 outer = sun_center + dir * (major ? 18.0f : 14.0f);
+                rasterizer_.drawLine(inner, outer, ray_color, 0.95f, true, 0.0f, 0.0f, 0.0f, major ? 3 : 2);
+            }
         }
     }
 }

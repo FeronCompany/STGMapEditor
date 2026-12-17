@@ -157,6 +157,26 @@ void ObjectSectionPanel::drawSelf(core::Ui& ui) {
     place_size_slider_->visible = is_basic;
     sep_sel_->visible = is_basic;
 
+    if (!is_basic) {
+        // 非基础物体页签时隐藏所有基础物体与选中物体属性控件，避免与光源/太阳面板重叠。
+        header_selection_->visible = false;
+        for (int i = 0; i < 3; ++i) hint_labels_[i]->visible = false;
+        header_selected_->visible = false;
+        header_obj_name_->visible = false;
+        obj_name_field_->visible = false;
+        header_transform_->visible = false;
+        for (int i = 0; i < 3; ++i) transform_btns_[i]->visible = false;
+        header_position_->visible = false;
+        for (int i = 0; i < 3; ++i) pos_fields_[i]->visible = false;
+        header_rotation_->visible = false;
+        for (int i = 0; i < 3; ++i) rot_fields_[i]->visible = false;
+        header_scale_->visible = false;
+        for (int i = 0; i < 3; ++i) scale_fields_[i]->visible = false;
+        header_color_->visible = false;
+        obj_picker_->visible = false;
+        delete_btn_->visible = false;
+    }
+
     if (is_custom) {
         custom_header_->setBounds(cx, cy, cw, 0);
         custom_header_->setText(tr(Str::CategoryCustom));
@@ -197,7 +217,7 @@ void ObjectSectionPanel::drawSelf(core::Ui& ui) {
     cy += 10;
 
     core::Actor* obj = app_->world_.findActor(app_->selected_object_id_);
-    const bool has_obj = obj != nullptr;
+    const bool has_obj = obj != nullptr && !app_->sun_selected_;
 
     header_selection_->visible = !has_obj;
     for (int i = 0; i < 3; ++i) hint_labels_[i]->visible = !has_obj;

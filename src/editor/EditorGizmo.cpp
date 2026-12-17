@@ -208,7 +208,8 @@ void EditorApp::syncSolarFromDirection() {
 }
 
 core::Vec3 EditorApp::sunIconCenter() const {
-    return sunOrbitCenter() + sunToSunDir() * 66.0f;
+    // 太阳图标固定在地图中心上空（不可移动）；太阳方向由方向手柄 / 旋转线调整。
+    return sunOrbitCenter();
 }
 
 float EditorApp::sunDirectionHandleLength() const {

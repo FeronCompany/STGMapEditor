@@ -137,6 +137,7 @@ private:
     static const char* toolLabel(ToolMode tool);
     void deleteSelectedObject();
     void deleteSelectedLight();
+    void deleteSun();
     void requestDeleteMap();
     void confirmPendingDelete();
     void cancelPendingDelete();
@@ -325,6 +326,7 @@ private:
     float flatten_target_ = 0.0f;
     int selected_object_id_ = 0;
     int selected_light_ = -1;
+    bool sun_selected_ = false;  // 是否选中了太阳（选中后才展示太阳参数面板）
     bool dragging_object_ = false;
 
     TransformMode transform_mode_ = TransformMode::Move;

@@ -26,6 +26,8 @@ private:
 
     EditorApp* app_ = nullptr;
     core::UiHeader* header_sun_ = nullptr;
+    core::UiButton* place_sun_button_ = nullptr;
+    core::UiButton* delete_sun_button_ = nullptr;
     core::UiSlider* latitude_slider_ = nullptr;
     core::UiSlider* longitude_slider_ = nullptr;
     core::UiSlider* time_slider_ = nullptr;

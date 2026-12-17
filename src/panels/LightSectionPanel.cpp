@@ -31,6 +31,22 @@ LightSectionPanel::LightSectionPanel(EditorApp* app) : app_(app) {
     }
 
     header_sun_ = static_cast<core::UiHeader*>(addChild(std::make_unique<core::UiHeader>("")));
+    place_sun_button_ = static_cast<core::UiButton*>(addChild(std::make_unique<core::UiButton>("")));
+    place_sun_button_->setOnClick([this]() {
+        core::DirectionalLight& sun = app_->world_.sun();
+        if (sun.enabled) return;  // 每个地图只能布置一个太阳
+        app_->pushUndo(Str::UndoPlaceSun);
+        sun.enabled = true;
+        app_->applySolarDirection();
+        app_->selected_object_id_ = 0;
+        app_->selected_light_ = -1;
+        app_->light_axes_hidden_ = false;
+        app_->sun_selected_ = true;
+        app_->sun_last_state_ = app_->world_.sun();
+        app_->setStatus(tr(Str::StatusSunPlaced));
+    });
+    delete_sun_button_ = static_cast<core::UiButton*>(addChild(std::make_unique<core::UiButton>("")));
+    delete_sun_button_->setOnClick([this]() { app_->deleteSun(); });
     latitude_slider_ = static_cast<core::UiSlider*>(addChild(std::make_unique<core::UiSlider>(nullptr, -90.0f, 90.0f)));
     longitude_slider_ =
         static_cast<core::UiSlider*>(addChild(std::make_unique<core::UiSlider>(nullptr, -180.0f, 180.0f)));
@@ -157,87 +173,40 @@ void LightSectionPanel::drawSelf(core::Ui& ui) {
     const int cw = app_->left_panel_.w - 28;
     int cy = app_->docker_content_y_ + 32;
 
-    header_sun_->setBounds(cx, cy, cw, 0);
-    header_sun_->setText(tr(Str::HeaderSun));
-    cy += 16;
+    const bool has_sun = app_->world_.sun().enabled;
+    const bool sun_selected = has_sun && app_->sun_selected_;
 
-    latitude_slider_->setBounds(cx, cy, cw, 30);
-    latitude_slider_->setLabel(tr(Str::SliderSunLatitude));
-    latitude_slider_->setSuffix("°");
-    latitude_slider_->setRange(-90.0f, 90.0f);
-    latitude_slider_->setValue(&app_->sun_latitude_);
-    cy += 32;
+    // 太阳参数控件仅在选中太阳时显示；未布置太阳时顶部只显示“布置太阳”按钮。
+    latitude_slider_->visible = sun_selected;
+    longitude_slider_->visible = sun_selected;
+    time_slider_->visible = sun_selected;
+    intensity_slider_->visible = sun_selected;
+    scatter_slider_->visible = sun_selected;
+    header_rays_->visible = sun_selected;
+    rays_slider_->visible = sun_selected;
+    ray_length_slider_->visible = sun_selected;
+    ray_density_slider_->visible = sun_selected;
+    header_sun_tint_->visible = sun_selected;
+    for (int i = 0; i < 4; ++i) sun_swatches_[i]->visible = sun_selected;
+    sun_picker_->visible = sun_selected;
+    delete_sun_button_->visible = sun_selected;
+    header_sun_->visible = (!has_sun) || sun_selected;
+    place_sun_button_->visible = !has_sun;
 
-    longitude_slider_->setBounds(cx, cy, cw, 30);
-    longitude_slider_->setLabel(tr(Str::SliderSunLongitude));
-    longitude_slider_->setSuffix("°");
-    longitude_slider_->setRange(-180.0f, 180.0f);
-    longitude_slider_->setValue(&app_->sun_longitude_);
-    cy += 32;
+    if (!has_sun) {
+        header_sun_->setBounds(cx, cy, cw, 0);
+        header_sun_->setText(tr(Str::HeaderSun));
+        cy += 16;
+        place_sun_button_->setBounds(cx, cy, cw, 24);
+        place_sun_button_->setLabel(tr(Str::ButtonPlaceSun));
+        cy += 34;
+    }
 
-    time_slider_->setBounds(cx, cy, cw, 30);
-    time_slider_->setLabel(tr(Str::SliderSunTime));
-    time_slider_->setSuffix(" h");
-    time_slider_->setRange(0.0f, 24.0f);
-    time_slider_->setValue(&app_->sun_time_);
-    cy += 32;
-
-    intensity_slider_->setBounds(cx, cy, cw, 30);
-    intensity_slider_->setLabel(tr(Str::SliderIntensity));
-    intensity_slider_->setSuffix("");
-    intensity_slider_->setRange(0.0f, 8.0f);
-    intensity_slider_->setValue(&app_->world_.sun().intensity);
-    cy += 32;
-
-    scatter_slider_->setBounds(cx, cy, cw, 30);
-    scatter_slider_->setLabel(tr(Str::SliderSunScatter));
-    scatter_slider_->setSuffix("");
-    scatter_slider_->setRange(0.0f, 1.0f);
-    scatter_slider_->setValue(&app_->world_.sun().scatter);
-    cy += 32;
-
-    // 光芒参数分组：用线框围起来（强度 / 长度 / 密度）。
-    const int rays_box_y = cy;
-    header_rays_->setBounds(cx + 8, cy + 4, cw - 16, 0);
-    header_rays_->setText(tr(Str::HeaderSunRays));
-    cy += 18;
-
-    rays_slider_->setBounds(cx + 8, cy, cw - 16, 30);
-    rays_slider_->setLabel(tr(Str::SliderSunRays));
-    rays_slider_->setSuffix("");
-    rays_slider_->setRange(0.0f, 1.0f);
-    rays_slider_->setValue(&app_->world_.sun().rays);
-    cy += 32;
-
-    ray_length_slider_->setBounds(cx + 8, cy, cw - 16, 30);
-    ray_length_slider_->setLabel(tr(Str::SliderSunRayLength));
-    ray_length_slider_->setSuffix("");
-    ray_length_slider_->setRange(0.0f, 1.0f);
-    ray_length_slider_->setValue(&app_->world_.sun().ray_length);
-    cy += 32;
-
-    ray_density_slider_->setBounds(cx + 8, cy, cw - 16, 30);
-    ray_density_slider_->setLabel(tr(Str::SliderSunRayDensity));
-    ray_density_slider_->setSuffix("");
-    ray_density_slider_->setRange(0.0f, 1.0f);
-    ray_density_slider_->setValue(&app_->world_.sun().ray_density);
-    cy += 32;
-
-    const int rays_box_h = cy - rays_box_y;
-    ui.fill(cx, rays_box_y, cw, rays_box_h, theme::palette().panel_bg_soft);
-    ui.stroke(cx, rays_box_y, cw, rays_box_h, theme::palette().panel_border);
-
-    header_sun_tint_->setBounds(cx, cy, cw, 0);
-    header_sun_tint_->setText(tr(Str::HeaderSunTint));
-    cy += 14;
-
-    for (int i = 0; i < 4; ++i) sun_swatches_[i]->setBounds(cx + i * 30, cy, 24, 18);
-    sun_picker_->setBounds(cx + 4 * 30 + 4, cy, 24, 18);
-    sun_picker_->setColor(&app_->world_.sun().color);
-    cy += 22;
-
-    separator_->setBounds(cx, cy, cw, 1);
-    cy += 8;
+    separator_->visible = !has_sun;
+    if (!has_sun) {
+        separator_->setBounds(cx, cy, cw, 1);
+        cy += 8;
+    }
 
     const int light_count = static_cast<int>(app_->world_.lights().size());
     header_lights_->setBounds(cx, cy, cw, 0);
@@ -258,7 +227,7 @@ void LightSectionPanel::drawSelf(core::Ui& ui) {
     }
 
     core::Light* light = selectedLight();
-    const bool has_selected = light != nullptr;
+    const bool has_selected = light != nullptr && !sun_selected;
     const bool is_spot = has_selected && light->type == core::LightType::Spot;
     const bool has_dir = has_selected && light->type != core::LightType::Point;
 
@@ -280,7 +249,90 @@ void LightSectionPanel::drawSelf(core::Ui& ui) {
     light_picker_->visible = has_selected;
     delete_light_button_->visible = has_selected;
 
-    if (has_selected) {
+    if (sun_selected) {
+        // 太阳参数面板：展示位置与物体/光源属性面板一致（位于光源列表/类型下方）。
+        header_sun_->setBounds(cx, cy, cw, 0);
+        header_sun_->setText(tr(Str::HeaderSun));
+        cy += 16;
+
+        latitude_slider_->setBounds(cx, cy, cw, 30);
+        latitude_slider_->setLabel(tr(Str::SliderSunLatitude));
+        latitude_slider_->setSuffix("°");
+        latitude_slider_->setRange(-90.0f, 90.0f);
+        latitude_slider_->setValue(&app_->sun_latitude_);
+        cy += 32;
+
+        longitude_slider_->setBounds(cx, cy, cw, 30);
+        longitude_slider_->setLabel(tr(Str::SliderSunLongitude));
+        longitude_slider_->setSuffix("°");
+        longitude_slider_->setRange(-180.0f, 180.0f);
+        longitude_slider_->setValue(&app_->sun_longitude_);
+        cy += 32;
+
+        time_slider_->setBounds(cx, cy, cw, 30);
+        time_slider_->setLabel(tr(Str::SliderSunTime));
+        time_slider_->setSuffix(" h");
+        time_slider_->setRange(0.0f, 24.0f);
+        time_slider_->setValue(&app_->sun_time_);
+        cy += 32;
+
+        intensity_slider_->setBounds(cx, cy, cw, 30);
+        intensity_slider_->setLabel(tr(Str::SliderIntensity));
+        intensity_slider_->setSuffix("");
+        intensity_slider_->setRange(0.0f, 8.0f);
+        intensity_slider_->setValue(&app_->world_.sun().intensity);
+        cy += 32;
+
+        scatter_slider_->setBounds(cx, cy, cw, 30);
+        scatter_slider_->setLabel(tr(Str::SliderSunScatter));
+        scatter_slider_->setSuffix("");
+        scatter_slider_->setRange(0.0f, 1.0f);
+        scatter_slider_->setValue(&app_->world_.sun().scatter);
+        cy += 32;
+
+        // 光芒参数分组：用线框围起来（强度 / 长度 / 密度）。
+        const int rays_box_y = cy;
+        header_rays_->setBounds(cx + 8, cy + 4, cw - 16, 0);
+        header_rays_->setText(tr(Str::HeaderSunRays));
+        cy += 18;
+
+        rays_slider_->setBounds(cx + 8, cy, cw - 16, 30);
+        rays_slider_->setLabel(tr(Str::SliderSunRays));
+        rays_slider_->setSuffix("");
+        rays_slider_->setRange(0.0f, 1.0f);
+        rays_slider_->setValue(&app_->world_.sun().rays);
+        cy += 32;
+
+        ray_length_slider_->setBounds(cx + 8, cy, cw - 16, 30);
+        ray_length_slider_->setLabel(tr(Str::SliderSunRayLength));
+        ray_length_slider_->setSuffix("");
+        ray_length_slider_->setRange(0.0f, 1.0f);
+        ray_length_slider_->setValue(&app_->world_.sun().ray_length);
+        cy += 32;
+
+        ray_density_slider_->setBounds(cx + 8, cy, cw - 16, 30);
+        ray_density_slider_->setLabel(tr(Str::SliderSunRayDensity));
+        ray_density_slider_->setSuffix("");
+        ray_density_slider_->setRange(0.0f, 1.0f);
+        ray_density_slider_->setValue(&app_->world_.sun().ray_density);
+        cy += 32;
+
+        const int rays_box_h = cy - rays_box_y;
+        ui.fill(cx, rays_box_y, cw, rays_box_h, theme::palette().panel_bg_soft);
+        ui.stroke(cx, rays_box_y, cw, rays_box_h, theme::palette().panel_border);
+
+        header_sun_tint_->setBounds(cx, cy, cw, 0);
+        header_sun_tint_->setText(tr(Str::HeaderSunTint));
+        cy += 14;
+
+        for (int i = 0; i < 4; ++i) sun_swatches_[i]->setBounds(cx + i * 30, cy, 24, 18);
+        sun_picker_->setBounds(cx + 4 * 30 + 4, cy, 24, 18);
+        sun_picker_->setColor(&app_->world_.sun().color);
+        cy += 22;
+
+        delete_sun_button_->setBounds(cx, cy, cw, 22);
+        delete_sun_button_->setLabel(tr(Str::ButtonDeleteSun));
+    } else if (has_selected) {
         header_light_type_->setBounds(cx, cy, cw, 0);
         header_light_type_->setText(tr(Str::HeaderLightType));
         cy += 16;

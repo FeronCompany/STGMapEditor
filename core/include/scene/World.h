@@ -44,6 +44,8 @@ public:
 
     DirectionalLight& sun() { return sun_; }
     const DirectionalLight& sun() const { return sun_; }
+    // 地图是否已布置太阳；未布置时天空全黑且没有太阳光与大气效果。
+    bool hasSun() const { return sun_.enabled; }
     std::vector<Light>& lights() { return lights_; }
     const std::vector<Light>& lights() const { return lights_; }
     Light& addLight(LightType type, const Vec3& position);

@@ -13,6 +13,7 @@ namespace cec {
 namespace core {
 
 struct DirectionalLight {
+    bool enabled = false;  // 地图是否已布置太阳（新建地图默认未布置，无天空与大气渲染）
     Vec3 direction = Vec3(-0.45f, -0.75f, -0.5f);  // travel direction of the light rays
     Vec3 color = Vec3(1.0f, 0.96f, 0.88f);
     float intensity = 1.35f;

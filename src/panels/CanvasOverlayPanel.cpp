@@ -43,45 +43,49 @@ CanvasOverlayPanel::CanvasOverlayPanel(EditorApp* app) : app_(app) {
                 ui.stroke(dx_px - 6, dy_px - 6, 12, 12, hot ? theme::palette().accent : theme::palette().accent_soft);
                 ui.fill(dx_px - 2, dy_px - 2, 4, 4, theme::palette().accent);
             }
-            float shx = 0.0f, shy = 0.0f;
-            if (app_->sunDirectionHandleScreen(&shx, &shy)) {
-                const int sx = app_->canvas_.x + static_cast<int>(shx + 0.5f);
-                const int sy = app_->canvas_.y + static_cast<int>(shy + 0.5f);
-                const core::MouseState& m = app_->input_.mouse;
-                const float mx = static_cast<float>(m.x - sx);
-                const float my = static_cast<float>(m.y - sy);
-                const bool hot = (mx * mx + my * my <= 14.0f * 14.0f);
-                ui.fill(sx - 6, sy - 6, 12, 12, theme::palette().light_handle_bg);
-                ui.stroke(sx - 6, sy - 6, 12, 12,
-                          (app_->sun_direction_active_ || hot) ? theme::palette().accent : theme::palette().accent_soft);
-                ui.fill(sx - 2, sy - 2, 4, 4, theme::palette().accent);
-            }
-            if (app_->sun_direction_active_) {
-                float ehx = 0.0f, ehy = 0.0f;
-                if (app_->projectToCanvas(app_->sunElevationKnobWorld(), &ehx, &ehy)) {
-                    const int ex = app_->canvas_.x + static_cast<int>(ehx + 0.5f);
-                    const int ey = app_->canvas_.y + static_cast<int>(ehy + 0.5f);
+            // 未布置太阳时不显示太阳方向手柄与旋转线滑块。
+            if (app_->world_.sun().enabled) {
+                float shx = 0.0f, shy = 0.0f;
+                if (app_->sunDirectionHandleScreen(&shx, &shy)) {
+                    const int sx = app_->canvas_.x + static_cast<int>(shx + 0.5f);
+                    const int sy = app_->canvas_.y + static_cast<int>(shy + 0.5f);
                     const core::MouseState& m = app_->input_.mouse;
-                    const float mx = static_cast<float>(m.x - ex);
-                    const float my = static_cast<float>(m.y - ey);
-                    const bool hot = (mx * mx + my * my <= 14.0f * 14.0f) || app_->sun_drag_ring_ == 0 ||
-                                     app_->sun_hover_ring_ == 0;
-                    ui.fill(ex - 6, ey - 6, 12, 12, theme::palette().light_handle_bg);
-                    ui.stroke(ex - 6, ey - 6, 12, 12, hot ? theme::palette().accent : theme::palette().accent_soft);
-                    ui.fill(ex - 2, ey - 2, 4, 4, theme::palette().accent);
+                    const float mx = static_cast<float>(m.x - sx);
+                    const float my = static_cast<float>(m.y - sy);
+                    const bool hot = (mx * mx + my * my <= 14.0f * 14.0f);
+                    ui.fill(sx - 6, sy - 6, 12, 12, theme::palette().light_handle_bg);
+                    ui.stroke(sx - 6, sy - 6, 12, 12,
+                              (app_->sun_direction_active_ || hot) ? theme::palette().accent
+                                                                   : theme::palette().accent_soft);
+                    ui.fill(sx - 2, sy - 2, 4, 4, theme::palette().accent);
                 }
-                float nhx = 0.0f, nhy = 0.0f;
-                if (app_->projectToCanvas(app_->sunNorthSouthKnobWorld(), &nhx, &nhy)) {
-                    const int nx = app_->canvas_.x + static_cast<int>(nhx + 0.5f);
-                    const int ny = app_->canvas_.y + static_cast<int>(nhy + 0.5f);
-                    const core::MouseState& m = app_->input_.mouse;
-                    const float mx = static_cast<float>(m.x - nx);
-                    const float my = static_cast<float>(m.y - ny);
-                    const bool hot = (mx * mx + my * my <= 14.0f * 14.0f) || app_->sun_drag_ring_ == 1 ||
-                                     app_->sun_hover_ring_ == 1;
-                    ui.fill(nx - 6, ny - 6, 12, 12, theme::palette().light_handle_bg);
-                    ui.stroke(nx - 6, ny - 6, 12, 12, hot ? theme::palette().accent : theme::palette().accent_soft);
-                    ui.fill(nx - 2, ny - 2, 4, 4, theme::palette().accent);
+                if (app_->sun_direction_active_) {
+                    float ehx = 0.0f, ehy = 0.0f;
+                    if (app_->projectToCanvas(app_->sunElevationKnobWorld(), &ehx, &ehy)) {
+                        const int ex = app_->canvas_.x + static_cast<int>(ehx + 0.5f);
+                        const int ey = app_->canvas_.y + static_cast<int>(ehy + 0.5f);
+                        const core::MouseState& m = app_->input_.mouse;
+                        const float mx = static_cast<float>(m.x - ex);
+                        const float my = static_cast<float>(m.y - ey);
+                        const bool hot = (mx * mx + my * my <= 14.0f * 14.0f) || app_->sun_drag_ring_ == 0 ||
+                                         app_->sun_hover_ring_ == 0;
+                        ui.fill(ex - 6, ey - 6, 12, 12, theme::palette().light_handle_bg);
+                        ui.stroke(ex - 6, ey - 6, 12, 12, hot ? theme::palette().accent : theme::palette().accent_soft);
+                        ui.fill(ex - 2, ey - 2, 4, 4, theme::palette().accent);
+                    }
+                    float nhx = 0.0f, nhy = 0.0f;
+                    if (app_->projectToCanvas(app_->sunNorthSouthKnobWorld(), &nhx, &nhy)) {
+                        const int nx = app_->canvas_.x + static_cast<int>(nhx + 0.5f);
+                        const int ny = app_->canvas_.y + static_cast<int>(nhy + 0.5f);
+                        const core::MouseState& m = app_->input_.mouse;
+                        const float mx = static_cast<float>(m.x - nx);
+                        const float my = static_cast<float>(m.y - ny);
+                        const bool hot = (mx * mx + my * my <= 14.0f * 14.0f) || app_->sun_drag_ring_ == 1 ||
+                                         app_->sun_hover_ring_ == 1;
+                        ui.fill(nx - 6, ny - 6, 12, 12, theme::palette().light_handle_bg);
+                        ui.stroke(nx - 6, ny - 6, 12, 12, hot ? theme::palette().accent : theme::palette().accent_soft);
+                        ui.fill(nx - 2, ny - 2, 4, 4, theme::palette().accent);
+                    }
                 }
             }
         }
