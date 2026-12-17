@@ -25,9 +25,7 @@ Mat4 Camera::projection() const {
 Vec3 OrbitCamera::position() const {
     float cp = std::cos(pitch);
     Vec3 offset(std::sin(yaw) * cp, std::sin(pitch), std::cos(yaw) * cp);
-    Vec3 pos = target + offset * distance;
-    pos.y += collision_lift;
-    return pos;
+    return target + offset * distance;
 }
 
 Mat4 OrbitCamera::view() const {
@@ -38,7 +36,7 @@ void OrbitCamera::orbit(float dx_pixels, float dy_pixels) {
     yaw -= dx_pixels * 0.006f;
     pitch += dy_pixels * 0.005f;
     // 自由视角：俯仰可向下俯视也可向上抬头（负值 = 相机低于焦点向上看）。
-    // 仅避开 ±90° 附近（up 向量与视线共线会导致 lookAt 退化），地面穿透由编辑器 clampCamera 兜底。
+    // 仅避开 ±90° 附近（up 向量与视线共线会导致 lookAt 退化），相机可自由穿过地形。
     pitch = clampf(pitch, -1.5f, 1.5f);
 }
 

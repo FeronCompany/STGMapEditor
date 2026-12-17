@@ -193,7 +193,7 @@ bool Ui::collapseHeader(int id, int x, int y, int w, const char* label, bool exp
 }
 
 bool Ui::slider(int id, int x, int y, int w, int h, const char* label, float* value, float lo, float hi,
-                const char* suffix) {
+                const char* suffix, bool log_scale) {
     // 右上角是可直接输入数值的输入框（自动夹到 [lo, hi]），左下是滑动条。
     const int field_w = 66;
     const int field_x = x + w - field_w;
@@ -206,6 +206,15 @@ bool Ui::slider(int id, int x, int y, int w, int h, const char* label, float* va
     const int track_x1 = x + w - 2;
     const bool inside_track = !inside_field && mouse_.x >= x && mouse_.x < x + w && mouse_.y >= track_y - 8 &&
                               mouse_.y < y + h;
+    const bool use_log = log_scale && lo > 1e-6f && hi > lo;
+    const float log_span = use_log ? std::log(hi / lo) : 1.0f;
+    auto tToValue = [&](float t) {
+        return use_log ? lo * std::exp(t * log_span) : lo + t * (hi - lo);
+    };
+    auto valueToT = [&](float v) {
+        if (use_log) return std::clamp(std::log(std::max(v, lo) / lo) / log_span, 0.0f, 1.0f);
+        return (hi - lo) > 1e-8f ? std::clamp((v - lo) / (hi - lo), 0.0f, 1.0f) : 0.0f;
+    };
 
     bool changed = false;
 
@@ -221,14 +230,14 @@ bool Ui::slider(int id, int x, int y, int w, int h, const char* label, float* va
     if (active_id_ == id) {
         float t = static_cast<float>(mouse_.x - track_x0) / static_cast<float>(std::max(1, track_x1 - track_x0));
         t = std::clamp(t, 0.0f, 1.0f);
-        float new_value = lo + t * (hi - lo);
+        float new_value = tToValue(t);
         if (new_value != *value) {
             *value = new_value;
             changed = true;
         }
     }
 
-    const float t = (hi - lo) > 1e-8f ? std::clamp((*value - lo) / (hi - lo), 0.0f, 1.0f) : 0.0f;
+    const float t = valueToT(*value);
 
     text(x, y + 1, label, style().text_dim, 12, false, w - field_w - 8);
 

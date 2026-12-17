@@ -265,3 +265,4 @@ UndoDeleteSky = 删除天空
 UndoAdjustSky = 调整云层参数
 HintSkyPick = 点击地图上的云朵图标可编辑云层参数
 StatusSkySelected = 已选中天空效果
+SliderCameraSpeed = 相机速度

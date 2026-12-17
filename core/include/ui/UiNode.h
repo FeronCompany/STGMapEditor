@@ -324,6 +324,7 @@ public:
     }
     void setOnChange(std::function<void(float)> callback) { on_change_ = std::move(callback); }
     void setValue(float* value) { value_ = value; }
+    void setLogScale(bool on) { log_scale_ = on; }
 
 protected:
     void drawSelf(Ui& ui) override;
@@ -335,6 +336,7 @@ private:
     float hi_ = 1.0f;
     std::string label_;
     std::string suffix_;
+    bool log_scale_ = false;
     std::function<void(float)> on_change_;
 };
 

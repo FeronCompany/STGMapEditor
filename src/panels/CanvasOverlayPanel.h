@@ -22,6 +22,8 @@ private:
     core::UiLabel* cursor_label_ = nullptr;
     core::UiLabel* warning_label_ = nullptr;
     core::UiPaint* gizmo_paint_ = nullptr;
+    core::UiPaint* speed_badge_ = nullptr;
+    core::UiSlider* camera_speed_slider_ = nullptr;
 
     int badge_x_ = 0;
     int badge_y_ = 0;

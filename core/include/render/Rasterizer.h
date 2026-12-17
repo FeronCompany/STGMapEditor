@@ -194,7 +194,7 @@ public:
 
     // 太阳阴影预通道：先渲染投影物深度，随后 begin() 的主通道会采样该阴影图。
     bool beginShadow(const ShadeEnv& env);
-    // 近景太阳阴影级联预通道（高分辨率覆盖相机附近区域，主通道与全局级联平滑融合）。
+    // 近景太阳阴影级联预通道（跟随相机焦点，高分辨率覆盖观察区域，与远景级联平滑融合）。
     bool beginNearShadow(const ShadeEnv& env);
     // 局部光源阴影预通道：light_index 为 env.lights 下标，shadow_slot 为阴影槽位，face 为点光源立方体面（其他类型传 0）。
     bool beginLocalShadow(const ShadeEnv& env, int light_index, int shadow_slot, int face);

@@ -260,5 +260,6 @@ const char* const kStrKeys[kStrCount] = {
     "UndoAdjustSky",
     "HintSkyPick",
     "StatusSkySelected",
+    "SliderCameraSpeed",
 };
 

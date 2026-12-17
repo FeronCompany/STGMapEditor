@@ -110,9 +110,21 @@ int EditorApp::init(const AppOptions& options) {
     camera_.yaw = -2.35f;
     camera_.pitch = 0.34f;
     camera_.fov_y_deg = 52.0f;
+    if (interactive_mode_ && settings_.loaded && settings_.has_camera && std::isfinite(settings_.camera_distance) &&
+        std::isfinite(settings_.camera_yaw) && std::isfinite(settings_.camera_pitch) &&
+        std::isfinite(settings_.camera_x) && std::isfinite(settings_.camera_y) &&
+        std::isfinite(settings_.camera_z)) {
+        camera_.target = core::Vec3(settings_.camera_x, settings_.camera_y, settings_.camera_z);
+        camera_.distance = std::clamp(settings_.camera_distance, 1.0f, 20000.0f);
+        camera_.yaw = settings_.camera_yaw;
+        camera_.pitch = std::clamp(settings_.camera_pitch, -1.5f, 1.5f);
+    }
     if (options_.camera_distance > 1.0f) camera_.distance = options_.camera_distance;
     if (options_.camera_target_set) camera_.target = core::Vec3(options_.camera_target[0], options_.camera_target[1], options_.camera_target[2]);
     if (options_.camera_pitch >= 0.0f) camera_.pitch = options_.camera_pitch;
+    if (interactive_mode_ && settings_.loaded && std::isfinite(settings_.camera_speed)) {
+        camera_move_speed_ = std::clamp(settings_.camera_speed, 0.1f, 50.0f);
+    }
 
     syncSunAngles();
     sun_last_state_ = world_.sun();
@@ -321,6 +333,9 @@ void EditorApp::layout() {
     right_panel_ = Rect{w - right_w, top_h, right_w, h - top_h - bottom_h};
     int cw = w - left_w - right_w;
     canvas_ = Rect{left_w, top_h, cw > 40 ? cw : 40, h - top_h - bottom_h};
+    const int speed_w = 230;
+    const int speed_h = 34;
+    camera_speed_rect_ = Rect{canvas_.x + (canvas_.w - speed_w) / 2, canvas_.y + 10, speed_w, speed_h};
 }
 
 void EditorApp::openDockPanel(ToolMode mode) {
@@ -604,9 +619,11 @@ void EditorApp::handleInput() {
         return;
     }
 
-    // 下拉浮层展开时，浮层区域内的点击不能被画布工具吃掉；面板右边缘拖拽区同理。
+    // 下拉浮层展开时，浮层区域内的点击不能被画布工具吃掉；面板右边缘拖拽区、相机速度滑条同理。
     const bool over_popup = ui_.popupOpen() && ui_.popupContains(m.x, m.y);
-    const bool over_canvas = canvas_.contains(m.x, m.y) && !over_popup && !over_resize_handle;
+    const bool over_speed_slider = camera_speed_rect_.contains(m.x, m.y);
+    const bool over_canvas =
+        canvas_.contains(m.x, m.y) && !over_popup && !over_resize_handle && !over_speed_slider;
 
     // ---- camera navigation -------------------------------------------------
     // 鼠标消息频率（~125Hz）与渲染帧率不一致，直接用 delta 会在画面上出现一帧大、一帧小的台阶。
@@ -621,7 +638,7 @@ void EditorApp::handleInput() {
     }
     float orbit_x = 0.0f, orbit_y = 0.0f;
     drainSmoothed(dt, &orbit_pending_x_, &orbit_pending_y_, &orbit_x, &orbit_y);
-    if (orbit_x != 0.0f || orbit_y != 0.0f) camera_.orbit(orbit_x, orbit_y);
+    if (orbit_x != 0.0f || orbit_y != 0.0f) camera_.orbitAroundEye(orbit_x, orbit_y);
 
     // 放置模式 + Shift：鼠标中键滑动/滚轮用于水平旋转待放置物体，不触发相机平移/缩放。
     const bool place_rotate_mode =
@@ -637,10 +654,14 @@ void EditorApp::handleInput() {
     }
     float pan_x = 0.0f, pan_y = 0.0f;
     drainSmoothed(dt, &pan_pending_x_, &pan_pending_y_, &pan_x, &pan_y);
-    if (pan_x != 0.0f || pan_y != 0.0f) camera_.pan(pan_x, pan_y);
+    if (pan_x != 0.0f || pan_y != 0.0f) {
+        camera_.pan(pan_x * camera_move_speed_, pan_y * camera_move_speed_);
+    }
 
     const bool wheel_rotate = place_rotate_mode && m.wheel != 0;
-    if (over_canvas && m.wheel != 0 && !wheel_rotate) camera_.advance(static_cast<float>(m.wheel));
+    if (over_canvas && m.wheel != 0 && !wheel_rotate) {
+        camera_.advance(static_cast<float>(m.wheel) * camera_move_speed_);
+    }
     if (place_rotate_mode && (middle_rotate || wheel_rotate)) {
         float delta_angle = 0.0f;
         if (middle_rotate) delta_angle += static_cast<float>(m.delta_x) * 0.012f;
@@ -664,7 +685,7 @@ void EditorApp::handleInput() {
         forward.y = 0.0f;
         forward = core::normalize(forward);
         core::Vec3 right = core::normalize(core::cross(forward, core::Vec3(0.0f, 1.0f, 0.0f)));
-        float speed = camera_.distance * 0.9f * input_.delta_time;
+        float speed = camera_.distance * 0.9f * input_.delta_time * camera_move_speed_;
         core::Vec3 move(0.0f);
         if (input_.key_down['W']) move += forward;
         if (input_.key_down['S']) move -= forward;
@@ -674,9 +695,6 @@ void EditorApp::handleInput() {
         if (input_.key_down['Q']) move.y -= 1.0f;
         if (core::length(move) > 0.0f) camera_.target += move * speed;
     }
-
-    // 旋转/平移/缩放之后统一做一次约束，避免相机钻进地形或贴到地平线以下。
-    clampCamera();
 
     // ---- hover picking -----------------------------------------------------
     hover_valid_ = false;
@@ -855,20 +873,6 @@ void EditorApp::drainSmoothed(float dt, float* pending_x, float* pending_y, floa
     // 残余小于 0.02 像素就丢弃，避免永远收敛不了的无穷小残留。
     if (std::fabs(*pending_x) < 0.02f) *pending_x = 0.0f;
     if (std::fabs(*pending_y) < 0.02f) *pending_y = 0.0f;
-}
-
-void EditorApp::clampCamera() {
-    // 俯仰角下限已保证相机在焦点之上；这里再兜底：视点不得低于其所在地表。
-    // 只设置本帧临时抬升量，不累加到 target.y，否则反复旋转会让焦点越抬越高。
-    camera_.collision_lift = 0.0f;
-    const float margin = 10.0f;
-    for (int guard = 0; guard < 4; ++guard) {
-        core::Vec3 eye = camera_.position();
-        float ground = world_.terrain().worldHeight(eye.x, eye.z);
-        float needed = ground + margin;
-        if (eye.y >= needed) return;
-        camera_.collision_lift += (needed - eye.y);
-    }
 }
 
 }  // namespace editor

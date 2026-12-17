@@ -116,7 +116,7 @@ void EditorApp::handleObjectTool() {
 
     sky_icon_hover_ = world_.sky().enabled && hitSkyIcon(canvas_x, canvas_y);
 
-    // 太阳方向编辑模式：拖动东西/南北旋转线上的滑块直接调整方位角与高度角。
+    // 太阳方向编辑模式：拖动纬度（南北向）旋转线上的滑块直接调整太阳纬度倾斜。
     if (sun_direction_active_) {
         int ring = -1;
         if (m.left && sun_drag_ring_ >= 0) ring = sun_drag_ring_;
@@ -194,7 +194,7 @@ void EditorApp::handleObjectTool() {
             setStatus(tr(Str::StatusSkySelected));
             return;
         }
-        // 太阳方向柄：点击进入太阳方向编辑模式，显示东西/南北两条旋转线。
+        // 太阳方向柄：点击进入太阳方向编辑模式，显示纬度（南北向）旋转线。
         if (show_light_gizmos_ && world_.sun().enabled) {
             float shx = 0.0f, shy = 0.0f;
             bool hit_sun = false;

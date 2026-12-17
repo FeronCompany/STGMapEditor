@@ -125,6 +125,14 @@ private:
         std::string theme_id = "dark";
         std::string last_project;
         std::string last_map;
+        bool has_camera = false;
+        float camera_x = 0.0f;
+        float camera_y = 20.0f;
+        float camera_z = 0.0f;
+        float camera_distance = 305.0f;
+        float camera_yaw = -2.35f;
+        float camera_pitch = 0.34f;
+        float camera_speed = 1.0f;
     };
 
     void layout();
@@ -164,7 +172,7 @@ private:
     bool selectedTransformCenter(core::Vec3* out_center, bool* out_is_light) const;
     bool selectedTransformEditable(core::Vec3** out_pos, core::Vec3** out_rot, core::Vec3** out_scale,
                                    bool* out_is_light);
-    // 太阳方向旋转线：高度角环（东升西落全程 -5~185°）与南北向环（0~180°，模拟纬度倾斜）。
+    // 太阳方向旋转线：仅保留纬度（南北向）环（0~180°，模拟纬度倾斜）。
     core::Vec3 sunOrbitCenter() const;
     core::Vec3 sunToSunDir() const;
     core::Vec3 sunUpTiltDir(float north_south_deg) const;
@@ -178,7 +186,6 @@ private:
     bool hitSkyIcon(int canvas_x, int canvas_y) const;
     void drawSkyIcon();
     core::Vec3 sunDirectionHandleWorld() const;
-    core::Vec3 sunElevationKnobWorld() const;
     core::Vec3 sunNorthSouthKnobWorld() const;
     float sunDirectionHandleLength() const;
     bool sunDirectionHandleScreen(float* out_hx, float* out_hy) const;
@@ -243,8 +250,6 @@ private:
     void syncSolarFromDirection();
     void applyLanguage();
     void syncLanguageFromUi();
-    // 约束相机位置，避免视点低于地表。
-    void clampCamera();
     // 平滑消耗累积的拖拽增量，输出本帧位移。
     void drainSmoothed(float dt, float* pending_x, float* pending_y, float* out_x, float* out_y);
 
@@ -262,6 +267,8 @@ private:
     core::FrameBuffer frame_;
     core::Rasterizer rasterizer_;
     EditorCamera camera_;
+    float camera_move_speed_ = 1.0f;  // 编辑器相机移动速度倍率（视口上方滑条调节）
+    Rect camera_speed_rect_;          // 相机速度滑条在窗口中的区域（避免画布工具抢输入）
     core::World world_;
     Ui ui_;
     core::UiRenderer ui_renderer_;
@@ -364,8 +371,8 @@ private:
     bool light_radius_undo_ = false;
     bool light_axes_hidden_ = false;  // 方向编辑模式时隐藏本体 XYZ 轴，重新点击灯泡后恢复
     bool gizmo_drag_direction_ = false;  // 正在拖动的 XYZ 轴属于方向柄而非物体本体
-    bool sun_direction_active_ = false;  // 太阳方向编辑模式：拖动高度/南北向旋转线调整太阳方向
-    int sun_drag_ring_ = -1;   // 正在拖动的旋转线：0=高度角环，1=南北向环
+    bool sun_direction_active_ = false;  // 太阳方向编辑模式：拖动纬度（南北向）旋转线调整太阳方向
+    int sun_drag_ring_ = -1;   // 正在拖动的旋转线：1=纬度（南北向）环
     int sun_hover_ring_ = -1;  // 悬停高亮的旋转线
     float sun_drag_start_ns_ = 90.0f;  // 拖拽起始南北向角（度）
     float sun_drag_start_el_ = 0.0f;   // 拖拽起始高度角（度）

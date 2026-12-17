@@ -12,6 +12,8 @@ public:
     core::Mat4 projection() const override;
     // 沿完整视线方向推进/后退相机（含高度变化），推进量按视距等比缩放，不设下限。
     void advance(float amount);
+    // 以相机自身位置为中心旋转视角（旋转时视点位置保持不变，仅调整朝向）。
+    void orbitAroundEye(float dx_pixels, float dy_pixels);
 };
 
 }  // namespace editor

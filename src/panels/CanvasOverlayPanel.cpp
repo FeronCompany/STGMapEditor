@@ -17,6 +17,25 @@ CanvasOverlayPanel::CanvasOverlayPanel(EditorApp* app) : app_(app) {
     hint_label_ = static_cast<core::UiLabel*>(addChild(std::make_unique<core::UiLabel>("", 12)));
     cursor_label_ = static_cast<core::UiLabel*>(addChild(std::make_unique<core::UiLabel>("", 12)));
     warning_label_ = static_cast<core::UiLabel*>(addChild(std::make_unique<core::UiLabel>("", 12)));
+    speed_badge_ = static_cast<core::UiPaint*>(addChild(std::make_unique<core::UiPaint>([this](core::Ui& ui) {
+        const EditorApp::Rect& r = app_->camera_speed_rect_;
+        ui.fill(r.x, r.y, r.w, r.h, theme::palette().canvas_badge_bg);
+        ui.stroke(r.x, r.y, r.w, r.h, theme::palette().panel_border);
+        // 摄像机图标：机身 + 右侧梯形镜头，位于滑条左侧。
+        const Rgba icon_color = theme::palette().text_dim;
+        const int ix = r.x + 10;
+        const int iy = r.y + (r.h - 12) / 2;
+        ui.roundedRect(ix, iy, 13, 12, 2, icon_color);
+        for (int c = 0; c < 7; ++c) {
+            const int h = 12 - c;
+            ui.fill(ix + 13 + c, iy + (c + 1) / 2, 1, h, icon_color);
+        }
+    })));
+    camera_speed_slider_ = static_cast<core::UiSlider*>(
+        addChild(std::make_unique<core::UiSlider>(&app_->camera_move_speed_, 0.1f, 50.0f)));
+    camera_speed_slider_->setLabel(tr(Str::SliderCameraSpeed));
+    camera_speed_slider_->setSuffix("x");
+    camera_speed_slider_->setLogScale(true);
     gizmo_paint_ = static_cast<core::UiPaint*>(addChild(std::make_unique<core::UiPaint>([this](core::Ui& ui) {
         if (app_->tool_ == ToolMode::Object && app_->show_light_gizmos_) {
             float cx = 0.0f, cy = 0.0f, hx = 0.0f, hy = 0.0f, ppm = 1.0f;
@@ -60,19 +79,6 @@ CanvasOverlayPanel::CanvasOverlayPanel(EditorApp* app) : app_(app) {
                     ui.fill(sx - 2, sy - 2, 4, 4, theme::palette().accent);
                 }
                 if (app_->sun_direction_active_) {
-                    float ehx = 0.0f, ehy = 0.0f;
-                    if (app_->projectToCanvas(app_->sunElevationKnobWorld(), &ehx, &ehy)) {
-                        const int ex = app_->canvas_.x + static_cast<int>(ehx + 0.5f);
-                        const int ey = app_->canvas_.y + static_cast<int>(ehy + 0.5f);
-                        const core::MouseState& m = app_->input_.mouse;
-                        const float mx = static_cast<float>(m.x - ex);
-                        const float my = static_cast<float>(m.y - ey);
-                        const bool hot = (mx * mx + my * my <= 14.0f * 14.0f) || app_->sun_drag_ring_ == 0 ||
-                                         app_->sun_hover_ring_ == 0;
-                        ui.fill(ex - 6, ey - 6, 12, 12, theme::palette().light_handle_bg);
-                        ui.stroke(ex - 6, ey - 6, 12, 12, hot ? theme::palette().accent : theme::palette().accent_soft);
-                        ui.fill(ex - 2, ey - 2, 4, 4, theme::palette().accent);
-                    }
                     float nhx = 0.0f, nhy = 0.0f;
                     if (app_->projectToCanvas(app_->sunNorthSouthKnobWorld(), &nhx, &nhy)) {
                         const int nx = app_->canvas_.x + static_cast<int>(nhx + 0.5f);
@@ -113,6 +119,13 @@ void CanvasOverlayPanel::drawSelf(core::Ui& ui) {
     hint_label_->setBounds(app_->canvas_.x + 22, app_->canvas_.y + 18, tw + 20, 0);
     hint_label_->setText(hint);
     hint_label_->setColorOverride(true, theme::palette().canvas_badge_text);
+
+    // 视口上方的编辑器相机移动速度滑条（左侧留出摄像机图标位置）。
+    const EditorApp::Rect& speed_rect = app_->camera_speed_rect_;
+    camera_speed_slider_->setBounds(speed_rect.x + 34, speed_rect.y + 3, speed_rect.w - 42, 28);
+    camera_speed_slider_->setLabel(tr(Str::SliderCameraSpeed));
+    camera_speed_slider_->setSuffix("x");
+    camera_speed_slider_->setRange(0.1f, 50.0f);
 
     cursor_label_->visible = app_->hover_valid_;
     if (app_->hover_valid_) {

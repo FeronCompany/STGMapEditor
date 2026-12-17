@@ -3,6 +3,7 @@
 
 #include "render/Rasterizer.h"
 
+#define NOMINMAX
 #include <windows.h>
 
 #include <d3d11.h>
@@ -14,6 +15,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include "concurrency/TaskPool.h"
 #include "diagnostics/Log.h"
 
 namespace cec {
@@ -126,9 +128,10 @@ float InterleavedGradientNoise(float2 p)
     return frac(52.9829189 * frac(dot(p, float2(0.06711056, 0.00583715))));
 }
 
-// 确定性加权 PCF：按接收面平面在阴影空间中的深度梯度逐纹素补偿；
-// 不使用随机旋转，避免小半径或低分辨率下出现噪点条纹，同时保持阴影边缘连续渐变、紧贴物体。
-float SampleSunShadowPCF(float2 suv, float depth, float3 normal, float filter_width,
+// 太阳阴影采样（UE 风格 CSM + 小型点采样 tent PCF）：
+// 6x6 纹素网格、严格纹素中心点采样 + 逐采样点精确接收面深度梯度补偿；
+// 点采样避免硬件线性对比滤波在 2x2 邻域共用比较深度造成的斜地面横纹，6x6 规模编译轻量。
+float SampleSunShadowPCF(float2 suv, float depth, float3 normal, float filter_radius,
                          float inverse_size, float base_bias)
 {
     float3 q = float3(dot(g_shadowGrad[0].xyz, normal), dot(g_shadowGrad[1].xyz, normal),
@@ -140,19 +143,19 @@ float SampleSunShadowPCF(float2 suv, float depth, float3 normal, float filter_wi
     if (grad_len > kMaxDepthGradient) grad *= kMaxDepthGradient / grad_len;
     const float texel_size = 1.0 / inverse_size;
     float2 p = suv * inverse_size;
-    float2 start = floor(p - filter_width - 0.5);
+    float2 start = floor(p - filter_radius - 0.5);
     float sum = 0.0;
     float weight_sum = 0.0;
     [unroll]
-    for (int oy = 0; oy < 4; ++oy)
+    for (int oy = 0; oy < 6; ++oy)
     {
         [unroll]
-        for (int ox = 0; ox < 4; ++ox)
+        for (int ox = 0; ox < 6; ++ox)
         {
             float2 center = start + float2(ox, oy) + 0.5;
             float2 dd = abs(center - p);
-            if (dd.x >= filter_width || dd.y >= filter_width) continue;
-            float w = (1.0 - dd.x / filter_width) * (1.0 - dd.y / filter_width);
+            if (dd.x >= filter_radius || dd.y >= filter_radius) continue;
+            float w = (1.0 - dd.x / filter_radius) * (1.0 - dd.y / filter_radius);
             float2 texel_uv = center * texel_size;
             float2 dclip = float2((texel_uv.x - suv.x) * 2.0, -(texel_uv.y - suv.y) * 2.0);
             float compare = depth + dot(grad, dclip) - base_bias;
@@ -163,8 +166,8 @@ float SampleSunShadowPCF(float2 suv, float depth, float3 normal, float filter_wi
     return sum / max(weight_sum, 1e-4);
 }
 
-// 近景太阳阴影级联采样：与全局级联相同的确定性加权与接收面梯度补偿，纹素更密、接触阴影更锐利。
-float SampleSunNearShadowPCF(float2 suv, float depth, float3 normal, float filter_width,
+// 近景级联采样：与全局级联相同的点采样 tent PCF 与梯度补偿，分辨率更高、近距离更锐利平滑。
+float SampleSunNearShadowPCF(float2 suv, float depth, float3 normal, float filter_radius,
                              float inverse_size, float base_bias)
 {
     float3 q = float3(dot(g_shadowNearGrad[0].xyz, normal), dot(g_shadowNearGrad[1].xyz, normal),
@@ -176,19 +179,19 @@ float SampleSunNearShadowPCF(float2 suv, float depth, float3 normal, float filte
     if (grad_len > kMaxDepthGradient) grad *= kMaxDepthGradient / grad_len;
     const float texel_size = 1.0 / inverse_size;
     float2 p = suv * inverse_size;
-    float2 start = floor(p - filter_width - 0.5);
+    float2 start = floor(p - filter_radius - 0.5);
     float sum = 0.0;
     float weight_sum = 0.0;
     [unroll]
-    for (int oy = 0; oy < 4; ++oy)
+    for (int oy = 0; oy < 6; ++oy)
     {
         [unroll]
-        for (int ox = 0; ox < 4; ++ox)
+        for (int ox = 0; ox < 6; ++ox)
         {
             float2 center = start + float2(ox, oy) + 0.5;
             float2 dd = abs(center - p);
-            if (dd.x >= filter_width || dd.y >= filter_width) continue;
-            float w = (1.0 - dd.x / filter_width) * (1.0 - dd.y / filter_width);
+            if (dd.x >= filter_radius || dd.y >= filter_radius) continue;
+            float w = (1.0 - dd.x / filter_radius) * (1.0 - dd.y / filter_radius);
             float2 texel_uv = center * texel_size;
             float2 dclip = float2((texel_uv.x - suv.x) * 2.0, -(texel_uv.y - suv.y) * 2.0);
             float compare = depth + dot(grad, dclip) - base_bias;
@@ -198,6 +201,7 @@ float SampleSunNearShadowPCF(float2 suv, float depth, float3 normal, float filte
     }
     return sum / max(weight_sum, 1e-4);
 }
+
 
 float SampleLocalShadowPCF(float2 suv, float layer, float compare, float radius)
 {
@@ -351,7 +355,8 @@ float4 PS_Mesh(VSOut i) : SV_Target
     const float specularStrength = inst ? i.instDraw.x : g_draw.x;
     const float shininess = inst ? i.instDraw.y : g_draw.y;
     const float alpha = inst ? i.instColor.a : g_albedo.a;
-    float3 n = normalize(i.nrm);
+    float3 n_raw = normalize(i.nrm);
+    float3 n = n_raw;
     float3 eyeDelta = g_eye.xyz - i.wpos;
     if (dot(n, eyeDelta) < 0.0) n = -n;
     float dist = max(length(eyeDelta), 1e-4);
@@ -388,15 +393,29 @@ float4 PS_Mesh(VSOut i) : SV_Target
         float3 lighting = lerp(g_ambGround.rgb, g_ambSky.rgb, n.y * 0.5 + 0.5);
         float rawNdl = dot(n, -g_sunDir.xyz);
         float ndl = saturate((rawNdl + 0.25) / 1.25);
-        // 阴影补偿必须使用当前三角面的真实几何法线（顶点平滑法线在坡地上与三角面不一致，会产生自阴影条纹）。
+        // 局部光源阴影仍使用当前三角面几何法线做梯度补偿。
         float3 shadow_plane = cross(ddy(i.wpos), ddx(i.wpos));
         float shadow_plane_len = length(shadow_plane);
         float3 shadow_n = (shadow_plane_len > 1e-8) ? shadow_plane / shadow_plane_len : n;
+        // 与原始法线对齐方向的几何面法线（不随相机翻号），保证不同视角一致。
+        float3 geom_n = shadow_n;
+        if (dot(geom_n, n_raw) < 0.0) geom_n = -geom_n;
+        // 用平滑法线在屏幕上的变化率判断圆滑曲面（圆柱/球体/圆环）与平面棱角（立方体/棱锥）：
+        // 曲面法线连续变化，平面内部法线恒定（导数近似 0），整个面都会被稳定归类。
+        float normal_var = length(ddx(n_raw)) + length(ddy(n_raw));
+        float curved = smoothstep(1e-6, 1e-4, normal_var);
+        // 地面（地形）不参与曲面交界淡入，避免低角度阳光时削弱物体投在地面上的阴影。
+        curved *= (inst ? 1.0 : 1.0 - g_flags.x);
+        // 太阳阴影使用物体原始法线（不随视角翻转），保证不同视角下阴影完全一致。
         float shadow = 1.0;
         if (g_shadowParams.w > 0.5)
         {
-            // 逐采样点做接收面深度梯度补偿，已能消除掠射角自阴影，无需法线抬升避免物体与阴影脱离。
-            float4 sclip = mul(g_shadowVP, float4(i.wpos, 1.0));
+            // 固定世界空间采样：法线按固定纹素偏移 + 固定纹素偏置 + 固定半径 tent PCF + 原始法线梯度补偿。
+            // 使用对齐后的几何面法线：接收面深度梯度与三角面严格一致，曲面不再出现面片自阴影折痕，
+            // 且法线方向不随相机翻转，保证任意视角一致。
+            const float world_texel = max(g_shadowMisc.x, 1e-4);
+            float3 shadowWpos = i.wpos + geom_n * (world_texel * 0.5);
+            float4 sclip = mul(g_shadowVP, float4(shadowWpos, 1.0));
             if (sclip.w > 1e-5)
             {
                 float3 sndc = sclip.xyz / sclip.w;
@@ -405,15 +424,22 @@ float4 PS_Mesh(VSOut i) : SV_Target
                 {
                     float2 suv = float2(sndc.x * 0.5 + 0.5, 0.5 - sndc.y * 0.5);
                     float bias = g_shadowParams.y + g_shadowParams.z * (1.0 - saturate(rawNdl));
-                    // 滤波宽度随入射角在 1~1.8 纹素间变化：高角度提供柔和半影，低角度收窄避免沿阴影方向被拉散。
-                    float filter_width = 1.0 + 0.8 * saturate(rawNdl);
-                    shadow = SampleSunShadowPCF(suv, sndc.z, shadow_n, filter_width, 1.0 / g_shadowParams.x, bias);
+                    const float inverse_size = 1.0 / g_shadowParams.x;
+                    shadow = SampleSunShadowPCF(suv, sndc.z, geom_n, 2.0, inverse_size, bias);
+                    float margin = max(abs(sndc.x), abs(sndc.y));
+                    shadow = lerp(1.0, shadow, 1.0 - smoothstep(0.88, 0.98, margin));
+                    // 仅在背面与包裹光照交界的窄带内对曲面淡入，柔化圆柱/球体侧面自阴影折痕；
+                    // 受光面上的投射阴影（前面物体投到后面物体）完整保留，平面物体仍不做淡入。
+                    float terminator = smoothstep(-0.25, 0.02, rawNdl);
+                    shadow = lerp(shadow, lerp(1.0, shadow, terminator), curved);
                 }
             }
         }
         if (g_shadowNearParams.w > 0.5)
         {
-            float4 nclip = mul(g_shadowNearVP, float4(i.wpos, 1.0));
+            const float near_world_texel = max(g_shadowMisc.y, 1e-4);
+            float3 shadowWpos = i.wpos + geom_n * (near_world_texel * 0.5);
+            float4 nclip = mul(g_shadowNearVP, float4(shadowWpos, 1.0));
             if (nclip.w > 1e-5)
             {
                 float3 nndc = nclip.xyz / nclip.w;
@@ -421,13 +447,15 @@ float4 PS_Mesh(VSOut i) : SV_Target
                     nndc.z > 0.0 && nndc.z < 1.0)
                 {
                     float margin = max(abs(nndc.x), abs(nndc.y));
-                    float near_weight = 1.0 - smoothstep(0.82, 0.98, margin);
+                    float near_weight = 1.0 - smoothstep(0.85, 0.98, margin);
                     if (near_weight > 0.001)
                     {
                         float2 suv_n = float2(nndc.x * 0.5 + 0.5, 0.5 - nndc.y * 0.5);
                         float bias_n = g_shadowNearParams.y + g_shadowNearParams.z * (1.0 - saturate(rawNdl));
-                        float near_shadow = SampleSunNearShadowPCF(suv_n, nndc.z, shadow_n, 1.0,
-                                                                   1.0 / g_shadowNearParams.x, bias_n);
+                        const float near_inverse_size = 1.0 / g_shadowNearParams.x;
+                        float near_shadow = SampleSunNearShadowPCF(suv_n, nndc.z, geom_n, 2.0, near_inverse_size, bias_n);
+                        float terminator_n = smoothstep(-0.25, 0.02, rawNdl);
+                        near_shadow = lerp(near_shadow, lerp(1.0, near_shadow, terminator_n), curved);
                         shadow = lerp(shadow, near_shadow, near_weight);
                     }
                 }
@@ -704,7 +732,7 @@ float4 PS_Sky(SkyOut i) : SV_Target
     if (cloudDensity > 0.001 && ray.y > -0.002)
     {
         const float planetRadius = 12000.0;
-        const float cloudAltitude = 900.0;
+        const float cloudAltitude = 2600.0;
         float3 eye3 = float3(g_eye.x, g_eye.y, g_eye.z);
         float3 sphereO = eye3 + float3(0.0, planetRadius, 0.0);
         float shellRadius = planetRadius + cloudAltitude;
@@ -775,7 +803,8 @@ void release(T*& ptr) {
     }
 }
 
-constexpr int kShadowMapSize = 4096;
+constexpr int kShadowMapSize = 2048;  // 远景全局级联（覆盖整张地形），近景级联单独 4096
+constexpr int kShadowMapFallbackSize = 1024;
 constexpr int kNearShadowSize = 4096;
 constexpr int kLocalShadowSize = 1024;
 constexpr int kLocalShadowLayersPerSlot = 7;
@@ -846,23 +875,65 @@ bool invert3x3(const float m[3][3], float inv[3][3]) {
     return true;
 }
 
-// 以太阳方向与指定中心/范围构建正交投影。
-bool computeSunShadowVPFor(const DirectionalLight& sun, const Vec3& center, float extent_in, Mat4* out) {
+// 以太阳方向与指定中心 / 平面范围 / 沿光方向深度范围构建正交投影。
+bool computeSunShadowVPEx(const DirectionalLight& sun, const Vec3& center, float extent_in, float depth_half_in,
+                          Mat4* out) {
     const float dir_len = length(sun.direction);
     if (dir_len <= 1e-5f) return false;
     const Vec3 dir = sun.direction * (1.0f / dir_len);
     const float extent = extent_in > 10.0f ? extent_in : 10.0f;
-    const float dist = extent * 2.0f;
-    const Vec3 eye = center - dir * dist;
+    const float depth_half = depth_half_in > 10.0f ? depth_half_in : extent;
+    const Vec3 eye = center - dir * (depth_half * 2.0f);
     const Mat4 view = Mat4::lookAt(eye, center, Vec3(0.0f, 1.0f, 0.0f));
-    const Mat4 proj = makeD3DOrtho(extent, extent, extent * 3.0f);
+    const Mat4 proj = makeD3DOrthoEx(extent, extent, depth_half, depth_half * 3.0f);
+    *out = proj * view;
+    return true;
+}
+
+// 稳定级联投影（UE CSM 做法）：把阴影中心在光源平面内对齐到整纹素网格，相机平移时阴影边缘不会爬行/闪烁。
+bool computeSunShadowVPStable(const DirectionalLight& sun, const Vec3& center, float extent_in, float depth_half_in,
+                              int map_size, Mat4* out) {
+    const float dir_len = length(sun.direction);
+    if (dir_len <= 1e-5f) return false;
+    const Vec3 f = sun.direction * (1.0f / dir_len);
+    Vec3 up(0.0f, 1.0f, 0.0f);
+    const Vec3 up_n = normalize(up);
+    if (std::fabs(dot(f, up_n)) > 0.9995f) {
+        up = (std::fabs(f.y) > 0.9f) ? Vec3(0.0f, 0.0f, 1.0f) : Vec3(0.0f, 1.0f, 0.0f);
+    }
+    const Vec3 s = normalize(cross(f, up));
+    const Vec3 u = cross(s, f);
+    const float extent = extent_in > 10.0f ? extent_in : 10.0f;
+    const float depth_half = depth_half_in > 10.0f ? depth_half_in : extent;
+    const float texel = (2.0f * extent) / static_cast<float>(map_size > 0 ? map_size : 1024);
+    const float cs = std::round(dot(center, s) / texel) * texel;
+    const float cu = std::round(dot(center, u) / texel) * texel;
+    const float cf = dot(center, f);
+    const Vec3 snapped = s * cs + u * cu + f * cf;
+    const Vec3 eye = snapped - f * (depth_half * 2.0f);
+    const Mat4 view = Mat4::lookAt(eye, snapped, up);
+    const Mat4 proj = makeD3DOrthoEx(extent, extent, depth_half, depth_half * 3.0f);
     *out = proj * view;
     return true;
 }
 
 // 以太阳方向构建正交投影，覆盖地形与物体的场景范围。
+bool computeSunShadowVPFor(const DirectionalLight& sun, const Vec3& center, float extent_in, Mat4* out) {
+    return computeSunShadowVPEx(sun, center, extent_in, extent_in, out);
+}
+
+// 以太阳方向构建正交投影，覆盖地形与物体的场景范围。
 bool computeSunShadowVP(const ShadeEnv& env, Mat4* out) {
     return computeSunShadowVPFor(env.sun, env.shadow_center, env.shadow_extent, out);
+}
+
+// 近景级联沿光方向的深度范围需覆盖整张地形，避免遮挡体被近/远裁剪面裁掉形成三角形缺口；
+// 深度范围放宽后按深度跨度归一化偏置，保持与定向光源一致的纹素尺度偏置。
+float nearShadowDepthHalf(const ShadeEnv& env) {
+    const float near_extent = env.shadow_near_extent > 10.0f ? env.shadow_near_extent : 10.0f;
+    const float global_extent = env.shadow_extent > 10.0f ? env.shadow_extent : 10.0f;
+    const float global_depth = global_extent * 1.25f;
+    return near_extent > global_depth ? near_extent : global_depth;
 }
 
 // 计算局部光源（圆锥/定向）的阴影投影矩阵与正交深度偏移。
@@ -977,6 +1048,7 @@ struct Rasterizer::GpuBackend {
     ID3D11InputLayout* shadow_mesh_layout = nullptr;
     ID3D11InputLayout* shadow_inst_layout = nullptr;
     Mat4 shadow_vp_;
+    int shadow_map_size_ = kShadowMapFallbackSize;
     Mat4 near_shadow_vp_;
     bool shadow_rendered_ = false;
     bool near_shadow_rendered_ = false;
@@ -1006,6 +1078,8 @@ struct Rasterizer::GpuBackend {
     ID3D11ShaderResourceView* tile_index_srv = nullptr;
     UINT tile_index_capacity = 0;
     bool light_overflow_warned = false;
+    std::vector<unsigned char> fxaa_src_;
+    std::vector<float> fxaa_luma_;
     std::vector<GpuLight> gpu_lights_scratch;
     std::vector<TileHeader> tile_headers_scratch;
     std::vector<unsigned int> tile_counts_scratch;
@@ -1059,8 +1133,8 @@ struct Rasterizer::GpuBackend {
     void updateLightsAndTiles(const ShadeEnv& env, const Mat4& view, const Mat4& projection);
     void begin(const ShadeEnv& env, const Mat4& view, const Mat4& projection);
     bool shadowBegin(const ShadeEnv& env);
-    bool beginShadowTarget(const ShadeEnv& env, const Vec3& center, float extent, ID3D11DepthStencilView* dsv,
-                           int map_size, int unbind_slot, Mat4* out_vp);
+    bool beginShadowTarget(const ShadeEnv& env, const Vec3& center, float extent, float depth_half,
+                           ID3D11DepthStencilView* dsv, int map_size, int unbind_slot, bool stable, Mat4* out_vp);
     bool nearShadowBegin(const ShadeEnv& env);
     bool localShadowBegin(const ShadeEnv& env, int light_index, int shadow_slot, int face);
     void shadowDrawMesh(const Mesh& mesh);
@@ -1073,6 +1147,7 @@ struct Rasterizer::GpuBackend {
     void drawLine(const Vec3& a, const Vec3& b, const Vec3& color, float alpha, bool depth_test, float offset_x,
                   float offset_y);
     void end(std::vector<unsigned char>* out, int* out_w, int* out_h);
+    void applyFxaaBgra(unsigned char* pixels, int w, int h);
     void shutdown();
 };
 
@@ -1195,7 +1270,13 @@ bool Rasterizer::GpuBackend::init() {
     std.SampleDesc.Count = 1;
     std.Usage = D3D11_USAGE_DEFAULT;
     std.BindFlags = D3D11_BIND_DEPTH_STENCIL | D3D11_BIND_SHADER_RESOURCE;
-    if (FAILED(device->CreateTexture2D(&std, nullptr, &shadow_tex))) return false;
+    shadow_map_size_ = kShadowMapSize;
+    if (FAILED(device->CreateTexture2D(&std, nullptr, &shadow_tex))) {
+        std.Width = static_cast<UINT>(kShadowMapFallbackSize);
+        std.Height = static_cast<UINT>(kShadowMapFallbackSize);
+        shadow_map_size_ = kShadowMapFallbackSize;
+        if (FAILED(device->CreateTexture2D(&std, nullptr, &shadow_tex))) return false;
+    }
     D3D11_DEPTH_STENCIL_VIEW_DESC sdsv = {};
     sdsv.Format = DXGI_FORMAT_D32_FLOAT;
     sdsv.ViewDimension = D3D11_DSV_DIMENSION_TEXTURE2D;
@@ -1677,12 +1758,12 @@ void Rasterizer::GpuBackend::begin(const ShadeEnv& env, const Mat4& view, const 
     for (int r = 0; r < 4; ++r) {
         for (int c = 0; c < 4; ++c) cb.shadow_vp[r * 4 + c] = shadow_vp_.m[r][c];
     }
-    cb.shadow_params[0] = 1.0f / static_cast<float>(kShadowMapSize);
-    cb.shadow_params[1] = 0.08f / static_cast<float>(kShadowMapSize);
-    cb.shadow_params[2] = 0.15f / static_cast<float>(kShadowMapSize);
+    cb.shadow_params[0] = 1.0f / static_cast<float>(shadow_map_size_);
+    cb.shadow_params[1] = 0.5f / static_cast<float>(shadow_map_size_);
+    cb.shadow_params[2] = 0.4f / static_cast<float>(shadow_map_size_);
     cb.shadow_params[3] = use_shadow ? 1.0f : 0.0f;
     const float shadow_extent = env.shadow_extent > 10.0f ? env.shadow_extent : 10.0f;
-    cb.shadow_misc[0] = (2.0f * shadow_extent) / static_cast<float>(kShadowMapSize);
+    cb.shadow_misc[0] = (2.0f * shadow_extent) / static_cast<float>(shadow_map_size_);
     float shadow_linear[3][3];
     for (int r = 0; r < 3; ++r) {
         for (int c = 0; c < 3; ++c) shadow_linear[r][c] = shadow_vp_.m[r][c];
@@ -1693,10 +1774,14 @@ void Rasterizer::GpuBackend::begin(const ShadeEnv& env, const Mat4& view, const 
             for (int c = 0; c < 3; ++c) cb.shadow_grad[r][c] = shadow_inv[c][r];
         }
     }
+    // 近景级联：稳定纹素对齐投影，覆盖相机焦点附近区域，与远景级联平滑融合。
     Mat4 near_vp;
+    const float near_extent = env.shadow_near_extent > 10.0f ? env.shadow_near_extent : 10.0f;
+    const float near_depth_half = nearShadowDepthHalf(env);
     const bool near_matrix_ok =
         env.shadow_near_extent > 10.0f &&
-        computeSunShadowVPFor(env.sun, env.shadow_near_center, env.shadow_near_extent, &near_vp);
+        computeSunShadowVPStable(env.sun, env.shadow_near_center, env.shadow_near_extent, near_depth_half,
+                                 kNearShadowSize, &near_vp);
     const bool use_near_shadow = near_shadow_rendered_ && near_matrix_ok && env.sun.intensity > 1e-4f;
     near_shadow_rendered_ = false;
     if (near_matrix_ok) near_shadow_vp_ = near_vp;
@@ -1704,9 +1789,11 @@ void Rasterizer::GpuBackend::begin(const ShadeEnv& env, const Mat4& view, const 
         for (int c = 0; c < 4; ++c) cb.shadow_near_vp[r * 4 + c] = near_shadow_vp_.m[r][c];
     }
     cb.shadow_near_params[0] = 1.0f / static_cast<float>(kNearShadowSize);
-    cb.shadow_near_params[1] = 0.8f / static_cast<float>(kNearShadowSize);
-    cb.shadow_near_params[2] = 0.5f / static_cast<float>(kNearShadowSize);
+    const float near_bias_scale = near_extent / near_depth_half;
+    cb.shadow_near_params[1] = 0.5f * near_bias_scale / static_cast<float>(kNearShadowSize);
+    cb.shadow_near_params[2] = 0.4f * near_bias_scale / static_cast<float>(kNearShadowSize);
     cb.shadow_near_params[3] = use_near_shadow ? 1.0f : 0.0f;
+    cb.shadow_misc[1] = (2.0f * near_extent) / static_cast<float>(kNearShadowSize);
     float near_linear[3][3];
     for (int r = 0; r < 3; ++r) {
         for (int c = 0; c < 3; ++c) near_linear[r][c] = near_shadow_vp_.m[r][c];
@@ -1862,11 +1949,13 @@ bool Rasterizer::GpuBackend::ensureInstanceBuffer(UINT instance_count) {
 }
 
 bool Rasterizer::GpuBackend::beginShadowTarget(const ShadeEnv& env, const Vec3& center, float extent,
-                                               ID3D11DepthStencilView* dsv, int map_size, int unbind_slot,
-                                               Mat4* out_vp) {
+                                               float depth_half, ID3D11DepthStencilView* dsv, int map_size,
+                                               int unbind_slot, bool stable, Mat4* out_vp) {
     if (!dsv || !cb_shadow || !shadow_mesh_vs || !shadow_inst_vs) return false;
     Mat4 vp;
-    if (!computeSunShadowVPFor(env.sun, center, extent, &vp)) return false;
+    const bool ok = stable ? computeSunShadowVPStable(env.sun, center, extent, depth_half, map_size, &vp)
+                           : computeSunShadowVPEx(env.sun, center, extent, depth_half, &vp);
+    if (!ok) return false;
     if (out_vp) *out_vp = vp;
     ShadowCB cb = {};
     for (int r = 0; r < 4; ++r) {
@@ -1895,7 +1984,8 @@ bool Rasterizer::GpuBackend::beginShadowTarget(const ShadeEnv& env, const Vec3& 
 bool Rasterizer::GpuBackend::shadowBegin(const ShadeEnv& env) {
     if (!shadow_dsv) return false;
     Mat4 vp;
-    if (!beginShadowTarget(env, env.shadow_center, env.shadow_extent, shadow_dsv, kShadowMapSize, 6, &vp)) {
+    if (!beginShadowTarget(env, env.shadow_center, env.shadow_extent, env.shadow_extent, shadow_dsv, shadow_map_size_,
+                           6, false, &vp)) {
         return false;
     }
     shadow_vp_ = vp;
@@ -1906,8 +1996,8 @@ bool Rasterizer::GpuBackend::shadowBegin(const ShadeEnv& env) {
 bool Rasterizer::GpuBackend::nearShadowBegin(const ShadeEnv& env) {
     if (!near_shadow_dsv || env.shadow_near_extent <= 10.0f) return false;
     Mat4 vp;
-    if (!beginShadowTarget(env, env.shadow_near_center, env.shadow_near_extent, near_shadow_dsv, kNearShadowSize, 8,
-                           &vp)) {
+    if (!beginShadowTarget(env, env.shadow_near_center, env.shadow_near_extent, nearShadowDepthHalf(env),
+                           near_shadow_dsv, kNearShadowSize, 8, true, &vp)) {
         return false;
     }
     near_shadow_vp_ = vp;
@@ -2234,6 +2324,90 @@ void Rasterizer::GpuBackend::end(std::vector<unsigned char>* out, int* out_w, in
     context->Unmap(staging, 0);
     *out_w = width;
     *out_h = height;
+    applyFxaaBgra(out->data(), width, height);
+    applyFxaaBgra(out->data(), width, height);
+}
+
+// GPU 画布回读后的轻量 FXAA：只平滑高对比边缘（阴影边界、几何轮廓），不改变物体与阴影在世界空间的形状。
+void Rasterizer::GpuBackend::applyFxaaBgra(unsigned char* pixels, int w, int h) {
+    if (!pixels || w < 3 || h < 3) return;
+    const size_t count = static_cast<size_t>(w) * static_cast<size_t>(h);
+    if (fxaa_src_.size() != count * 4) fxaa_src_.resize(count * 4);
+    if (fxaa_luma_.size() != count) fxaa_luma_.resize(count);
+    std::memcpy(fxaa_src_.data(), pixels, count * 4);
+    auto lumaOfBytes = [](const unsigned char* p) {
+        const float r = static_cast<float>(p[2]) / 255.0f;
+        const float g = static_cast<float>(p[1]) / 255.0f;
+        const float b = static_cast<float>(p[0]) / 255.0f;
+        return std::sqrt(std::max(0.0f, 0.299f * r + 0.587f * g + 0.114f * b));
+    };
+    const int blocks = std::max(1, std::min(h, TaskPool::instance().threadCount() * 4));
+    TaskPool::instance().parallelFor(blocks, [&](int block) {
+        const int y0 = h * block / blocks;
+        const int y1 = h * (block + 1) / blocks;
+        for (int y = y0; y < y1; ++y) {
+            for (int x = 0; x < w; ++x) {
+                const size_t i = static_cast<size_t>(y) * w + x;
+                fxaa_luma_[i] = lumaOfBytes(fxaa_src_.data() + i * 4);
+            }
+        }
+    });
+    auto lumaAt = [&](int x, int y) { return fxaa_luma_[static_cast<size_t>(y) * w + x]; };
+    auto sampleAt = [&](int x, int y) { return fxaa_src_.data() + (static_cast<size_t>(y) * w + x) * 4; };
+    TaskPool::instance().parallelFor(blocks, [&](int block) {
+        const int y0 = std::max(1, h * block / blocks);
+        const int y1 = std::max(y0, std::min(h - 1, h * (block + 1) / blocks));
+        for (int y = y0; y < y1; ++y) {
+            for (int x = 1; x + 1 < w; ++x) {
+                const size_t i = static_cast<size_t>(y) * w + x;
+                const float lm = fxaa_luma_[i];
+                const float ln = fxaa_luma_[i - w];
+                const float ls = fxaa_luma_[i + w];
+                const float le = fxaa_luma_[i + 1];
+                const float lw = fxaa_luma_[i - 1];
+                const float lmin = std::min(std::min(ln, ls), std::min(std::min(le, lw), lm));
+                const float lmax = std::max(std::max(ln, ls), std::max(std::max(le, lw), lm));
+                const float contrast = lmax - lmin;
+                if (contrast < std::max(0.025f, lmax * 0.07f)) continue;
+                const float lnw = lumaAt(x - 1, y - 1);
+                const float lne = lumaAt(x + 1, y - 1);
+                const float lsw = lumaAt(x - 1, y + 1);
+                const float lse = lumaAt(x + 1, y + 1);
+                float dir_x = -((lnw + lne) - (lsw + lse));
+                float dir_y = (lnw + lsw) - (lne + lse);
+                const float reduce = std::max((lnw + lne + lsw + lse) * 0.03125f, 1.0f / 128.0f);
+                const float rcp_min = 1.0f / (std::min(std::fabs(dir_x), std::fabs(dir_y)) + reduce);
+                dir_x = std::clamp(dir_x * rcp_min, -8.0f, 8.0f);
+                dir_y = std::clamp(dir_y * rcp_min, -8.0f, 8.0f);
+                auto tap = [&](float k) -> const unsigned char* {
+                    int sx = static_cast<int>(std::lround(static_cast<float>(x) + dir_x * k));
+                    int sy = static_cast<int>(std::lround(static_cast<float>(y) + dir_y * k));
+                    sx = std::clamp(sx, 0, w - 1);
+                    sy = std::clamp(sy, 0, h - 1);
+                    return sampleAt(sx, sy);
+                };
+                const unsigned char* a0 = tap(-1.0f / 6.0f);
+                const unsigned char* a1 = tap(1.0f / 6.0f);
+                const unsigned char* b0 = tap(-0.5f);
+                const unsigned char* b1 = tap(0.5f);
+                unsigned char rgb_a[4];
+                unsigned char rgb_b[4];
+                for (int c = 0; c < 3; ++c) {
+                    rgb_a[c] = static_cast<unsigned char>((static_cast<int>(a0[c]) + static_cast<int>(a1[c])) / 2);
+                    rgb_b[c] = static_cast<unsigned char>(
+                        (static_cast<int>(rgb_a[c]) * 2 + static_cast<int>(b0[c]) + static_cast<int>(b1[c])) / 4);
+                }
+                rgb_a[3] = rgb_b[3] = 255;
+                const float luma_b = lumaOfBytes(rgb_b);
+                const unsigned char* pick = (luma_b < lmin || luma_b > lmax) ? rgb_a : rgb_b;
+                unsigned char* dst = pixels + i * 4;
+                dst[0] = pick[0];
+                dst[1] = pick[1];
+                dst[2] = pick[2];
+                dst[3] = pick[3];
+            }
+        }
+    });
 }
 
 void Rasterizer::GpuBackend::shutdown() {

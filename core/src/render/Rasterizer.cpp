@@ -354,7 +354,7 @@ void FrameBuffer::drawSkyClouds(const ShadeEnv& env, const Vec3& forward, const 
     // 云层位于穹顶球壳上（等效行星半径 + 云层高度）：视线与球壳求交，
     // 云带在远处随天穹弯曲并汇聚到地平线。
     const float planet_radius = 12000.0f;
-    const float cloud_altitude = 900.0f;
+    const float cloud_altitude = 2600.0f;
     const float shell_radius = planet_radius + cloud_altitude;
     const Vec3 sphere_o(env.eye.x, env.eye.y + planet_radius, env.eye.z);
     const float sphere_q = dot(sphere_o, sphere_o) - shell_radius * shell_radius;

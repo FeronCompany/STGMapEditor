@@ -265,3 +265,4 @@ UndoDeleteSky = Delete sky
 UndoAdjustSky = Adjust clouds
 HintSkyPick = Click the cloud icon on the map to edit cloud settings
 StatusSkySelected = Sky effect selected
+SliderCameraSpeed = Camera speed

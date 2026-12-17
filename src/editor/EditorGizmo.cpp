@@ -261,10 +261,6 @@ core::Vec3 EditorApp::sunDirectionHandleWorld() const {
     return sunIconCenter() - core::Vec3(0.0f, gizmoLength(sunOrbitCenter()) * 0.55f, 0.0f);
 }
 
-core::Vec3 EditorApp::sunElevationKnobWorld() const {
-    return sunOrbitCenter() + sunToSunDir() * sunDirectionHandleLength();
-}
-
 core::Vec3 EditorApp::sunNorthSouthKnobWorld() const {
     return sunOrbitCenter() + sunUpTiltDir(sun_north_south_) * sunDirectionHandleLength();
 }
@@ -278,24 +274,10 @@ bool EditorApp::sunDirectionHandleScreen(float* out_hx, float* out_hy) const {
 }
 
 bool EditorApp::sunRingAngleAt(int ring, int canvas_x, int canvas_y, float* out_angle) const {
+    if (ring != 1) return false;
     const core::Vec3 center = sunOrbitCenter();
     core::Ray ray = camera_.rayFromScreen(canvas_x, canvas_y);
-    if (ring == 0) {
-        // 高度角环：太阳运行轨道平面（东升西落），由 X 轴与倾斜天顶方向张成。
-        const core::Vec3 up_tilt = sunUpTiltDir(sun_drag_start_ns_);
-        const core::Vec3 normal = core::normalize(core::cross(core::Vec3(1.0f, 0.0f, 0.0f), up_tilt));
-        const float denom = core::dot(ray.dir, normal);
-        if (std::fabs(denom) < 1e-5f) return false;
-        const float t = core::dot(center - ray.origin, normal) / denom;
-        if (t <= 0.0f) return false;
-        const core::Vec3 hit = ray.origin + ray.dir * t;
-        const core::Vec3 d = hit - center;
-        if (out_angle) {
-            *out_angle = std::atan2(core::dot(d, up_tilt), core::dot(d, core::Vec3(1.0f, 0.0f, 0.0f)));
-        }
-        return true;
-    }
-    // 南北向环：南北竖直平面（Y-Z 平面）内绕东西轴旋转。
+    // 纬度（南北向）环：南北竖直平面（Y-Z 平面）内绕东西轴旋转。
     const core::Vec3 normal(1.0f, 0.0f, 0.0f);
     const float denom = core::dot(ray.dir, normal);
     if (std::fabs(denom) < 1e-5f) return false;
@@ -310,19 +292,9 @@ bool EditorApp::sunRingAngleAt(int ring, int canvas_x, int canvas_y, float* out_
 bool EditorApp::hitSunRing(int canvas_x, int canvas_y, int* out_ring) const {
     const core::Vec3 center = sunOrbitCenter();
     const float radius = sunDirectionHandleLength();
-    const core::Vec3 up_tilt = sunUpTiltDir(sun_north_south_);
     const float px = static_cast<float>(canvas_x);
     const float py = static_cast<float>(canvas_y);
-    // 先判两个滑块：0=高度角滑块、1=南北向滑块。
-    float ex = 0.0f, ey = 0.0f;
-    if (projectToCanvas(sunElevationKnobWorld(), &ex, &ey)) {
-        const float dx = px - ex;
-        const float dy = py - ey;
-        if (dx * dx + dy * dy <= 14.0f * 14.0f) {
-            if (out_ring) *out_ring = 0;
-            return true;
-        }
-    }
+    // 先判纬度滑块。
     float nx = 0.0f, ny = 0.0f;
     if (projectToCanvas(sunNorthSouthKnobWorld(), &nx, &ny)) {
         const float dx = px - nx;
@@ -332,40 +304,28 @@ bool EditorApp::hitSunRing(int canvas_x, int canvas_y, int* out_ring) const {
             return true;
         }
     }
-    // 再按屏幕距离判两圈旋转线。
-    float best_dist = 10.0f;
-    int best_ring = -1;
-    const int segments = 72;
-    for (int ring = 0; ring < 2; ++ring) {
-        float prev_x = 0.0f, prev_y = 0.0f;
-        bool have_prev = false;
-        const int steps = ring == 0 ? segments : segments / 2;
-        for (int i = 0; i <= steps; ++i) {
-            const float a = ring == 0 ? 6.2831853f * static_cast<float>(i) / static_cast<float>(steps)
-                                      : core::kPi * static_cast<float>(i) / static_cast<float>(steps);
-            const core::Vec3 p =
-                ring == 0 ? center + (core::Vec3(1.0f, 0.0f, 0.0f) * std::cos(a) + up_tilt * std::sin(a)) * radius
-                          : center + core::Vec3(0.0f, std::sin(a), -std::cos(a)) * radius;
-            float sx = 0.0f, sy = 0.0f;
-            if (!projectToCanvas(p, &sx, &sy)) {
-                have_prev = false;
-                continue;
-            }
-            if (have_prev) {
-                const float d = distanceToSegment(px, py, prev_x, prev_y, sx, sy);
-                if (d < best_dist) {
-                    best_dist = d;
-                    best_ring = ring;
-                }
-            }
-            prev_x = sx;
-            prev_y = sy;
-            have_prev = true;
+    // 再按屏幕距离判纬度旋转线。
+    float prev_x = 0.0f, prev_y = 0.0f;
+    bool have_prev = false;
+    const int steps = 36;
+    for (int i = 0; i <= steps; ++i) {
+        const float a = core::kPi * static_cast<float>(i) / static_cast<float>(steps);
+        const core::Vec3 p = center + core::Vec3(0.0f, std::sin(a), -std::cos(a)) * radius;
+        float sx = 0.0f, sy = 0.0f;
+        if (!projectToCanvas(p, &sx, &sy)) {
+            have_prev = false;
+            continue;
         }
-    }
-    if (best_ring >= 0) {
-        if (out_ring) *out_ring = best_ring;
-        return true;
+        if (have_prev) {
+            const float d = distanceToSegment(px, py, prev_x, prev_y, sx, sy);
+            if (d < 10.0f) {
+                if (out_ring) *out_ring = 1;
+                return true;
+            }
+        }
+        prev_x = sx;
+        prev_y = sy;
+        have_prev = true;
     }
     return false;
 }
@@ -378,7 +338,7 @@ void EditorApp::beginSunRingDrag(int ring, int canvas_x, int canvas_y) {
 }
 
 void EditorApp::updateSunRingDrag(int canvas_x, int canvas_y) {
-    if (sun_drag_ring_ < 0) return;
+    if (sun_drag_ring_ != 1) return;
     float angle = 0.0f;
     if (!sunRingAngleAt(sun_drag_ring_, canvas_x, canvas_y, &angle)) return;
     if (!sun_drag_angle_valid_) {
@@ -389,25 +349,18 @@ void EditorApp::updateSunRingDrag(int canvas_x, int canvas_y) {
     float delta = angle - sun_drag_start_angle_;
     while (delta > core::kPi) delta -= 2.0f * core::kPi;
     while (delta < -core::kPi) delta += 2.0f * core::kPi;
-    float ns = sun_drag_start_ns_;
-    float el = sun_drag_start_el_;
-    if (sun_drag_ring_ == 0) el += delta * core::kRadToDeg;
-    else ns += delta * core::kRadToDeg;
-    if (input_.shift) {
-        if (sun_drag_ring_ == 0) el = std::round(el / 15.0f) * 15.0f;
-        else ns = std::round(ns / 15.0f) * 15.0f;
-    }
-    // 轨道弧角 -90~270°（覆盖全天），轨道倾角 0~180°（由纬度决定）。
-    el = core::clampf(el, -90.0f, 270.0f);
+    float ns = sun_drag_start_ns_ + delta * core::kRadToDeg;
+    if (input_.shift) ns = std::round(ns / 15.0f) * 15.0f;
+    // 纬度旋转线只改轨道倾角 0~180°，太阳高度角（时间）保持不变。
     ns = core::clampf(ns, 0.0f, 180.0f);
+    const float el = sun_drag_start_el_;
     const core::Vec3 new_dir = sunDirectionFromAngles(ns, el);
     if (core::length(new_dir - world_.sun().direction) > 1e-4f) {
         world_.sun().direction = new_dir;
         sun_north_south_ = ns;
         sun_elevation_ = el;
-        // 拖拽环直接改方向，这里同步回纬度与时间，保持面板输入一致。
+        // 拖拽环直接改方向，这里同步回纬度，保持面板输入一致。
         sun_latitude_ = core::sunLatitudeFromArcAngle(ns);
-        sun_time_ = core::sunTimeFromArcAngle(el, sun_longitude_);
         setStatus(trf(Str::StatusSunDirection, static_cast<double>(new_dir.x),
                       static_cast<double>(new_dir.y), static_cast<double>(new_dir.z)));
     }
@@ -416,24 +369,10 @@ void EditorApp::updateSunRingDrag(int canvas_x, int canvas_y) {
 void EditorApp::drawSunDirectionRings() {
     const core::Vec3 center = sunOrbitCenter();
     const float radius = sunDirectionHandleLength();
-    const core::Vec3 up_tilt = sunUpTiltDir(sun_north_south_);
     const int segments = 72;
-    const bool el_hot = (sun_drag_ring_ == 0) || (sun_drag_ring_ < 0 && sun_hover_ring_ == 0);
     const bool ns_hot = (sun_drag_ring_ == 1) || (sun_drag_ring_ < 0 && sun_hover_ring_ == 1);
-    const core::Vec3 el_color = el_hot ? kColorHot : core::Vec3(1.0f, 0.78f, 0.28f);
     const core::Vec3 ns_color = ns_hot ? kColorHot : core::Vec3(0.45f, 0.82f, 1.0f);
-    core::Vec3 prev_el(0.0f);
     core::Vec3 prev_ns(0.0f);
-    for (int i = 0; i <= segments; ++i) {
-        const float a = 6.2831853f * static_cast<float>(i) / static_cast<float>(segments);
-        const core::Vec3 p_el =
-            center + (core::Vec3(1.0f, 0.0f, 0.0f) * std::cos(a) + up_tilt * std::sin(a)) * radius;
-        if (i > 0) {
-            rasterizer_.drawLine(prev_el, p_el, el_color, el_hot ? 1.0f : 0.85f, false, 0.0f, 0.0f, 0.0f,
-                                 el_hot ? 3 : 2);
-        }
-        prev_el = p_el;
-    }
     for (int i = 0; i <= segments / 2; ++i) {
         const float a = core::kPi * static_cast<float>(i) / static_cast<float>(segments / 2);
         const core::Vec3 p_ns = center + core::Vec3(0.0f, std::sin(a), -std::cos(a)) * radius;
@@ -443,7 +382,6 @@ void EditorApp::drawSunDirectionRings() {
         }
         prev_ns = p_ns;
     }
-    rasterizer_.drawLine(center, sunElevationKnobWorld(), el_color, 0.8f, false, 0.0f, 0.0f, 0.0f, 2);
     rasterizer_.drawLine(center, sunNorthSouthKnobWorld(), ns_color, 0.8f, false, 0.0f, 0.0f, 0.0f, 2);
 }
 

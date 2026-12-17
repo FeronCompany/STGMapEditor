@@ -205,7 +205,8 @@ UiSlider::UiSlider(float* value, float lo, float hi)
 
 void UiSlider::drawSelf(Ui& ui) {
     if (!value_) return;
-    if (ui.slider(widget_id_, x(), y(), width(), height(), label_.c_str(), value_, lo_, hi_, suffix_.c_str())) {
+    if (ui.slider(widget_id_, x(), y(), width(), height(), label_.c_str(), value_, lo_, hi_, suffix_.c_str(),
+                  log_scale_)) {
         if (on_change_) on_change_(*value_);
     }
 }

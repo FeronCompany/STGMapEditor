@@ -202,12 +202,12 @@ void EditorApp::renderScene() {
         frame_.drawSkyClouds(env, cam_fwd, cam_right, cam_up, tan_half, aspect);
     }
 
-    // 近景太阳阴影级联：跟随相机目标收紧正交范围，大幅提高近距离物体接触阴影的纹素密度，
-    // 避免贴图精度导致的接触边缘漏光或多出阴影；范围与全局级联平滑融合。
+    // UE 风格两级级联太阳阴影：远景级联固定覆盖整张地形，近景级联跟随相机焦点、按纹素对齐稳定
+    // 并随观察距离收紧范围，兼顾近距离精度与全图覆盖。
     const float cam_target_dist = core::length(camera_.position() - camera_.target);
-    env.shadow_near_center = core::Vec3(camera_.target.x, camera_.target.y, camera_.target.z);
+    env.shadow_near_center = camera_.target;
     env.shadow_near_extent =
-        core::clampf(cam_target_dist * 0.65f + 10.0f, 24.0f, env.shadow_extent * 0.65f);
+        core::clampf(cam_target_dist * 0.55f + 30.0f, 50.0f, 200.0f);
 
     // 行政区着色：拉近时只在边界带内着色（越靠边界越浓），拉远时过渡为整块实色。
     // 带宽度按相机距离缩放，屏幕上看到的宽度大致恒定。
@@ -638,27 +638,55 @@ void EditorApp::drawSkyIcon() {
     else cam_right = core::normalize(cam_right);
     const core::Vec3 cam_up = core::normalize(core::cross(cam_right, cam_fwd));
 
+    // 通用云朵图标：底部圆角胶囊 + 三段叠合的圆形云瓣，组成经典扁平云形。
+    // 形状以图标中心为轴缩放，便于外扩出等宽描边。
+    const float pivot_x = 0.03f;
+    const float pivot_y = 0.11f;
+    auto toWorld = [&](float x, float y, float scale) {
+        return center + cam_right * ((x - pivot_x) * scale * size) +
+               cam_up * ((y - pivot_y) * scale * size);
+    };
+
     auto drawCloud = [&](float scale, const core::Vec3& color, bool depth_test) {
-        const int segments = 48;
-        std::vector<core::Vec3> pts;
-        pts.reserve(static_cast<size_t>(segments));
-        for (int i = 0; i < segments; ++i) {
-            const float t = 6.2831853f * static_cast<float>(i) / static_cast<float>(segments);
-            const float r = 1.0f + 0.20f * std::cos(4.0f * t + 0.6f) + 0.10f * std::cos(7.0f * t - 0.3f) +
-                            0.05f * std::cos(2.0f * t);
-            const float x = std::cos(t) * r * 1.18f * scale * size;
-            float y = std::sin(t) * r * 0.86f * scale * size;
-            if (y < 0.0f) y *= 0.58f;  // 云底压平，云状轮廓更明显
-            pts.push_back(center + cam_right * x + cam_up * y);
-        }
         core::Mesh mesh;
         const core::Vec3 nrm = cam_fwd * -1.0f;
-        for (int i = 0; i < segments; ++i) {
-            const core::Vec3& a = pts[static_cast<size_t>(i)];
-            const core::Vec3& b = pts[static_cast<size_t>((i + 1) % segments)];
-            mesh.addTriangle(core::Vertex(center, nrm, color), core::Vertex(a, nrm, color),
-                             core::Vertex(b, nrm, color));
-        }
+        auto addDisc = [&](float cx, float cy, float r) {
+            const int segments = 28;
+            const core::Vec3 c = toWorld(cx, cy, scale);
+            for (int i = 0; i < segments; ++i) {
+                const float a0 = 6.2831853f * static_cast<float>(i) / static_cast<float>(segments);
+                const float a1 = 6.2831853f * static_cast<float>(i + 1) / static_cast<float>(segments);
+                const core::Vec3 p0 = toWorld(cx + std::cos(a0) * r, cy + std::sin(a0) * r, scale);
+                const core::Vec3 p1 = toWorld(cx + std::cos(a1) * r, cy + std::sin(a1) * r, scale);
+                mesh.addTriangle(core::Vertex(c, nrm, color), core::Vertex(p0, nrm, color),
+                                 core::Vertex(p1, nrm, color));
+            }
+        };
+        auto addCapsule = [&](float x0, float x1, float cy, float half_h) {
+            const int cap_segments = 16;
+            std::vector<core::Vec3> pts;
+            pts.reserve(static_cast<size_t>(cap_segments * 2 + 4));
+            for (int i = 0; i <= cap_segments; ++i) {
+                const float a = 1.5707963f + 3.1415927f * static_cast<float>(i) / static_cast<float>(cap_segments);
+                pts.push_back(toWorld(x0 + std::cos(a) * half_h, cy + std::sin(a) * half_h, scale));
+            }
+            for (int i = 0; i <= cap_segments; ++i) {
+                const float a = -1.5707963f + 3.1415927f * static_cast<float>(i) / static_cast<float>(cap_segments);
+                pts.push_back(toWorld(x1 + std::cos(a) * half_h, cy + std::sin(a) * half_h, scale));
+            }
+            const core::Vec3 c = toWorld((x0 + x1) * 0.5f, cy, scale);
+            const size_t count = pts.size();
+            for (size_t i = 0; i < count; ++i) {
+                mesh.addTriangle(core::Vertex(c, nrm, color), core::Vertex(pts[i], nrm, color),
+                                 core::Vertex(pts[(i + 1) % count], nrm, color));
+            }
+        };
+
+        addCapsule(-0.62f, 0.62f, -0.35f, 0.32f);
+        addDisc(-0.60f, -0.05f, 0.38f);
+        addDisc(0.02f, 0.35f, 0.55f);
+        addDisc(0.62f, -0.02f, 0.42f);
+
         core::Material mat;
         mat.use_vertex_color = true;
         mat.unlit = true;
@@ -675,7 +703,7 @@ void EditorApp::drawSkyIcon() {
     const core::Vec3 fill = selected ? core::Vec3(1.15f, 0.90f, 0.40f)
                                      : (hover ? core::Vec3(1.05f, 1.15f, 1.25f) : core::Vec3(0.78f, 0.90f, 1.08f));
     // 深色外轮廓保证在明亮云层上也能看清；悬停/选中时高亮。
-    drawCloud(1.26f, outline, false);
+    drawCloud(1.22f, outline, false);
     drawCloud(1.0f, fill, false);
 
     if (selected) {

@@ -21,5 +21,13 @@ void EditorCamera::advance(float amount) {
     target += forward * (amount * distance * 0.08f);
 }
 
+void EditorCamera::orbitAroundEye(float dx_pixels, float dy_pixels) {
+    const core::Vec3 eye = position();
+    orbit(dx_pixels, dy_pixels);
+    const float cp = std::cos(pitch);
+    const core::Vec3 offset(std::sin(yaw) * cp, std::sin(pitch), std::cos(yaw) * cp);
+    target = eye - offset * distance;
+}
+
 }  // namespace editor
 }  // namespace cec

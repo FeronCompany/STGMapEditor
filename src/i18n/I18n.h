@@ -285,6 +285,7 @@ enum class Str {
     UndoAdjustSky,
     HintSkyPick,
     StatusSkySelected,
+    SliderCameraSpeed,
 
     Count
 };
