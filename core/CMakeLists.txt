@@ -24,6 +24,7 @@ endif()
 # 核心引擎以 DLL 形式交付（头文件 Export.h 内的 CEC_CORE_API 负责导出/导入）。
 add_library(cec_core SHARED
     src/concurrency/TaskPool.cpp
+    src/input/KeyBindings.cpp
     src/diagnostics/Log.cpp
     src/diagnostics/SelfTest.cpp
     src/platform/Window.cpp
@@ -32,6 +33,7 @@ add_library(cec_core SHARED
     src/render/Mesh.cpp
     src/render/Rasterizer.cpp
     src/render/RasterizerGpu.cpp
+    src/render/Sun.cpp
     src/scene/Actor.cpp
     src/scene/Component.cpp
     src/scene/Project.cpp
@@ -40,6 +42,8 @@ add_library(cec_core SHARED
     src/scene/Terrain.cpp
     src/scene/World.cpp
     src/ui/Ui.cpp
+    src/ui/UiNode.cpp
+    src/ui/UiScroll.cpp
     src/ui/UiInput.cpp
     src/ui/UiPopups.cpp
     src/ui/UiRenderer.cpp

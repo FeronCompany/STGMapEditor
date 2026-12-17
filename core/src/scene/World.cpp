@@ -1,4 +1,4 @@
-#include "cec/core/scene/World.h"
+#include "scene/World.h"
 
 #include <algorithm>
 #include <cctype>
@@ -9,7 +9,8 @@
 #include <iomanip>
 #include <sstream>
 
-#include "cec/core/diagnostics/Log.h"
+#include "diagnostics/Log.h"
+#include "render/Sun.h"
 
 namespace cec {
 namespace core {
@@ -48,6 +49,31 @@ std::string canonicalName(const std::string& name) {
     return out;
 }
 
+Vec3 skyPaletteZenith(const Vec3& sun_direction) {
+    const float up = clampf(-sun_direction.y, 0.0f, 1.0f);
+    const Vec3 night(0.02f, 0.03f, 0.07f);
+    const Vec3 dusk(0.20f, 0.18f, 0.34f);
+    const Vec3 day(0.24f, 0.44f, 0.80f);
+    if (up < 0.25f) return lerp(night, dusk, smoothstepf(up / 0.25f));
+    return lerp(dusk, day, smoothstepf((up - 0.25f) / 0.75f));
+}
+
+Vec3 skyPaletteHorizon(const Vec3& sun_direction) {
+    const float up = clampf(-sun_direction.y, 0.0f, 1.0f);
+    const Vec3 night(0.05f, 0.06f, 0.11f);
+    const Vec3 dusk(0.82f, 0.44f, 0.26f);
+    const Vec3 day(0.66f, 0.76f, 0.90f);
+    if (up < 0.25f) return lerp(night, dusk, smoothstepf(up / 0.25f));
+    return lerp(dusk, day, smoothstepf((up - 0.25f) / 0.75f));
+}
+
+Vec3 skyPaletteGround(const Vec3& sun_direction) {
+    const float up = clampf(-sun_direction.y, 0.0f, 1.0f);
+    const Vec3 night(0.03f, 0.035f, 0.05f);
+    const Vec3 day(0.34f, 0.36f, 0.30f);
+    return lerp(night, day, smoothstepf(up));
+}
+
 }  // namespace detail_world
 using namespace detail_world;
 
@@ -84,9 +110,16 @@ int World::init(int cells_x, int cells_z, float cell_size) {
     primitives_[static_cast<int>(PrimitiveKind::Pyramid)] = MeshBuilder::pyramid();
     primitives_[static_cast<int>(PrimitiveKind::Torus)] = MeshBuilder::torus(32, 14);
 
+    sun_.enabled = false;  // 新地图默认不布置太阳
     sun_.direction = normalize(Vec3(-0.55f, -0.72f, -0.42f));
     sun_.color = Vec3(1.0f, 0.94f, 0.82f);
     sun_.intensity = 1.45f;
+    sun_.scatter = 0.35f;
+    sun_.rays = 0.25f;
+    sun_.ray_length = 0.3f;
+    sun_.ray_density = 0.5f;
+
+    sky_ = SkyEffect();  // 新地图默认不添加天空效果
 
     lights_.clear();
     actors_.clear();
@@ -300,28 +333,18 @@ Aabb World::objectBounds(const Actor& actor) const {
 }
 
 Vec3 World::skyZenith() const {
-    float up = clampf(-sun_.direction.y, 0.0f, 1.0f);
-    const Vec3 night(0.02f, 0.03f, 0.07f);
-    const Vec3 dusk(0.20f, 0.18f, 0.34f);
-    const Vec3 day(0.24f, 0.44f, 0.80f);
-    if (up < 0.25f) return lerp(night, dusk, smoothstepf(up / 0.25f));
-    return lerp(dusk, day, smoothstepf((up - 0.25f) / 0.75f));
+    if (!sky_.enabled) return Vec3(0.0f);
+    return skyPaletteZenith(sun_.direction);
 }
 
 Vec3 World::skyHorizon() const {
-    float up = clampf(-sun_.direction.y, 0.0f, 1.0f);
-    const Vec3 night(0.05f, 0.06f, 0.11f);
-    const Vec3 dusk(0.82f, 0.44f, 0.26f);
-    const Vec3 day(0.66f, 0.76f, 0.90f);
-    if (up < 0.25f) return lerp(night, dusk, smoothstepf(up / 0.25f));
-    return lerp(dusk, day, smoothstepf((up - 0.25f) / 0.75f));
+    if (!sky_.enabled) return Vec3(0.0f);
+    return skyPaletteHorizon(sun_.direction);
 }
 
 Vec3 World::skyGround() const {
-    float up = clampf(-sun_.direction.y, 0.0f, 1.0f);
-    const Vec3 night(0.03f, 0.035f, 0.05f);
-    const Vec3 day(0.34f, 0.36f, 0.30f);
-    return lerp(night, day, smoothstepf(up));
+    if (!sky_.enabled) return Vec3(0.0f);
+    return skyPaletteGround(sun_.direction);
 }
 
 ShadeEnv World::makeShadeEnv(const Vec3& eye) const {
@@ -329,13 +352,73 @@ ShadeEnv World::makeShadeEnv(const Vec3& eye) const {
     env.eye = eye;
     env.sun = sun_;
     env.lights = lights_;
-    const float sun_scale = clampf(sun_.intensity / 1.45f, 0.06f, 1.0f);
-    env.ambient_sky = (decodeColor(skyZenith()) * 0.60f + Vec3(0.025f)) * sun_scale;
-    env.ambient_ground = decodeColor(skyGround()) * 0.45f * sun_scale;
-    env.fog_color = decodeColor(skyHorizon()) * 0.95f;
     env.fog_density = 0.00040f;
-    env.sky_zenith = decodeColor(skyZenith());
-    env.sky_ground = decodeColor(skyGround());
+    const Vec3 palette_zenith = skyPaletteZenith(sun_.direction);
+    const Vec3 palette_horizon = skyPaletteHorizon(sun_.direction);
+    const Vec3 palette_ground = skyPaletteGround(sun_.direction);
+    if (sun_.enabled) {
+        const float sun_scale = clampf(sun_.intensity / 1.45f, 0.06f, 1.0f);
+        env.ambient_sky = (decodeColor(palette_zenith) * 0.60f + Vec3(0.025f)) * sun_scale;
+        env.ambient_ground = decodeColor(palette_ground) * 0.45f * sun_scale;
+    } else {
+        env.sun.intensity = 0.0f;
+        env.ambient_sky = Vec3(0.0f);
+        env.ambient_ground = Vec3(0.0f);
+    }
+    if (sky_.enabled) {
+        env.fog_color = decodeColor(palette_horizon) * 0.95f;
+        env.sky_zenith = decodeColor(palette_zenith);
+        env.sky_ground = decodeColor(palette_ground);
+        env.cloud_color = decodeColor(sky_.clouds.color);
+        env.cloud_size = sky_.clouds.size;
+        env.cloud_density = sky_.clouds.density;
+        env.cloud_thickness = sky_.clouds.thickness;
+        env.cloud_clarity = sky_.clouds.clarity;
+        env.cloud_light = sun_.enabled ? sun_.intensity : 1.45f;
+        // 天空太阳外观：由太阳高度、色调与散光度决定；仅天空无太阳时只用于云层受光，不绘制太阳圆盘。
+        const float sun_elev_deg = std::asin(clampf(-sun_.direction.y, -1.0f, 1.0f)) * kRadToDeg;
+        const SunAppearance sun_app = computeSunAppearance(sun_.color, sun_elev_deg, sun_.scatter);
+        env.sun_disc_color = sun_app.disc_color;
+        env.sun_halo_color = sun_app.halo_color;
+        if (sun_.enabled) {
+            env.sun_brightness = sun_app.brightness;
+            env.sun_disc_scale = sun_app.disc_scale;
+            env.sun_halo_scale = sun_app.halo_scale;
+            env.sun_halo_alpha = sun_app.halo_alpha;
+            env.sun_rays = sun_.rays;
+            env.sun_ray_length = sun_.ray_length;
+            env.sun_ray_density = sun_.ray_density;
+        } else {
+            // 天空存在但未布置太阳：不显示太阳圆盘、光晕与光芒。
+            env.sun_brightness = 0.0f;
+            env.sun_disc_scale = 1.0f;
+            env.sun_halo_scale = 1.0f;
+            env.sun_halo_alpha = 0.0f;
+            env.sun_rays = 0.0f;
+            env.sun_ray_length = 0.0f;
+            env.sun_ray_density = 0.0f;
+        }
+    } else {
+        // 未添加天空效果：天空渐变与云层全黑；有太阳时保留地平线雾色与太阳光照明。
+        env.fog_color = sun_.enabled ? decodeColor(palette_horizon) * 0.95f : Vec3(0.0f);
+        env.sky_zenith = Vec3(0.0f);
+        env.sky_ground = Vec3(0.0f);
+        env.cloud_color = Vec3(0.0f);
+        env.cloud_size = 1.0f;
+        env.cloud_density = 0.0f;
+        env.cloud_thickness = 0.55f;
+        env.cloud_clarity = 0.55f;
+        env.cloud_light = 0.0f;
+        env.sun_disc_color = Vec3(0.0f);
+        env.sun_halo_color = Vec3(0.0f);
+        env.sun_brightness = 0.0f;
+        env.sun_disc_scale = 1.0f;
+        env.sun_halo_scale = 1.0f;
+        env.sun_halo_alpha = 0.0f;
+        env.sun_rays = 0.0f;
+        env.sun_ray_length = 0.0f;
+        env.sun_ray_density = 0.0f;
+    }
     env.shadow_center = Vec3(0.0f, 20.0f, 0.0f);
     // 阴影正交范围只需覆盖地形外接圆；收紧范围提高有效阴影像素密度，减少低角度侧光下边缘的拉伸与模糊。
     const float half_diag = 0.5f * std::sqrt(terrain_.sizeX() * terrain_.sizeX() + terrain_.sizeZ() * terrain_.sizeZ());
@@ -378,7 +461,7 @@ int World::saveScene(const std::string& path) const {
 
 std::string World::saveSceneToString() const {
     std::ostringstream out;
-    out << "cec_scene 7\n";
+    out << "cec_scene 12\n";
     out << "grid " << terrain_.cellsX() << ' ' << terrain_.cellsZ() << ' ' << terrain_.cellSize() << "\n";
 
     const std::vector<float>& heights = terrain_.heights();
@@ -440,8 +523,14 @@ std::string World::saveSceneToString() const {
         out << "\n";
     }
 
-    out << "sun " << sun_.direction.x << ' ' << sun_.direction.y << ' ' << sun_.direction.z << ' ' << sun_.color.x
-        << ' ' << sun_.color.y << ' ' << sun_.color.z << ' ' << sun_.intensity << "\n";
+    out << "sun " << (sun_.enabled ? 1 : 0) << ' ' << sun_.direction.x << ' ' << sun_.direction.y << ' '
+        << sun_.direction.z << ' ' << sun_.color.x << ' ' << sun_.color.y << ' ' << sun_.color.z << ' '
+        << sun_.intensity << ' ' << sun_.scatter << ' ' << sun_.rays << ' ' << sun_.ray_length << ' '
+        << sun_.ray_density << "\n";
+
+    out << "sky " << (sky_.enabled ? 1 : 0) << ' ' << sky_.clouds.size << ' ' << sky_.clouds.density << ' '
+        << sky_.clouds.thickness << ' ' << sky_.clouds.clarity << ' ' << sky_.clouds.color.x << ' '
+        << sky_.clouds.color.y << ' ' << sky_.clouds.color.z << "\n";
 
     out << "lights " << lights_.size() << "\n";
     for (const Light& light : lights_) {
@@ -620,14 +709,48 @@ int World::loadSceneFromString(const std::string& text) {
 
     in >> token;
     if (token == "sun") {
+        sun_.enabled = true;  // 旧版本地图默认已有太阳
+        if (version >= 11) {
+            int enabled_flag = 1;
+            in >> enabled_flag;
+            sun_.enabled = enabled_flag != 0;
+        }
         in >> sun_.direction.x >> sun_.direction.y >> sun_.direction.z >> sun_.color.x >> sun_.color.y >>
             sun_.color.z >> sun_.intensity;
+        sun_.scatter = 0.35f;
+        if (version >= 8) in >> sun_.scatter;
+        sun_.scatter = clampf(sun_.scatter, 0.0f, 1.0f);
+        sun_.rays = 0.25f;
+        if (version >= 9) in >> sun_.rays;
+        sun_.rays = clampf(sun_.rays, 0.0f, 1.0f);
+        sun_.ray_length = 0.3f;
+        sun_.ray_density = 0.5f;
+        if (version >= 10) in >> sun_.ray_length >> sun_.ray_density;
+        sun_.ray_length = clampf(sun_.ray_length, 0.0f, 1.0f);
+        sun_.ray_density = clampf(sun_.ray_density, 0.0f, 1.0f);
         sun_.direction = normalize(sun_.direction);
     }
 
+    // 旧版本地图没有独立天空效果：有太阳即有天空；新版本读取独立的 sky 行。
+    sky_ = SkyEffect();
+    sky_.enabled = sun_.enabled;
+    in >> token;
+    if (token == "sky") {
+        int enabled_flag = 1;
+        CloudSettings& clouds = sky_.clouds;
+        in >> enabled_flag >> clouds.size >> clouds.density >> clouds.thickness >> clouds.clarity >>
+            clouds.color.x >> clouds.color.y >> clouds.color.z;
+        sky_.enabled = enabled_flag != 0;
+        clouds.size = clampf(clouds.size, 0.15f, 4.0f);
+        clouds.density = clampf(clouds.density, 0.0f, 1.0f);
+        clouds.thickness = clampf(clouds.thickness, 0.0f, 1.0f);
+        clouds.clarity = clampf(clouds.clarity, 0.0f, 1.0f);
+        in >> token;
+    }
+
     size_t light_count = 0;
-    in >> token >> light_count;
     if (token == "lights") {
+        in >> light_count;
         lights_.clear();
         std::string line;
         std::getline(in, line);  // 吃掉 lights 行尾

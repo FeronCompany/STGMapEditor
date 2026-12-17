@@ -1,21 +1,42 @@
 #pragma once
 
+#include <filesystem>
+#include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
-#include "cec/core/render/Camera.h"
-#include "cec/core/render/Rasterizer.h"
-#include "cec/core/platform/Window.h"
-#include "cec/core/scene/Project.h"
-#include "cec/core/scene/World.h"
+#include "render/Camera.h"
+#include "render/Rasterizer.h"
+#include "platform/Window.h"
+#include "scene/Project.h"
+#include "scene/World.h"
 
+#include "app/KeyBindings.h"
+#include "editor/EditorCamera.h"
 #include "i18n/I18n.h"
 #include "ui/Theme.h"
 #include "ui/Ui.h"
-#include "cec/core/ui/UiRenderer.h"
+#include "ui/UiNode.h"
+#include "ui/UiRenderer.h"
 
 namespace cec {
 namespace editor {
+
+class TerrainSectionPanel;
+class RegionSectionPanel;
+class ObjectSectionPanel;
+class LightSectionPanel;
+class RightPanelPanel;
+class TopBarPanel;
+class BottomBarPanel;
+class CanvasOverlayPanel;
+class LeftDockPanel;
+class ConfirmDialogPanel;
+class ErrorDialogPanel;
+class AboutDialogPanel;
+class SettingsDialogPanel;
+class ProjectDialogPanel;
 
 enum class ToolMode { Terrain = 0, Region, Object };
 enum class TransformMode { Move = 0, Rotate, Scale };
@@ -34,7 +55,7 @@ struct AppOptions {
     bool lang_explicit = false;  // 命令行显式指定语言时不跟随系统
     float bench_seconds = 0.0f;  // >0 时取消帧率限制，跑指定秒数后输出帧耗时统计并退出
     int antialias = 1;           // 0 关闭 FXAA，便于对比与排查
-    float target_fps = 120.0f;   // 帧率上限（软件光栅性能足够时可跑满；--fps 可调）
+    float target_fps = 60.0f;    // 帧率上限（默认 60；--fps 可调）
     bool ui_gdi = false;          // 强制用 GDI 画 UI（默认走 GPU）
     float camera_distance = 0.0f;  // >0 时覆盖初始相机距离（QA/截图用）
     float camera_target[3] = {0.0f, 0.0f, 0.0f};
@@ -44,6 +65,21 @@ struct AppOptions {
 };
 
 class EditorApp {
+    friend class TerrainSectionPanel;
+    friend class RegionSectionPanel;
+    friend class ObjectSectionPanel;
+    friend class LightSectionPanel;
+    friend class RightPanelPanel;
+    friend class TopBarPanel;
+    friend class BottomBarPanel;
+    friend class CanvasOverlayPanel;
+    friend class LeftDockPanel;
+    friend class ConfirmDialogPanel;
+    friend class ErrorDialogPanel;
+    friend class AboutDialogPanel;
+    friend class SettingsDialogPanel;
+    friend class ProjectDialogPanel;
+
 public:
     int init(const AppOptions& options);
     int destroy();
@@ -61,6 +97,7 @@ private:
         std::vector<std::shared_ptr<core::Actor>> actors;
         std::vector<core::Light> lights;
         core::DirectionalLight sun;
+        core::SkyEffect sky;
         Str label = Str::UndoSculpt;
     };
 
@@ -88,9 +125,18 @@ private:
         std::string theme_id = "dark";
         std::string last_project;
         std::string last_map;
+        bool has_camera = false;
+        float camera_x = 0.0f;
+        float camera_y = 20.0f;
+        float camera_z = 0.0f;
+        float camera_distance = 305.0f;
+        float camera_yaw = -2.35f;
+        float camera_pitch = 0.34f;
+        float camera_speed = 1.0f;
     };
 
     void layout();
+    void buildUiTree();
     void handleInput();
     void renderScene();
     void drawUi();
@@ -98,28 +144,23 @@ private:
     void closeDockPanel(ToolMode mode);
     void normalizeDockPanels();
     static const char* toolLabel(ToolMode tool);
-    void drawTopBar();
-    void drawLeftPanel();
-    void drawRightPanel();
-    void drawBottomBar();
-    void drawCanvasOverlays();
     void deleteSelectedObject();
     void deleteSelectedLight();
+    void deleteSun();
+    void deleteSky();
     void requestDeleteMap();
     void confirmPendingDelete();
     void cancelPendingDelete();
-    void drawConfirmDialog();
     void openAboutDialog();
-    void drawAboutDialog();
+    void openSettings();
+    // 项目文件对话框（自绘，风格与应用一致）。
+    enum class ProjectDialogMode { None, Save, Load };
+    void openProjectDialog(ProjectDialogMode mode);
+    void refreshProjectDialog();
+    void confirmProjectDialog();
     void showErrorDialog(const std::string& path);
-    void drawErrorDialog();
     // 绘制视口左下角的 XYZ 轴向指示器。
     void drawAxisIndicator();
-
-    void drawTerrainSection(int& id);
-    void drawRegionSection(int& id);
-    void drawObjectSection(int& id);
-    void drawLightControls(int& id, int cx, int cw, int& cy);
 
     void drawBrushRing();
     void drawPlacementGhost();
@@ -131,15 +172,20 @@ private:
     bool selectedTransformCenter(core::Vec3* out_center, bool* out_is_light) const;
     bool selectedTransformEditable(core::Vec3** out_pos, core::Vec3** out_rot, core::Vec3** out_scale,
                                    bool* out_is_light);
-    // 太阳方向旋转线：高度角环（东升西落全程 -5~185°）与南北向环（0~180°，模拟纬度倾斜）。
+    // 太阳方向旋转线：仅保留纬度（南北向）环（0~180°，模拟纬度倾斜）。
     core::Vec3 sunOrbitCenter() const;
     core::Vec3 sunToSunDir() const;
     core::Vec3 sunUpTiltDir(float north_south_deg) const;
     core::Vec3 sunDirectionFromAngles(float north_south_deg, float elevation_deg) const;
     void sunAnglesFromDirection(const core::Vec3& direction, float* out_north_south, float* out_elevation) const;
     core::Vec3 sunIconCenter() const;
+    // 天空（云朵）图标：地图上的云朵状图标，点击选中后展示天空/云层参数面板。
+    core::Vec3 skyIconCenter() const;
+    float skyIconWorldSize() const;
+    bool skyIconScreen(float* out_cx, float* out_cy, float* out_radius) const;
+    bool hitSkyIcon(int canvas_x, int canvas_y) const;
+    void drawSkyIcon();
     core::Vec3 sunDirectionHandleWorld() const;
-    core::Vec3 sunElevationKnobWorld() const;
     core::Vec3 sunNorthSouthKnobWorld() const;
     float sunDirectionHandleLength() const;
     bool sunDirectionHandleScreen(float* out_hx, float* out_hy) const;
@@ -178,6 +224,8 @@ private:
     void pushUndo(Str label);
     void pushUndoWithSun(Str label, const core::DirectionalLight& sun);
     void pollSunUndo();
+    void pushUndoWithSky(Str label, const core::SkyEffect& sky);
+    void pollSkyUndo();
     void undo();
     void initDefaultProject();
     void refreshMapLabels();
@@ -193,13 +241,15 @@ private:
     void loadProjectWithDialog();
     void newProject();
     bool saveProjectToFile(const std::string& path);
+    bool saveProjectAsName(const std::string& parent_dir, const std::string& name);
     bool loadProjectFromFile(const std::string& path, const std::string& preferred_map = std::string());
     void exportScreenshot(const std::string& path);
     void syncSunAngles();
+    // 由纬度/经度/时间计算太阳方向并同步轨道角；以及从当前方向反推纬度/时间。
+    void applySolarDirection();
+    void syncSolarFromDirection();
     void applyLanguage();
     void syncLanguageFromUi();
-    // 约束相机位置，避免视点低于地表。
-    void clampCamera();
     // 平滑消耗累积的拖拽增量，输出本帧位移。
     void drainSmoothed(float dt, float* pending_x, float* pending_y, float* out_x, float* out_y);
 
@@ -216,12 +266,27 @@ private:
     core::Win32Window window_;
     core::FrameBuffer frame_;
     core::Rasterizer rasterizer_;
-    core::OrbitCamera camera_;
+    EditorCamera camera_;
+    float camera_move_speed_ = 1.0f;  // 编辑器相机移动速度倍率（视口上方滑条调节）
+    Rect camera_speed_rect_;          // 相机速度滑条在窗口中的区域（避免画布工具抢输入）
     core::World world_;
     Ui ui_;
     core::UiRenderer ui_renderer_;
     int frames_drawn_ = 0;  // GPU 版 UI 渲染（不可用则退回 GDI 像素路径）
     core::InputState input_;
+
+    // 由 UiNode 树组织的界面分层：背景区、浮层、模态层（各对话框为子节点）。
+    std::unique_ptr<core::UiNode> ui_background_;
+    std::unique_ptr<core::UiNode> ui_popups_;
+    std::unique_ptr<core::UiNode> ui_modal_;
+    core::UiNode* modal_confirm_ = nullptr;
+    core::UiNode* modal_error_ = nullptr;
+    core::UiNode* modal_project_ = nullptr;
+    core::UiNode* modal_settings_ = nullptr;
+    core::UiNode* modal_about_ = nullptr;
+    std::unique_ptr<core::UiNode> terrain_panel_;
+    std::unique_ptr<core::UiNode> region_panel_;
+    std::unique_ptr<core::UiNode> object_panel_;
 
     Rect top_bar_;
     Rect left_panel_;
@@ -264,8 +329,13 @@ private:
 
     float sun_north_south_ = 90.0f;  // 南北向角 0~180°：太阳运行轨道的南北倾斜
     float sun_elevation_ = 45.0f;    // 高度角 -5~185°：沿东升西落弧线的位置
+    float sun_latitude_ = 40.0f;     // 纬度（北纬为正）
+    float sun_longitude_ = 0.0f;     // 经度（东经为正，用于把 UTC 时间换算为地方太阳时）
+    float sun_time_ = 12.0f;         // 太阳时间（UTC 小时，0~24）
     core::DirectionalLight sun_last_state_;
     bool sun_change_active_ = false;
+    core::SkyEffect sky_last_state_;
+    bool sky_change_active_ = false;
 
     bool hover_valid_ = false;
     core::Vec3 hover_point_ = core::Vec3(0.0f);
@@ -275,6 +345,9 @@ private:
     float flatten_target_ = 0.0f;
     int selected_object_id_ = 0;
     int selected_light_ = -1;
+    bool sun_selected_ = false;  // 是否选中了太阳（选中后才展示太阳参数面板）
+    bool sky_selected_ = false;  // 是否选中了天空效果（选中后才展示云层参数面板）
+    bool sky_icon_hover_ = false;  // 鼠标是否悬停在云朵图标上
     bool dragging_object_ = false;
 
     TransformMode transform_mode_ = TransformMode::Move;
@@ -298,8 +371,8 @@ private:
     bool light_radius_undo_ = false;
     bool light_axes_hidden_ = false;  // 方向编辑模式时隐藏本体 XYZ 轴，重新点击灯泡后恢复
     bool gizmo_drag_direction_ = false;  // 正在拖动的 XYZ 轴属于方向柄而非物体本体
-    bool sun_direction_active_ = false;  // 太阳方向编辑模式：拖动高度/南北向旋转线调整太阳方向
-    int sun_drag_ring_ = -1;   // 正在拖动的旋转线：0=高度角环，1=南北向环
+    bool sun_direction_active_ = false;  // 太阳方向编辑模式：拖动纬度（南北向）旋转线调整太阳方向
+    int sun_drag_ring_ = -1;   // 正在拖动的旋转线：1=纬度（南北向）环
     int sun_hover_ring_ = -1;  // 悬停高亮的旋转线
     float sun_drag_start_ns_ = 90.0f;  // 拖拽起始南北向角（度）
     float sun_drag_start_el_ = 0.0f;   // 拖拽起始高度角（度）
@@ -323,6 +396,20 @@ private:
     ConfirmAction confirm_action_ = ConfirmAction::None;
     std::string confirm_message_;
     bool about_open_ = false;
+    bool settings_open_ = false;
+    int capture_action_ = -1;  // 正在等待按键绑定的动作索引（-1 表示未捕获）
+    int settings_page_ = 1;    // 设置面板当前页：0 常规，1 快捷键
+    float settings_nav_scroll_ = 0.0f;
+    float settings_shortcut_scroll_ = 0.0f;
+    ShortcutBindings shortcuts_;
+
+    ProjectDialogMode project_dialog_mode_ = ProjectDialogMode::None;
+    std::filesystem::path project_dialog_dir_;
+    std::vector<std::pair<std::string, bool>> project_dialog_entries_;  // (名称, 是否是目录)
+    int project_dialog_selected_ = -1;
+    float project_dialog_scroll_ = 0.0f;
+    std::string project_dialog_name_;
+    std::string project_dialog_path_input_;
     bool error_dialog_open_ = false;
     std::string error_dialog_path_;
 

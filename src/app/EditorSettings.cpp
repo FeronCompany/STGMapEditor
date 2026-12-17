@@ -13,7 +13,7 @@
 #include <string>
 #include <system_error>
 
-#include "cec/core/diagnostics/Log.h"
+#include "diagnostics/Log.h"
 
 namespace cec {
 namespace editor {
@@ -133,6 +133,32 @@ void EditorApp::loadSettings() {
             s.last_project = val;
         } else if (key == "last_map") {
             s.last_map = val;
+        } else if (key == "camera_x") {
+            s.camera_x = std::strtof(val.c_str(), nullptr);
+            s.has_camera = true;
+        } else if (key == "camera_y") {
+            s.camera_y = std::strtof(val.c_str(), nullptr);
+            s.has_camera = true;
+        } else if (key == "camera_z") {
+            s.camera_z = std::strtof(val.c_str(), nullptr);
+            s.has_camera = true;
+        } else if (key == "camera_distance") {
+            s.camera_distance = std::strtof(val.c_str(), nullptr);
+            s.has_camera = true;
+        } else if (key == "camera_yaw") {
+            s.camera_yaw = std::strtof(val.c_str(), nullptr);
+            s.has_camera = true;
+        } else if (key == "camera_pitch") {
+            s.camera_pitch = std::strtof(val.c_str(), nullptr);
+            s.has_camera = true;
+        } else if (key == "camera_speed") {
+            s.camera_speed = std::strtof(val.c_str(), nullptr);
+        } else if (key.rfind("shortcut.", 0) == 0) {
+            ShortcutAction action;
+            if (ShortcutBindings::fromId(key.substr(9), &action)) {
+                KeyChord chord;
+                if (KeyChord::parse(val, &chord)) shortcuts_.set(action, chord);
+            }
         }
     }
     s.loaded = true;
@@ -173,6 +199,18 @@ void EditorApp::saveSettings() const {
         active_map_name = project_.maps()[static_cast<size_t>(active)].name;
     }
     out << "last_map " << std::quoted(active_map_name) << "\n";
+    out << std::setprecision(9);
+    out << "camera_x " << camera_.target.x << "\n";
+    out << "camera_y " << camera_.target.y << "\n";
+    out << "camera_z " << camera_.target.z << "\n";
+    out << "camera_distance " << camera_.distance << "\n";
+    out << "camera_yaw " << camera_.yaw << "\n";
+    out << "camera_pitch " << camera_.pitch << "\n";
+    out << "camera_speed " << camera_move_speed_ << "\n";
+    for (int i = 0; i < static_cast<int>(ShortcutAction::Count); ++i) {
+        const ShortcutAction action = static_cast<ShortcutAction>(i);
+        out << "shortcut." << ShortcutBindings::id(action) << " " << shortcuts_.get(action).toString() << "\n";
+    }
     out.flush();
     if (out.good()) LOG_FILE_INFO("editor preferences saved to {}", path.u8string());
 }

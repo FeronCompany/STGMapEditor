@@ -1,4 +1,4 @@
-#include "cec/core/diagnostics/SelfTest.h"
+#include "diagnostics/SelfTest.h"
 
 #include <cmath>
 #include <cstdio>
@@ -6,9 +6,10 @@
 #include <sstream>
 #include <vector>
 
-#include "cec/core/diagnostics/Log.h"
-#include "cec/core/scene/Project.h"
-#include "cec/core/scene/World.h"
+#include "diagnostics/Log.h"
+#include "scene/Project.h"
+#include "scene/World.h"
+#include "ui/UiNode.h"
 
 namespace cec {
 namespace core {
@@ -253,6 +254,7 @@ int runCoreSelfTest() {
             legacy.actors().size() == 1 ? legacy.actors()[0]->getComponent<StaticMeshComponent>() : nullptr;
         check(legacy.actors().size() == 1 && legacy_mesh != nullptr && legacy_mesh->mesh() == PrimitiveKind::Cylinder,
               "legacy v5 objects become actors with static mesh component");
+        check(legacy.sky().enabled, "legacy scene with sun gains sky effect");
     }
 
     // --- project multi-map save / load -------------------------------------
@@ -310,6 +312,53 @@ int runCoreSelfTest() {
         std::remove(path.c_str());
         std::error_code cleanup_ec;
         std::filesystem::remove_all(std::filesystem::u8path("selftest_project_data"), cleanup_ec);
+    }
+
+    // --- ui node tree lifecycle --------------------------------------------
+    {
+        UiPanel panel;
+        UiLabel* label = static_cast<UiLabel*>(panel.addChild(std::make_unique<UiLabel>("a")));
+        UiPanel* sub = static_cast<UiPanel*>(panel.addChild(std::make_unique<UiPanel>()));
+        UiButton* button = static_cast<UiButton*>(sub->addChild(std::make_unique<UiButton>("b")));
+        check(panel.children().size() == 2 && label->parent() == &panel, "ui add child links parent");
+        check(sub->children().size() == 1 && button->parent() == sub, "ui nested child links parent");
+
+        button->requestRemove();
+        InputState input;
+        panel.update(input, 0.0f);
+        check(sub->children().empty(), "ui deferred remove purges child");
+        check(panel.children().size() == 2, "ui parent sibling kept after nested removal");
+
+        std::unique_ptr<UiNode> detached = panel.detachChild(label);
+        check(detached != nullptr && detached->parent() == nullptr, "ui detach clears parent");
+        check(panel.children().size() == 1, "ui detach shrinks children");
+        check(panel.removeChild(sub), "ui remove child returns true");
+        check(panel.children().empty(), "ui remove child deletes node");
+    }
+
+    // --- sky effect round trip ----------------------------------------------
+    {
+        world.sky().enabled = true;
+        world.sky().clouds.size = 1.35f;
+        world.sky().clouds.density = 0.7f;
+        world.sky().clouds.thickness = 0.4f;
+        world.sky().clouds.clarity = 0.8f;
+        world.sky().clouds.color = Vec3(0.9f, 0.85f, 0.8f);
+        World sky_loaded;
+        sky_loaded.init(8, 8, 1.0f);
+        check(sky_loaded.loadSceneFromString(world.saveSceneToString()) == 0, "sky scene loaded");
+        check(sky_loaded.sky().enabled && sky_loaded.hasSky(), "sky enabled flag restored");
+        check(std::fabs(sky_loaded.sky().clouds.size - 1.35f) < 0.01f &&
+                  std::fabs(sky_loaded.sky().clouds.density - 0.7f) < 0.01f &&
+                  std::fabs(sky_loaded.sky().clouds.thickness - 0.4f) < 0.01f &&
+                  std::fabs(sky_loaded.sky().clouds.clarity - 0.8f) < 0.01f &&
+                  std::fabs(sky_loaded.sky().clouds.color.x - 0.9f) < 0.01f,
+              "cloud parameters restored");
+        world.sky().enabled = false;
+        World sky_off;
+        sky_off.init(8, 8, 1.0f);
+        check(sky_off.loadSceneFromString(world.saveSceneToString()) == 0 && !sky_off.sky().enabled,
+              "sky removal restored");
     }
 
     std::printf("---- core self test: %d failure(s) ----\n", g_failures);

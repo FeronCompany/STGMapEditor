@@ -2,7 +2,7 @@
 // 文字不从 GDI 直接刷屏，而是把字形预栅格化进一张图集（每字形只做一次），
 // 之后每帧只是往顶点缓冲里塞几个四边形。
 
-#include "cec/core/ui/UiRenderer.h"
+#include "ui/UiRenderer.h"
 
 #define NOMINMAX
 #include <windows.h>
@@ -14,7 +14,7 @@
 #include <cmath>
 #include <cstring>
 
-#include "cec/core/diagnostics/Log.h"
+#include "diagnostics/Log.h"
 
 namespace cec {
 namespace core {

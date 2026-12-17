@@ -1,9 +1,9 @@
-#include "cec/core/render/Rasterizer.h"
+#include "render/Rasterizer.h"
 
 #include <algorithm>
 #include <cmath>
 #include <cstring>
-#include "cec/core/diagnostics/Log.h"
+#include "diagnostics/Log.h"
 
 namespace cec {
 namespace core {
@@ -114,6 +114,55 @@ inline void sampleOverlay(const GroundOverlay& ov, const Vec3& world_pos, Vec3* 
     }
 }
 
+inline float cloudFrac(float x) { return x - std::floor(x); }
+
+// 与 GPU 天空着色器一致的云层噪声：哈希 + 值噪声 + 分形叠加 + 域扭曲。
+inline float cloudHash(float px, float py) {
+    px = cloudFrac(px * 123.34f);
+    py = cloudFrac(py * 456.21f);
+    const float d = px * (px + 45.32f) + py * (py + 45.32f);
+    px += d;
+    py += d;
+    return cloudFrac(px * py);
+}
+
+inline float cloudValueNoise(float x, float y) {
+    const float ix = std::floor(x);
+    const float iy = std::floor(y);
+    const float fx = x - ix;
+    const float fy = y - iy;
+    const float sx = fx * fx * (3.0f - 2.0f * fx);
+    const float sy = fy * fy * (3.0f - 2.0f * fy);
+    const float a = cloudHash(ix, iy);
+    const float b = cloudHash(ix + 1.0f, iy);
+    const float c = cloudHash(ix, iy + 1.0f);
+    const float d = cloudHash(ix + 1.0f, iy + 1.0f);
+    return lerpf(lerpf(a, b, sx), lerpf(c, d, sx), sy);
+}
+
+inline float cloudFbm(float x, float y, int octaves, float detail_fade) {
+    float sum = 0.0f;
+    float amp = 0.5f;
+    float norm = 0.0f;
+    for (int i = 0; i < octaves; ++i) {
+        const float weight = (i < 2) ? 1.0f : detail_fade;
+        sum += cloudValueNoise(x, y) * amp * weight;
+        norm += amp * weight;
+        const float nx = x * 1.62f - y * 1.21f + 17.3f;
+        const float ny = x * 1.21f + y * 1.62f + 9.1f;
+        x = nx;
+        y = ny;
+        amp *= 0.5f;
+    }
+    return sum / std::max(norm, 1e-4f);
+}
+
+inline float cloudField(float x, float y, float detail_fade) {
+    const float wx = cloudFbm(x * 0.55f + 3.1f, y * 0.55f + 7.7f, 2, 1.0f) - 0.5f;
+    const float wy = cloudFbm(x * 0.55f + 11.3f, y * 0.55f + 2.4f, 2, 1.0f) - 0.5f;
+    return cloudFbm(x + wx * 0.9f, y + wy * 0.9f, 5, detail_fade);
+}
+
 }  // namespace detail_rasterizer
 using namespace detail_rasterizer;
 
@@ -158,6 +207,205 @@ void FrameBuffer::fillSkyGradient(const Vec3& zenith_srgb, const Vec3& horizon_s
             }
             Vec3* line = color.data() + static_cast<size_t>(y) * width;
             for (int x = 0; x < width; ++x) line[x] = row;
+        }
+    });
+}
+
+void FrameBuffer::fillSkyDome(const Vec3& zenith_srgb, const Vec3& horizon_srgb, const Vec3& ground_srgb,
+                              const Vec3& forward, const Vec3& right, const Vec3& up, float tan_half_fov_y,
+                              float aspect) {
+    std::fill(depth.begin(), depth.end(), 1e30f);
+    if (width <= 0 || height <= 0) return;
+    const Vec3 zenith = decodeColor(zenith_srgb);
+    const Vec3 horizon = decodeColor(horizon_srgb);
+    const Vec3 ground = decodeColor(ground_srgb);
+    const float inv_w = 1.0f / static_cast<float>(width);
+    const float inv_h = 1.0f / static_cast<float>(height);
+
+    const int blocks = std::max(1, std::min(height, TaskPool::instance().threadCount() * 4));
+    TaskPool::instance().parallelFor(blocks, [&](int block) {
+        const int y0 = height * block / blocks;
+        const int y1 = height * (block + 1) / blocks;
+        for (int y = y0; y < y1; ++y) {
+            const float ndc_y = 1.0f - (static_cast<float>(y) + 0.5f) * inv_h * 2.0f;
+            Vec3* line = color.data() + static_cast<size_t>(y) * width;
+            for (int x = 0; x < width; ++x) {
+                const float ndc_x = (static_cast<float>(x) + 0.5f) * inv_w * 2.0f - 1.0f;
+                Vec3 dir = forward + right * (ndc_x * tan_half_fov_y * aspect) + up * (ndc_y * tan_half_fov_y);
+                const float dir_len = length(dir);
+                if (dir_len < 1e-5f) {
+                    line[x] = horizon;
+                    continue;
+                }
+                dir = dir * (1.0f / dir_len);
+                Vec3 c;
+                if (dir.y >= 0.0f) {
+                    c = lerp(horizon, zenith, smoothstepf(clampf(dir.y / 0.42f, 0.0f, 1.0f)));
+                } else {
+                    c = lerp(horizon, ground, smoothstepf(clampf(-dir.y / 0.28f, 0.0f, 1.0f)));
+                }
+                const float band = 1.0f - smoothstepf(clampf(std::fabs(dir.y) / 0.16f, 0.0f, 1.0f));
+                c += horizon * (0.08f * band);
+                line[x] = c;
+            }
+        }
+    });
+}
+
+void FrameBuffer::drawSkySun(const Vec3& forward, const Vec3& right, const Vec3& up, float tan_half_fov_y,
+                             float aspect, const Vec3& to_sun, const Vec3& disc_color, const Vec3& halo_color,
+                             float brightness, float disc_scale, float halo_scale, float halo_alpha, float rays,
+                             float ray_length, float ray_density) {
+    if (width <= 0 || height <= 0 || brightness <= 0.001f) return;
+    const float inv_w = 1.0f / static_cast<float>(width);
+    const float inv_h = 1.0f / static_cast<float>(height);
+    const float disc_ang = 0.022f * std::max(0.05f, disc_scale);
+    const float halo_sigma = 0.09f * std::max(0.05f, halo_scale);
+    const float halo_core = halo_sigma * 0.28f;
+    const float sun_above = clampf((to_sun.y + 0.02f) / 0.08f, 0.0f, 1.0f);
+    // 光芒：强度/长度/密度分别可调；圆盘保持正圆，光芒靠近太阳模糊、向外渐清晰。
+    const float ray_amount = clampf(rays, 0.0f, 1.0f);
+    const float ray_len = clampf(ray_length, 0.0f, 1.0f);
+    const float ray_dens = clampf(ray_density, 0.0f, 1.0f);
+    const float ray_len_factor = std::sqrt(ray_len);  // 长度为 0 时完全无光芒
+    const float ray_sigma = 0.03f + 0.22f * ray_len;  // 光芒径向长度（弧度）
+    const float ray_exponent = 1.2f + 3.0f * ray_dens;  // 密度越高，光芒越细密
+    const float ray_freq = 5.0f + 10.0f * ray_dens;     // 绕太阳的光芒数量频率
+    const float blur_range =
+        std::max(0.02f, (disc_ang * 1.8f + 0.10f * ray_len) * (1.0f + 1.0f * ray_amount));
+    const float base_blur = 0.32f + 0.58f * ray_amount;  // 强度越高，光芒边缘越柔化
+    // 太阳方向的正交基，用于计算绕太阳的方位角。
+    const Vec3 ref_up = (std::fabs(to_sun.y) < 0.99f) ? Vec3(0.0f, 1.0f, 0.0f) : Vec3(1.0f, 0.0f, 0.0f);
+    const Vec3 sun_u = normalize(cross(ref_up, to_sun));
+    const Vec3 sun_v = cross(to_sun, sun_u);
+
+    const int blocks = std::max(1, std::min(height, TaskPool::instance().threadCount() * 4));
+    TaskPool::instance().parallelFor(blocks, [&](int block) {
+        const int y0 = height * block / blocks;
+        const int y1 = height * (block + 1) / blocks;
+        for (int y = y0; y < y1; ++y) {
+            const float ndc_y = 1.0f - (static_cast<float>(y) + 0.5f) * inv_h * 2.0f;
+            Vec3* line = color.data() + static_cast<size_t>(y) * width;
+            for (int x = 0; x < width; ++x) {
+                const float ndc_x = (static_cast<float>(x) + 0.5f) * inv_w * 2.0f - 1.0f;
+                Vec3 dir = forward + right * (ndc_x * tan_half_fov_y * aspect) + up * (ndc_y * tan_half_fov_y);
+                const float dir_len = length(dir);
+                if (dir_len < 1e-5f) continue;
+                dir = dir * (1.0f / dir_len);
+                const float sky_mask = smoothstepf(clampf((dir.y + 0.03f) / 0.06f, 0.0f, 1.0f)) * sun_above;
+                if (sky_mask <= 0.0f) continue;
+                const float ang = std::acos(clampf(dot(dir, to_sun), -1.0f, 1.0f));
+                const float az = std::atan2(dot(dir, sun_v), dot(dir, sun_u));
+                float spikes = 0.55f * std::cos(az * ray_freq) +
+                               0.30f * std::cos(az * (ray_freq * 1.6f + 2.0f) + 1.7f) +
+                               0.15f * std::cos(az * (ray_freq * 2.4f + 1.0f) + 0.4f);
+                spikes = clampf(spikes, 0.0f, 1.0f);
+                // 正圆太阳：边缘更柔化（宽过渡），并且更亮。
+                const float disc =
+                    1.0f - smoothstepf(clampf((ang - disc_ang * 0.68f) / (disc_ang * 0.42f), 0.0f, 1.0f));
+                // 近太阳处模糊：在平滑宽轮廓与清晰细光芒之间过渡；强度越高越偏向柔化轮廓。
+                const float ray_d = std::max(0.0f, ang - disc_ang);
+                const float near_blur = clampf(1.0f - ray_d / blur_range, 0.0f, 1.0f);
+                const float sharp = std::pow(spikes, ray_exponent);
+                const float soft = 0.30f + 0.55f * spikes;
+                const float blur_mix = clampf(std::max(near_blur, base_blur), 0.0f, 1.0f);
+                const float profile = sharp + (soft - sharp) * blur_mix;
+                const float ray_falloff =
+                    profile * std::exp(-ray_d / std::max(1e-4f, ray_sigma)) *
+                    smoothstepf(clampf((ang - disc_ang * 0.72f) / (disc_ang * 0.40f), 0.0f, 1.0f));
+                const float ray_term = ray_falloff * ray_amount * ray_len_factor;
+                const float glow = std::exp(-ang / std::max(1e-4f, halo_sigma)) * halo_alpha * 0.9f;
+                const float core = std::exp(-ang / std::max(1e-4f, halo_core)) * halo_alpha * 1.5f;
+                const Vec3 sun = disc_color * (disc * 6.5f + core * 1.2f + ray_term * 1.6f) +
+                                 halo_color * (glow + ray_term * halo_alpha * 2.4f);
+                line[x] += sun * (brightness * sky_mask);
+            }
+        }
+    });
+}
+
+void FrameBuffer::drawSkyClouds(const ShadeEnv& env, const Vec3& forward, const Vec3& right, const Vec3& up,
+                                float tan_half_fov_y, float aspect) {
+    if (width <= 0 || height <= 0) return;
+    const float density = clampf(env.cloud_density, 0.0f, 1.0f);
+    if (density <= 0.001f) return;
+
+    const float size = clampf(env.cloud_size, 0.15f, 4.0f);
+    const float thickness = clampf(env.cloud_thickness, 0.0f, 1.0f);
+    const float clarity = clampf(env.cloud_clarity, 0.0f, 1.0f);
+    const Vec3 to_sun = normalize(-env.sun.direction);
+    Vec3 sun_xz(to_sun.x, 0.0f, to_sun.z);
+    const float sun_xz_len = length(sun_xz);
+    if (sun_xz_len > 1e-4f) {
+        sun_xz = sun_xz / sun_xz_len;
+    } else {
+        sun_xz = Vec3(0.0f);
+    }
+    const float threshold = lerpf(0.80f, 0.32f, density);
+    const float softness = lerpf(0.24f, 0.035f, clarity) * lerpf(1.30f, 0.85f, thickness);
+    const float inv_softness = 1.0f / std::max(softness * 2.0f, 1e-5f);
+    const float sun_elev = clampf(to_sun.y * 1.4f + 0.08f, 0.0f, 1.0f);
+    const float inv_w = 1.0f / static_cast<float>(width);
+    const float inv_h = 1.0f / static_cast<float>(height);
+    const Vec3 sky_ambient = lerp(env.fog_color, env.sky_zenith, 0.55f) * 0.58f + Vec3(0.02f);
+    const Vec3 cloud_albedo = env.cloud_color;
+    const Vec3 sun_tint = env.sun_disc_color;
+    const float inv_scale = 1.0f / (400.0f * size);
+    // 云层位于穹顶球壳上（等效行星半径 + 云层高度）：视线与球壳求交，
+    // 云带在远处随天穹弯曲并汇聚到地平线。
+    const float planet_radius = 12000.0f;
+    const float cloud_altitude = 2600.0f;
+    const float shell_radius = planet_radius + cloud_altitude;
+    const Vec3 sphere_o(env.eye.x, env.eye.y + planet_radius, env.eye.z);
+    const float sphere_q = dot(sphere_o, sphere_o) - shell_radius * shell_radius;
+
+    const int blocks = std::max(1, std::min(height, TaskPool::instance().threadCount() * 4));
+    TaskPool::instance().parallelFor(blocks, [&](int block) {
+        const int y0 = height * block / blocks;
+        const int y1 = height * (block + 1) / blocks;
+        for (int y = y0; y < y1; ++y) {
+            const float ndc_y = 1.0f - (static_cast<float>(y) + 0.5f) * inv_h * 2.0f;
+            Vec3* line = color.data() + static_cast<size_t>(y) * width;
+            for (int x = 0; x < width; ++x) {
+                const float ndc_x = (static_cast<float>(x) + 0.5f) * inv_w * 2.0f - 1.0f;
+                Vec3 dir = forward + right * (ndc_x * tan_half_fov_y * aspect) + up * (ndc_y * tan_half_fov_y);
+                const float dir_len = length(dir);
+                if (dir_len < 1e-5f) continue;
+                dir = dir * (1.0f / dir_len);
+                if (dir.y <= -0.002f) continue;
+                const float bterm = dot(sphere_o, dir);
+                const float disc = bterm * bterm - sphere_q;
+                if (disc <= 0.0f) continue;
+                const float t_hit = -bterm + std::sqrt(disc);
+                if (t_hit <= 1.0f) continue;
+                const float hit_x = env.eye.x + dir.x * t_hit;
+                const float hit_z = env.eye.z + dir.z * t_hit;
+                const float px = hit_x * inv_scale;
+                const float py = hit_z * inv_scale;
+                const float detail_fade = clampf(dir.y * 8.0f, 0.0f, 1.0f);
+                const float field = cloudField(px, py, detail_fade);
+                const float d = smoothstepf((field - (threshold - softness)) * inv_softness);
+                if (d <= 0.001f) continue;
+
+                const float lit_field = cloudFbm(px + sun_xz.x * 0.16f, py + sun_xz.z * 0.16f, 3, detail_fade);
+                const float lit_cover = smoothstepf((lit_field - (threshold - softness)) * inv_softness);
+                const float self_shadow = std::exp(-lit_cover * (0.9f + 2.6f * thickness));
+                const float depth_term =
+                    smoothstepf((field - threshold) / std::max(softness * 2.0f + 0.35f, 1e-4f));
+                const float ambient_factor = 1.0f - 0.34f * depth_term * thickness;
+                const Vec3 direct = sun_tint * (env.cloud_light * 0.62f * sun_elev * (0.25f + 0.75f * self_shadow));
+                Vec3 cloud_col = cloud_albedo * (sky_ambient * ambient_factor + direct);
+                const float forward_scatter =
+                    std::pow(clampf(dot(dir, to_sun), 0.0f, 1.0f), 10.0f);
+                cloud_col += sun_tint * (forward_scatter * env.sun_brightness * (0.5f + 0.8f * (1.0f - d)));
+
+                float alpha = 1.0f - std::exp(-d * (0.7f + 3.8f * thickness));
+                alpha *= smoothstepf(dir.y / 0.045f);
+                if (alpha <= 0.001f) continue;
+                const float haze = 1.0f - smoothstepf(dir.y / 0.32f);
+                cloud_col = lerp(cloud_col, env.fog_color, haze * 0.85f);
+                line[x] = lerp(line[x], cloud_col, alpha);
+            }
         }
     });
 }

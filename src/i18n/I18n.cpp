@@ -15,8 +15,8 @@
 #include <system_error>
 #include <vector>
 
-#include "cec/core/diagnostics/Log.h"
-#include "cec/core/scene/World.h"
+#include "diagnostics/Log.h"
+#include "scene/World.h"
 
 namespace cec {
 namespace editor {

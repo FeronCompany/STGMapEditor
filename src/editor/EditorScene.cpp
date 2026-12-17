@@ -4,7 +4,7 @@
 #include <chrono>
 #include <cmath>
 
-#include "cec/core/diagnostics/Log.h"
+#include "diagnostics/Log.h"
 
 namespace cec {
 namespace editor {
@@ -167,16 +167,47 @@ void EditorApp::renderScene() {
     world_.regions().setHighlightRegion(hover_region_id_);
     world_.regions().rebuildIfDirty(world_.terrain());
 
-    frame_.fillSkyGradient(world_.skyZenith(), world_.skyHorizon(), world_.skyGround());
+    const core::Vec3 cam_eye = camera_.position();
+    core::Vec3 cam_fwd = camera_.target - cam_eye;
+    core::Vec3 cam_right(1.0f, 0.0f, 0.0f);
+    core::Vec3 cam_up(0.0f, 1.0f, 0.0f);
+    const float aspect = camera_.viewport_height > 0
+        ? static_cast<float>(camera_.viewport_width) / static_cast<float>(camera_.viewport_height) : 1.0f;
+    const float tan_half = std::tan(camera_.fov_y_deg * 0.5f * core::kDegToRad);
+    bool have_camera_basis = core::length(cam_fwd) > 1e-5f;
+    if (have_camera_basis) {
+        cam_fwd = core::normalize(cam_fwd);
+        cam_right = core::cross(cam_fwd, core::Vec3(0.0f, 1.0f, 0.0f));
+        if (core::length(cam_right) < 1e-5f) cam_right = core::Vec3(1.0f, 0.0f, 0.0f);
+        else cam_right = core::normalize(cam_right);
+        cam_up = core::normalize(core::cross(cam_right, cam_fwd));
+    }
 
-    core::ShadeEnv env = world_.makeShadeEnv(camera_.position());
+    // CPU 渲染路径使用按视线仰角着色的天穹渐变；GPU 路径下 frame_ 不参与显示，保留轻量渐变作为回退底图。
+    if (!rasterizer_.usingGpu() && have_camera_basis) {
+        frame_.fillSkyDome(world_.skyZenith(), world_.skyHorizon(), world_.skyGround(), cam_fwd, cam_right, cam_up,
+                           tan_half, aspect);
+    } else {
+        frame_.fillSkyGradient(world_.skyZenith(), world_.skyHorizon(), world_.skyGround());
+    }
 
-    // 近景太阳阴影级联：跟随相机目标收紧正交范围，大幅提高近距离物体接触阴影的纹素密度，
-    // 避免贴图精度导致的接触边缘漏光或多出阴影；范围与全局级联平滑融合。
+    core::ShadeEnv env = world_.makeShadeEnv(cam_eye);
+
+    // CPU 渲染路径：在天空穹顶上叠加太阳圆盘、散射光晕与云层（GPU 路径由天空着色器绘制）。
+    if (!rasterizer_.usingGpu() && have_camera_basis) {
+        frame_.drawSkySun(cam_fwd, cam_right, cam_up, tan_half, aspect, -env.sun.direction,
+                          env.sun_disc_color, env.sun_halo_color, env.sun_brightness,
+                          env.sun_disc_scale, env.sun_halo_scale, env.sun_halo_alpha, env.sun_rays,
+                          env.sun_ray_length, env.sun_ray_density);
+        frame_.drawSkyClouds(env, cam_fwd, cam_right, cam_up, tan_half, aspect);
+    }
+
+    // UE 风格两级级联太阳阴影：远景级联固定覆盖整张地形，近景级联跟随相机焦点、按纹素对齐稳定
+    // 并随观察距离收紧范围，兼顾近距离精度与全图覆盖。
     const float cam_target_dist = core::length(camera_.position() - camera_.target);
-    env.shadow_near_center = core::Vec3(camera_.target.x, camera_.target.y, camera_.target.z);
+    env.shadow_near_center = camera_.target;
     env.shadow_near_extent =
-        core::clampf(cam_target_dist * 0.65f + 10.0f, 24.0f, env.shadow_extent * 0.65f);
+        core::clampf(cam_target_dist * 0.55f + 30.0f, 50.0f, 200.0f);
 
     // 行政区着色：拉近时只在边界带内着色（越靠边界越浓），拉远时过渡为整块实色。
     // 带宽度按相机距离缩放，屏幕上看到的宽度大致恒定。
@@ -365,6 +396,7 @@ void EditorApp::renderScene() {
     drawPlacementGhost();
     drawSelectionGizmo();
     if (show_light_gizmos_) drawLightGizmos();
+    if (world_.sky().enabled) drawSkyIcon();
     drawBrushRing();
     drawTransformGizmo();  // 变换 gizmo 最后绘制并关闭深度测试，始终压在最上层
 
@@ -554,39 +586,136 @@ void EditorApp::drawLightGizmos() {
         }
     }
 
-    // 太阳图标：发光圆盘 + 一圈放射状光芒，面朝相机显示。
-    const core::Vec3 sun_center = sunIconCenter();
-    const core::Vec3 sun_handle = sunDirectionHandleWorld();
-    rasterizer_.drawLine(sun_center, sun_handle, core::Vec3(1.0f, 0.84f, 0.30f),
-                         sun_direction_active_ ? 0.95f : 0.50f, true, 0.0f, 0.0f, 0.0f,
-                         sun_direction_active_ ? 3 : 2);
-    core::Vec3 cam_forward = camera_.target - camera_.position();
-    if (core::length(cam_forward) > 1e-4f) {
-        cam_forward = core::normalize(cam_forward);
-        core::Vec3 cam_right = core::cross(cam_forward, core::Vec3(0.0f, 1.0f, 0.0f));
-        if (core::length(cam_right) < 1e-4f) cam_right = core::Vec3(1.0f, 0.0f, 0.0f);
-        else cam_right = core::normalize(cam_right);
-        const core::Vec3 cam_up = core::normalize(core::cross(cam_right, cam_forward));
+    // 太阳图标：仅作为太阳方向与位置的可视化标识，固定外观；太阳本体由天空渲染表现。
+    // 未布置太阳时不显示太阳图标与方向手柄。
+    if (world_.sun().enabled) {
+        const core::Vec3 sun_center = sunIconCenter();
+        const core::Vec3 sun_handle = sunDirectionHandleWorld();
+        rasterizer_.drawLine(sun_center, sun_handle, core::Vec3(1.0f, 0.84f, 0.30f),
+                             sun_direction_active_ ? 0.95f : 0.50f, true, 0.0f, 0.0f, 0.0f,
+                             sun_direction_active_ ? 3 : 2);
+        core::Vec3 cam_forward = camera_.target - camera_.position();
+        if (core::length(cam_forward) > 1e-4f) {
+            cam_forward = core::normalize(cam_forward);
+            core::Vec3 cam_right = core::cross(cam_forward, core::Vec3(0.0f, 1.0f, 0.0f));
+            if (core::length(cam_right) < 1e-4f) cam_right = core::Vec3(1.0f, 0.0f, 0.0f);
+            else cam_right = core::normalize(cam_right);
+            const core::Vec3 cam_up = core::normalize(core::cross(cam_right, cam_forward));
 
-        core::MeshInstance sun_disc;
-        sun_disc.position = sun_center;
-        sun_disc.scale = core::Vec3(14.0f);
-        sun_disc.albedo = core::Vec3(1.45f, 1.15f, 0.42f);
-        sun_disc.specular = 0.0f;
-        sun_disc.unlit = true;
-        std::vector<core::MeshInstance> discs;
-        discs.push_back(sun_disc);
-        rasterizer_.drawInstancedMesh(world_.primitive(core::PrimitiveKind::Sphere), discs);
+            core::MeshInstance sun_disc;
+            sun_disc.position = sun_center;
+            sun_disc.scale = core::Vec3(14.0f);
+            sun_disc.albedo = core::Vec3(1.45f, 1.15f, 0.42f);
+            sun_disc.specular = 0.0f;
+            sun_disc.unlit = true;
+            std::vector<core::MeshInstance> discs;
+            discs.push_back(sun_disc);
+            rasterizer_.drawInstancedMesh(world_.primitive(core::PrimitiveKind::Sphere), discs);
 
-        const core::Vec3 ray_color(1.0f, 0.84f, 0.30f);
-        const int rays = 12;
-        for (int i = 0; i < rays; ++i) {
-            const float angle = 6.2831853f * static_cast<float>(i) / static_cast<float>(rays);
-            const core::Vec3 dir = cam_right * std::cos(angle) + cam_up * std::sin(angle);
-            const bool major = (i % 2 == 0);
-            const core::Vec3 inner = sun_center + dir * (major ? 9.5f : 9.0f);
-            const core::Vec3 outer = sun_center + dir * (major ? 18.0f : 14.0f);
-            rasterizer_.drawLine(inner, outer, ray_color, 0.95f, true, 0.0f, 0.0f, 0.0f, major ? 3 : 2);
+            const core::Vec3 ray_color(1.0f, 0.84f, 0.30f);
+            const int rays = 12;
+            for (int i = 0; i < rays; ++i) {
+                const float angle = 6.2831853f * static_cast<float>(i) / static_cast<float>(rays);
+                const core::Vec3 dir = cam_right * std::cos(angle) + cam_up * std::sin(angle);
+                const bool major = (i % 2 == 0);
+                const core::Vec3 inner = sun_center + dir * (major ? 9.5f : 9.0f);
+                const core::Vec3 outer = sun_center + dir * (major ? 18.0f : 14.0f);
+                rasterizer_.drawLine(inner, outer, ray_color, 0.95f, true, 0.0f, 0.0f, 0.0f, major ? 3 : 2);
+            }
+        }
+    }
+}
+
+void EditorApp::drawSkyIcon() {
+    if (!world_.sky().enabled) return;
+    const core::Vec3 center = skyIconCenter();
+    const float size = skyIconWorldSize();
+    core::Vec3 cam_fwd = camera_.target - camera_.position();
+    if (core::length(cam_fwd) < 1e-5f) return;
+    cam_fwd = core::normalize(cam_fwd);
+    core::Vec3 cam_right = core::cross(cam_fwd, core::Vec3(0.0f, 1.0f, 0.0f));
+    if (core::length(cam_right) < 1e-4f) cam_right = core::Vec3(1.0f, 0.0f, 0.0f);
+    else cam_right = core::normalize(cam_right);
+    const core::Vec3 cam_up = core::normalize(core::cross(cam_right, cam_fwd));
+
+    // 通用云朵图标：底部圆角胶囊 + 三段叠合的圆形云瓣，组成经典扁平云形。
+    // 形状以图标中心为轴缩放，便于外扩出等宽描边。
+    const float pivot_x = 0.03f;
+    const float pivot_y = 0.11f;
+    auto toWorld = [&](float x, float y, float scale) {
+        return center + cam_right * ((x - pivot_x) * scale * size) +
+               cam_up * ((y - pivot_y) * scale * size);
+    };
+
+    auto drawCloud = [&](float scale, const core::Vec3& color, bool depth_test) {
+        core::Mesh mesh;
+        const core::Vec3 nrm = cam_fwd * -1.0f;
+        auto addDisc = [&](float cx, float cy, float r) {
+            const int segments = 28;
+            const core::Vec3 c = toWorld(cx, cy, scale);
+            for (int i = 0; i < segments; ++i) {
+                const float a0 = 6.2831853f * static_cast<float>(i) / static_cast<float>(segments);
+                const float a1 = 6.2831853f * static_cast<float>(i + 1) / static_cast<float>(segments);
+                const core::Vec3 p0 = toWorld(cx + std::cos(a0) * r, cy + std::sin(a0) * r, scale);
+                const core::Vec3 p1 = toWorld(cx + std::cos(a1) * r, cy + std::sin(a1) * r, scale);
+                mesh.addTriangle(core::Vertex(c, nrm, color), core::Vertex(p0, nrm, color),
+                                 core::Vertex(p1, nrm, color));
+            }
+        };
+        auto addCapsule = [&](float x0, float x1, float cy, float half_h) {
+            const int cap_segments = 16;
+            std::vector<core::Vec3> pts;
+            pts.reserve(static_cast<size_t>(cap_segments * 2 + 4));
+            for (int i = 0; i <= cap_segments; ++i) {
+                const float a = 1.5707963f + 3.1415927f * static_cast<float>(i) / static_cast<float>(cap_segments);
+                pts.push_back(toWorld(x0 + std::cos(a) * half_h, cy + std::sin(a) * half_h, scale));
+            }
+            for (int i = 0; i <= cap_segments; ++i) {
+                const float a = -1.5707963f + 3.1415927f * static_cast<float>(i) / static_cast<float>(cap_segments);
+                pts.push_back(toWorld(x1 + std::cos(a) * half_h, cy + std::sin(a) * half_h, scale));
+            }
+            const core::Vec3 c = toWorld((x0 + x1) * 0.5f, cy, scale);
+            const size_t count = pts.size();
+            for (size_t i = 0; i < count; ++i) {
+                mesh.addTriangle(core::Vertex(c, nrm, color), core::Vertex(pts[i], nrm, color),
+                                 core::Vertex(pts[(i + 1) % count], nrm, color));
+            }
+        };
+
+        addCapsule(-0.62f, 0.62f, -0.35f, 0.32f);
+        addDisc(-0.60f, -0.05f, 0.38f);
+        addDisc(0.02f, 0.35f, 0.55f);
+        addDisc(0.62f, -0.02f, 0.42f);
+
+        core::Material mat;
+        mat.use_vertex_color = true;
+        mat.unlit = true;
+        mat.specular = 0.0f;
+        mat.double_sided = true;
+        mat.depth_test = depth_test;
+        rasterizer_.drawMesh(mesh, mat);
+    };
+
+    const bool selected = sky_selected_;
+    const bool hover = sky_icon_hover_ || selected;
+    const core::Vec3 outline = selected ? core::Vec3(1.0f, 0.72f, 0.22f)
+                                        : (hover ? core::Vec3(0.55f, 0.82f, 1.0f) : core::Vec3(0.06f, 0.10f, 0.18f));
+    const core::Vec3 fill = selected ? core::Vec3(1.15f, 0.90f, 0.40f)
+                                     : (hover ? core::Vec3(1.05f, 1.15f, 1.25f) : core::Vec3(0.78f, 0.90f, 1.08f));
+    // 深色外轮廓保证在明亮云层上也能看清；悬停/选中时高亮。
+    drawCloud(1.22f, outline, false);
+    drawCloud(1.0f, fill, false);
+
+    if (selected) {
+        const int dashes = 28;
+        const float radius = size * 2.1f;
+        for (int i = 0; i < dashes; ++i) {
+            if (i % 2 != 0) continue;
+            const float a0 = 6.2831853f * static_cast<float>(i) / static_cast<float>(dashes);
+            const float a1 = a0 + (6.2831853f / static_cast<float>(dashes)) * 0.9f;
+            const core::Vec3 p0 = center + cam_right * (std::cos(a0) * radius) + cam_up * (std::sin(a0) * radius);
+            const core::Vec3 p1 = center + cam_right * (std::cos(a1) * radius) + cam_up * (std::sin(a1) * radius);
+            rasterizer_.drawLine(p0, p1, core::Vec3(1.0f, 0.82f, 0.34f), 0.95f, false, 0.0f, 0.0f, 0.0f, 2);
         }
     }
 }

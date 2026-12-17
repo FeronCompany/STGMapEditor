@@ -1,4 +1,4 @@
-#include "cec/core/concurrency/TaskPool.h"
+#include "concurrency/TaskPool.h"
 
 #include <algorithm>
 #include <atomic>
@@ -7,7 +7,7 @@
 #include <thread>
 #include <vector>
 
-#include "cec/core/diagnostics/Log.h"
+#include "diagnostics/Log.h"
 
 namespace cec {
 namespace core {

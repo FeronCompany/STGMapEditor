@@ -8,7 +8,7 @@
 
 # 构建约束
 - 构建体系统一用 CMake（`cmake_minimum_required(VERSION 3.21)`），生成器用 Ninja 或 Visual Studio，不引入其它构建系统（premake/msbuild 手写工程等）。
-- 本仓库根 `CMakeLists.txt` 通过 `add_subdirectory(core ...)` 引入引擎；引擎以动态库（DLL）目标 `cec_core`（别名 `cec::core`）对外，公开符号用 `core/include/cec/core/Export.h` 的 `CEC_CORE_API` 标记，包含头文件目录、`cxx_std_17`、系统库与 MSVC 必需选项都通过 `target_*` 传递，使用方不重复声明。
+- 本仓库根 `CMakeLists.txt` 通过 `add_subdirectory(core ...)` 引入引擎；引擎以动态库（DLL）目标 `cec_core`（别名 `cec::core`）对外，公开符号用 `core/include/Export.h` 的 `CEC_CORE_API` 标记，包含头文件目录、`cxx_std_17`、系统库与 MSVC 必需选项都通过 `target_*` 传递，使用方不重复声明。
 - `cec_core.dll` 必须与使用它的 exe 输出到同一目录；编辑器发布包由 CPack 打成 zip（`build.bat Release package`），解压后整个目录可任意移动。
 - 新增源文件必须登记到对应 `CMakeLists.txt` 的 `add_library` / `add_executable` 列表。
 - 一键脚本：`STGMapEditor/build.bat`（Ninja，第二参数 `package` 同时打 zip 包）、`STGMapEditor/build-vs.bat`（VS 生成器）、`run.bat`（构建并启动）。

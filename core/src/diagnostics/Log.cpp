@@ -1,4 +1,4 @@
-#include "cec/core/diagnostics/Log.h"
+#include "diagnostics/Log.h"
 
 #include <cstdarg>
 #include <ctime>

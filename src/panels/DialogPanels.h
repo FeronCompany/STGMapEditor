@@ -1,0 +1,119 @@
+#pragma once
+
+#include <string>
+
+#include "ui/UiNode.h"
+
+namespace cec {
+namespace editor {
+
+class EditorApp;
+
+// 确认删除对话框（对象化控件树）。
+class ConfirmDialogPanel : public core::UiModalPanel {
+public:
+    explicit ConfirmDialogPanel(EditorApp* app);
+
+protected:
+    void drawSelf(core::Ui& ui) override;
+
+private:
+    EditorApp* app_ = nullptr;
+    core::UiLabel* title_label_ = nullptr;
+    core::UiLabel* message_label_ = nullptr;
+    core::UiLabel* hint_label_ = nullptr;
+    core::UiButton* cancel_btn_ = nullptr;
+    core::UiButton* delete_btn_ = nullptr;
+};
+
+// 读取失败错误对话框（对象化控件树）。
+class ErrorDialogPanel : public core::UiModalPanel {
+public:
+    explicit ErrorDialogPanel(EditorApp* app);
+
+protected:
+    void drawSelf(core::Ui& ui) override;
+
+private:
+    EditorApp* app_ = nullptr;
+    core::UiLabel* title_label_ = nullptr;
+    core::UiLabel* path_label_ = nullptr;
+    core::UiLabel* hint_label_ = nullptr;
+    core::UiButton* ok_btn_ = nullptr;
+};
+
+// 关于对话框（对象化控件树）。
+class AboutDialogPanel : public core::UiModalPanel {
+public:
+    explicit AboutDialogPanel(EditorApp* app);
+
+protected:
+    void drawSelf(core::Ui& ui) override;
+
+private:
+    EditorApp* app_ = nullptr;
+    core::UiPaint* logo_paint_ = nullptr;
+    core::UiLabel* title_label_ = nullptr;
+    core::UiSeparator* sep_ = nullptr;
+    core::UiLabel* row_label_[4] = {};
+    core::UiLabel* row_value_[4] = {};
+    core::UiLabel* desc_label_ = nullptr;
+    core::UiButton* close_btn_ = nullptr;
+    int logo_x_ = 0;
+    int logo_y_ = 0;
+};
+
+// 设置对话框（对象化控件树）：左侧页面列表 + 常规/快捷键页 + 底栏按钮。
+class SettingsDialogPanel : public core::UiModalPanel {
+public:
+    explicit SettingsDialogPanel(EditorApp* app);
+
+protected:
+    void drawSelf(core::Ui& ui) override;
+
+private:
+    static constexpr int kMaxActions = 16;
+
+    EditorApp* app_ = nullptr;
+    core::UiLabel* title_label_ = nullptr;
+    core::UiSeparator* sep_ = nullptr;
+    core::UiButton* nav_btns_[2] = {};
+    core::UiCheckbox* antialias_check_ = nullptr;
+    core::UiLabel* action_label_[kMaxActions] = {};
+    core::UiButton* chord_btn_[kMaxActions] = {};
+    core::UiButton* cancel_btn_[kMaxActions] = {};
+    core::UiButton* reset_btn_ = nullptr;
+    core::UiButton* close_btn_ = nullptr;
+};
+
+// 项目文件对话框（对象化控件树）：保存/读取共用的目录与文件浏览器。
+class ProjectDialogPanel : public core::UiModalPanel {
+public:
+    explicit ProjectDialogPanel(EditorApp* app);
+
+protected:
+    void drawSelf(core::Ui& ui) override;
+
+private:
+    static constexpr int kMaxRows = 64;
+
+    EditorApp* app_ = nullptr;
+    core::UiLabel* title_label_ = nullptr;
+    core::UiSeparator* sep_ = nullptr;
+    core::UiButton* thispc_btn_ = nullptr;
+    core::UiTextField* path_field_ = nullptr;
+    core::UiButton* up_btn_ = nullptr;
+    core::UiLabel* empty_label_ = nullptr;
+    core::UiButton* row_btns_[kMaxRows] = {};
+    core::UiLabel* name_label_ = nullptr;
+    core::UiTextField* name_field_ = nullptr;
+    core::UiButton* ok_btn_ = nullptr;
+    core::UiButton* cancel_btn_ = nullptr;
+
+    std::string row_names_[kMaxRows];
+    bool row_is_dir_[kMaxRows] = {};
+    int row_index_[kMaxRows] = {};
+};
+
+}  // namespace editor
+}  // namespace cec

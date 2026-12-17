@@ -1,44 +1,43 @@
-#include "cec/core/render/Camera.h"
+#include "render/Camera.h"
 
+#include <algorithm>
 #include <cmath>
 
 namespace cec {
 namespace core {
 
-void OrbitCamera::setViewport(int width, int height) {
+void Camera::setViewport(int width, int height) {
     viewport_width = (width > 0) ? width : 1;
     viewport_height = (height > 0) ? height : 1;
 }
 
-void OrbitCamera::setAspect(float aspect) {
+void Camera::setAspect(float aspect) {
     if (aspect <= 0.0f) return;
     viewport_width = static_cast<int>(aspect * 1000.0f);
     viewport_height = 1000;
 }
 
+Mat4 Camera::projection() const {
+    const float aspect = static_cast<float>(viewport_width) / static_cast<float>(viewport_height);
+    return Mat4::perspective(fov_y_deg * kDegToRad, aspect, near_plane, far_plane);
+}
+
 Vec3 OrbitCamera::position() const {
     float cp = std::cos(pitch);
     Vec3 offset(std::sin(yaw) * cp, std::sin(pitch), std::cos(yaw) * cp);
-    Vec3 pos = target + offset * distance;
-    pos.y += collision_lift;
-    return pos;
+    return target + offset * distance;
 }
 
 Mat4 OrbitCamera::view() const {
     return Mat4::lookAt(position(), target, Vec3(0.0f, 1.0f, 0.0f));
 }
 
-Mat4 OrbitCamera::projection() const {
-    float aspect = static_cast<float>(viewport_width) / static_cast<float>(viewport_height);
-    return Mat4::perspective(fov_y_deg * kDegToRad, aspect, near_plane, far_plane);
-}
-
 void OrbitCamera::orbit(float dx_pixels, float dy_pixels) {
     yaw -= dx_pixels * 0.006f;
     pitch += dy_pixels * 0.005f;
-    // 严格限制在「略高于地平线」到「近乎俯视」之间：负俯仰会让相机钻到地面以下，
-    // 靠近 90° 又会让 up 向量与视线退化，两种情况都会导致画面一片空白。
-    pitch = clampf(pitch, 0.05f, 1.45f);
+    // 自由视角：俯仰可向下俯视也可向上抬头（负值 = 相机低于焦点向上看）。
+    // 仅避开 ±90° 附近（up 向量与视线共线会导致 lookAt 退化），相机可自由穿过地形。
+    pitch = clampf(pitch, -1.5f, 1.5f);
 }
 
 void OrbitCamera::pan(float dx_pixels, float dy_pixels) {
@@ -53,12 +52,12 @@ void OrbitCamera::pan(float dx_pixels, float dy_pixels) {
 
 void OrbitCamera::dolly(float amount) {
     distance *= std::exp(-amount * 0.12f);
-    distance = clampf(distance, 3.0f, 1500.0f);
+    distance = clampf(distance, 1.0f, 20000.0f);
 }
 
 void OrbitCamera::focus(const Vec3& new_target, float new_distance) {
     target = new_target;
-    distance = std::max(3.0f, new_distance);
+    distance = std::max(1.0f, new_distance);
 }
 
 Ray OrbitCamera::rayFromScreen(int px, int py) const {

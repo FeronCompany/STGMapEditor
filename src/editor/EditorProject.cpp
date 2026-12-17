@@ -3,6 +3,8 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
+#include <objbase.h>
+#include <shobjidl.h>
 #include <commdlg.h>
 
 #include <algorithm>
@@ -10,8 +12,10 @@
 #include <cstring>
 #include <filesystem>
 #include <string>
+#include <system_error>
+#include <vector>
 
-#include "cec/core/diagnostics/Log.h"
+#include "diagnostics/Log.h"
 
 namespace cec {
 namespace editor {
@@ -82,6 +86,229 @@ bool pickProjectFile(HWND owner, bool save, const std::string& initial, std::str
     return true;
 }
 
+std::string toPascalCase(const std::string& name) {
+    // 归一化为大驼峰：按非字母数字分隔，每段首字母大写、其余小写，保留已有大写词边界。
+    std::string out;
+    bool word_start = true;
+    bool prev_upper = false;
+    for (char c : trimText(name)) {
+        const unsigned char ch = static_cast<unsigned char>(c);
+        const bool is_alpha = (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z');
+        const bool is_digit = (ch >= '0' && ch <= '9');
+        const bool word_char = is_alpha || is_digit || ch >= 0x80;
+        if (!word_char) {
+            word_start = true;
+            prev_upper = false;
+            continue;
+        }
+        const bool is_upper = (c >= 'A' && c <= 'Z');
+        if (word_start) {
+            if (c >= 'a' && c <= 'z') c = static_cast<char>(c - 'a' + 'A');
+        } else if (!(is_upper && !prev_upper)) {
+            if (is_upper) c = static_cast<char>(c - 'A' + 'a');
+        }
+        out.push_back(c);
+        word_start = false;
+        prev_upper = is_upper;
+    }
+    if (out.empty()) out = "Project";
+    return out;
+}
+
+bool pickProjectDirectory(HWND owner, const std::string& initial, std::string* out_dir) {
+    // 通过系统文件夹选择器获取一个目录路径。
+    const HRESULT init_hr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+    const bool need_uninit = SUCCEEDED(init_hr);
+    bool ok = false;
+    IFileOpenDialog* dialog = nullptr;
+    if (SUCCEEDED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER,
+                                   IID_PPV_ARGS(&dialog)))) {
+        DWORD options = 0;
+        if (SUCCEEDED(dialog->GetOptions(&options))) {
+            dialog->SetOptions(options | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST);
+        }
+        if (!initial.empty()) {
+            const std::wstring wide = utf8ToWide(initial);
+            IShellItem* folder = nullptr;
+            if (!wide.empty() &&
+                SUCCEEDED(SHCreateItemFromParsingName(wide.c_str(), nullptr, IID_PPV_ARGS(&folder)))) {
+                dialog->SetFolder(folder);
+                folder->Release();
+            }
+        }
+        if (SUCCEEDED(dialog->Show(owner))) {
+            IShellItem* result = nullptr;
+            if (SUCCEEDED(dialog->GetResult(&result))) {
+                PWSTR path = nullptr;
+                if (SUCCEEDED(result->GetDisplayName(SIGDN_FILESYSPATH, &path)) && path) {
+                    if (out_dir) *out_dir = wideToUtf8(path);
+                    CoTaskMemFree(path);
+                    ok = true;
+                }
+                result->Release();
+            }
+        }
+        dialog->Release();
+    }
+    if (need_uninit) CoUninitialize();
+    return ok;
+}
+
+const unsigned short kSaveProjectNameId = 1001;
+const unsigned short kSaveProjectDirId = 1002;
+const unsigned short kSaveProjectBrowseId = 1003;
+
+void appendTemplateU16(std::vector<unsigned char>* buffer, unsigned short value) {
+    const unsigned char* bytes = reinterpret_cast<const unsigned char*>(&value);
+    buffer->insert(buffer->end(), bytes, bytes + sizeof(value));
+}
+
+void appendTemplateU32(std::vector<unsigned char>* buffer, unsigned int value) {
+    const unsigned char* bytes = reinterpret_cast<const unsigned char*>(&value);
+    buffer->insert(buffer->end(), bytes, bytes + sizeof(value));
+}
+
+void appendTemplateS16(std::vector<unsigned char>* buffer, short value) {
+    const unsigned char* bytes = reinterpret_cast<const unsigned char*>(&value);
+    buffer->insert(buffer->end(), bytes, bytes + sizeof(value));
+}
+
+void appendTemplateText(std::vector<unsigned char>* buffer, const std::wstring& text) {
+    // 对话框模板中的字符串均为 null 结尾的宽字符串，不能带长度前缀。
+    const unsigned char* bytes = reinterpret_cast<const unsigned char*>(text.c_str());
+    buffer->insert(buffer->end(), bytes, bytes + (text.size() + 1) * sizeof(wchar_t));
+}
+
+void alignTemplateDword(std::vector<unsigned char>* buffer) {
+    while (buffer->size() % 4 != 0) buffer->push_back(0);
+}
+
+void appendTemplateItem(std::vector<unsigned char>* buffer, unsigned int style, short x, short y, short cx,
+                        short cy, unsigned short id, unsigned short class_atom, const std::wstring& text) {
+    alignTemplateDword(buffer);
+    appendTemplateU32(buffer, style);
+    appendTemplateU32(buffer, 0);
+    appendTemplateS16(buffer, x);
+    appendTemplateS16(buffer, y);
+    appendTemplateS16(buffer, cx);
+    appendTemplateS16(buffer, cy);
+    appendTemplateU16(buffer, id);
+    appendTemplateU16(buffer, 0xFFFF);
+    appendTemplateU16(buffer, class_atom);
+    appendTemplateText(buffer, text);
+    appendTemplateU16(buffer, 0);
+}
+
+std::vector<unsigned char> buildSaveProjectTemplate() {
+    // 动态构造对话框模板，避免额外的 .rc 资源与中文编码问题。
+    std::vector<unsigned char> buffer;
+    appendTemplateU32(&buffer, DS_MODALFRAME | DS_SETFONT | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU);
+    appendTemplateU32(&buffer, 0);
+    appendTemplateU16(&buffer, 7);
+    appendTemplateS16(&buffer, 0);
+    appendTemplateS16(&buffer, 0);
+    appendTemplateS16(&buffer, 226);
+    appendTemplateS16(&buffer, 104);
+    appendTemplateU16(&buffer, 0);
+    appendTemplateU16(&buffer, 0);
+    appendTemplateText(&buffer, L"保存项目");
+    appendTemplateU16(&buffer, 9);
+    appendTemplateText(&buffer, L"Microsoft YaHei UI");
+    alignTemplateDword(&buffer);
+
+    const unsigned int child = WS_CHILD | WS_VISIBLE;
+    const unsigned short static_class = 0x0082;
+    const unsigned short edit_class = 0x0081;
+    const unsigned short button_class = 0x0080;
+    appendTemplateItem(&buffer, child | SS_LEFT, 10, 12, 50, 12, 1004, static_class, L"项目名");
+    appendTemplateItem(&buffer, child | WS_TABSTOP | WS_BORDER | ES_AUTOHSCROLL, 66, 10, 148, 15,
+                       kSaveProjectNameId, edit_class, L"");
+    appendTemplateItem(&buffer, child | SS_LEFT, 10, 40, 50, 12, 1005, static_class, L"保存位置");
+    appendTemplateItem(&buffer, child | WS_TABSTOP | WS_BORDER | ES_AUTOHSCROLL, 66, 38, 108, 15,
+                       kSaveProjectDirId, edit_class, L"");
+    appendTemplateItem(&buffer, child | WS_TABSTOP | BS_PUSHBUTTON, 180, 38, 34, 15, kSaveProjectBrowseId,
+                       button_class, L"浏览...");
+    appendTemplateItem(&buffer, child | WS_TABSTOP | BS_DEFPUSHBUTTON, 66, 68, 54, 18, IDOK, button_class, L"确定");
+    appendTemplateItem(&buffer, child | WS_TABSTOP | BS_PUSHBUTTON, 126, 68, 54, 18, IDCANCEL, button_class, L"取消");
+    return buffer;
+}
+
+struct SaveProjectDialogParams {
+    std::string initial_name;
+    std::string initial_dir;
+    std::string name;
+    std::string dir;
+};
+
+INT_PTR CALLBACK saveProjectDialogProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
+    SaveProjectDialogParams* params =
+        reinterpret_cast<SaveProjectDialogParams*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+    switch (msg) {
+        case WM_INITDIALOG: {
+            params = reinterpret_cast<SaveProjectDialogParams*>(lparam);
+            SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(params));
+            SetDlgItemTextW(hwnd, kSaveProjectNameId, utf8ToWide(params->initial_name).c_str());
+            SetDlgItemTextW(hwnd, kSaveProjectDirId, utf8ToWide(params->initial_dir).c_str());
+            SetFocus(GetDlgItem(hwnd, kSaveProjectNameId));
+            return TRUE;
+        }
+        case WM_COMMAND:
+            switch (LOWORD(wparam)) {
+                case IDOK: {
+                    wchar_t name[512] = {};
+                    wchar_t dir[1024] = {};
+                    GetDlgItemTextW(hwnd, kSaveProjectNameId, name, 512);
+                    GetDlgItemTextW(hwnd, kSaveProjectDirId, dir, 1024);
+                    params->name = wideToUtf8(name);
+                    params->dir = wideToUtf8(dir);
+                    EndDialog(hwnd, IDOK);
+                    return TRUE;
+                }
+                case IDCANCEL:
+                    EndDialog(hwnd, IDCANCEL);
+                    return TRUE;
+                case kSaveProjectBrowseId: {
+                    wchar_t dir[1024] = {};
+                    GetDlgItemTextW(hwnd, kSaveProjectDirId, dir, 1024);
+                    std::string chosen;
+                    if (pickProjectDirectory(hwnd, wideToUtf8(dir), &chosen)) {
+                        SetDlgItemTextW(hwnd, kSaveProjectDirId, utf8ToWide(chosen).c_str());
+                    }
+                    return TRUE;
+                }
+                default:
+                    break;
+            }
+            return FALSE;
+        case WM_CLOSE:
+            EndDialog(hwnd, IDCANCEL);
+            return TRUE;
+        default:
+            break;
+    }
+    return FALSE;
+}
+
+bool showSaveProjectDialog(HWND owner, const std::string& initial_name, const std::string& initial_dir,
+                           std::string* out_name, std::string* out_dir) {
+    // 弹出「项目名 + 保存位置」模态对话框；返回是否确认。
+    SaveProjectDialogParams params;
+    params.initial_name = initial_name;
+    params.initial_dir = initial_dir;
+    const std::vector<unsigned char> tmpl = buildSaveProjectTemplate();
+    const INT_PTR result = DialogBoxIndirectParamW(
+        GetModuleHandleW(nullptr), reinterpret_cast<LPCDLGTEMPLATEW>(const_cast<unsigned char*>(tmpl.data())),
+        owner, saveProjectDialogProc, reinterpret_cast<LPARAM>(&params));
+    if (result == -1) {
+        LOG_FILE_WARN("save project dialog creation failed: {}", static_cast<int>(GetLastError()));
+        return false;
+    }
+    if (result != IDOK) return false;
+    if (out_name) *out_name = params.name;
+    if (out_dir) *out_dir = params.dir;
+    return true;
+}
+
 }  // namespace detail_editorproject
 using namespace detail_editorproject;
 
@@ -119,10 +346,15 @@ void EditorApp::resetAfterWorldLoaded() {
     syncSunAngles();
     sun_last_state_ = world_.sun();
     sun_change_active_ = false;
+    sky_last_state_ = world_.sky();
+    sky_change_active_ = false;
+    sky_selected_ = false;
+    sky_icon_hover_ = false;
     const auto& regions = world_.regions().regions();
     active_region_id_ = regions.size() > 1 ? regions[1].id : 0;
     selected_object_id_ = 0;
     selected_light_ = -1;
+    sun_selected_ = false;
     undo_stack_.clear();
     dragging_object_ = false;
     dragging_light_ = false;
@@ -178,7 +410,6 @@ void EditorApp::createNewMap() {
         setStatusTransient(trf(Str::StatusProjectSaveFailed, "new map"), 3.0f);
         return;
     }
-    fresh.sun() = world_.sun();
     const std::string scene_text = fresh.saveSceneToString();
     const std::string base = std::string(tr(Str::MapNamePrefix)) + " " +
                              std::to_string(project_.maps().size() + 1);
@@ -226,7 +457,6 @@ bool EditorApp::saveProjectToFile(const std::string& path) {
     syncActiveMap();
     const std::filesystem::path project_file = std::filesystem::u8path(path);
     const std::string stem = project_file.stem().u8string();
-    if (!stem.empty()) project_.setName(stem);
     const bool same_file =
         !project_path_.empty() &&
         std::filesystem::u8path(project_path_).lexically_normal() == project_file.lexically_normal();
@@ -284,17 +514,28 @@ void EditorApp::saveProject() {
     saveProjectWithDialog();
 }
 
-void EditorApp::saveProjectWithDialog() {
-    std::string initial;
-    if (!project_path_.empty()) {
-        initial = project_path_;
-    } else {
-        initial = sanitizeFileStem(project_.name().empty() ? tr(Str::DefaultProjectName) : project_.name());
-        initial += ".stgproj";
+void EditorApp::saveProjectWithDialog() { openProjectDialog(ProjectDialogMode::Save); }
+
+bool EditorApp::saveProjectAsName(const std::string& parent_dir, const std::string& name) {
+    const std::string trimmed = trimText(name);
+    if (trimmed.empty()) {
+        setStatus(tr(Str::StatusNameEmpty));
+        return false;
     }
-    std::string path;
-    if (!pickProjectFile(static_cast<HWND>(window_.handle()), true, initial, &path)) return;
-    saveProjectToFile(path);
+    if (parent_dir.empty()) return false;
+    project_.setName(trimmed);
+    const std::string folder_name = toPascalCase(trimmed);
+    const std::filesystem::path project_dir =
+        std::filesystem::u8path(parent_dir) / std::filesystem::u8path(folder_name);
+    const std::filesystem::path project_file = project_dir / std::filesystem::u8path(folder_name + ".stgproj");
+    std::error_code ec;
+    std::filesystem::create_directories(project_dir, ec);
+    const std::string path = project_file.u8string();
+    if (ec) {
+        setStatusTransient(trf(Str::StatusProjectSaveFailed, path.c_str()), 3.0f);
+        return false;
+    }
+    return saveProjectToFile(path);
 }
 
 void EditorApp::newProject() {
@@ -303,7 +544,6 @@ void EditorApp::newProject() {
         setStatusTransient(trf(Str::StatusProjectSaveFailed, "new project"), 3.0f);
         return;
     }
-    fresh.sun() = world_.sun();
     const std::string scene_text = fresh.saveSceneToString();
     project_.clear();
     project_.setName(tr(Str::DefaultProjectName));
@@ -320,11 +560,7 @@ void EditorApp::newProject() {
     setStatusTransient(tr(Str::StatusProjectCreated), 3.0f);
 }
 
-void EditorApp::loadProjectWithDialog() {
-    std::string path;
-    if (!pickProjectFile(static_cast<HWND>(window_.handle()), false, project_path_, &path)) return;
-    loadProjectFromFile(path);
-}
+void EditorApp::loadProjectWithDialog() { openProjectDialog(ProjectDialogMode::Load); }
 
 }  // namespace editor
 }  // namespace cec

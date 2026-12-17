@@ -1,4 +1,4 @@
-#include "cec/core/scene/RegionMap.h"
+#include "scene/RegionMap.h"
 
 #include <algorithm>
 #include <cmath>
@@ -7,8 +7,8 @@
 #include <utility>
 #include <vector>
 
-#include "cec/core/diagnostics/Log.h"
-#include "cec/core/scene/Terrain.h"
+#include "diagnostics/Log.h"
+#include "scene/Terrain.h"
 
 namespace cec {
 namespace core {
@@ -268,6 +268,20 @@ int RegionMap::createRegionAuto(const std::string& name) {
         if (!used(candidate)) return createRegion(name, candidate);
     }
     return createRegion(name, paletteColor(next_index));
+}
+
+bool RegionMap::removeRegion(int id) {
+    if (id == 0) return false;
+    auto it = std::find_if(regions_.begin(), regions_.end(),
+                           [id](const RegionInfo& r) { return r.id == id; });
+    if (it == regions_.end()) return false;
+    regions_.erase(it);
+    for (int& cell : cells_) {
+        if (cell == id) cell = 0;
+    }
+    if (highlight_region_ == id) highlight_region_ = 0;
+    markDirty();
+    return true;
 }
 
 const RegionInfo* RegionMap::find(int id) const {
