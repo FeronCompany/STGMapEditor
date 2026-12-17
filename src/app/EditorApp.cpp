@@ -629,9 +629,22 @@ void EditorApp::handleInput() {
     // 鼠标消息频率（~125Hz）与渲染帧率不一致，直接用 delta 会在画面上出现一帧大、一帧小的台阶。
     // 这里把增量先累积，再按时间常数摊平到多帧，手感明显更顺。
     const float dt = core::clampf(input_.delta_time, 0.001f, 0.05f);
+    // 正在数值输入框里打字时，屏蔽所有快捷键与相机移动，避免输入 "3" 反而切了工具。
+    const bool typing = ui_.isEditingText();
     if (m.right) {
         orbit_pending_x_ += static_cast<float>(m.delta_x);
         orbit_pending_y_ += static_cast<float>(m.delta_y);
+        // 类 UE5 运镜：按住右键时方向键转动视角（左右偏航、上下俯仰），Shift 加速。
+        // 与鼠标右键拖动共用平滑队列与绕相机自身旋转逻辑，视点位置保持不变。
+        if (!typing && !input_.ctrl && !input_.alt) {
+            const float boost = input_.shift ? 2.0f : 1.0f;
+            const float yaw_px_per_s = 300.0f * boost;    // 300px/s * 0.006 rad/px ≈ 1.8 rad/s
+            const float pitch_px_per_s = 240.0f * boost;  // 240px/s * 0.005 rad/px ≈ 1.2 rad/s
+            if (input_.key_down[VK_LEFT]) orbit_pending_x_ -= yaw_px_per_s * dt;
+            if (input_.key_down[VK_RIGHT]) orbit_pending_x_ += yaw_px_per_s * dt;
+            if (input_.key_down[VK_UP]) orbit_pending_y_ -= pitch_px_per_s * dt;
+            if (input_.key_down[VK_DOWN]) orbit_pending_y_ += pitch_px_per_s * dt;
+        }
         orbiting_ = true;
     } else {
         orbiting_ = false;
@@ -676,16 +689,22 @@ void EditorApp::handleInput() {
         }
     }
 
-    // 正在数值输入框里打字时，屏蔽所有快捷键与相机移动，避免输入 "3" 反而切了工具。
-    const bool typing = ui_.isEditingText();
-
     // 按住 Ctrl 时（如 Ctrl+S 保存）暂时屏蔽 WASD/QE 的相机移动，避免组合键顺带把视角推走。
     if (!typing && !input_.ctrl) {
-        core::Vec3 forward = camera_.target - camera_.position();
-        forward.y = 0.0f;
-        forward = core::normalize(forward);
-        core::Vec3 right = core::normalize(core::cross(forward, core::Vec3(0.0f, 1.0f, 0.0f)));
-        float speed = camera_.distance * 0.9f * input_.delta_time * camera_move_speed_;
+        const core::Vec3 view_delta = camera_.target - camera_.position();
+        core::Vec3 forward_h = view_delta;
+        forward_h.y = 0.0f;
+        forward_h = core::normalize(forward_h);
+        core::Vec3 right = core::normalize(core::cross(forward_h, core::Vec3(0.0f, 1.0f, 0.0f)));
+        // 类 UE5 飞行：按住右键时 W/S 沿完整视线方向前进/后退（含俯仰），Shift 加速；
+        // 未按右键时保持原来的水平移动行为。
+        core::Vec3 forward = forward_h;
+        float boost = 1.0f;
+        if (m.right) {
+            if (core::length(view_delta) > 1e-5f) forward = core::normalize(view_delta);
+            if (input_.shift) boost = 2.5f;
+        }
+        float speed = camera_.distance * 0.9f * input_.delta_time * camera_move_speed_ * boost;
         core::Vec3 move(0.0f);
         if (input_.key_down['W']) move += forward;
         if (input_.key_down['S']) move -= forward;
