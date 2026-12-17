@@ -44,8 +44,12 @@ public:
 
     DirectionalLight& sun() { return sun_; }
     const DirectionalLight& sun() const { return sun_; }
-    // 地图是否已布置太阳；未布置时天空全黑且没有太阳光与大气效果。
+    // 地图是否已布置太阳；未布置时没有太阳光与太阳可见外观。
     bool hasSun() const { return sun_.enabled; }
+    SkyEffect& sky() { return sky_; }
+    const SkyEffect& sky() const { return sky_; }
+    // 地图是否已添加天空效果；未添加时天空全黑且没有云层与太阳外观。
+    bool hasSky() const { return sky_.enabled; }
     std::vector<Light>& lights() { return lights_; }
     const std::vector<Light>& lights() const { return lights_; }
     Light& addLight(LightType type, const Vec3& position);
@@ -76,6 +80,7 @@ private:
     RegionMap region_map_;
     std::vector<std::shared_ptr<Actor>> actors_;
     DirectionalLight sun_;
+    SkyEffect sky_;
     std::vector<Light> lights_;
     Mesh primitives_[static_cast<int>(PrimitiveKind::Count)];
     int next_actor_id_ = 1;

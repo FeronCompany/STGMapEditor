@@ -23,6 +23,21 @@ struct DirectionalLight {
     float ray_density = 0.5f; // 光芒密度（0~1）
 };
 
+// 云层外观参数（属于天空效果的一部分，全部可在编辑器中调节）。
+struct CloudSettings {
+    float size = 1.0f;       // 云朵大小（0.2~3，越大云团越大）
+    float density = 0.55f;   // 云量（0~1，越大覆盖越密）
+    float thickness = 0.55f; // 厚度（0~1，越厚越不透明、明暗层次越深）
+    float clarity = 0.55f;   // 清晰度（0~1，越高边缘越锐利）
+    Vec3 color = Vec3(1.0f, 0.98f, 0.94f);  // 云朵主色（sRGB 近似）
+};
+
+// 天空效果整体：天空渐变、太阳可见外观与云层由一个实体统一控制，可整体添加/删除。
+struct SkyEffect {
+    bool enabled = false;  // 地图是否已添加天空效果（未添加时天空全黑、无太阳外观与云层）
+    CloudSettings clouds;
+};
+
 enum class LightType { Point = 0, Spot, Directional };
 
 struct Light {
@@ -90,6 +105,13 @@ struct ShadeEnv {
     float sun_rays = 0.25f;        // 太阳边缘毛刺/散射光芒强度（0~1）
     float sun_ray_length = 0.3f;   // 光芒长度（0~1）
     float sun_ray_density = 0.5f;  // 光芒密度（0~1）
+    // 云层参数（由世界天空效果提供；cloud_density <= 0 表示不绘制云层）
+    Vec3 cloud_color = Vec3(1.0f, 0.98f, 0.94f);  // 云朵颜色（线性）
+    float cloud_size = 1.0f;
+    float cloud_density = 0.0f;
+    float cloud_thickness = 0.55f;
+    float cloud_clarity = 0.55f;
+    float cloud_light = 0.0f;  // 云层受光强度（有太阳取太阳强度，仅天空时用默认日光）
     GroundOverlay overlay;
 };
 
@@ -133,6 +155,10 @@ struct CEC_CORE_API FrameBuffer {
     void clear(const Vec3& c);
     // 填充天空渐变并重置深度缓冲，作为每帧的 begin 使用。
     void fillSkyGradient(const Vec3& zenith, const Vec3& horizon, const Vec3& ground);
+    // 天穹渐变：按相机视线仰角着色（抬头为天顶色、地平线处为地平线色、低头为地面色），
+    // 同时清空深度缓冲，供天空与云层在同一穹顶上绘制。
+    void fillSkyDome(const Vec3& zenith_srgb, const Vec3& horizon_srgb, const Vec3& ground_srgb,
+                     const Vec3& forward, const Vec3& right, const Vec3& up, float tan_half_fov_y, float aspect);
     // 在已填充的天空上叠加太阳圆盘与散射光晕（CPU 渲染路径）。
     // forward/right/up 为相机世界空间基向量；tan_half_fov_y 与 aspect 对应投影；
     // to_sun 为指向太阳的单位方向。
@@ -140,6 +166,11 @@ struct CEC_CORE_API FrameBuffer {
                     const Vec3& to_sun, const Vec3& disc_color, const Vec3& halo_color, float brightness,
                     float disc_scale, float halo_scale, float halo_alpha, float rays, float ray_length,
                     float ray_density);
+    // 在已填充的天空上叠加云层（CPU 渲染路径，与 GPU 天空着色器使用同一套参数与近似公式）。
+    // forward/right/up 为相机世界空间基向量；tan_half_fov_y 与 aspect 对应投影；
+    // env 提供相机位置、太阳参数、天空颜色与云层设置。
+    void drawSkyClouds(const ShadeEnv& env, const Vec3& forward, const Vec3& right, const Vec3& up,
+                       float tan_half_fov_y, float aspect);
     // 轻量 FXAA：只对高对比像素按边缘方向做加权平均，消掉几何边缘与材质色带的锯齿。
     void applyAntiAlias(float threshold = 0.055f);
 

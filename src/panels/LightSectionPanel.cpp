@@ -28,6 +28,7 @@ LightSectionPanel::LightSectionPanel(EditorApp* app) : app_(app) {
     for (int i = 0; i < 4; ++i) {
         sun_swatch_colors_[i] = kSunPresets[i];
         light_swatch_colors_[i] = kLightPresets[i];
+        cloud_swatch_colors_[i] = kCloudPresets[i];
     }
 
     header_sun_ = static_cast<core::UiHeader*>(addChild(std::make_unique<core::UiHeader>("")));
@@ -37,10 +38,17 @@ LightSectionPanel::LightSectionPanel(EditorApp* app) : app_(app) {
         if (sun.enabled) return;  // 每个地图只能布置一个太阳
         app_->pushUndo(Str::UndoPlaceSun);
         sun.enabled = true;
+        if (!app_->world_.sky().enabled) {
+            // 布置太阳时一并补上天空效果，保证与原有效果一致（之后仍可单独删除/添加天空）。
+            app_->world_.sky().enabled = true;
+            app_->sky_last_state_ = app_->world_.sky();
+            app_->sky_change_active_ = false;
+        }
         app_->applySolarDirection();
         app_->selected_object_id_ = 0;
         app_->selected_light_ = -1;
         app_->light_axes_hidden_ = false;
+        app_->sky_selected_ = false;
         app_->sun_selected_ = true;
         app_->sun_last_state_ = app_->world_.sun();
         app_->setStatus(tr(Str::StatusSunPlaced));
@@ -65,6 +73,47 @@ LightSectionPanel::LightSectionPanel(EditorApp* app) : app_(app) {
         swatch->setOnClick([this, i]() { app_->world_.sun().color = kSunPresets[i]; });
     }
     sun_picker_ = static_cast<core::UiColorPicker*>(addChild(std::make_unique<core::UiColorPicker>(nullptr)));
+
+    // 天空效果（含云层）：整体可添加/删除，云层参数全部可调。
+    header_sky_ = static_cast<core::UiHeader*>(addChild(std::make_unique<core::UiHeader>("")));
+    add_sky_button_ = static_cast<core::UiButton*>(addChild(std::make_unique<core::UiButton>("")));
+    add_sky_button_->setOnClick([this]() {
+        core::SkyEffect& sky = app_->world_.sky();
+        if (sky.enabled) return;  // 每个地图只能添加一个天空效果
+        app_->pushUndo(Str::UndoAddSky);
+        sky.enabled = true;
+        app_->sky_last_state_ = app_->world_.sky();
+        app_->sky_change_active_ = false;
+        // 添加后立即选中天空效果，直接在面板中编辑云层参数。
+        app_->selected_object_id_ = 0;
+        app_->selected_light_ = -1;
+        app_->sun_selected_ = false;
+        app_->sun_direction_active_ = false;
+        app_->sun_drag_ring_ = -1;
+        app_->sun_hover_ring_ = -1;
+        app_->light_axes_hidden_ = false;
+        app_->sky_selected_ = true;
+        app_->setStatus(tr(Str::StatusSkyAdded));
+    });
+    hint_sky_pick_ = static_cast<core::UiLabel*>(addChild(std::make_unique<core::UiLabel>("", 12)));
+    delete_sky_button_ = static_cast<core::UiButton*>(addChild(std::make_unique<core::UiButton>("")));
+    delete_sky_button_->setOnClick([this]() { app_->deleteSky(); });
+    cloud_size_slider_ = static_cast<core::UiSlider*>(addChild(std::make_unique<core::UiSlider>(nullptr, 0.2f, 3.0f)));
+    cloud_density_slider_ =
+        static_cast<core::UiSlider*>(addChild(std::make_unique<core::UiSlider>(nullptr, 0.0f, 1.0f)));
+    cloud_thickness_slider_ =
+        static_cast<core::UiSlider*>(addChild(std::make_unique<core::UiSlider>(nullptr, 0.0f, 1.0f)));
+    cloud_clarity_slider_ =
+        static_cast<core::UiSlider*>(addChild(std::make_unique<core::UiSlider>(nullptr, 0.0f, 1.0f)));
+    header_cloud_tint_ = static_cast<core::UiHeader*>(addChild(std::make_unique<core::UiHeader>("")));
+    for (int i = 0; i < 4; ++i) {
+        core::UiColorSwatch* swatch = static_cast<core::UiColorSwatch*>(
+            addChild(std::make_unique<core::UiColorSwatch>(&cloud_swatch_colors_[i])));
+        cloud_swatches_[i] = swatch;
+        swatch->setOnClick([this, i]() { app_->world_.sky().clouds.color = kCloudPresets[i]; });
+    }
+    cloud_picker_ = static_cast<core::UiColorPicker*>(addChild(std::make_unique<core::UiColorPicker>(nullptr)));
+
     separator_ = static_cast<core::UiSeparator*>(addChild(std::make_unique<core::UiSeparator>()));
     header_lights_ = static_cast<core::UiHeader*>(addChild(std::make_unique<core::UiHeader>("")));
 
@@ -332,6 +381,7 @@ void LightSectionPanel::drawSelf(core::Ui& ui) {
 
         delete_sun_button_->setBounds(cx, cy, cw, 22);
         delete_sun_button_->setLabel(tr(Str::ButtonDeleteSun));
+        cy += 30;
     } else if (has_selected) {
         header_light_type_->setBounds(cx, cy, cw, 0);
         header_light_type_->setText(tr(Str::HeaderLightType));
@@ -419,6 +469,79 @@ void LightSectionPanel::drawSelf(core::Ui& ui) {
 
         delete_light_button_->setBounds(cx, cy, cw, 22);
         delete_light_button_->setLabel(tr(Str::ButtonDeleteLight));
+        cy += 30;
+    }
+
+    // 天空效果（含云层）：整体添加/删除；选中地图上的云朵图标后才展示云层参数面板。
+    const bool has_sky = app_->world_.sky().enabled;
+    const bool sky_selected = has_sky && app_->sky_selected_;
+    header_sky_->visible = true;
+    add_sky_button_->visible = !has_sky;
+    hint_sky_pick_->visible = has_sky && !sky_selected;
+    delete_sky_button_->visible = sky_selected;
+    cloud_size_slider_->visible = sky_selected;
+    cloud_density_slider_->visible = sky_selected;
+    cloud_thickness_slider_->visible = sky_selected;
+    cloud_clarity_slider_->visible = sky_selected;
+    header_cloud_tint_->visible = sky_selected;
+    for (int i = 0; i < 4; ++i) cloud_swatches_[i]->visible = sky_selected;
+    cloud_picker_->visible = sky_selected;
+
+    header_sky_->setBounds(cx, cy, cw, 0);
+    header_sky_->setText(tr(Str::HeaderSky));
+    cy += 16;
+    if (!has_sky) {
+        add_sky_button_->setBounds(cx, cy, cw, 24);
+        add_sky_button_->setLabel(tr(Str::ButtonAddSky));
+        cy += 32;
+    } else if (!sky_selected) {
+        hint_sky_pick_->setBounds(cx, cy, cw, 0);
+        hint_sky_pick_->setText(tr(Str::HintSkyPick));
+        hint_sky_pick_->setColorOverride(true, theme::palette().text_faint);
+        cy += 20;
+    } else {
+        core::CloudSettings& clouds = app_->world_.sky().clouds;
+
+        cloud_size_slider_->setBounds(cx, cy, cw, 28);
+        cloud_size_slider_->setLabel(tr(Str::SliderCloudSize));
+        cloud_size_slider_->setSuffix("");
+        cloud_size_slider_->setRange(0.2f, 3.0f);
+        cloud_size_slider_->setValue(&clouds.size);
+        cy += 30;
+
+        cloud_density_slider_->setBounds(cx, cy, cw, 28);
+        cloud_density_slider_->setLabel(tr(Str::SliderCloudDensity));
+        cloud_density_slider_->setSuffix("");
+        cloud_density_slider_->setRange(0.0f, 1.0f);
+        cloud_density_slider_->setValue(&clouds.density);
+        cy += 30;
+
+        cloud_thickness_slider_->setBounds(cx, cy, cw, 28);
+        cloud_thickness_slider_->setLabel(tr(Str::SliderCloudThickness));
+        cloud_thickness_slider_->setSuffix("");
+        cloud_thickness_slider_->setRange(0.0f, 1.0f);
+        cloud_thickness_slider_->setValue(&clouds.thickness);
+        cy += 30;
+
+        cloud_clarity_slider_->setBounds(cx, cy, cw, 28);
+        cloud_clarity_slider_->setLabel(tr(Str::SliderCloudClarity));
+        cloud_clarity_slider_->setSuffix("");
+        cloud_clarity_slider_->setRange(0.0f, 1.0f);
+        cloud_clarity_slider_->setValue(&clouds.clarity);
+        cy += 30;
+
+        header_cloud_tint_->setBounds(cx, cy, cw, 0);
+        header_cloud_tint_->setText(tr(Str::HeaderCloudTint));
+        cy += 14;
+
+        for (int i = 0; i < 4; ++i) cloud_swatches_[i]->setBounds(cx + i * 30, cy, 24, 18);
+        cloud_picker_->setBounds(cx + 4 * 30 + 4, cy, 24, 18);
+        cloud_picker_->setColor(&clouds.color);
+        cy += 22;
+
+        delete_sky_button_->setBounds(cx, cy, cw, 22);
+        delete_sky_button_->setLabel(tr(Str::ButtonDeleteSky));
+        cy += 30;
     }
 
     show_gizmos_box_->setBounds(cx, app_->left_panel_.y + app_->left_panel_.h - 28, cw, 18);

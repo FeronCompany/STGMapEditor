@@ -167,28 +167,39 @@ void EditorApp::renderScene() {
     world_.regions().setHighlightRegion(hover_region_id_);
     world_.regions().rebuildIfDirty(world_.terrain());
 
-    frame_.fillSkyGradient(world_.skyZenith(), world_.skyHorizon(), world_.skyGround());
+    const core::Vec3 cam_eye = camera_.position();
+    core::Vec3 cam_fwd = camera_.target - cam_eye;
+    core::Vec3 cam_right(1.0f, 0.0f, 0.0f);
+    core::Vec3 cam_up(0.0f, 1.0f, 0.0f);
+    const float aspect = camera_.viewport_height > 0
+        ? static_cast<float>(camera_.viewport_width) / static_cast<float>(camera_.viewport_height) : 1.0f;
+    const float tan_half = std::tan(camera_.fov_y_deg * 0.5f * core::kDegToRad);
+    bool have_camera_basis = core::length(cam_fwd) > 1e-5f;
+    if (have_camera_basis) {
+        cam_fwd = core::normalize(cam_fwd);
+        cam_right = core::cross(cam_fwd, core::Vec3(0.0f, 1.0f, 0.0f));
+        if (core::length(cam_right) < 1e-5f) cam_right = core::Vec3(1.0f, 0.0f, 0.0f);
+        else cam_right = core::normalize(cam_right);
+        cam_up = core::normalize(core::cross(cam_right, cam_fwd));
+    }
 
-    core::ShadeEnv env = world_.makeShadeEnv(camera_.position());
+    // CPU 渲染路径使用按视线仰角着色的天穹渐变；GPU 路径下 frame_ 不参与显示，保留轻量渐变作为回退底图。
+    if (!rasterizer_.usingGpu() && have_camera_basis) {
+        frame_.fillSkyDome(world_.skyZenith(), world_.skyHorizon(), world_.skyGround(), cam_fwd, cam_right, cam_up,
+                           tan_half, aspect);
+    } else {
+        frame_.fillSkyGradient(world_.skyZenith(), world_.skyHorizon(), world_.skyGround());
+    }
 
-    // CPU 渲染路径：在天空渐变上叠加太阳圆盘与散射光晕（GPU 路径由天空着色器绘制）。
-    {
-        const core::Vec3 cam_eye = camera_.position();
-        core::Vec3 cam_fwd = camera_.target - cam_eye;
-        if (core::length(cam_fwd) > 1e-5f) {
-            cam_fwd = core::normalize(cam_fwd);
-            core::Vec3 cam_right = core::cross(cam_fwd, core::Vec3(0.0f, 1.0f, 0.0f));
-            if (core::length(cam_right) < 1e-5f) cam_right = core::Vec3(1.0f, 0.0f, 0.0f);
-            else cam_right = core::normalize(cam_right);
-            const core::Vec3 cam_up = core::normalize(core::cross(cam_right, cam_fwd));
-            const float aspect = camera_.viewport_height > 0
-                ? static_cast<float>(camera_.viewport_width) / static_cast<float>(camera_.viewport_height) : 1.0f;
-            const float tan_half = std::tan(camera_.fov_y_deg * 0.5f * core::kDegToRad);
-            frame_.drawSkySun(cam_fwd, cam_right, cam_up, tan_half, aspect, -env.sun.direction,
-                              env.sun_disc_color, env.sun_halo_color, env.sun_brightness,
-                              env.sun_disc_scale, env.sun_halo_scale, env.sun_halo_alpha, env.sun_rays,
-                              env.sun_ray_length, env.sun_ray_density);
-        }
+    core::ShadeEnv env = world_.makeShadeEnv(cam_eye);
+
+    // CPU 渲染路径：在天空穹顶上叠加太阳圆盘、散射光晕与云层（GPU 路径由天空着色器绘制）。
+    if (!rasterizer_.usingGpu() && have_camera_basis) {
+        frame_.drawSkySun(cam_fwd, cam_right, cam_up, tan_half, aspect, -env.sun.direction,
+                          env.sun_disc_color, env.sun_halo_color, env.sun_brightness,
+                          env.sun_disc_scale, env.sun_halo_scale, env.sun_halo_alpha, env.sun_rays,
+                          env.sun_ray_length, env.sun_ray_density);
+        frame_.drawSkyClouds(env, cam_fwd, cam_right, cam_up, tan_half, aspect);
     }
 
     // 近景太阳阴影级联：跟随相机目标收紧正交范围，大幅提高近距离物体接触阴影的纹素密度，
@@ -385,6 +396,7 @@ void EditorApp::renderScene() {
     drawPlacementGhost();
     drawSelectionGizmo();
     if (show_light_gizmos_) drawLightGizmos();
+    if (world_.sky().enabled) drawSkyIcon();
     drawBrushRing();
     drawTransformGizmo();  // 变换 gizmo 最后绘制并关闭深度测试，始终压在最上层
 
@@ -610,6 +622,72 @@ void EditorApp::drawLightGizmos() {
                 const core::Vec3 outer = sun_center + dir * (major ? 18.0f : 14.0f);
                 rasterizer_.drawLine(inner, outer, ray_color, 0.95f, true, 0.0f, 0.0f, 0.0f, major ? 3 : 2);
             }
+        }
+    }
+}
+
+void EditorApp::drawSkyIcon() {
+    if (!world_.sky().enabled) return;
+    const core::Vec3 center = skyIconCenter();
+    const float size = skyIconWorldSize();
+    core::Vec3 cam_fwd = camera_.target - camera_.position();
+    if (core::length(cam_fwd) < 1e-5f) return;
+    cam_fwd = core::normalize(cam_fwd);
+    core::Vec3 cam_right = core::cross(cam_fwd, core::Vec3(0.0f, 1.0f, 0.0f));
+    if (core::length(cam_right) < 1e-4f) cam_right = core::Vec3(1.0f, 0.0f, 0.0f);
+    else cam_right = core::normalize(cam_right);
+    const core::Vec3 cam_up = core::normalize(core::cross(cam_right, cam_fwd));
+
+    auto drawCloud = [&](float scale, const core::Vec3& color, bool depth_test) {
+        const int segments = 48;
+        std::vector<core::Vec3> pts;
+        pts.reserve(static_cast<size_t>(segments));
+        for (int i = 0; i < segments; ++i) {
+            const float t = 6.2831853f * static_cast<float>(i) / static_cast<float>(segments);
+            const float r = 1.0f + 0.20f * std::cos(4.0f * t + 0.6f) + 0.10f * std::cos(7.0f * t - 0.3f) +
+                            0.05f * std::cos(2.0f * t);
+            const float x = std::cos(t) * r * 1.18f * scale * size;
+            float y = std::sin(t) * r * 0.86f * scale * size;
+            if (y < 0.0f) y *= 0.58f;  // 云底压平，云状轮廓更明显
+            pts.push_back(center + cam_right * x + cam_up * y);
+        }
+        core::Mesh mesh;
+        const core::Vec3 nrm = cam_fwd * -1.0f;
+        for (int i = 0; i < segments; ++i) {
+            const core::Vec3& a = pts[static_cast<size_t>(i)];
+            const core::Vec3& b = pts[static_cast<size_t>((i + 1) % segments)];
+            mesh.addTriangle(core::Vertex(center, nrm, color), core::Vertex(a, nrm, color),
+                             core::Vertex(b, nrm, color));
+        }
+        core::Material mat;
+        mat.use_vertex_color = true;
+        mat.unlit = true;
+        mat.specular = 0.0f;
+        mat.double_sided = true;
+        mat.depth_test = depth_test;
+        rasterizer_.drawMesh(mesh, mat);
+    };
+
+    const bool selected = sky_selected_;
+    const bool hover = sky_icon_hover_ || selected;
+    const core::Vec3 outline = selected ? core::Vec3(1.0f, 0.72f, 0.22f)
+                                        : (hover ? core::Vec3(0.55f, 0.82f, 1.0f) : core::Vec3(0.06f, 0.10f, 0.18f));
+    const core::Vec3 fill = selected ? core::Vec3(1.15f, 0.90f, 0.40f)
+                                     : (hover ? core::Vec3(1.05f, 1.15f, 1.25f) : core::Vec3(0.78f, 0.90f, 1.08f));
+    // 深色外轮廓保证在明亮云层上也能看清；悬停/选中时高亮。
+    drawCloud(1.26f, outline, false);
+    drawCloud(1.0f, fill, false);
+
+    if (selected) {
+        const int dashes = 28;
+        const float radius = size * 2.1f;
+        for (int i = 0; i < dashes; ++i) {
+            if (i % 2 != 0) continue;
+            const float a0 = 6.2831853f * static_cast<float>(i) / static_cast<float>(dashes);
+            const float a1 = a0 + (6.2831853f / static_cast<float>(dashes)) * 0.9f;
+            const core::Vec3 p0 = center + cam_right * (std::cos(a0) * radius) + cam_up * (std::sin(a0) * radius);
+            const core::Vec3 p1 = center + cam_right * (std::cos(a1) * radius) + cam_up * (std::sin(a1) * radius);
+            rasterizer_.drawLine(p0, p1, core::Vec3(1.0f, 0.82f, 0.34f), 0.95f, false, 0.0f, 0.0f, 0.0f, 2);
         }
     }
 }

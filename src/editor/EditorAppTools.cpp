@@ -110,8 +110,11 @@ void EditorApp::handleObjectTool() {
             light_drag_undo_ = false;
         }
         dragging_object_ = false;
+        sky_icon_hover_ = false;
         return;
     }
+
+    sky_icon_hover_ = world_.sky().enabled && hitSkyIcon(canvas_x, canvas_y);
 
     // 太阳方向编辑模式：拖动东西/南北旋转线上的滑块直接调整方位角与高度角。
     if (sun_direction_active_) {
@@ -174,6 +177,23 @@ void EditorApp::handleObjectTool() {
     }
 
     if (m.left_pressed) {
+        // 天空/云朵图标：点击选中天空效果并展示云层参数面板。
+        if (world_.sky().enabled && hitSkyIcon(canvas_x, canvas_y)) {
+            sky_selected_ = true;
+            sun_selected_ = false;
+            sun_direction_active_ = false;
+            sun_drag_ring_ = -1;
+            sun_hover_ring_ = -1;
+            selected_object_id_ = 0;
+            selected_light_ = -1;
+            light_axes_hidden_ = false;
+            dragging_object_ = false;
+            dragging_light_ = false;
+            light_drag_active_ = false;
+            object_category_ = ObjectCategory::Light;
+            setStatus(tr(Str::StatusSkySelected));
+            return;
+        }
         // 太阳方向柄：点击进入太阳方向编辑模式，显示东西/南北两条旋转线。
         if (show_light_gizmos_ && world_.sun().enabled) {
             float shx = 0.0f, shy = 0.0f;
@@ -192,6 +212,7 @@ void EditorApp::handleObjectTool() {
             if (hit_sun) {
                 sun_selected_ = true;
                 sun_direction_active_ = true;
+                sky_selected_ = false;
                 selected_object_id_ = 0;
                 selected_light_ = -1;
                 light_axes_hidden_ = false;
@@ -248,6 +269,7 @@ void EditorApp::handleObjectTool() {
             selected_light_ = light_count;
             selected_object_id_ = 0;
             sun_selected_ = false;
+            sky_selected_ = false;
             sun_direction_active_ = false;
             object_category_ = ObjectCategory::Light;
             light_axes_hidden_ = false;
@@ -264,6 +286,7 @@ void EditorApp::handleObjectTool() {
             selected_light_ = picked_light;
             selected_object_id_ = 0;
             sun_selected_ = false;
+            sky_selected_ = false;
             sun_direction_active_ = false;
             sun_drag_ring_ = -1;
             sun_hover_ring_ = -1;
@@ -287,6 +310,7 @@ void EditorApp::handleObjectTool() {
             selected_object_id_ = picked;
             selected_light_ = -1;
             sun_selected_ = false;
+            sky_selected_ = false;
             sun_direction_active_ = false;
             sun_drag_ring_ = -1;
             sun_hover_ring_ = -1;
@@ -306,6 +330,7 @@ void EditorApp::handleObjectTool() {
                 selected_light_ = static_cast<int>(world_.lights().size()) - 1;
                 selected_object_id_ = 0;
                 sun_selected_ = false;
+                sky_selected_ = false;
                 sun_direction_active_ = false;
                 light_axes_hidden_ = false;
                 dragging_light_ = false;
@@ -321,15 +346,17 @@ void EditorApp::handleObjectTool() {
                 selected_object_id_ = obj.id();
                 selected_light_ = -1;
                 sun_selected_ = false;
+                sky_selected_ = false;
                 sun_direction_active_ = false;
                 dragging_object_ = false;
                 setStatus(trf(Str::StatusObjectPlaced, primitiveLabel(static_cast<int>(place_kind_)), obj.id()));
             }
         } else {
-            // 左键点空地：取消所有选中（物体/光源/太阳），并退出太阳方向编辑。
+            // 左键点空地：取消所有选中（物体/光源/太阳/天空），并退出太阳方向编辑。
             selected_object_id_ = 0;
             selected_light_ = -1;
             sun_selected_ = false;
+            sky_selected_ = false;
             sun_direction_active_ = false;
             sun_drag_ring_ = -1;
             sun_hover_ring_ = -1;
@@ -431,6 +458,7 @@ void EditorApp::pushUndo(Str label) {
     snapshot.actors = world_.cloneActors();
     snapshot.lights = world_.lights();
     snapshot.sun = world_.sun();
+    snapshot.sky = world_.sky();
     snapshot.label = label;
     undo_stack_.push_back(std::move(snapshot));
     if (undo_stack_.size() > 24) undo_stack_.erase(undo_stack_.begin());
@@ -443,6 +471,20 @@ void EditorApp::pushUndoWithSun(Str label, const core::DirectionalLight& sun) {
     snapshot.actors = world_.cloneActors();
     snapshot.lights = world_.lights();
     snapshot.sun = sun;
+    snapshot.sky = world_.sky();
+    snapshot.label = label;
+    undo_stack_.push_back(std::move(snapshot));
+    if (undo_stack_.size() > 24) undo_stack_.erase(undo_stack_.begin());
+}
+
+void EditorApp::pushUndoWithSky(Str label, const core::SkyEffect& sky) {
+    Snapshot snapshot;
+    snapshot.heights = world_.terrain().heights();
+    snapshot.cells = world_.regions().cells();
+    snapshot.actors = world_.cloneActors();
+    snapshot.lights = world_.lights();
+    snapshot.sun = world_.sun();
+    snapshot.sky = sky;
     snapshot.label = label;
     undo_stack_.push_back(std::move(snapshot));
     if (undo_stack_.size() > 24) undo_stack_.erase(undo_stack_.begin());
@@ -468,6 +510,25 @@ void EditorApp::pollSunUndo() {
     sun_last_state_ = sun;
 }
 
+void EditorApp::pollSkyUndo() {
+    if (!input_.mouse.left && !ui_.isEditingText()) sky_change_active_ = false;
+    const core::CloudSettings& clouds = world_.sky().clouds;
+    const core::CloudSettings& last = sky_last_state_.clouds;
+    const bool changed =
+        std::fabs(clouds.size - last.size) > 1e-4f || std::fabs(clouds.density - last.density) > 1e-4f ||
+        std::fabs(clouds.thickness - last.thickness) > 1e-4f ||
+        std::fabs(clouds.clarity - last.clarity) > 1e-4f ||
+        std::fabs(clouds.color.x - last.color.x) > 1e-4f ||
+        std::fabs(clouds.color.y - last.color.y) > 1e-4f ||
+        std::fabs(clouds.color.z - last.color.z) > 1e-4f;
+    if (!changed) return;
+    if (!sky_change_active_) {
+        pushUndoWithSky(Str::UndoAdjustSky, sky_last_state_);
+        sky_change_active_ = true;
+    }
+    sky_last_state_ = world_.sky();
+}
+
 void EditorApp::undo() {
     if (undo_stack_.empty()) {
         setStatus(tr(Str::StatusNothingToUndo));
@@ -486,6 +547,9 @@ void EditorApp::undo() {
     syncSunAngles();
     sun_last_state_ = world_.sun();
     sun_change_active_ = false;
+    world_.sky() = snapshot.sky;
+    sky_last_state_ = world_.sky();
+    sky_change_active_ = false;
     setStatus(trf(Str::StatusUndone, tr(snapshot.label)));
     LOG_FILE_INFO("undo {}", tr(snapshot.label));
 }

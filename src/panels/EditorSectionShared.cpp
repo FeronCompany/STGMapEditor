@@ -10,6 +10,8 @@ const core::Vec3 kSunPresets[4] = {core::Vec3(1.0f, 0.95f, 0.86f), core::Vec3(1.
                                    core::Vec3(1.0f, 0.62f, 0.34f), core::Vec3(0.62f, 0.72f, 1.0f)};
 const core::Vec3 kLightPresets[4] = {core::Vec3(1.0f, 0.74f, 0.42f), core::Vec3(0.48f, 0.72f, 1.0f),
                                      core::Vec3(1.0f, 0.36f, 0.32f), core::Vec3(0.72f, 1.0f, 0.62f)};
+const core::Vec3 kCloudPresets[4] = {core::Vec3(1.0f, 0.99f, 0.96f), core::Vec3(1.0f, 0.93f, 0.82f),
+                                     core::Vec3(1.0f, 0.74f, 0.60f), core::Vec3(0.66f, 0.74f, 0.90f)};
 
 std::string trimName(const std::string& name) {
     const size_t first = name.find_first_not_of(" \t\r\n");

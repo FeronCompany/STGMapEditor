@@ -13,6 +13,7 @@ namespace editor {
 extern const core::Vec3 kObjectPresets[6];
 extern const core::Vec3 kSunPresets[4];
 extern const core::Vec3 kLightPresets[4];
+extern const core::Vec3 kCloudPresets[4];
 
 // 去掉名称首尾空白。
 std::string trimName(const std::string& name);

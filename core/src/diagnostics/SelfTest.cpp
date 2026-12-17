@@ -254,6 +254,7 @@ int runCoreSelfTest() {
             legacy.actors().size() == 1 ? legacy.actors()[0]->getComponent<StaticMeshComponent>() : nullptr;
         check(legacy.actors().size() == 1 && legacy_mesh != nullptr && legacy_mesh->mesh() == PrimitiveKind::Cylinder,
               "legacy v5 objects become actors with static mesh component");
+        check(legacy.sky().enabled, "legacy scene with sun gains sky effect");
     }
 
     // --- project multi-map save / load -------------------------------------
@@ -333,6 +334,31 @@ int runCoreSelfTest() {
         check(panel.children().size() == 1, "ui detach shrinks children");
         check(panel.removeChild(sub), "ui remove child returns true");
         check(panel.children().empty(), "ui remove child deletes node");
+    }
+
+    // --- sky effect round trip ----------------------------------------------
+    {
+        world.sky().enabled = true;
+        world.sky().clouds.size = 1.35f;
+        world.sky().clouds.density = 0.7f;
+        world.sky().clouds.thickness = 0.4f;
+        world.sky().clouds.clarity = 0.8f;
+        world.sky().clouds.color = Vec3(0.9f, 0.85f, 0.8f);
+        World sky_loaded;
+        sky_loaded.init(8, 8, 1.0f);
+        check(sky_loaded.loadSceneFromString(world.saveSceneToString()) == 0, "sky scene loaded");
+        check(sky_loaded.sky().enabled && sky_loaded.hasSky(), "sky enabled flag restored");
+        check(std::fabs(sky_loaded.sky().clouds.size - 1.35f) < 0.01f &&
+                  std::fabs(sky_loaded.sky().clouds.density - 0.7f) < 0.01f &&
+                  std::fabs(sky_loaded.sky().clouds.thickness - 0.4f) < 0.01f &&
+                  std::fabs(sky_loaded.sky().clouds.clarity - 0.8f) < 0.01f &&
+                  std::fabs(sky_loaded.sky().clouds.color.x - 0.9f) < 0.01f,
+              "cloud parameters restored");
+        world.sky().enabled = false;
+        World sky_off;
+        sky_off.init(8, 8, 1.0f);
+        check(sky_off.loadSceneFromString(world.saveSceneToString()) == 0 && !sky_off.sky().enabled,
+              "sky removal restored");
     }
 
     std::printf("---- core self test: %d failure(s) ----\n", g_failures);

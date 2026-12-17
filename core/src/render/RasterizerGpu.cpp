@@ -76,6 +76,8 @@ cbuffer Frame : register(b0)
     float4 g_sunHalo;    // rgb=光晕色, a=光晕浓度
     float4 g_sunVisual;  // x=圆盘尺寸系数, y=光晕扩散系数, z=光芒强度
     float4 g_sunRays;    // x=光芒长度, y=光芒密度, z,w=保留
+    float4 g_cloudColor; // rgb=云朵颜色（线性）, a=云层受光强度
+    float4 g_cloudShape; // x=大小 y=密度 z=厚度 w=清晰度
 };
 cbuffer Shadow : register(b2)
 {
@@ -581,6 +583,45 @@ R"(            float factor = 1.0;
     return float4(saturate(col + dither), alpha);
 }
 
+float CloudHash(float2 p)
+{
+    p = frac(p * float2(123.34, 456.21));
+    p += dot(p, p + 45.32);
+    return frac(p.x * p.y);
+}
+float CloudValueNoise(float2 p)
+{
+    float2 i = floor(p);
+    float2 f = frac(p);
+    f = f * f * (3.0 - 2.0 * f);
+    float a = CloudHash(i);
+    float b = CloudHash(i + float2(1.0, 0.0));
+    float c = CloudHash(i + float2(0.0, 1.0));
+    float d = CloudHash(i + float2(1.0, 1.0));
+    return lerp(lerp(a, b, f.x), lerp(c, d, f.x), f.y);
+}
+float CloudFbm(float2 p, int octaves, float detailFade)
+{
+    float sum = 0.0;
+    float amp = 0.5;
+    float norm = 0.0;
+    for (int i = 0; i < octaves; ++i)
+    {
+        float weight = (i < 2) ? 1.0 : detailFade;
+        sum += CloudValueNoise(p) * amp * weight;
+        norm += amp * weight;
+        p = float2(p.x * 1.62 - p.y * 1.21 + 17.3, p.x * 1.21 + p.y * 1.62 + 9.1);
+        amp *= 0.5;
+    }
+    return sum / max(norm, 1e-4);
+}
+float CloudField(float2 p, float detailFade)
+{
+    float2 warp = float2(CloudFbm(p * 0.55 + float2(3.1, 7.7), 2, 1.0),
+                         CloudFbm(p * 0.55 + float2(11.3, 2.4), 2, 1.0)) - 0.5;
+    return CloudFbm(p + warp * 0.9, 5, detailFade);
+}
+
 struct LineIn { float3 pos : POSITION; float4 col : COLOR; float2 offs : TEXCOORD0; };
 struct LineOut { float4 pos : SV_POSITION; float4 col : COLOR; };
 struct SkyOut { float4 pos : SV_POSITION; };
@@ -593,18 +634,25 @@ SkyOut VS_Sky(uint id : SV_VertexID)
 }
 float4 PS_Sky(SkyOut i) : SV_Target
 {
-    float t = saturate(i.pos.y / max(1.0, g_screen.x));
-    const float horizonT = 0.56;
-    float3 c = (t < horizonT)
-        ? lerp(g_skyZenith.rgb, g_skyHorizon.rgb, smoothstep(0.0, 1.0, t / horizonT))
-        : lerp(g_skyHorizon.rgb, g_skyGround.rgb, smoothstep(0.0, 1.0, (t - horizonT) / (1.0 - horizonT)));
-
     // 太阳圆盘与散射光晕：按相机方向与太阳方向的夹角绘制。
     float2 uv = i.pos.xy / float2(max(1.0, g_screen.y), max(1.0, g_screen.x));
     float2 ndc = float2(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
     float tanHalf = g_camRight.w;
     float3 ray = normalize(g_camFwd.xyz + g_camRight.xyz * (ndc.x * tanHalf * g_camUp.w) +
                            g_camUp.xyz * (ndc.y * tanHalf));
+
+    // 天穹渐变：由视线仰角决定天顶 / 地平线 / 地面色，抬头低头都能感到球面天空与地平线。
+    float3 c;
+    if (ray.y >= 0.0)
+    {
+        c = lerp(g_skyHorizon.rgb, g_skyZenith.rgb, smoothstep(0.0, 0.42, ray.y));
+    }
+    else
+    {
+        c = lerp(g_skyHorizon.rgb, g_skyGround.rgb, smoothstep(0.0, 0.28, -ray.y));
+    }
+    c += g_skyHorizon.rgb * (0.08 * (1.0 - smoothstep(0.0, 0.16, abs(ray.y))));
+
     float3 toSun = -normalize(g_sunDir.xyz);
     float ang = acos(clamp(dot(ray, toSun), -1.0, 1.0));
     float discAng = 0.022 * max(0.05, g_sunVisual.x);
@@ -648,6 +696,61 @@ float4 PS_Sky(SkyOut i) : SV_Target
     float3 sun = g_sunDisc.rgb * (disc * 6.5 + core * 1.2 + rayTerm * 1.6) +
                  g_sunHalo.rgb * (glow + rayTerm * g_sunHalo.a * 2.4);
     c += sun * (skyMask * g_sunDisc.a);
+
+    // 云层：放在天穹的球壳上（等效行星半径 + 云层高度），用视线与球壳求交：
+    // 云会沿着穹顶弯曲并在远处汇聚到地平线，形成大天穹与地平线的纵深；再用域扭曲 fbm 噪声生成云形，
+    // 按太阳方向估算自遮挡明暗、厚度不透明度，以及地平线附近的雾化过渡。
+    float cloudDensity = clamp(g_cloudShape.y, 0.0, 1.0);
+    if (cloudDensity > 0.001 && ray.y > -0.002)
+    {
+        const float planetRadius = 12000.0;
+        const float cloudAltitude = 900.0;
+        float3 eye3 = float3(g_eye.x, g_eye.y, g_eye.z);
+        float3 sphereO = eye3 + float3(0.0, planetRadius, 0.0);
+        float shellRadius = planetRadius + cloudAltitude;
+        float b = dot(sphereO, ray);
+        float q = dot(sphereO, sphereO) - shellRadius * shellRadius;
+        float disc = b * b - q;
+        if (disc > 0.0)
+        {
+            float tHit = -b + sqrt(disc);
+            if (tHit > 1.0)
+            {
+                float cloudSize = clamp(g_cloudShape.x, 0.15, 4.0);
+                float cloudThick = clamp(g_cloudShape.z, 0.0, 1.0);
+                float cloudClarity = clamp(g_cloudShape.w, 0.0, 1.0);
+                float3 hit = eye3 + ray * tHit;
+                float2 p = hit.xz / (400.0 * cloudSize);
+                float detailFade = saturate(ray.y * 8.0);
+                float field = CloudField(p, detailFade);
+                float threshold = lerp(0.80, 0.32, cloudDensity);
+                float softness = lerp(0.24, 0.035, cloudClarity) * lerp(1.30, 0.85, cloudThick);
+                float d = smoothstep(threshold - softness, threshold + softness, field);
+                if (d > 0.001)
+                {
+                    float2 sunXZ = toSun.xz;
+                    float sunXZLen = length(sunXZ);
+                    sunXZ = sunXZLen > 1e-4 ? sunXZ / sunXZLen : float2(0.0, 0.0);
+                    float litField = CloudFbm(p + sunXZ * 0.16, 3, detailFade);
+                    float litCover = smoothstep(threshold - softness, threshold + softness, litField);
+                    float selfShadow = exp(-litCover * (0.9 + 2.6 * cloudThick));
+                    float depthTerm = smoothstep(0.0, 1.0, (field - threshold) / max(softness * 2.0 + 0.35, 1e-4));
+                    float ambientFactor = 1.0 - 0.34 * depthTerm * cloudThick;
+                    float sunElev = saturate(toSun.y * 1.4 + 0.08);
+                    float3 skyAmbient = lerp(g_skyHorizon.rgb, g_skyZenith.rgb, 0.55) * 0.58 + 0.02;
+                    float3 direct = g_sunDisc.rgb * (g_cloudColor.a * 0.62 * sunElev * (0.25 + 0.75 * selfShadow));
+                    float3 cloudCol = g_cloudColor.rgb * (skyAmbient * ambientFactor + direct);
+                    float forwardScatter = pow(saturate(dot(ray, toSun)), 10.0);
+                    cloudCol += g_sunDisc.rgb * (forwardScatter * g_sunDisc.a * (0.5 + 0.8 * (1.0 - d)));
+                    float alpha = 1.0 - exp(-d * (0.7 + 3.8 * cloudThick));
+                    alpha *= smoothstep(0.0, 0.045, ray.y);
+                    float haze = 1.0 - smoothstep(0.0, 0.32, ray.y);
+                    cloudCol = lerp(cloudCol, g_skyHorizon.rgb, haze * 0.85);
+                    c = lerp(c, cloudCol, alpha);
+                }
+            }
+        }
+    }
 
     return float4(toneMap(c), 1.0);
 }
@@ -941,6 +1044,7 @@ struct Rasterizer::GpuBackend {
         float shadow_near_grad[3][4];
         float cam_right[4], cam_up[4], cam_fwd[4];
         float sun_disc[4], sun_halo[4], sun_visual[4], sun_rays[4];
+        float cloud_color[4], cloud_shape[4];
     };
     struct DrawCB {
         float albedo[4], draw[4], flags[4];
@@ -1672,6 +1776,10 @@ void Rasterizer::GpuBackend::begin(const ShadeEnv& env, const Mat4& view, const 
     cb.sun_visual[2] = env.sun_rays; cb.sun_visual[3] = 0.0f;
     cb.sun_rays[0] = env.sun_ray_length; cb.sun_rays[1] = env.sun_ray_density;
     cb.sun_rays[2] = 0.0f; cb.sun_rays[3] = 0.0f;
+    cb.cloud_color[0] = env.cloud_color.x; cb.cloud_color[1] = env.cloud_color.y;
+    cb.cloud_color[2] = env.cloud_color.z; cb.cloud_color[3] = env.cloud_light;
+    cb.cloud_shape[0] = env.cloud_size; cb.cloud_shape[1] = env.cloud_density;
+    cb.cloud_shape[2] = env.cloud_thickness; cb.cloud_shape[3] = env.cloud_clarity;
 
     D3D11_MAPPED_SUBRESOURCE mapped = {};
     if (SUCCEEDED(context->Map(cb_frame, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped))) {

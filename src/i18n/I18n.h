@@ -270,6 +270,22 @@ enum class Str {
     ProjectNameLabel,
     DialogEmptyHint,
 
+    HeaderSky,
+    ButtonAddSky,
+    StatusSkyAdded,
+    ButtonDeleteSky,
+    StatusSkyDeleted,
+    SliderCloudSize,
+    SliderCloudDensity,
+    SliderCloudThickness,
+    SliderCloudClarity,
+    HeaderCloudTint,
+    UndoAddSky,
+    UndoDeleteSky,
+    UndoAdjustSky,
+    HintSkyPick,
+    StatusSkySelected,
+
     Count
 };
 

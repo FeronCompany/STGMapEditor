@@ -56,6 +56,7 @@ RightPanelPanel::RightPanelPanel(EditorApp* app) : app_(app) {
                 app_->selected_object_id_ = actor_id;
                 app_->selected_light_ = -1;
                 app_->sun_selected_ = false;
+                app_->sky_selected_ = false;
                 app_->light_axes_hidden_ = false;
                 app_->sun_direction_active_ = false;
                 app_->sun_drag_ring_ = -1;
@@ -68,6 +69,7 @@ RightPanelPanel::RightPanelPanel(EditorApp* app) : app_(app) {
                 app_->selected_light_ = light_index;
                 app_->selected_object_id_ = 0;
                 app_->sun_selected_ = false;
+                app_->sky_selected_ = false;
                 app_->light_axes_hidden_ = false;
                 app_->sun_direction_active_ = false;
                 app_->sun_drag_ring_ = -1;

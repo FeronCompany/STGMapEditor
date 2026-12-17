@@ -97,6 +97,7 @@ private:
         std::vector<std::shared_ptr<core::Actor>> actors;
         std::vector<core::Light> lights;
         core::DirectionalLight sun;
+        core::SkyEffect sky;
         Str label = Str::UndoSculpt;
     };
 
@@ -138,6 +139,7 @@ private:
     void deleteSelectedObject();
     void deleteSelectedLight();
     void deleteSun();
+    void deleteSky();
     void requestDeleteMap();
     void confirmPendingDelete();
     void cancelPendingDelete();
@@ -169,6 +171,12 @@ private:
     core::Vec3 sunDirectionFromAngles(float north_south_deg, float elevation_deg) const;
     void sunAnglesFromDirection(const core::Vec3& direction, float* out_north_south, float* out_elevation) const;
     core::Vec3 sunIconCenter() const;
+    // 天空（云朵）图标：地图上的云朵状图标，点击选中后展示天空/云层参数面板。
+    core::Vec3 skyIconCenter() const;
+    float skyIconWorldSize() const;
+    bool skyIconScreen(float* out_cx, float* out_cy, float* out_radius) const;
+    bool hitSkyIcon(int canvas_x, int canvas_y) const;
+    void drawSkyIcon();
     core::Vec3 sunDirectionHandleWorld() const;
     core::Vec3 sunElevationKnobWorld() const;
     core::Vec3 sunNorthSouthKnobWorld() const;
@@ -209,6 +217,8 @@ private:
     void pushUndo(Str label);
     void pushUndoWithSun(Str label, const core::DirectionalLight& sun);
     void pollSunUndo();
+    void pushUndoWithSky(Str label, const core::SkyEffect& sky);
+    void pollSkyUndo();
     void undo();
     void initDefaultProject();
     void refreshMapLabels();
@@ -317,6 +327,8 @@ private:
     float sun_time_ = 12.0f;         // 太阳时间（UTC 小时，0~24）
     core::DirectionalLight sun_last_state_;
     bool sun_change_active_ = false;
+    core::SkyEffect sky_last_state_;
+    bool sky_change_active_ = false;
 
     bool hover_valid_ = false;
     core::Vec3 hover_point_ = core::Vec3(0.0f);
@@ -327,6 +339,8 @@ private:
     int selected_object_id_ = 0;
     int selected_light_ = -1;
     bool sun_selected_ = false;  // 是否选中了太阳（选中后才展示太阳参数面板）
+    bool sky_selected_ = false;  // 是否选中了天空效果（选中后才展示云层参数面板）
+    bool sky_icon_hover_ = false;  // 鼠标是否悬停在云朵图标上
     bool dragging_object_ = false;
 
     TransformMode transform_mode_ = TransformMode::Move;

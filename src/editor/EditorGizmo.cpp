@@ -212,6 +212,46 @@ core::Vec3 EditorApp::sunIconCenter() const {
     return sunOrbitCenter();
 }
 
+core::Vec3 EditorApp::skyIconCenter() const {
+    // 天空/云朵图标固定在太阳图标旁（不可移动），用于选中天空效果后编辑云层参数。
+    return sunOrbitCenter() + core::Vec3(-52.0f, -6.0f, 0.0f);
+}
+
+float EditorApp::skyIconWorldSize() const {
+    const float dist = core::length(camera_.position() - skyIconCenter());
+    return core::clampf(dist * 0.032f, 4.0f, 44.0f);
+}
+
+bool EditorApp::skyIconScreen(float* out_cx, float* out_cy, float* out_radius) const {
+    const core::Vec3 center = skyIconCenter();
+    float cx = 0.0f, cy = 0.0f;
+    if (!projectToCanvas(center, &cx, &cy)) return false;
+    core::Vec3 fwd = camera_.target - camera_.position();
+    if (core::length(fwd) < 1e-5f) return false;
+    fwd = core::normalize(fwd);
+    core::Vec3 right = core::cross(fwd, core::Vec3(0.0f, 1.0f, 0.0f));
+    if (core::length(right) < 1e-4f) right = core::Vec3(1.0f, 0.0f, 0.0f);
+    else right = core::normalize(right);
+    float hx = 0.0f, hy = 0.0f;
+    if (!projectToCanvas(center + right * (skyIconWorldSize() * 1.9f), &hx, &hy)) return false;
+    const float dx = hx - cx;
+    const float dy = hy - cy;
+    const float radius = std::max(16.0f, std::sqrt(dx * dx + dy * dy));
+    if (out_cx) *out_cx = cx;
+    if (out_cy) *out_cy = cy;
+    if (out_radius) *out_radius = radius;
+    return true;
+}
+
+bool EditorApp::hitSkyIcon(int canvas_x, int canvas_y) const {
+    if (!world_.sky().enabled) return false;
+    float cx = 0.0f, cy = 0.0f, radius = 0.0f;
+    if (!skyIconScreen(&cx, &cy, &radius)) return false;
+    const float dx = static_cast<float>(canvas_x) - cx;
+    const float dy = static_cast<float>(canvas_y) - cy;
+    return dx * dx + dy * dy <= radius * radius;
+}
+
 float EditorApp::sunDirectionHandleLength() const {
     return core::clampf(gizmoLength(sunOrbitCenter()) * 1.1f, 8.0f, 48.0f);
 }

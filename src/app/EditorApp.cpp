@@ -117,6 +117,8 @@ int EditorApp::init(const AppOptions& options) {
     syncSunAngles();
     sun_last_state_ = world_.sun();
     sun_change_active_ = false;
+    sky_last_state_ = world_.sky();
+    sky_change_active_ = false;
 
     const auto& regions = world_.regions().regions();
     active_region_id_ = regions.size() > 1 ? regions[1].id : 0;
@@ -378,6 +380,17 @@ void EditorApp::deleteSun() {
     sun_drag_ring_ = -1;
     sun_hover_ring_ = -1;
     setStatus(tr(Str::StatusSunDeleted));
+}
+
+void EditorApp::deleteSky() {
+    if (!world_.sky().enabled) return;
+    pushUndo(Str::UndoDeleteSky);
+    world_.sky().enabled = false;
+    sky_last_state_ = world_.sky();
+    sky_change_active_ = false;
+    sky_selected_ = false;
+    sky_icon_hover_ = false;
+    setStatus(tr(Str::StatusSkyDeleted));
 }
 
 void EditorApp::requestDeleteMap() {
@@ -715,6 +728,8 @@ void EditorApp::handleInput() {
             deleteSelectedObject();
         } else if (tool_ == ToolMode::Object && sun_selected_) {
             deleteSun();
+        } else if (tool_ == ToolMode::Object && sky_selected_) {
+            deleteSky();
         }
     }
 
@@ -759,6 +774,7 @@ void EditorApp::drawUi() {
     if (theme_index_ != theme::currentIndex()) theme::setIndex(theme_index_);
     applySolarDirection();
     pollSunUndo();
+    pollSkyUndo();
     // 未布置太阳时退出太阳方向编辑模式，避免残留旋转线/手柄交互。
     if (!world_.sun().enabled) {
         sun_selected_ = false;
@@ -766,6 +782,12 @@ void EditorApp::drawUi() {
         sun_drag_ring_ = -1;
         sun_hover_ring_ = -1;
     }
+    // 天空效果被删除后退出其选中状态，避免残留云层参数面板。
+    if (!world_.sky().enabled) {
+        sky_selected_ = false;
+        sky_icon_hover_ = false;
+    }
+    if (tool_ != ToolMode::Object) sky_icon_hover_ = false;
 
     const bool modal_open = confirm_action_ != ConfirmAction::None || about_open_ || settings_open_ ||
                             error_dialog_open_ || project_dialog_mode_ != ProjectDialogMode::None;

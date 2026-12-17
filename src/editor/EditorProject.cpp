@@ -346,6 +346,10 @@ void EditorApp::resetAfterWorldLoaded() {
     syncSunAngles();
     sun_last_state_ = world_.sun();
     sun_change_active_ = false;
+    sky_last_state_ = world_.sky();
+    sky_change_active_ = false;
+    sky_selected_ = false;
+    sky_icon_hover_ = false;
     const auto& regions = world_.regions().regions();
     active_region_id_ = regions.size() > 1 ? regions[1].id : 0;
     selected_object_id_ = 0;
