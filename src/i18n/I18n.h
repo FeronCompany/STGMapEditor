@@ -77,6 +77,8 @@ enum class Str {
     ButtonUndoPaint,
     StatusRegionCreated,
     StatusEraseBrush,
+    ButtonDeleteRegion,
+    StatusRegionDeleted,
 
     HeaderPrimitives,
     CategoryCustom,

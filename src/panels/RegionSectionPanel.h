@@ -38,13 +38,12 @@ private:
     core::UiHeader* header_name_ = nullptr;
     core::UiTextField* name_field_ = nullptr;
     core::UiHeader* header_color_ = nullptr;
-    core::UiColorSwatch* color_swatches_[8] = {};
     core::UiColorPicker* color_picker_ = nullptr;
     core::UiHeader* header_rgb_ = nullptr;
     core::UiNumberField* rgb_fields_[3] = {};
+    core::UiButton* delete_region_button_ = nullptr;
 
     std::string name_edit_;
-    core::Vec3 swatch_colors_[8];
     float rgb_[3] = {0.0f, 0.0f, 0.0f};
     core::Vec3 picker_color_{};
     int picker_region_id_ = 0;  // 调色盘当前对应的行政区，用于 postDraw 回写

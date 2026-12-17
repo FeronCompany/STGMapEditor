@@ -12,8 +12,6 @@ namespace cec {
 namespace editor {
 
 RegionSectionPanel::RegionSectionPanel(EditorApp* app) : app_(app) {
-    for (int i = 0; i < 8; ++i) swatch_colors_[i] = core::RegionMap::paletteColor(i);
-
     header_layer_ = static_cast<core::UiHeader*>(addChild(std::make_unique<core::UiHeader>("")));
     new_region_button_ = static_cast<core::UiButton*>(addChild(std::make_unique<core::UiButton>("")));
     new_region_button_->setOnClick([this]() {
@@ -56,18 +54,6 @@ RegionSectionPanel::RegionSectionPanel(EditorApp* app) : app_(app) {
     name_field_->setOnChange([this](const std::string& value) { applyRegionName(value); });
 
     header_color_ = static_cast<core::UiHeader*>(addChild(std::make_unique<core::UiHeader>("")));
-    for (int i = 0; i < 8; ++i) {
-        core::UiColorSwatch* swatch = static_cast<core::UiColorSwatch*>(
-            addChild(std::make_unique<core::UiColorSwatch>(&swatch_colors_[i])));
-        color_swatches_[i] = swatch;
-        swatch->setOnClick([this, i]() {
-            core::RegionInfo* info = findActiveRegion();
-            if (info) {
-                info->color = core::RegionMap::paletteColor(i);
-                app_->world_.regions().markDirty();
-            }
-        });
-    }
     color_picker_ =
         static_cast<core::UiColorPicker*>(addChild(std::make_unique<core::UiColorPicker>(&picker_color_)));
 
@@ -78,6 +64,16 @@ RegionSectionPanel::RegionSectionPanel(EditorApp* app) : app_(app) {
         rgb_fields_[i] = field;
         field->setOnChange([this](float) { applyRegionColorFromRgb(); });
     }
+
+    delete_region_button_ = static_cast<core::UiButton*>(addChild(std::make_unique<core::UiButton>("")));
+    delete_region_button_->setOnClick([this]() {
+        const int region_id = app_->active_region_id_;
+        if (region_id == 0) return;
+        if (!app_->world_.regions().removeRegion(region_id)) return;
+        const auto& regions = app_->world_.regions().regions();
+        app_->active_region_id_ = regions.size() > 1 ? regions[1].id : 0;
+        app_->setStatus(tr(Str::StatusRegionDeleted));
+    });
 }
 
 core::RegionInfo* RegionSectionPanel::findActiveRegion() {
@@ -207,10 +203,10 @@ void RegionSectionPanel::drawSelf(core::Ui& ui) {
     header_name_->visible = has_active;
     name_field_->visible = has_active;
     header_color_->visible = has_active;
-    for (int i = 0; i < 8; ++i) color_swatches_[i]->visible = has_active;
     color_picker_->visible = has_active;
     header_rgb_->visible = has_active;
     for (int i = 0; i < 3; ++i) rgb_fields_[i]->visible = has_active;
+    delete_region_button_->visible = has_active;
 
     picker_region_id_ = has_active ? active_info->id : 0;
     if (!has_active) return;
@@ -225,8 +221,7 @@ void RegionSectionPanel::drawSelf(core::Ui& ui) {
     header_color_->setBounds(cx, cy, cw, 0);
     header_color_->setText(tr(Str::HeaderColor));
     cy += 18;
-    for (int i = 0; i < 8; ++i) color_swatches_[i]->setBounds(cx + i * 25, cy, 22, 18);
-    color_picker_->setBounds(cx + 8 * 25 + 2, cy, 24, 18);
+    color_picker_->setBounds(cx, cy, 24, 18);
     picker_color_ = active_info->color;
     cy += 30;
 
@@ -238,6 +233,9 @@ void RegionSectionPanel::drawSelf(core::Ui& ui) {
     rgb_[1] = active_info->color.y * 255.0f;
     rgb_[2] = active_info->color.z * 255.0f;
     for (int i = 0; i < 3; ++i) rgb_fields_[i]->setBounds(cx + i * (fw + 6), cy, fw, 18);
+    cy += 26;
+    delete_region_button_->setBounds(cx, cy, cw, 24);
+    delete_region_button_->setLabel(tr(Str::ButtonDeleteRegion));
 }
 
 }  // namespace editor

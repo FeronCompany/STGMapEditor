@@ -48,12 +48,10 @@ private:
     core::UiHeader* header_scale_ = nullptr;
     core::UiNumberField* scale_fields_[3] = {};
     core::UiHeader* header_color_ = nullptr;
-    core::UiColorSwatch* obj_swatches_[6] = {};
     core::UiColorPicker* obj_picker_ = nullptr;
     core::UiButton* delete_btn_ = nullptr;
 
     std::string obj_name_edit_;
-    core::Vec3 obj_swatch_colors_[6];
     float rot_deg_[3] = {0.0f, 0.0f, 0.0f};
     int prim_icon_x_[6] = {};
     int prim_icon_y_[6] = {};

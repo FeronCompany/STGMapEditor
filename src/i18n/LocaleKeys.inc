@@ -61,6 +61,8 @@ const char* const kStrKeys[kStrCount] = {
     "ButtonUndoPaint",
     "StatusRegionCreated",
     "StatusEraseBrush",
+    "ButtonDeleteRegion",
+    "StatusRegionDeleted",
     "HeaderPrimitives",
     "CategoryCustom",
     "HintNoCustomObjects",

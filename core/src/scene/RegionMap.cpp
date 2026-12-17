@@ -270,6 +270,20 @@ int RegionMap::createRegionAuto(const std::string& name) {
     return createRegion(name, paletteColor(next_index));
 }
 
+bool RegionMap::removeRegion(int id) {
+    if (id == 0) return false;
+    auto it = std::find_if(regions_.begin(), regions_.end(),
+                           [id](const RegionInfo& r) { return r.id == id; });
+    if (it == regions_.end()) return false;
+    regions_.erase(it);
+    for (int& cell : cells_) {
+        if (cell == id) cell = 0;
+    }
+    if (highlight_region_ == id) highlight_region_ = 0;
+    markDirty();
+    return true;
+}
+
 const RegionInfo* RegionMap::find(int id) const {
     for (const RegionInfo& r : regions_) {
         if (r.id == id) return &r;

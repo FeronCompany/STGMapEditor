@@ -13,8 +13,6 @@ namespace cec {
 namespace editor {
 
 ObjectSectionPanel::ObjectSectionPanel(EditorApp* app) : app_(app) {
-    for (int i = 0; i < 6; ++i) obj_swatch_colors_[i] = kObjectPresets[i];
-
     const Str tab_labels[3] = {Str::HeaderPrimitives, Str::ToolLight, Str::CategoryCustom};
     for (int i = 0; i < 3; ++i) {
         core::UiTab* tab = static_cast<core::UiTab*>(addChild(std::make_unique<core::UiTab>("")));
@@ -120,15 +118,6 @@ ObjectSectionPanel::ObjectSectionPanel(EditorApp* app) : app_(app) {
     }
 
     header_color_ = static_cast<core::UiHeader*>(addChild(std::make_unique<core::UiHeader>("")));
-    for (int i = 0; i < 6; ++i) {
-        core::UiColorSwatch* swatch = static_cast<core::UiColorSwatch*>(
-            addChild(std::make_unique<core::UiColorSwatch>(&obj_swatch_colors_[i])));
-        obj_swatches_[i] = swatch;
-        swatch->setOnClick([this, i]() {
-            core::Actor* obj = app_->world_.findActor(app_->selected_object_id_);
-            if (obj) obj->setColor(kObjectPresets[i]);
-        });
-    }
     obj_picker_ = static_cast<core::UiColorPicker*>(addChild(std::make_unique<core::UiColorPicker>(nullptr)));
 
     delete_btn_ = static_cast<core::UiButton*>(addChild(std::make_unique<core::UiButton>("")));
@@ -225,7 +214,6 @@ void ObjectSectionPanel::drawSelf(core::Ui& ui) {
     header_scale_->visible = has_obj;
     for (int i = 0; i < 3; ++i) scale_fields_[i]->visible = has_obj;
     header_color_->visible = has_obj;
-    for (int i = 0; i < 6; ++i) obj_swatches_[i]->visible = has_obj;
     obj_picker_->visible = has_obj;
     delete_btn_->visible = has_obj;
 
@@ -315,8 +303,7 @@ void ObjectSectionPanel::drawSelf(core::Ui& ui) {
     header_color_->setBounds(cx, cy, cw, 0);
     header_color_->setText(tr(Str::HeaderColor));
     cy += 18;
-    for (int i = 0; i < 6; ++i) obj_swatches_[i]->setBounds(cx + (i % 6) * 26, cy, 22, 18);
-    obj_picker_->setBounds(cx + 6 * 26 + 2, cy, 24, 18);
+    obj_picker_->setBounds(cx, cy, 24, 18);
     obj_picker_->setColor(&obj->color());
     cy += 28;
 

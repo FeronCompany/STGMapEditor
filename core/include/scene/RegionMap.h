@@ -33,6 +33,8 @@ public:
 
     int createRegion(const std::string& name, const Vec3& color);
     int createRegionAuto(const std::string& name);
+    // 删除指定行政区（id=0 保留）；划归该区域的格子重置为 0。返回是否删除成功。
+    bool removeRegion(int id);
     const std::vector<RegionInfo>& regions() const { return regions_; }
     std::vector<RegionInfo>& regions() { return regions_; }
     const RegionInfo* find(int id) const;
