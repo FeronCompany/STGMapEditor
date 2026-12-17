@@ -1,0 +1,33 @@
+#pragma once
+
+#include "ui/UiNode.h"
+
+namespace cec {
+namespace editor {
+
+class EditorApp;
+
+// 画布浮层节点（对象化）：工具提示徽标、光标坐标、提示文案，以及光源手柄与坐标轴指示器。
+class CanvasOverlayPanel : public core::UiNode {
+public:
+    explicit CanvasOverlayPanel(EditorApp* app);
+
+protected:
+    void drawSelf(core::Ui& ui) override;
+
+private:
+    EditorApp* app_ = nullptr;
+    core::UiPaint* hint_badge_ = nullptr;
+    core::UiLabel* hint_label_ = nullptr;
+    core::UiLabel* cursor_label_ = nullptr;
+    core::UiLabel* warning_label_ = nullptr;
+    core::UiPaint* gizmo_paint_ = nullptr;
+
+    int badge_x_ = 0;
+    int badge_y_ = 0;
+    int badge_w_ = 0;
+    int badge_h_ = 0;
+};
+
+}  // namespace editor
+}  // namespace cec

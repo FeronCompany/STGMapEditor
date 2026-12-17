@@ -1,0 +1,324 @@
+#include "panels/LightSectionPanel.h"
+
+#include <memory>
+#include <string>
+
+#include "app/EditorApp.h"
+#include "app/EditorFormat.h"
+#include "panels/EditorSectionShared.h"
+#include "ui/Theme.h"
+
+namespace cec {
+namespace editor {
+
+namespace detail_lightsection {
+
+const Str kLightTypeLabels[3] = {Str::LightTypePoint, Str::LightTypeSpot, Str::LightTypeDirectional};
+
+core::Vec3 safeLightDirection(const core::Vec3& direction) {
+    const float len = core::length(direction);
+    if (len <= 1e-5f) return core::Vec3(0.0f, -1.0f, 0.0f);
+    return direction * (1.0f / len);
+}
+
+}  // namespace detail_lightsection
+using namespace detail_lightsection;
+
+LightSectionPanel::LightSectionPanel(EditorApp* app) : app_(app) {
+    for (int i = 0; i < 4; ++i) {
+        sun_swatch_colors_[i] = kSunPresets[i];
+        light_swatch_colors_[i] = kLightPresets[i];
+    }
+
+    header_sun_ = static_cast<core::UiHeader*>(addChild(std::make_unique<core::UiHeader>("")));
+    azimuth_slider_ = static_cast<core::UiSlider*>(addChild(std::make_unique<core::UiSlider>(nullptr, 0.0f, 180.0f)));
+    elevation_slider_ = static_cast<core::UiSlider*>(addChild(std::make_unique<core::UiSlider>(nullptr, -5.0f, 185.0f)));
+    intensity_slider_ = static_cast<core::UiSlider*>(addChild(std::make_unique<core::UiSlider>(nullptr, 0.0f, 8.0f)));
+    header_sun_tint_ = static_cast<core::UiHeader*>(addChild(std::make_unique<core::UiHeader>("")));
+    for (int i = 0; i < 4; ++i) {
+        core::UiColorSwatch* swatch = static_cast<core::UiColorSwatch*>(
+            addChild(std::make_unique<core::UiColorSwatch>(&sun_swatch_colors_[i])));
+        sun_swatches_[i] = swatch;
+        swatch->setOnClick([this, i]() { app_->world_.sun().color = kSunPresets[i]; });
+    }
+    sun_picker_ = static_cast<core::UiColorPicker*>(addChild(std::make_unique<core::UiColorPicker>(nullptr)));
+    separator_ = static_cast<core::UiSeparator*>(addChild(std::make_unique<core::UiSeparator>()));
+    header_lights_ = static_cast<core::UiHeader*>(addChild(std::make_unique<core::UiHeader>("")));
+
+    for (int i = 0; i < 3; ++i) {
+        core::UiListRow* row = static_cast<core::UiListRow*>(addChild(std::make_unique<core::UiListRow>("")));
+        type_rows_[i] = row;
+        row->setOnClick([this, i]() {
+            const core::LightType type = static_cast<core::LightType>(i);
+            const bool add_placing = app_->place_enabled_ && app_->object_category_ == ObjectCategory::Light;
+            if (add_placing && app_->place_light_type_ == type) {
+                app_->place_enabled_ = false;
+                app_->setStatus(tr(Str::StatusReady));
+            } else {
+                app_->place_enabled_ = true;
+                app_->object_category_ = ObjectCategory::Light;
+                app_->place_light_type_ = type;
+                app_->setStatus(tr(Str::HintPlaceLight));
+            }
+        });
+        core::UiPaint* icon = static_cast<core::UiPaint*>(
+            addChild(std::make_unique<core::UiPaint>([this, i](core::Ui& ui) {
+                drawLightTypeIcon(ui, static_cast<core::LightType>(i), type_icon_x_[i], type_icon_y_[i],
+                                  type_icon_color_[i]);
+            })));
+        type_icons_[i] = icon;
+    }
+
+    header_light_type_ = static_cast<core::UiHeader*>(addChild(std::make_unique<core::UiHeader>("")));
+    light_type_label_ = static_cast<core::UiLabel*>(addChild(std::make_unique<core::UiLabel>("", 12)));
+    header_light_name_ = static_cast<core::UiHeader*>(addChild(std::make_unique<core::UiHeader>("")));
+    light_name_field_ = static_cast<core::UiTextField*>(addChild(std::make_unique<core::UiTextField>(&light_name_edit_)));
+    light_name_field_->setOnChange([this](const std::string& value) { applyLightName(value); });
+
+    header_position_ = static_cast<core::UiHeader*>(addChild(std::make_unique<core::UiHeader>("")));
+    for (int i = 0; i < 3; ++i) {
+        light_pos_fields_[i] = static_cast<core::UiNumberField*>(
+            addChild(std::make_unique<core::UiNumberField>(nullptr, -2048.0f, 2048.0f)));
+    }
+
+    light_intensity_slider_ =
+        static_cast<core::UiSlider*>(addChild(std::make_unique<core::UiSlider>(nullptr, 0.2f, 16.0f)));
+    light_radius_slider_ =
+        static_cast<core::UiSlider*>(addChild(std::make_unique<core::UiSlider>(nullptr, 5.0f, 100.0f)));
+    light_attenuation_slider_ =
+        static_cast<core::UiSlider*>(addChild(std::make_unique<core::UiSlider>(nullptr, 0.25f, 4.0f)));
+    light_cone_slider_ =
+        static_cast<core::UiSlider*>(addChild(std::make_unique<core::UiSlider>(nullptr, 5.0f, 80.0f)));
+
+    header_light_direction_ = static_cast<core::UiHeader*>(addChild(std::make_unique<core::UiHeader>("")));
+    for (int i = 0; i < 3; ++i) {
+        core::UiNumberField* field = static_cast<core::UiNumberField*>(
+            addChild(std::make_unique<core::UiNumberField>(&dir_[i], -1.0f, 1.0f)));
+        light_dir_fields_[i] = field;
+        field->setOnChange([this](float) { applyDirection(); });
+    }
+
+    hint_light_gizmo_ = static_cast<core::UiLabel*>(addChild(std::make_unique<core::UiLabel>("", 11)));
+    header_color_ = static_cast<core::UiHeader*>(addChild(std::make_unique<core::UiHeader>("")));
+    for (int i = 0; i < 4; ++i) {
+        core::UiColorSwatch* swatch = static_cast<core::UiColorSwatch*>(
+            addChild(std::make_unique<core::UiColorSwatch>(&light_swatch_colors_[i])));
+        light_swatches_[i] = swatch;
+        swatch->setOnClick([this, i]() {
+            core::Light* light = selectedLight();
+            if (light) light->color = kLightPresets[i];
+        });
+    }
+    light_picker_ = static_cast<core::UiColorPicker*>(addChild(std::make_unique<core::UiColorPicker>(nullptr)));
+
+    delete_light_button_ = static_cast<core::UiButton*>(addChild(std::make_unique<core::UiButton>("")));
+    delete_light_button_->setOnClick([this]() { app_->deleteSelectedLight(); });
+
+    show_gizmos_box_ = static_cast<core::UiCheckbox*>(addChild(std::make_unique<core::UiCheckbox>("", false)));
+    show_gizmos_box_->setOnChange([this](bool value) { app_->show_light_gizmos_ = value; });
+}
+
+core::Light* LightSectionPanel::selectedLight() {
+    const int count = static_cast<int>(app_->world_.lights().size());
+    if (count <= 0 || app_->selected_light_ < 0 || app_->selected_light_ >= count) return nullptr;
+    return &app_->world_.lights()[static_cast<size_t>(app_->selected_light_)];
+}
+
+void LightSectionPanel::applyLightName(const std::string& value) {
+    core::Light* light = selectedLight();
+    if (!light) return;
+    const std::string trimmed = trimName(value);
+    if (trimmed.empty()) {
+        app_->setStatus(tr(Str::StatusNameEmpty));
+    } else if (app_->world_.isNameTaken(trimmed, -1, app_->selected_light_)) {
+        app_->setStatus(trf(Str::StatusNameDuplicate, trimmed.c_str()));
+    } else if (trimmed != light->name) {
+        app_->pushUndo(Str::UndoRenameLight);
+        light->name = trimmed;
+        app_->setStatus(trf(Str::StatusRenamed, trimmed.c_str()));
+    }
+}
+
+void LightSectionPanel::applyDirection() {
+    core::Light* light = selectedLight();
+    if (!light) return;
+    light->direction = safeLightDirection(core::Vec3(dir_[0], dir_[1], dir_[2]));
+}
+
+void LightSectionPanel::drawSelf(core::Ui& ui) {
+    (void)ui;
+    const int cx = app_->left_panel_.x + 14;
+    const int cw = app_->left_panel_.w - 28;
+    int cy = app_->docker_content_y_ + 32;
+
+    header_sun_->setBounds(cx, cy, cw, 0);
+    header_sun_->setText(tr(Str::HeaderSun));
+    cy += 16;
+
+    azimuth_slider_->setBounds(cx, cy, cw, 30);
+    azimuth_slider_->setLabel(tr(Str::SliderAzimuth));
+    azimuth_slider_->setSuffix("°");
+    azimuth_slider_->setValue(&app_->sun_north_south_);
+    cy += 32;
+
+    elevation_slider_->setBounds(cx, cy, cw, 30);
+    elevation_slider_->setLabel(tr(Str::SliderElevation));
+    elevation_slider_->setSuffix("°");
+    elevation_slider_->setValue(&app_->sun_elevation_);
+    cy += 32;
+
+    intensity_slider_->setBounds(cx, cy, cw, 30);
+    intensity_slider_->setLabel(tr(Str::SliderIntensity));
+    intensity_slider_->setSuffix("");
+    intensity_slider_->setValue(&app_->world_.sun().intensity);
+    cy += 32;
+
+    header_sun_tint_->setBounds(cx, cy, cw, 0);
+    header_sun_tint_->setText(tr(Str::HeaderSunTint));
+    cy += 14;
+
+    for (int i = 0; i < 4; ++i) sun_swatches_[i]->setBounds(cx + i * 30, cy, 24, 18);
+    sun_picker_->setBounds(cx + 4 * 30 + 4, cy, 24, 18);
+    sun_picker_->setColor(&app_->world_.sun().color);
+    cy += 22;
+
+    separator_->setBounds(cx, cy, cw, 1);
+    cy += 8;
+
+    const int light_count = static_cast<int>(app_->world_.lights().size());
+    header_lights_->setBounds(cx, cy, cw, 0);
+    header_lights_->setText(trf(Str::HeaderPointLights, light_count));
+    cy += 18;
+
+    const bool add_placing = app_->place_enabled_ && app_->object_category_ == ObjectCategory::Light;
+    for (int i = 0; i < 3; ++i) {
+        const core::LightType type = static_cast<core::LightType>(i);
+        const bool active = add_placing && app_->place_light_type_ == type;
+        type_rows_[i]->setBounds(cx, cy, cw, 20);
+        type_rows_[i]->setLabel(tr(kLightTypeLabels[i]));
+        type_rows_[i]->setActive(active);
+        type_icon_x_[i] = cx + 12;
+        type_icon_y_[i] = cy + 3;
+        type_icon_color_[i] = active ? theme::palette().text_on_active : theme::palette().text_dim;
+        cy += 22;
+    }
+
+    core::Light* light = selectedLight();
+    const bool has_selected = light != nullptr;
+    const bool is_spot = has_selected && light->type == core::LightType::Spot;
+    const bool has_dir = has_selected && light->type != core::LightType::Point;
+
+    header_light_type_->visible = has_selected;
+    light_type_label_->visible = has_selected;
+    header_light_name_->visible = has_selected;
+    light_name_field_->visible = has_selected;
+    header_position_->visible = has_selected;
+    for (int i = 0; i < 3; ++i) light_pos_fields_[i]->visible = has_selected;
+    light_intensity_slider_->visible = has_selected;
+    light_radius_slider_->visible = has_selected;
+    light_attenuation_slider_->visible = has_selected;
+    light_cone_slider_->visible = is_spot;
+    header_light_direction_->visible = has_dir;
+    for (int i = 0; i < 3; ++i) light_dir_fields_[i]->visible = has_dir;
+    hint_light_gizmo_->visible = has_selected;
+    header_color_->visible = has_selected;
+    for (int i = 0; i < 4; ++i) light_swatches_[i]->visible = has_selected;
+    light_picker_->visible = has_selected;
+    delete_light_button_->visible = has_selected;
+
+    if (has_selected) {
+        header_light_type_->setBounds(cx, cy, cw, 0);
+        header_light_type_->setText(tr(Str::HeaderLightType));
+        cy += 16;
+        light_type_label_->setBounds(cx, cy, cw, 0);
+        light_type_label_->setText(tr(kLightTypeLabels[static_cast<int>(light->type)]));
+        cy += 18;
+
+        header_light_name_->setBounds(cx, cy, cw, 0);
+        header_light_name_->setText(tr(Str::HeaderLightName));
+        cy += 16;
+        light_name_edit_ = light->name;
+        light_name_field_->setBounds(cx, cy, cw, 20);
+        cy += 24;
+
+        const int fw = (cw - 12) / 3;
+        header_position_->setBounds(cx, cy, cw, 0);
+        header_position_->setText(tr(Str::HeaderPosition));
+        cy += 16;
+        light_pos_fields_[0]->setBounds(cx, cy, fw, 18);
+        light_pos_fields_[0]->setRange(-2048.0f, 2048.0f);
+        light_pos_fields_[0]->setValue(&light->position.x);
+        light_pos_fields_[1]->setBounds(cx + fw + 6, cy, fw, 18);
+        light_pos_fields_[1]->setRange(-512.0f, 1024.0f);
+        light_pos_fields_[1]->setValue(&light->position.y);
+        light_pos_fields_[2]->setBounds(cx + (fw + 6) * 2, cy, fw, 18);
+        light_pos_fields_[2]->setRange(-2048.0f, 2048.0f);
+        light_pos_fields_[2]->setValue(&light->position.z);
+        cy += 24;
+
+        light_intensity_slider_->setBounds(cx, cy, cw, 30);
+        light_intensity_slider_->setLabel(tr(Str::SliderLightIntensity));
+        light_intensity_slider_->setSuffix("");
+        light_intensity_slider_->setRange(0.2f, 16.0f);
+        light_intensity_slider_->setValue(&light->intensity);
+        cy += 32;
+
+        const bool directional = light->type == core::LightType::Directional;
+        light_radius_slider_->setBounds(cx, cy, cw, 30);
+        light_radius_slider_->setLabel(tr(directional ? Str::SliderLightDistance : Str::SliderLightRadius));
+        light_radius_slider_->setSuffix(" m");
+        light_radius_slider_->setRange(5.0f, core::maxLightRange(light->type));
+        light_radius_slider_->setValue(&light->radius);
+        cy += 32;
+
+        light_attenuation_slider_->setBounds(cx, cy, cw, 30);
+        light_attenuation_slider_->setLabel(tr(Str::SliderLightAttenuation));
+        light_attenuation_slider_->setSuffix("");
+        light_attenuation_slider_->setRange(0.25f, 4.0f);
+        light_attenuation_slider_->setValue(&light->attenuation);
+        cy += 32;
+
+        if (is_spot) {
+            light_cone_slider_->setBounds(cx, cy, cw, 30);
+            light_cone_slider_->setLabel(tr(Str::SliderLightCone));
+            light_cone_slider_->setSuffix("°");
+            light_cone_slider_->setRange(5.0f, 80.0f);
+            light_cone_slider_->setValue(&light->cone_angle);
+            cy += 32;
+        }
+
+        if (has_dir) {
+            header_light_direction_->setBounds(cx, cy, cw, 0);
+            header_light_direction_->setText(tr(Str::HeaderLightDirection));
+            cy += 16;
+            dir_[0] = light->direction.x;
+            dir_[1] = light->direction.y;
+            dir_[2] = light->direction.z;
+            for (int i = 0; i < 3; ++i) light_dir_fields_[i]->setBounds(cx + i * (fw + 6), cy, fw, 18);
+            cy += 24;
+        }
+
+        hint_light_gizmo_->setBounds(cx, cy, cw, 0);
+        hint_light_gizmo_->setText(tr(Str::HintLightGizmo));
+        hint_light_gizmo_->setColorOverride(true, theme::palette().text_faint);
+        cy += 18;
+
+        header_color_->setBounds(cx, cy, cw, 0);
+        header_color_->setText(tr(Str::HeaderColor));
+        cy += 14;
+        for (int i = 0; i < 4; ++i) light_swatches_[i]->setBounds(cx + i * 30, cy, 24, 18);
+        light_picker_->setBounds(cx + 4 * 30 + 4, cy, 24, 18);
+        light_picker_->setColor(&light->color);
+        cy += 22;
+
+        delete_light_button_->setBounds(cx, cy, cw, 22);
+        delete_light_button_->setLabel(tr(Str::ButtonDeleteLight));
+    }
+
+    show_gizmos_box_->setBounds(cx, app_->left_panel_.y + app_->left_panel_.h - 28, cw, 18);
+    show_gizmos_box_->setLabel(tr(Str::CheckShowGizmos));
+    show_gizmos_box_->setValue(app_->show_light_gizmos_);
+}
+
+}  // namespace editor
+}  // namespace cec

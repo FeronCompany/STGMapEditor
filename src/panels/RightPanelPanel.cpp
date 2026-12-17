@@ -1,0 +1,323 @@
+#include "panels/RightPanelPanel.h"
+
+#include <algorithm>
+#include <memory>
+#include <string>
+
+#include "app/EditorApp.h"
+#include "app/EditorFormat.h"
+#include "ui/Theme.h"
+
+namespace cec {
+namespace editor {
+
+RightPanelPanel::RightPanelPanel(EditorApp* app) : app_(app) {
+    expand_btn_ = static_cast<core::UiArrowButton*>(addChild(std::make_unique<core::UiArrowButton>(true)));
+    expand_btn_->setOnClick([this]() { app_->right_panel_collapsed_ = false; });
+    collapse_btn_ = static_cast<core::UiArrowButton*>(addChild(std::make_unique<core::UiArrowButton>(false)));
+    collapse_btn_->setOnClick([this]() { app_->right_panel_collapsed_ = true; });
+
+    content_group_ = addChild(std::make_unique<core::UiGroupNode>());
+
+    header_maps_ = static_cast<core::UiHeader*>(content_group_->addChild(std::make_unique<core::UiHeader>("")));
+    map_dropdown_ = static_cast<core::UiDropdown*>(content_group_->addChild(std::make_unique<core::UiDropdown>(nullptr)));
+    new_map_btn_ = static_cast<core::UiButton*>(content_group_->addChild(std::make_unique<core::UiButton>("")));
+    new_map_btn_->setOnClick([this]() { app_->createNewMap(); });
+    delete_map_btn_ = static_cast<core::UiButton*>(content_group_->addChild(std::make_unique<core::UiButton>("")));
+    delete_map_btn_->setOnClick([this]() { app_->requestDeleteMap(); });
+    header_map_name_ = static_cast<core::UiHeader*>(content_group_->addChild(std::make_unique<core::UiHeader>("")));
+    map_name_field_ = static_cast<core::UiTextField*>(
+        content_group_->addChild(std::make_unique<core::UiTextField>(&map_name_edit_)));
+    map_name_field_->setOnChange([this](const std::string& value) { app_->renameActiveMap(value); });
+    sep1_ = static_cast<core::UiSeparator*>(content_group_->addChild(std::make_unique<core::UiSeparator>()));
+
+    overview_header_ = static_cast<core::UiCollapseHeader*>(
+        content_group_->addChild(std::make_unique<core::UiCollapseHeader>("", true)));
+    overview_header_->setOnToggle([this](bool expanded) { app_->scene_overview_expanded_ = expanded; });
+
+    overview_group_ = content_group_->addChild(std::make_unique<core::UiGroupNode>());
+    scene_grid_label_ =
+        static_cast<core::UiLabel*>(overview_group_->addChild(std::make_unique<core::UiLabel>("", 12)));
+    scene_verts_label_ =
+        static_cast<core::UiLabel*>(overview_group_->addChild(std::make_unique<core::UiLabel>("", 12)));
+    scene_counts_label_ =
+        static_cast<core::UiLabel*>(overview_group_->addChild(std::make_unique<core::UiLabel>("", 12)));
+    header_objects_ =
+        static_cast<core::UiHeader*>(overview_group_->addChild(std::make_unique<core::UiHeader>("")));
+
+    for (int i = 0; i < kMaxEntityRows; ++i) {
+        core::UiListRow* row = static_cast<core::UiListRow*>(
+            overview_group_->addChild(std::make_unique<core::UiListRow>("")));
+        entity_rows_[i] = row;
+        entity_kind_[i] = 0;
+        row->setOnClick([this, i]() {
+            if (entity_kind_[i] == 1) {
+                const int actor_id = entity_actor_id_[i];
+                app_->selected_object_id_ = actor_id;
+                app_->selected_light_ = -1;
+                app_->light_axes_hidden_ = false;
+                app_->sun_direction_active_ = false;
+                app_->sun_drag_ring_ = -1;
+                app_->sun_hover_ring_ = -1;
+                app_->openDockPanel(ToolMode::Object);
+                app_->object_category_ = ObjectCategory::Basic;
+                app_->setStatus(trf(Str::StatusObjectSelected, actor_id));
+            } else if (entity_kind_[i] == 2) {
+                const int light_index = entity_light_index_[i];
+                app_->selected_light_ = light_index;
+                app_->selected_object_id_ = 0;
+                app_->light_axes_hidden_ = false;
+                app_->sun_direction_active_ = false;
+                app_->sun_drag_ring_ = -1;
+                app_->sun_hover_ring_ = -1;
+                app_->openDockPanel(ToolMode::Object);
+                app_->object_category_ = ObjectCategory::Light;
+                if (app_->transform_mode_ == TransformMode::Scale) app_->transform_mode_ = TransformMode::Move;
+                app_->setStatus(trf(Str::StatusLightSelected, light_index + 1));
+            }
+        });
+        core::UiPaint* icon = static_cast<core::UiPaint*>(
+            overview_group_->addChild(std::make_unique<core::UiPaint>([this, i](core::Ui& ui) {
+                const int kind = entity_kind_[i];
+                const int cx = entity_icon_cx_[i];
+                const int cy = entity_icon_cy_[i];
+                const core::Vec3& c = entity_icon_color_[i];
+                if (kind == 1) {
+                    ui.fill(cx - 5, cy - 5, 10, 10, core::toRgba(c));
+                    ui.stroke(cx - 5, cy - 5, 10, 10, theme::palette().marker_stroke);
+                } else if (kind == 2) {
+                    ui.disk(cx, cy, 3, core::toRgba(c));
+                    ui.circle(cx, cy, 5, theme::palette().light_marker_ring, 16);
+                }
+            })));
+        entity_icons_[i] = icon;
+        entity_rows_[i]->visible = false;
+        entity_icons_[i]->visible = false;
+    }
+    more_label_ = static_cast<core::UiLabel*>(overview_group_->addChild(std::make_unique<core::UiLabel>("", 12)));
+    sep2_ = static_cast<core::UiSeparator*>(overview_group_->addChild(std::make_unique<core::UiSeparator>()));
+
+    header_regions_ = static_cast<core::UiHeader*>(content_group_->addChild(std::make_unique<core::UiHeader>("")));
+    for (int i = 0; i < kMaxRegionRows; ++i) {
+        core::UiColorBlock* swatch =
+            static_cast<core::UiColorBlock*>(content_group_->addChild(std::make_unique<core::UiColorBlock>()));
+        region_swatches_[i] = swatch;
+        swatch->visible = false;
+        region_names_[i] = static_cast<core::UiLabel*>(content_group_->addChild(std::make_unique<core::UiLabel>("", 12)));
+        region_names_[i]->visible = false;
+        region_areas_[i] = static_cast<core::UiLabel*>(content_group_->addChild(std::make_unique<core::UiLabel>("", 12)));
+        region_areas_[i]->visible = false;
+    }
+    sep3_ = static_cast<core::UiSeparator*>(content_group_->addChild(std::make_unique<core::UiSeparator>()));
+    header_tips_ = static_cast<core::UiHeader*>(content_group_->addChild(std::make_unique<core::UiHeader>("")));
+    for (int i = 0; i < 7; ++i) {
+        tip_labels_[i] = static_cast<core::UiLabel*>(content_group_->addChild(std::make_unique<core::UiLabel>("", 12)));
+    }
+}
+
+void RightPanelPanel::drawSelf(core::Ui& ui) {
+    const int rx = app_->right_panel_.x;
+    const int ry = app_->right_panel_.y;
+    const int rw = app_->right_panel_.w;
+    const int rh = app_->right_panel_.h;
+    ui.panel(rx, ry, rw, rh);
+
+    const bool collapsed = app_->right_panel_collapsed_;
+    expand_btn_->visible = collapsed;
+    collapse_btn_->visible = !collapsed;
+    content_group_->visible = !collapsed;
+    if (collapsed) {
+        expand_btn_->setBounds(rx + 3, ry + 8, rw - 6, 22);
+        expand_btn_->setPointLeft(true);
+        return;
+    }
+    collapse_btn_->setBounds(rx + rw - 14 - 26, ry + 8, 26, 22);
+    collapse_btn_->setPointLeft(false);
+
+    int cx = rx + 14;
+    int cw = rw - 28;
+    int cy = ry + 12;
+
+    if (app_->map_selector_index_ != app_->project_.activeMap() && app_->map_selector_index_ >= 0 &&
+        app_->map_selector_index_ < static_cast<int>(app_->project_.maps().size())) {
+        app_->switchMap(app_->map_selector_index_);
+    }
+    const int map_count = static_cast<int>(app_->project_.maps().size());
+    header_maps_->setBounds(cx, cy, cw - 30, 0);
+    header_maps_->setText(trf(Str::HeaderProjectMaps, map_count));
+    cy += 18;
+    map_dropdown_->setBounds(cx, cy, cw, 24);
+    map_dropdown_->setRawItems(app_->map_label_ptrs_.data(), map_count);
+    map_dropdown_->setSelected(&app_->map_selector_index_);
+    cy += 30;
+    const int map_btn_w = cw / 2 - 4;
+    new_map_btn_->setBounds(cx, cy, map_btn_w, 22);
+    new_map_btn_->setLabel(tr(Str::ButtonNewMap));
+    delete_map_btn_->setBounds(cx + map_btn_w + 8, cy, map_btn_w, 22);
+    delete_map_btn_->setLabel(tr(Str::ButtonDeleteMap));
+    cy += 28;
+    const bool has_maps = !app_->project_.maps().empty();
+    header_map_name_->visible = has_maps;
+    map_name_field_->visible = has_maps;
+    if (has_maps) {
+        const int active = std::max(
+            0, std::min(app_->project_.activeMap(), static_cast<int>(app_->project_.maps().size()) - 1));
+        header_map_name_->setBounds(cx, cy, cw, 0);
+        header_map_name_->setText(tr(Str::HeaderMapName));
+        cy += 16;
+        map_name_edit_ = app_->project_.maps()[static_cast<size_t>(active)].name;
+        map_name_field_->setBounds(cx, cy, cw, 20);
+        cy += 26;
+    }
+    sep1_->setBounds(cx, cy, cw, 1);
+    cy += 12;
+
+    const int help_y = ry + rh - 132;
+    const int content_bottom = help_y - 12;
+    const core::Terrain& terrain = app_->world_.terrain();
+    const auto& regions = app_->world_.regions().regions();
+    const auto& lights = app_->world_.lights();
+
+    overview_header_->setBounds(cx, cy, cw, 18);
+    overview_header_->setLabel(tr(Str::HeaderScene));
+    overview_header_->setExpanded(app_->scene_overview_expanded_);
+    cy += 20;
+
+    overview_group_->visible = app_->scene_overview_expanded_;
+    if (app_->scene_overview_expanded_) {
+        scene_grid_label_->setBounds(cx, cy, cw, 0);
+        scene_grid_label_->setText(trf(Str::SceneGrid, terrain.cellsX(), terrain.cellsZ(),
+                                      static_cast<double>(terrain.cellSize())));
+        scene_grid_label_->setColorOverride(false, core::Rgba{});
+        cy += 18;
+        scene_verts_label_->setBounds(cx, cy, cw, 0);
+        scene_verts_label_->setText(trf(Str::SceneVerts, terrain.vertsX() * terrain.vertsZ(),
+                                       static_cast<double>(terrain.sizeX()), static_cast<double>(terrain.sizeZ())));
+        scene_verts_label_->setColorOverride(false, core::Rgba{});
+        cy += 18;
+        scene_counts_label_->setBounds(cx, cy, cw, 0);
+        scene_counts_label_->setText(trf(Str::SceneCounts, static_cast<int>(app_->world_.actors().size()),
+                                        static_cast<int>(regions.size()) - 1,
+                                        static_cast<int>(lights.size())));
+        scene_counts_label_->setColorOverride(false, core::Rgba{});
+        cy += 22;
+
+        const auto& actors = app_->world_.actors();
+        const int entity_count = static_cast<int>(actors.size() + lights.size());
+        header_objects_->setBounds(cx, cy, cw, 0);
+        header_objects_->setText(trf(Str::HeaderObjectList, entity_count));
+        cy += 18;
+        const int object_limit = content_bottom - 96;
+        int shown = 0;
+        int total_slots = 0;
+        for (const std::shared_ptr<core::Actor>& actor_ptr : actors) {
+            if (!actor_ptr) continue;
+            if (cy + 20 > object_limit) break;
+            if (total_slots >= kMaxEntityRows) break;
+            const core::Actor& obj = *actor_ptr;
+            const core::StaticMeshComponent* mesh_component = obj.getComponent<core::StaticMeshComponent>();
+            const int mesh_kind = mesh_component ? static_cast<int>(mesh_component->mesh()) : 0;
+            const std::string name = obj.name().empty() ? primitiveLabel(mesh_kind) : obj.name();
+            const int slot = total_slots++;
+            entity_kind_[slot] = 1;
+            entity_actor_id_[slot] = obj.id();
+            entity_label_storage_[slot] = formatString("#%d  %s", obj.id(), name.c_str());
+            entity_icon_cx_[slot] = cx + 17;
+            entity_icon_cy_[slot] = cy + 10;
+            entity_icon_color_[slot] = obj.color();
+            entity_rows_[slot]->visible = true;
+            entity_rows_[slot]->setBounds(cx, cy, cw, 20);
+            entity_rows_[slot]->setLabel(entity_label_storage_[slot].c_str());
+            entity_rows_[slot]->setActive(obj.id() == app_->selected_object_id_);
+            entity_icons_[slot]->visible = true;
+            cy += 22;
+            ++shown;
+        }
+        for (size_t i = 0; i < lights.size(); ++i) {
+            if (cy + 20 > object_limit) break;
+            if (total_slots >= kMaxEntityRows) break;
+            const core::Light& light = lights[i];
+            const std::string name =
+                light.name.empty() ? formatString("Light %d", static_cast<int>(i) + 1) : light.name;
+            const int slot = total_slots++;
+            entity_kind_[slot] = 2;
+            entity_light_index_[slot] = static_cast<int>(i);
+            entity_label_storage_[slot] = formatString("L%d  %s", static_cast<int>(i) + 1, name.c_str());
+            entity_icon_cx_[slot] = cx + 17;
+            entity_icon_cy_[slot] = cy + 10;
+            entity_icon_color_[slot] = light.color;
+            entity_rows_[slot]->visible = true;
+            entity_rows_[slot]->setBounds(cx, cy, cw, 20);
+            entity_rows_[slot]->setLabel(entity_label_storage_[slot].c_str());
+            entity_rows_[slot]->setActive(app_->selected_object_id_ == 0 &&
+                                          app_->selected_light_ == static_cast<int>(i));
+            entity_icons_[slot]->visible = true;
+            cy += 22;
+            ++shown;
+        }
+        for (int i = total_slots; i < kMaxEntityRows; ++i) {
+            entity_kind_[i] = 0;
+            entity_rows_[i]->visible = false;
+            entity_icons_[i]->visible = false;
+        }
+        more_label_->visible = shown < entity_count;
+        if (shown < entity_count) {
+            more_label_->setBounds(cx, cy, cw, 0);
+            more_label_->setText(trf(Str::MoreObjects, entity_count - shown));
+            more_label_->setColorOverride(true, theme::palette().text_faint);
+            cy += 18;
+        }
+        cy += 4;
+        sep2_->setBounds(cx, cy, cw, 1);
+        cy += 12;
+    }
+
+    header_regions_->setBounds(cx, cy, cw, 0);
+    header_regions_->setText(tr(Str::HeaderRegions));
+    cy += 20;
+
+    int region_row = 0;
+    for (size_t i = 1; i < regions.size(); ++i) {
+        if (cy + 20 > content_bottom) break;
+        if (region_row >= kMaxRegionRows) break;
+        const core::RegionInfo& info = regions[i];
+        const int slot = region_row++;
+        region_swatches_[slot]->visible = true;
+        region_swatches_[slot]->setBounds(cx, cy + 2, 14, 14);
+        region_swatches_[slot]->setColor(core::toRgba(info.color));
+        region_swatches_[slot]->setBorder(theme::palette().marker_stroke);
+        region_names_[slot]->visible = true;
+        region_names_[slot]->setBounds(cx + 22, cy, cw - 22, 0);
+        region_names_[slot]->setText(info.name.c_str());
+        region_names_[slot]->setColorOverride(true, info.visible ? theme::palette().text : theme::palette().text_faint);
+        float area = app_->world_.regions().areaOf(terrain, info.id);
+        region_area_storage_[slot] = formatString("%.0f m²", static_cast<double>(area));
+        const int area_w = ui.textWidth(region_area_storage_[slot].c_str(), 12);
+        region_areas_[slot]->visible = true;
+        region_areas_[slot]->setBounds(cx + cw - area_w, cy, area_w, 0);
+        region_areas_[slot]->setText(region_area_storage_[slot]);
+        region_areas_[slot]->setColorOverride(true, theme::palette().text_dim);
+        cy += 20;
+    }
+    for (int i = region_row; i < kMaxRegionRows; ++i) {
+        region_swatches_[i]->visible = false;
+        region_names_[i]->visible = false;
+        region_areas_[i]->visible = false;
+    }
+
+    sep3_->setBounds(cx, help_y - 12, cw, 1);
+    header_tips_->setBounds(cx, help_y, cw, 0);
+    header_tips_->setText(tr(Str::HeaderTips));
+    int ty = help_y + 20;
+    const Str tips[] = {Str::TipOrbit, Str::TipPan, Str::TipZoom, Str::TipTool,
+                        Str::TipBrush, Str::TipSave, Str::TipDelete};
+    for (int i = 0; i < 7; ++i) {
+        tip_labels_[i]->setBounds(cx, ty, cw, 0);
+        tip_labels_[i]->setText(tr(tips[i]));
+        tip_labels_[i]->setColorOverride(true, theme::palette().text_dim);
+        ty += 16;
+    }
+}
+
+}  // namespace editor
+}  // namespace cec

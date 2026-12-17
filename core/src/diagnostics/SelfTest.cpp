@@ -9,6 +9,7 @@
 #include "diagnostics/Log.h"
 #include "scene/Project.h"
 #include "scene/World.h"
+#include "ui/UiNode.h"
 
 namespace cec {
 namespace core {
@@ -310,6 +311,28 @@ int runCoreSelfTest() {
         std::remove(path.c_str());
         std::error_code cleanup_ec;
         std::filesystem::remove_all(std::filesystem::u8path("selftest_project_data"), cleanup_ec);
+    }
+
+    // --- ui node tree lifecycle --------------------------------------------
+    {
+        UiPanel panel;
+        UiLabel* label = static_cast<UiLabel*>(panel.addChild(std::make_unique<UiLabel>("a")));
+        UiPanel* sub = static_cast<UiPanel*>(panel.addChild(std::make_unique<UiPanel>()));
+        UiButton* button = static_cast<UiButton*>(sub->addChild(std::make_unique<UiButton>("b")));
+        check(panel.children().size() == 2 && label->parent() == &panel, "ui add child links parent");
+        check(sub->children().size() == 1 && button->parent() == sub, "ui nested child links parent");
+
+        button->requestRemove();
+        InputState input;
+        panel.update(input, 0.0f);
+        check(sub->children().empty(), "ui deferred remove purges child");
+        check(panel.children().size() == 2, "ui parent sibling kept after nested removal");
+
+        std::unique_ptr<UiNode> detached = panel.detachChild(label);
+        check(detached != nullptr && detached->parent() == nullptr, "ui detach clears parent");
+        check(panel.children().size() == 1, "ui detach shrinks children");
+        check(panel.removeChild(sub), "ui remove child returns true");
+        check(panel.children().empty(), "ui remove child deletes node");
     }
 
     std::printf("---- core self test: %d failure(s) ----\n", g_failures);

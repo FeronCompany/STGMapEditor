@@ -1,6 +1,7 @@
 #pragma once
 
 #include <filesystem>
+#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
@@ -16,10 +17,26 @@
 #include "i18n/I18n.h"
 #include "ui/Theme.h"
 #include "ui/Ui.h"
+#include "ui/UiNode.h"
 #include "ui/UiRenderer.h"
 
 namespace cec {
 namespace editor {
+
+class TerrainSectionPanel;
+class RegionSectionPanel;
+class ObjectSectionPanel;
+class LightSectionPanel;
+class RightPanelPanel;
+class TopBarPanel;
+class BottomBarPanel;
+class CanvasOverlayPanel;
+class LeftDockPanel;
+class ConfirmDialogPanel;
+class ErrorDialogPanel;
+class AboutDialogPanel;
+class SettingsDialogPanel;
+class ProjectDialogPanel;
 
 enum class ToolMode { Terrain = 0, Region, Object };
 enum class TransformMode { Move = 0, Rotate, Scale };
@@ -48,6 +65,21 @@ struct AppOptions {
 };
 
 class EditorApp {
+    friend class TerrainSectionPanel;
+    friend class RegionSectionPanel;
+    friend class ObjectSectionPanel;
+    friend class LightSectionPanel;
+    friend class RightPanelPanel;
+    friend class TopBarPanel;
+    friend class BottomBarPanel;
+    friend class CanvasOverlayPanel;
+    friend class LeftDockPanel;
+    friend class ConfirmDialogPanel;
+    friend class ErrorDialogPanel;
+    friend class AboutDialogPanel;
+    friend class SettingsDialogPanel;
+    friend class ProjectDialogPanel;
+
 public:
     int init(const AppOptions& options);
     int destroy();
@@ -95,6 +127,7 @@ private:
     };
 
     void layout();
+    void buildUiTree();
     void handleInput();
     void renderScene();
     void drawUi();
@@ -102,36 +135,21 @@ private:
     void closeDockPanel(ToolMode mode);
     void normalizeDockPanels();
     static const char* toolLabel(ToolMode tool);
-    void drawTopBar();
-    void drawLeftPanel();
-    void drawRightPanel();
-    void drawBottomBar();
-    void drawCanvasOverlays();
     void deleteSelectedObject();
     void deleteSelectedLight();
     void requestDeleteMap();
     void confirmPendingDelete();
     void cancelPendingDelete();
-    void drawConfirmDialog();
     void openAboutDialog();
-    void drawAboutDialog();
     void openSettings();
-    void drawSettingsPanel();
     // 项目文件对话框（自绘，风格与应用一致）。
     enum class ProjectDialogMode { None, Save, Load };
     void openProjectDialog(ProjectDialogMode mode);
     void refreshProjectDialog();
-    void drawProjectDialog();
     void confirmProjectDialog();
     void showErrorDialog(const std::string& path);
-    void drawErrorDialog();
     // 绘制视口左下角的 XYZ 轴向指示器。
     void drawAxisIndicator();
-
-    void drawTerrainSection(int& id);
-    void drawRegionSection(int& id);
-    void drawObjectSection(int& id);
-    void drawLightControls(int& id, int cx, int cw, int& cy);
 
     void drawBrushRing();
     void drawPlacementGhost();
@@ -235,6 +253,19 @@ private:
     core::UiRenderer ui_renderer_;
     int frames_drawn_ = 0;  // GPU 版 UI 渲染（不可用则退回 GDI 像素路径）
     core::InputState input_;
+
+    // 由 UiNode 树组织的界面分层：背景区、浮层、模态层（各对话框为子节点）。
+    std::unique_ptr<core::UiNode> ui_background_;
+    std::unique_ptr<core::UiNode> ui_popups_;
+    std::unique_ptr<core::UiNode> ui_modal_;
+    core::UiNode* modal_confirm_ = nullptr;
+    core::UiNode* modal_error_ = nullptr;
+    core::UiNode* modal_project_ = nullptr;
+    core::UiNode* modal_settings_ = nullptr;
+    core::UiNode* modal_about_ = nullptr;
+    std::unique_ptr<core::UiNode> terrain_panel_;
+    std::unique_ptr<core::UiNode> region_panel_;
+    std::unique_ptr<core::UiNode> object_panel_;
 
     Rect top_bar_;
     Rect left_panel_;

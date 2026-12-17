@@ -41,6 +41,8 @@ add_library(cec_core SHARED
     src/scene/Terrain.cpp
     src/scene/World.cpp
     src/ui/Ui.cpp
+    src/ui/UiNode.cpp
+    src/ui/UiScroll.cpp
     src/ui/UiInput.cpp
     src/ui/UiPopups.cpp
     src/ui/UiRenderer.cpp

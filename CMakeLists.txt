@@ -36,15 +36,18 @@ add_executable(STGMapEditor WIN32
     src/editor/EditorGizmo.cpp
     src/editor/EditorProject.cpp
     src/editor/EditorScene.cpp
-    src/panels/EditorTopBar.cpp
-    src/panels/EditorDock.cpp
-    src/panels/EditorRightPanel.cpp
     src/panels/EditorOverlays.cpp
     src/panels/EditorSectionShared.cpp
-    src/panels/EditorTerrainSection.cpp
-    src/panels/EditorRegionSection.cpp
-    src/panels/EditorObjectSection.cpp
-    src/panels/EditorLightSection.cpp
+    src/panels/TerrainSectionPanel.cpp
+    src/panels/RegionSectionPanel.cpp
+    src/panels/ObjectSectionPanel.cpp
+    src/panels/LightSectionPanel.cpp
+    src/panels/RightPanelPanel.cpp
+    src/panels/TopBarPanel.cpp
+    src/panels/BottomBarPanel.cpp
+    src/panels/CanvasOverlayPanel.cpp
+    src/panels/LeftDockPanel.cpp
+    src/panels/DialogPanels.cpp
     src/ui/Theme.cpp
     src/ui/Logo.cpp
     src/i18n/I18n.cpp

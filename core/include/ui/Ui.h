@@ -25,6 +25,10 @@ public:
                     void* device_context);
     void endFrame();
 
+    // 当前帧 UI 表面尺寸（像素），供 core 内的通用面板/对话框做居中布局。
+    int screenWidth() const { return width_; }
+    int screenHeight() const { return height_; }
+
     // 注入当前样式；传 nullptr 使用内置默认样式。
     void setStyle(const UiStyle* style) { style_ = style; }
     const UiStyle& style() const;

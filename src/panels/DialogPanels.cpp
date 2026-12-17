@@ -1,0 +1,453 @@
+#include "panels/DialogPanels.h"
+
+#include <algorithm>
+#include <filesystem>
+#include <memory>
+#include <string>
+
+#include "app/EditorApp.h"
+#include "app/EditorFormat.h"
+#include "app/KeyBindings.h"
+#include "i18n/I18n.h"
+#include "ui/Logo.h"
+#include "ui/Theme.h"
+#include "ui/UiScroll.h"
+
+namespace cec {
+namespace editor {
+
+// ---------------------------------------------------------------- Confirm --
+
+ConfirmDialogPanel::ConfirmDialogPanel(EditorApp* app) : app_(app) {
+    setDialogSize(460, 190);
+    title_label_ = static_cast<core::UiLabel*>(addChild(std::make_unique<core::UiLabel>("", 15, true)));
+    message_label_ = static_cast<core::UiLabel*>(addChild(std::make_unique<core::UiLabel>("", 13)));
+    hint_label_ = static_cast<core::UiLabel*>(addChild(std::make_unique<core::UiLabel>("", 12)));
+    cancel_btn_ = static_cast<core::UiButton*>(addChild(std::make_unique<core::UiButton>("")));
+    cancel_btn_->setOnClick([this]() { app_->cancelPendingDelete(); });
+    delete_btn_ = static_cast<core::UiButton*>(addChild(std::make_unique<core::UiButton>("")));
+    delete_btn_->setOnClick([this]() { app_->confirmPendingDelete(); });
+}
+
+void ConfirmDialogPanel::drawSelf(core::Ui& ui) {
+    beginModalFrame(ui);
+    const int box_w = frameWidth();
+    const int box_h = frameHeight();
+    const int bx = frameX();
+    const int by = frameY();
+
+    title_label_->setBounds(bx + 20, by + 18, box_w - 40, 0);
+    title_label_->setText(tr(Str::ConfirmDeleteTitle));
+    message_label_->setBounds(bx + 20, by + 56, box_w - 40, 0);
+    message_label_->setText(app_->confirm_message_);
+    hint_label_->setBounds(bx + 20, by + 84, box_w - 40, 0);
+    hint_label_->setText(tr(Str::ConfirmNoUndoHint));
+    hint_label_->setColorOverride(true, theme::palette().text_dim);
+
+    const int btn_w = 112;
+    const int btn_h = 28;
+    const int btn_y = by + box_h - 46;
+    const int delete_x = bx + box_w - 20 - btn_w;
+    const int cancel_x = delete_x - 12 - btn_w;
+    cancel_btn_->setBounds(cancel_x, btn_y, btn_w, btn_h);
+    cancel_btn_->setLabel(tr(Str::ConfirmCancel));
+    delete_btn_->setBounds(delete_x, btn_y, btn_w, btn_h);
+    delete_btn_->setLabel(tr(Str::ConfirmDelete));
+}
+
+// ------------------------------------------------------------------ Error --
+
+ErrorDialogPanel::ErrorDialogPanel(EditorApp* app) : app_(app) {
+    setDialogSize(520, 204);
+    title_label_ = static_cast<core::UiLabel*>(addChild(std::make_unique<core::UiLabel>("", 15, true)));
+    path_label_ = static_cast<core::UiLabel*>(addChild(std::make_unique<core::UiLabel>("", 13)));
+    hint_label_ = static_cast<core::UiLabel*>(addChild(std::make_unique<core::UiLabel>("", 12)));
+    ok_btn_ = static_cast<core::UiButton*>(addChild(std::make_unique<core::UiButton>("")));
+    ok_btn_->setOnClick([this]() { app_->error_dialog_open_ = false; });
+}
+
+void ErrorDialogPanel::drawSelf(core::Ui& ui) {
+    beginModalFrame(ui);
+    const int box_w = frameWidth();
+    const int box_h = frameHeight();
+    const int bx = frameX();
+    const int by = frameY();
+
+    title_label_->setBounds(bx + 20, by + 18, box_w - 40, 0);
+    title_label_->setText(tr(Str::DialogLoadFailedTitle));
+    path_label_->setBounds(bx + 20, by + 56, box_w - 40, 0);
+    path_label_->setText(trf(Str::DialogLoadFailedPath, app_->error_dialog_path_.c_str()));
+    hint_label_->setBounds(bx + 20, by + 84, box_w - 40, 0);
+    hint_label_->setText(tr(Str::DialogLoadFailedHint));
+    hint_label_->setColorOverride(true, theme::palette().text_dim);
+
+    const int btn_w = 108;
+    const int btn_h = 28;
+    ok_btn_->setBounds(bx + box_w - 20 - btn_w, by + box_h - 46, btn_w, btn_h);
+    ok_btn_->setLabel(tr(Str::ButtonOk));
+}
+
+// ------------------------------------------------------------------ About --
+
+AboutDialogPanel::AboutDialogPanel(EditorApp* app) : app_(app) {
+    setDialogSize(500, 310);
+    logo_paint_ = static_cast<core::UiPaint*>(addChild(std::make_unique<core::UiPaint>([this](core::Ui& ui) {
+        drawLogoIcon(ui, logo_x_, logo_y_, 52);
+    })));
+    title_label_ = static_cast<core::UiLabel*>(addChild(std::make_unique<core::UiLabel>("", 16, true)));
+    sep_ = static_cast<core::UiSeparator*>(addChild(std::make_unique<core::UiSeparator>()));
+    for (int i = 0; i < 4; ++i) {
+        row_label_[i] = static_cast<core::UiLabel*>(addChild(std::make_unique<core::UiLabel>("", 12)));
+        row_value_[i] = static_cast<core::UiLabel*>(addChild(std::make_unique<core::UiLabel>("", 13)));
+    }
+    desc_label_ = static_cast<core::UiLabel*>(addChild(std::make_unique<core::UiLabel>("", 12)));
+    close_btn_ = static_cast<core::UiButton*>(addChild(std::make_unique<core::UiButton>("")));
+    close_btn_->setOnClick([this]() { app_->about_open_ = false; });
+}
+
+void AboutDialogPanel::drawSelf(core::Ui& ui) {
+    beginModalFrame(ui);
+    const int box_w = frameWidth();
+    const int box_h = frameHeight();
+    const int bx = frameX();
+    const int by = frameY();
+
+    logo_x_ = bx + 24;
+    logo_y_ = by + 20;
+    title_label_->setBounds(bx + 92, by + 34, box_w - 116, 0);
+    title_label_->setText(tr(Str::AboutTitle));
+    sep_->setBounds(bx + 24, by + 84, box_w - 48, 1);
+
+    const Str labels[4] = {Str::AboutProductLabel, Str::AboutVersionLabel, Str::AboutDeveloperLabel,
+                           Str::AboutEngineLabel};
+    const std::string values[4] = {"PDCreator", std::string("v") + STG_VERSION, "FeronCompany",
+                                   "CreatorEngineCore"};
+    int y = by + 100;
+    for (int i = 0; i < 4; ++i) {
+        row_label_[i]->setBounds(bx + 24, y, 90, 0);
+        row_label_[i]->setText(tr(labels[i]));
+        row_label_[i]->setColorOverride(true, theme::palette().text_dim);
+        row_value_[i]->setBounds(bx + 116, y, box_w - 140, 0);
+        row_value_[i]->setText(values[i]);
+        y += 30;
+    }
+    desc_label_->setBounds(bx + 24, y + 6, box_w - 48, 0);
+    desc_label_->setText(tr(Str::AboutDescription));
+    desc_label_->setColorOverride(true, theme::palette().text_dim);
+
+    const int btn_w = 108;
+    const int btn_h = 28;
+    close_btn_->setBounds(bx + box_w - 24 - btn_w, by + box_h - 46, btn_w, btn_h);
+    close_btn_->setLabel(tr(Str::ButtonClose));
+}
+
+// --------------------------------------------------------------- Settings --
+
+SettingsDialogPanel::SettingsDialogPanel(EditorApp* app) : app_(app) {
+    setDialogSize(760, 560);
+    title_label_ = static_cast<core::UiLabel*>(addChild(std::make_unique<core::UiLabel>("", 16, true)));
+    sep_ = static_cast<core::UiSeparator*>(addChild(std::make_unique<core::UiSeparator>()));
+    for (int i = 0; i < 2; ++i) {
+        core::UiButton* button = static_cast<core::UiButton*>(addChild(std::make_unique<core::UiButton>("")));
+        nav_btns_[i] = button;
+        button->setOnClick([this, i]() {
+            app_->settings_page_ = i;
+            app_->capture_action_ = -1;
+        });
+    }
+    antialias_check_ = static_cast<core::UiCheckbox*>(addChild(std::make_unique<core::UiCheckbox>("", false)));
+    antialias_check_->setOnChange([this](bool value) {
+        app_->show_antialias_ = value;
+        app_->saveSettings();
+    });
+    for (int i = 0; i < kMaxActions; ++i) {
+        action_label_[i] = static_cast<core::UiLabel*>(addChild(std::make_unique<core::UiLabel>("", 12)));
+        core::UiButton* chord = static_cast<core::UiButton*>(addChild(std::make_unique<core::UiButton>("")));
+        chord_btn_[i] = chord;
+        chord->setOnClick([this, i]() {
+            if (app_->capture_action_ == i) {
+                app_->capture_action_ = -1;
+            } else {
+                app_->capture_action_ = i;
+            }
+        });
+        core::UiButton* cancel = static_cast<core::UiButton*>(addChild(std::make_unique<core::UiButton>("")));
+        cancel_btn_[i] = cancel;
+        cancel->setOnClick([this]() { app_->capture_action_ = -1; });
+    }
+    reset_btn_ = static_cast<core::UiButton*>(addChild(std::make_unique<core::UiButton>("")));
+    reset_btn_->setOnClick([this]() {
+        app_->shortcuts_.resetDefaults();
+        app_->capture_action_ = -1;
+        app_->saveSettings();
+    });
+    close_btn_ = static_cast<core::UiButton*>(addChild(std::make_unique<core::UiButton>("")));
+    close_btn_->setOnClick([this]() {
+        app_->settings_open_ = false;
+        app_->capture_action_ = -1;
+    });
+}
+
+void SettingsDialogPanel::drawSelf(core::Ui& ui) {
+    beginModalFrame(ui);
+    const int box_w = frameWidth();
+    const int box_h = frameHeight();
+    const int bx = frameX();
+    const int by = frameY();
+
+    title_label_->setBounds(bx + 24, by + 18, box_w - 48, 0);
+    title_label_->setText(tr(Str::SettingsTitle));
+    sep_->setBounds(bx + 24, by + 50, box_w - 48, 1);
+
+    const int nav_x = bx + 16;
+    const int nav_y = by + 64;
+    const int nav_w = 168;
+    const int nav_h = box_h - 64 - 68;
+    ui.fill(nav_x, nav_y, nav_w, nav_h, theme::palette().panel_bg);
+    ui.stroke(nav_x, nav_y, nav_w, nav_h, theme::palette().panel_border);
+
+    const Str page_labels[2] = {Str::SettingsGeneral, Str::SettingsShortcuts};
+    const int page_count = 2;
+    const int nav_row_h = 34;
+    const int nav_inner_h = nav_h - 8;
+    const core::MouseState& mouse = app_->input_.mouse;
+    app_->settings_nav_scroll_ = core::UiScroll::update(
+        app_->input_, nav_x, nav_y, nav_w, nav_h, app_->settings_nav_scroll_,
+        static_cast<float>(page_count * nav_row_h), static_cast<float>(nav_inner_h), static_cast<float>(nav_row_h));
+    for (int i = 0; i < page_count; ++i) {
+        const int ry = nav_y + 4 + i * nav_row_h - static_cast<int>(app_->settings_nav_scroll_);
+        const bool visible = !(ry + nav_row_h <= nav_y + 4 || ry >= nav_y + nav_h - 4);
+        nav_btns_[i]->visible = visible;
+        if (visible) {
+            nav_btns_[i]->setBounds(nav_x + 4, ry, nav_w - 8, nav_row_h - 4);
+            nav_btns_[i]->setLabel(tr(page_labels[i]));
+            nav_btns_[i]->setActive(app_->settings_page_ == i);
+        }
+    }
+
+    const int content_x = nav_x + nav_w + 16;
+    const int content_w = bx + box_w - 24 - content_x;
+    const int content_y = by + 64;
+    const int content_h = box_h - 64 - 68;
+
+    if (app_->settings_page_ == 0) {
+        for (int i = 0; i < kMaxActions; ++i) {
+            action_label_[i]->visible = false;
+            chord_btn_[i]->visible = false;
+            cancel_btn_[i]->visible = false;
+        }
+        antialias_check_->visible = true;
+        const int cb_w = ui.textWidth(tr(Str::SettingsAntialias), 12) + 26;
+        antialias_check_->setBounds(content_x + 4, content_y + 10, cb_w, 18);
+        antialias_check_->setLabel(tr(Str::SettingsAntialias));
+        antialias_check_->setValue(app_->show_antialias_);
+    } else {
+        antialias_check_->visible = false;
+        const int total = static_cast<int>(ShortcutAction::Count);
+        const int row_h = 36;
+        const int inner_h = content_h - 8;
+        const float max_scroll = std::max(0.0f, static_cast<float>(total * row_h - inner_h));
+        app_->settings_shortcut_scroll_ = core::UiScroll::update(
+            app_->input_, content_x, content_y, content_w, content_h, app_->settings_shortcut_scroll_,
+            static_cast<float>(total * row_h), static_cast<float>(inner_h), static_cast<float>(row_h));
+
+        ui.fill(content_x, content_y, content_w, content_h, theme::palette().panel_bg);
+        ui.stroke(content_x, content_y, content_w, content_h, theme::palette().panel_border);
+        ui.blockRect(content_x, content_y, content_w, content_h);
+
+        const int row_x = content_x + 8;
+        const int row_w = content_w - 8 - 14;
+        const int btn_w = 132;
+        for (int i = 0; i < kMaxActions; ++i) {
+            if (i >= total) {
+                action_label_[i]->visible = false;
+                chord_btn_[i]->visible = false;
+                cancel_btn_[i]->visible = false;
+                continue;
+            }
+            const int ry = content_y + 6 + i * row_h - static_cast<int>(app_->settings_shortcut_scroll_);
+            const bool visible = !(ry + row_h - 6 <= content_y + 4 || ry >= content_y + content_h - 4);
+            action_label_[i]->visible = visible;
+            chord_btn_[i]->visible = visible;
+            cancel_btn_[i]->visible = visible && app_->capture_action_ == i;
+            if (!visible) continue;
+            const ShortcutAction action = static_cast<ShortcutAction>(i);
+            ui.fill(row_x, ry, row_w, row_h - 6,
+                     (i % 2 == 0) ? theme::palette().panel_bg_soft : theme::palette().panel_bg);
+            action_label_[i]->setBounds(row_x + 12, ry + (row_h - 6 - 16) / 2, row_w - btn_w - 40, 0);
+            action_label_[i]->setText(tr(ShortcutBindings::label(action)));
+            action_label_[i]->setColorOverride(true, theme::palette().text);
+            const int btn_h = row_h - 12;
+            const int bxx = row_x + row_w - btn_w - 8;
+            const int byy = ry + (row_h - 6 - btn_h) / 2;
+            chord_btn_[i]->setBounds(bxx, byy, btn_w, btn_h);
+            if (app_->capture_action_ == i) {
+                chord_btn_[i]->setLabel(tr(Str::SettingsPressKey));
+                cancel_btn_[i]->setBounds(bxx - 84, byy, 76, btn_h);
+                cancel_btn_[i]->setLabel(tr(Str::ConfirmCancel));
+            } else {
+                chord_btn_[i]->setLabel(app_->shortcuts_.get(action).toString());
+            }
+        }
+        if (max_scroll > 0.0f) {
+            core::UiScroll::drawBar(ui, content_x + content_w - 10, content_y + 6, 4, content_h - 12,
+                                    app_->settings_shortcut_scroll_, static_cast<float>(total * row_h),
+                                    static_cast<float>(inner_h));
+        }
+    }
+
+    const int footer_y = by + box_h - 46;
+    reset_btn_->setBounds(bx + 24, footer_y, 150, 30);
+    reset_btn_->setLabel(tr(Str::SettingsResetDefaults));
+    close_btn_->setBounds(bx + box_w - 24 - 108, footer_y, 108, 30);
+    close_btn_->setLabel(tr(Str::ButtonClose));
+}
+
+// ------------------------------------------------------------------ Project --
+
+ProjectDialogPanel::ProjectDialogPanel(EditorApp* app) : app_(app) {
+    setDialogSize(680, 560);
+    title_label_ = static_cast<core::UiLabel*>(addChild(std::make_unique<core::UiLabel>("", 16, true)));
+    sep_ = static_cast<core::UiSeparator*>(addChild(std::make_unique<core::UiSeparator>()));
+    thispc_btn_ = static_cast<core::UiButton*>(addChild(std::make_unique<core::UiButton>("")));
+    thispc_btn_->setOnClick([this]() {
+        app_->project_dialog_dir_.clear();
+        app_->refreshProjectDialog();
+    });
+    path_field_ = static_cast<core::UiTextField*>(
+        addChild(std::make_unique<core::UiTextField>(&app_->project_dialog_path_input_)));
+    path_field_->setOnChange([this](const std::string& value) {
+        std::error_code ec;
+        if (value.empty()) {
+            app_->project_dialog_dir_.clear();
+            app_->refreshProjectDialog();
+        } else {
+            const std::filesystem::path typed = std::filesystem::u8path(value);
+            if (std::filesystem::is_directory(typed, ec)) {
+                app_->project_dialog_dir_ = typed;
+                app_->refreshProjectDialog();
+            }
+        }
+    });
+    up_btn_ = static_cast<core::UiButton*>(addChild(std::make_unique<core::UiButton>("")));
+    up_btn_->setLabel("..");
+    up_btn_->setOnClick([this]() {
+        if (app_->project_dialog_dir_.empty()) return;
+        const std::filesystem::path parent = app_->project_dialog_dir_.parent_path();
+        if (parent.empty() || parent == app_->project_dialog_dir_) {
+            app_->project_dialog_dir_.clear();
+        } else {
+            app_->project_dialog_dir_ = parent;
+        }
+        app_->refreshProjectDialog();
+    });
+    empty_label_ = static_cast<core::UiLabel*>(addChild(std::make_unique<core::UiLabel>("", 12)));
+    for (int i = 0; i < kMaxRows; ++i) {
+        core::UiButton* row = static_cast<core::UiButton*>(addChild(std::make_unique<core::UiButton>("")));
+        row_btns_[i] = row;
+        row->visible = false;
+        row->setOnClick([this, i]() {
+            if (row_is_dir_[i]) {
+                app_->project_dialog_dir_ = app_->project_dialog_dir_ / std::filesystem::u8path(row_names_[i]);
+                app_->refreshProjectDialog();
+            } else {
+                app_->project_dialog_selected_ = row_index_[i];
+            }
+        });
+    }
+    name_label_ = static_cast<core::UiLabel*>(addChild(std::make_unique<core::UiLabel>("", 12)));
+    name_field_ = static_cast<core::UiTextField*>(
+        addChild(std::make_unique<core::UiTextField>(&app_->project_dialog_name_)));
+    ok_btn_ = static_cast<core::UiButton*>(addChild(std::make_unique<core::UiButton>("")));
+    ok_btn_->setOnClick([this]() { app_->confirmProjectDialog(); });
+    cancel_btn_ = static_cast<core::UiButton*>(addChild(std::make_unique<core::UiButton>("")));
+    cancel_btn_->setOnClick([this]() { app_->project_dialog_mode_ = EditorApp::ProjectDialogMode::None; });
+}
+
+void ProjectDialogPanel::drawSelf(core::Ui& ui) {
+    beginModalFrame(ui);
+    const int box_w = frameWidth();
+    const int box_h = frameHeight();
+    const int bx = frameX();
+    const int by = frameY();
+
+    const bool save = (app_->project_dialog_mode_ == EditorApp::ProjectDialogMode::Save);
+    title_label_->setBounds(bx + 24, by + 18, box_w - 48, 0);
+    title_label_->setText(save ? tr(Str::MenuSaveAs) : tr(Str::ButtonLoad));
+    sep_->setBounds(bx + 24, by + 50, box_w - 48, 1);
+
+    const int tpc_w = 76;
+    const int up_w = 44;
+    const int path_w = box_w - 48 - tpc_w - up_w - 16;
+    thispc_btn_->setBounds(bx + 24, by + 56, tpc_w, 26);
+    thispc_btn_->setLabel(pick("此电脑", "This PC"));
+    const int path_x = bx + 24 + tpc_w + 8;
+    path_field_->setBounds(path_x, by + 56, path_w, 26);
+    up_btn_->setBounds(path_x + path_w + 8, by + 56, up_w, 26);
+
+    const int list_x = bx + 24;
+    const int list_y = by + 92;
+    const int list_w = box_w - 48;
+    const int list_h = 300;
+    ui.fill(list_x, list_y, list_w, list_h, theme::palette().panel_bg);
+    ui.stroke(list_x, list_y, list_w, list_h, theme::palette().panel_border);
+    ui.blockRect(list_x, list_y, list_w, list_h);
+
+    const int row_h = 28;
+    const int total = static_cast<int>(app_->project_dialog_entries_.size());
+    const int inner_h = list_h - 8;
+    const float max_scroll = std::max(0.0f, static_cast<float>(total * row_h - inner_h));
+    app_->project_dialog_scroll_ = core::UiScroll::update(
+        app_->input_, list_x, list_y, list_w, list_h, app_->project_dialog_scroll_,
+        static_cast<float>(total * row_h), static_cast<float>(inner_h), static_cast<float>(row_h));
+
+    empty_label_->visible = (total == 0);
+    if (total == 0) {
+        empty_label_->setBounds(list_x + 12, list_y + 10, list_w - 24, 0);
+        empty_label_->setText(tr(Str::DialogEmptyHint));
+        empty_label_->setColorOverride(true, theme::palette().text_faint);
+    }
+
+    for (int i = 0; i < kMaxRows; ++i) {
+        if (i >= total) {
+            row_btns_[i]->visible = false;
+            row_is_dir_[i] = false;
+            continue;
+        }
+        const int ry = list_y + 4 + i * row_h - static_cast<int>(app_->project_dialog_scroll_);
+        const bool visible = !(ry + row_h <= list_y + 4 || ry >= list_y + list_h - 4);
+        row_btns_[i]->visible = visible;
+        if (!visible) continue;
+        const auto& entry = app_->project_dialog_entries_[static_cast<size_t>(i)];
+        row_names_[i] = entry.first;
+        row_is_dir_[i] = entry.second;
+        row_index_[i] = i;
+        const std::string label = entry.second ? (entry.first + "/") : entry.first;
+        row_btns_[i]->setBounds(list_x + 6, ry, list_w - 12, row_h - 4);
+        row_btns_[i]->setLabel(label);
+        row_btns_[i]->setActive(app_->project_dialog_selected_ == i);
+    }
+    if (max_scroll > 0.0f) {
+        core::UiScroll::drawBar(ui, list_x + list_w - 10, list_y + 6, 4, list_h - 12, app_->project_dialog_scroll_,
+                                static_cast<float>(total * row_h), static_cast<float>(inner_h));
+    }
+
+    const int footer_y = by + box_h - 46;
+    name_label_->visible = save;
+    name_field_->visible = save;
+    if (save) {
+        name_label_->setBounds(bx + 24, list_y + list_h + 10, 90, 0);
+        name_label_->setText(tr(Str::ProjectNameLabel));
+        name_label_->setColorOverride(true, theme::palette().text_dim);
+        name_field_->setBounds(bx + 114, list_y + list_h + 6, box_w - 48 - 90, 26);
+    }
+
+    const int cw = 108;
+    cancel_btn_->setBounds(bx + box_w - 24 - cw, footer_y, cw, 30);
+    cancel_btn_->setLabel(tr(Str::ConfirmCancel));
+    ok_btn_->setBounds(bx + box_w - 24 - cw - 116, footer_y, cw, 30);
+    ok_btn_->setLabel(tr(Str::ButtonOk));
+}
+
+}  // namespace editor
+}  // namespace cec
