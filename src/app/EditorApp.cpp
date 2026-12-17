@@ -50,6 +50,10 @@ int EditorApp::init(const AppOptions& options) {
         screen_logs_.push_back(std::move(entry));
         if (screen_logs_.size() > 8) screen_logs_.erase(screen_logs_.begin());
     });
+    session_script_.interpreter().registerNative("MoveActorSimple",
+                                                [this](core::ScriptCallContext& context) -> int {
+                                                    return nativeMoveActorSimple(context);
+                                                });
 
     interactive_mode_ = options_.screenshot_path.empty() && !options_.hidden && options_.bench_seconds <= 0.0f;
     if (interactive_mode_) loadSettings();
@@ -233,7 +237,9 @@ int EditorApp::run() {
         }
         auto frame_start = std::chrono::steady_clock::now();
         if (!window_.pump(&input_)) break;
-        updateScreenLogs(core::clampf(input_.delta_time, 0.0f, 0.1f));
+        const float frame_dt = core::clampf(input_.delta_time, 0.0f, 0.1f);
+        updateScreenLogs(frame_dt);
+        if (run_mode_ != RunMode::None) world_.update(frame_dt);
         if (run_mode_ == RunMode::Play) updatePlayWindow();
 
         if (interactive_mode_) {

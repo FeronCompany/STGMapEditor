@@ -636,6 +636,38 @@ void do_nothing() {
               "world resume clears actor pause flags");
     }
     {
+        World move_world;
+        check(move_world.init(64, 64, 4.0f) == 0, "move world init");
+        core::Actor& mover = move_world.spawnPrimitive(PrimitiveKind::Cube, core::Vec3(0.0f));
+        const int mover_id = mover.id();
+        check(move_world.moveActorSimple(mover_id, core::Vec3(10.0f, 0.0f, 0.0f), 0.0f, false) == 0 &&
+                  std::fabs(mover.position().x - 10.0f) < 1e-4f &&
+                  !move_world.isActorMoving(mover_id),
+              "moveActorSimple speed 0 teleports");
+        core::Actor& blocker = move_world.spawnPrimitive(PrimitiveKind::Cube, core::Vec3(30.0f, 0.0f, 0.0f));
+        (void)blocker;
+        check(move_world.moveActorSimple(mover_id, core::Vec3(60.0f, 0.0f, 0.0f), 10.0f, true) == 0 &&
+                  move_world.isActorMoving(mover_id),
+              "moveActorSimple starts movement");
+        move_world.update(0.5f);
+        check(std::fabs(mover.position().x - 15.0f) < 0.01f, "moveActorSimple moves at meters per second");
+        move_world.setPaused(true);
+        move_world.update(1.0f);
+        check(std::fabs(mover.position().x - 15.0f) < 0.01f, "moveActorSimple freezes while paused");
+        move_world.setPaused(false);
+        move_world.update(10.0f);
+        check(!move_world.isActorMoving(mover_id) && mover.position().x > 20.0f &&
+                  mover.position().x < 60.0f,
+              "moveActorSimple stops on obstacle");
+        check(move_world.moveActorSimple(mover_id, core::Vec3(60.0f, 0.0f, 0.0f), 100.0f, false) == 0,
+              "moveActorSimple ignores obstacle command accepted");
+        move_world.update(1.0f);
+        check(!move_world.isActorMoving(mover_id) && std::fabs(mover.position().x - 60.0f) < 0.01f,
+              "moveActorSimple passes obstacle when stopping disabled");
+        check(move_world.moveActorSimple(99999, core::Vec3(0.0f), 1.0f, true) != 0,
+              "moveActorSimple rejects missing actor");
+    }
+    {
         auto writeScript = [](const std::filesystem::path& path, const std::string& text) -> bool {
             std::ofstream out(path, std::ios::binary);
             if (!out.is_open()) return false;

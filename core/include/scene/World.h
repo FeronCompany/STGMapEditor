@@ -31,6 +31,11 @@ public:
     // 暂停/恢复场景：同步设置 World 与所有 Actor 的暂停状态，并冻结场景动态推进。
     void setPaused(bool paused);
     bool isPaused() const { return paused_; }
+    // 简单移动 Actor：speed 单位 m/s，0 表示瞬移；stop_on_obstacle 为 true 时遇到其它 Actor 停下。
+    int moveActorSimple(int actor_id, const Vec3& target, float speed, bool stop_on_obstacle);
+    // 推进移动中的 Actor；World 暂停时不推进。
+    void update(float dt);
+    bool isActorMoving(int actor_id) const;
     RegionMap& regions() { return region_map_; }
     const RegionMap& regions() const { return region_map_; }
 
@@ -80,9 +85,20 @@ public:
     int loadSceneFromString(const std::string& text);
 
 private:
+    struct ActorMoveState {
+        int actor_id = 0;
+        Vec3 target = Vec3(0.0f);
+        float speed = 0.0f;
+        bool stop_on_obstacle = false;
+    };
+
+    Aabb boundsAtPosition(const Actor& actor, const Vec3& position) const;
+    bool collidesWithOtherActor(const Actor& actor, const Vec3& position) const;
+
     Terrain terrain_;
     RegionMap region_map_;
     bool paused_ = false;
+    std::vector<ActorMoveState> movers_;
     std::vector<std::shared_ptr<Actor>> actors_;
     DirectionalLight sun_;
     SkyEffect sky_;

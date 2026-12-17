@@ -252,6 +252,7 @@ private:
     void endRunSession();
     void updatePlayWindow();
     void updateScreenLogs(float dt);
+    int nativeMoveActorSimple(core::ScriptCallContext& context);
     core::Rgba screenLogColor(core::LogLevel level) const;
     void resetDebugSettings();
     void renderPlayScene();
