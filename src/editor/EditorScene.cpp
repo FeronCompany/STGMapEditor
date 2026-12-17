@@ -410,6 +410,153 @@ void EditorApp::renderScene() {
     }
 }
 
+void EditorApp::renderPlayScene() {
+    const int pw = play_window_.width();
+    const int ph = play_window_.height();
+    if (pw <= 0 || ph <= 0) return;
+
+    world_.terrain().rebuildIfDirty();
+    world_.regions().setHighlightRegion(0);
+    world_.regions().rebuildIfDirty(world_.terrain());
+
+    const core::Vec3 cam_eye = play_camera_.position();
+    core::Vec3 cam_fwd = play_camera_.target - cam_eye;
+    core::Vec3 cam_right(1.0f, 0.0f, 0.0f);
+    core::Vec3 cam_up(0.0f, 1.0f, 0.0f);
+    const float aspect = play_camera_.viewport_height > 0
+        ? static_cast<float>(play_camera_.viewport_width) / static_cast<float>(play_camera_.viewport_height) : 1.0f;
+    const float tan_half = std::tan(play_camera_.fov_y_deg * 0.5f * core::kDegToRad);
+    bool have_camera_basis = core::length(cam_fwd) > 1e-5f;
+    if (have_camera_basis) {
+        cam_fwd = core::normalize(cam_fwd);
+        cam_right = core::cross(cam_fwd, core::Vec3(0.0f, 1.0f, 0.0f));
+        if (core::length(cam_right) < 1e-5f) cam_right = core::Vec3(1.0f, 0.0f, 0.0f);
+        else cam_right = core::normalize(cam_right);
+        cam_up = core::normalize(core::cross(cam_right, cam_fwd));
+    }
+
+    if (!play_rasterizer_.usingGpu() && have_camera_basis) {
+        play_frame_.fillSkyDome(world_.skyZenith(), world_.skyHorizon(), world_.skyGround(), cam_fwd, cam_right, cam_up,
+                                tan_half, aspect);
+    } else {
+        play_frame_.fillSkyGradient(world_.skyZenith(), world_.skyHorizon(), world_.skyGround());
+    }
+
+    core::ShadeEnv env = world_.makeShadeEnv(cam_eye);
+    if (!play_rasterizer_.usingGpu() && have_camera_basis) {
+        play_frame_.drawSkySun(cam_fwd, cam_right, cam_up, tan_half, aspect, -env.sun.direction,
+                               env.sun_disc_color, env.sun_halo_color, env.sun_brightness,
+                               env.sun_disc_scale, env.sun_halo_scale, env.sun_halo_alpha, env.sun_rays,
+                               env.sun_ray_length, env.sun_ray_density);
+        play_frame_.drawSkyClouds(env, cam_fwd, cam_right, cam_up, tan_half, aspect);
+    }
+
+    const float cam_target_dist = core::length(play_camera_.position() - play_camera_.target);
+    env.shadow_near_center = play_camera_.target;
+    env.shadow_near_extent = core::clampf(cam_target_dist * 0.55f + 30.0f, 50.0f, 200.0f);
+
+    {
+        const core::Vec3 eye = play_camera_.position();
+        const float altitude = std::max(1.0f, eye.y - world_.terrain().worldHeight(eye.x, eye.z));
+        float dist = play_camera_.distance;
+        const float altitude_close = 200.0f;
+        const float altitude_w = core::clampf((altitude_close - altitude) / 10.0f, 0.0f, 1.0f);
+        if (altitude_w > 0.0f) dist = core::lerpf(dist, std::min(dist, altitude), altitude_w);
+        const float zoom = core::smoothstepf((dist - 170.0f) / 300.0f);
+        const float band_near = core::clampf(dist * 0.20f, 8.0f, 90.0f);
+        env.overlay.band_width = core::lerpf(band_near, 340.0f, zoom);
+        env.overlay.far_blend = 0.0f;
+        env.overlay.strength = 0.92f;
+    }
+
+    const int kind_count = core::primitiveKindCount();
+    std::vector<std::vector<core::MeshInstance>> batches(static_cast<size_t>(kind_count));
+    for (const std::shared_ptr<core::Actor>& actor_ptr : world_.actors()) {
+        if (!actor_ptr) continue;
+        const core::Actor& actor = *actor_ptr;
+        const core::StaticMeshComponent* mesh_component = actor.getComponent<core::StaticMeshComponent>();
+        if (!mesh_component) continue;
+        core::MeshInstance inst;
+        inst.position = actor.position();
+        inst.rotation = actor.rotation();
+        inst.scale = actor.scale();
+        inst.albedo = core::decodeColor(actor.color());
+        inst.specular = 0.35f;
+        inst.shininess = 42.0f;
+        const int kind = static_cast<int>(mesh_component->mesh());
+        if (kind >= 0 && kind < kind_count) batches[static_cast<size_t>(kind)].push_back(inst);
+    }
+
+    if (play_rasterizer_.beginShadow(env)) {
+        play_rasterizer_.drawShadowMesh(world_.terrain().renderMesh());
+        for (int kind = 0; kind < kind_count; ++kind) {
+            const auto& list = batches[static_cast<size_t>(kind)];
+            if (list.empty()) continue;
+            play_rasterizer_.drawShadowInstancedMesh(world_.primitive(static_cast<core::PrimitiveKind>(kind)), list);
+        }
+        play_rasterizer_.endShadow();
+    }
+    if (play_rasterizer_.beginNearShadow(env)) {
+        play_rasterizer_.drawShadowMesh(world_.terrain().renderMesh());
+        for (int kind = 0; kind < kind_count; ++kind) {
+            const auto& list = batches[static_cast<size_t>(kind)];
+            if (list.empty()) continue;
+            play_rasterizer_.drawShadowInstancedMesh(world_.primitive(static_cast<core::PrimitiveKind>(kind)), list);
+        }
+        play_rasterizer_.endShadow();
+    }
+    const int local_shadow_slots = std::min<int>(core::kLocalShadowSlots, static_cast<int>(env.lights.size()));
+    for (int slot = 0; slot < local_shadow_slots; ++slot) {
+        const core::Light& light = env.lights[static_cast<size_t>(slot)];
+        const int face_count = light.type == core::LightType::Point ? 6 : 1;
+        for (int face = 0; face < face_count; ++face) {
+            if (!play_rasterizer_.beginLocalShadow(env, slot, slot, face)) continue;
+            play_rasterizer_.drawShadowMesh(world_.terrain().renderMesh());
+            for (int kind = 0; kind < kind_count; ++kind) {
+                const auto& list = batches[static_cast<size_t>(kind)];
+                if (list.empty()) continue;
+                play_rasterizer_.drawShadowInstancedMesh(world_.primitive(static_cast<core::PrimitiveKind>(kind)), list);
+            }
+            play_rasterizer_.endShadow();
+        }
+    }
+
+    play_rasterizer_.begin(play_frame_, env, play_camera_.view(), play_camera_.projection());
+    {
+        core::Material mat;
+        mat.use_vertex_color = true;
+        mat.specular = 0.0f;
+        mat.ground_overlay = true;
+        mat.double_sided = false;
+        play_rasterizer_.drawMesh(world_.terrain().renderMesh(), mat);
+    }
+    for (int kind = 0; kind < kind_count; ++kind) {
+        const auto& list = batches[static_cast<size_t>(kind)];
+        if (list.empty()) continue;
+        play_rasterizer_.drawInstancedMesh(world_.primitive(static_cast<core::PrimitiveKind>(kind)), list);
+    }
+    play_rasterizer_.end();
+
+    if (!play_rasterizer_.copyGpuCanvasTo(play_window_.surface(), pw, ph, 0, 0)) {
+        if (show_antialias_) play_frame_.applyAntiAlias();
+        play_frame_.resolveToBgra(play_window_.surface(), pw, ph, 0, 0);
+    }
+    if (!screen_logs_.empty()) {
+        play_ui_.setStyle(&theme::palette());
+        play_ui_.beginFrame(play_window_.surface(), pw, ph, play_input_, play_window_.deviceContext());
+        int log_y = 12;
+        for (const ScreenLogEntry& entry : screen_logs_) {
+            const Rgba color = screenLogColor(entry.level);
+            const int text_w = play_ui_.textWidth(entry.text.c_str(), 14);
+            play_ui_.fill(12, log_y, text_w + 24, 26, theme::palette().canvas_badge_bg);
+            play_ui_.fill(12, log_y, 3, 26, color);
+            play_ui_.text(24, log_y + 4, entry.text.c_str(), color, 14);
+            log_y += 28;
+        }
+        play_ui_.endFrame();
+    }
+}
+
 void EditorApp::drawBrushRing() {
     if (!hover_valid_) return;
     // 物体工具未选择放置类型时只做选中/拖动，不画放置范围圈。

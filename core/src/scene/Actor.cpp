@@ -35,6 +35,7 @@ std::shared_ptr<Actor> Actor::clone() const {
 void Actor::copyBaseInto(Actor& target) const {
     target.id_ = id_;
     target.name_ = name_;
+    target.paused_ = paused_;
     target.position_ = position_;
     target.rotation_ = rotation_;
     target.scale_ = scale_;

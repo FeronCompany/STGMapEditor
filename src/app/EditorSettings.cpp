@@ -5,6 +5,7 @@
 #include <windows.h>
 #include <shlobj.h>
 
+#include <algorithm>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -70,6 +71,16 @@ std::string trimSpaces(const std::string& text) {
     if (first == std::string::npos) return std::string();
     const size_t last = text.find_last_not_of(" \t\r\n");
     return text.substr(first, last - first + 1);
+}
+
+bool parseColorValue(const std::string& text, core::Vec3* out_color) {
+    std::istringstream in(text);
+    float r = 0.0f;
+    float g = 0.0f;
+    float b = 0.0f;
+    if (!(in >> r >> g >> b)) return false;
+    *out_color = core::Vec3(std::clamp(r, 0.0f, 1.0f), std::clamp(g, 0.0f, 1.0f), std::clamp(b, 0.0f, 1.0f));
+    return true;
 }
 
 }  // namespace detail_editorsettings
@@ -153,6 +164,16 @@ void EditorApp::loadSettings() {
             s.has_camera = true;
         } else if (key == "camera_speed") {
             s.camera_speed = std::strtof(val.c_str(), nullptr);
+        } else if (key == "screen_log_lifetime") {
+            s.screen_log_lifetime = std::strtof(val.c_str(), nullptr);
+        } else if (key == "screen_log_color_debug") {
+            parseColorValue(val, &s.screen_log_colors[0]);
+        } else if (key == "screen_log_color_info") {
+            parseColorValue(val, &s.screen_log_colors[1]);
+        } else if (key == "screen_log_color_warn") {
+            parseColorValue(val, &s.screen_log_colors[2]);
+        } else if (key == "screen_log_color_error") {
+            parseColorValue(val, &s.screen_log_colors[3]);
         } else if (key.rfind("shortcut.", 0) == 0) {
             ShortcutAction action;
             if (ShortcutBindings::fromId(key.substr(9), &action)) {
@@ -207,6 +228,13 @@ void EditorApp::saveSettings() const {
     out << "camera_yaw " << camera_.yaw << "\n";
     out << "camera_pitch " << camera_.pitch << "\n";
     out << "camera_speed " << camera_move_speed_ << "\n";
+    out << "screen_log_lifetime " << screen_log_lifetime_ << "\n";
+    const char* color_keys[4] = {"screen_log_color_debug", "screen_log_color_info", "screen_log_color_warn",
+                                 "screen_log_color_error"};
+    for (int i = 0; i < 4; ++i) {
+        out << color_keys[i] << ' ' << screen_log_colors_[i].x << ' ' << screen_log_colors_[i].y << ' '
+            << screen_log_colors_[i].z << "\n";
+    }
     for (int i = 0; i < static_cast<int>(ShortcutAction::Count); ++i) {
         const ShortcutAction action = static_cast<ShortcutAction>(i);
         out << "shortcut." << ShortcutBindings::id(action) << " " << shortcuts_.get(action).toString() << "\n";

@@ -124,8 +124,16 @@ int World::init(int cells_x, int cells_z, float cell_size) {
     lights_.clear();
     actors_.clear();
     next_actor_id_ = 1;
+    paused_ = false;
     LOG_FILE_INFO("world created {}x{} cells", cells_x, cells_z);
     return 0;
+}
+
+void World::setPaused(bool paused) {
+    paused_ = paused;
+    for (const std::shared_ptr<Actor>& actor : actors_) {
+        if (actor) actor->setPaused(paused);
+    }
 }
 
 int World::destroy() {
@@ -133,6 +141,7 @@ int World::destroy() {
     region_map_.destroy();
     actors_.clear();
     lights_.clear();
+    paused_ = false;
     for (auto& mesh : primitives_) mesh.clear();
     return 0;
 }
@@ -220,6 +229,7 @@ Actor& World::addActor(std::shared_ptr<Actor> actor) {
         const std::string base = mesh_component ? primitiveKindName(mesh_component->mesh()) : "Actor";
         actor->setName(makeUniqueName(base + " " + std::to_string(actor->id())));
     }
+    actor->setPaused(paused_);
     actors_.push_back(std::move(actor));
     return *actors_.back();
 }
@@ -786,6 +796,10 @@ int World::loadSceneFromString(const std::string& text) {
         }
     }
 
+    paused_ = false;
+    for (const std::shared_ptr<Actor>& actor : actors_) {
+        if (actor) actor->setPaused(false);
+    }
     terrain_.markDirty();
     region_map_.markDirty();
     LOG_FILE_INFO("scene loaded from data ({} actors)", actors_.size());

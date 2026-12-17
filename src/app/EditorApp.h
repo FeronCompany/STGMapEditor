@@ -103,6 +103,13 @@ private:
     };
 
     enum class ConfirmAction { None, DeleteMap };
+    enum class RunMode { None = 0, Test, Play };
+
+    struct ScreenLogEntry {
+        core::LogLevel level = core::LogLevel::Info;
+        std::string text;
+        float remaining = 0.0f;
+    };
 
     struct UserSettings {
         bool loaded = false;
@@ -134,6 +141,13 @@ private:
         float camera_yaw = -2.35f;
         float camera_pitch = 0.34f;
         float camera_speed = 1.0f;
+        float screen_log_lifetime = 3.0f;
+        core::Vec3 screen_log_colors[4] = {
+            core::Vec3(146.0f / 255.0f, 166.0f / 255.0f, 190.0f / 255.0f),
+            core::Vec3(112.0f / 255.0f, 214.0f / 255.0f, 255.0f / 255.0f),
+            core::Vec3(255.0f / 255.0f, 204.0f / 255.0f, 102.0f / 255.0f),
+            core::Vec3(255.0f / 255.0f, 104.0f / 255.0f, 104.0f / 255.0f),
+        };
     };
 
     void layout();
@@ -232,8 +246,17 @@ private:
     void refreshMapLabels();
     void syncActiveMap();
     bool loadMapIntoWorld(int index);
-    void unloadMapScript();
-    void startMapScriptForActiveMap();
+    int startTestSession();
+    int startPlaySession();
+    void togglePauseSession();
+    void endRunSession();
+    void updatePlayWindow();
+    void updateScreenLogs(float dt);
+    core::Rgba screenLogColor(core::LogLevel level) const;
+    void resetDebugSettings();
+    void renderPlayScene();
+    void startSessionMapScript();
+    void restoreSessionSnapshot();
     void switchMap(int index);
     void createNewMap();
     void deleteActiveMap();
@@ -391,8 +414,25 @@ private:
     float pan_pending_y_ = 0.0f;
 
     core::Project project_;
-    core::MapScript map_script_;
+    core::MapScript session_script_;
     std::string project_path_;
+    RunMode run_mode_ = RunMode::None;
+    bool session_paused_ = false;
+    std::string session_snapshot_;
+    std::vector<ScreenLogEntry> screen_logs_;
+    float screen_log_lifetime_ = 3.0f;
+    core::Vec3 screen_log_colors_[4] = {
+        core::Vec3(146.0f / 255.0f, 166.0f / 255.0f, 190.0f / 255.0f),
+        core::Vec3(112.0f / 255.0f, 214.0f / 255.0f, 255.0f / 255.0f),
+        core::Vec3(255.0f / 255.0f, 204.0f / 255.0f, 102.0f / 255.0f),
+        core::Vec3(255.0f / 255.0f, 104.0f / 255.0f, 104.0f / 255.0f),
+    };
+    core::Win32Window play_window_;
+    core::FrameBuffer play_frame_;
+    core::Rasterizer play_rasterizer_;
+    core::Ui play_ui_;
+    core::InputState play_input_;
+    EditorCamera play_camera_;
     std::vector<std::string> map_label_storage_;
     std::vector<const char*> map_label_ptrs_;
     int map_selector_index_ = 0;

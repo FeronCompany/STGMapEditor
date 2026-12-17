@@ -77,8 +77,12 @@ private:
     EditorApp* app_ = nullptr;
     core::UiLabel* title_label_ = nullptr;
     core::UiSeparator* sep_ = nullptr;
-    core::UiButton* nav_btns_[2] = {};
+    core::UiButton* nav_btns_[3] = {};
     core::UiCheckbox* antialias_check_ = nullptr;
+    core::UiLabel* screen_log_lifetime_label_ = nullptr;
+    core::UiNumberField* screen_log_lifetime_field_ = nullptr;
+    core::UiLabel* screen_log_color_labels_[4] = {};
+    core::UiColorPicker* screen_log_color_pickers_[4] = {};
     core::UiLabel* action_label_[kMaxActions] = {};
     core::UiButton* chord_btn_[kMaxActions] = {};
     core::UiButton* cancel_btn_[kMaxActions] = {};

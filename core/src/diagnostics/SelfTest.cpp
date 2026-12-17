@@ -479,8 +479,18 @@ void do_nothing() {
               "script global string initializer");
         check(script.runFunction("no_return", {}, &result) == 0 && result.isNull(),
               "script var function without return yields null");
+        std::vector<std::string> screen_messages;
+        std::vector<LogLevel> screen_levels;
+        check(script.setScreenLogCallback([&](LogLevel level, const std::string& message) {
+                  screen_levels.push_back(level);
+                  screen_messages.push_back(message);
+              }) == 0,
+              "script screen log callback registered");
         check(script.runFunction("do_nothing", {}, &result) == 0 && result.isNull(),
               "script void function executes");
+        check(!screen_messages.empty() && screen_messages.back() == "joined PDScript" &&
+                  !screen_levels.empty() && screen_levels.back() == LogLevel::Debug,
+              "script screen log callback receives level and message");
         check(script.runFunction("use_native", {}, &result) == 0 && result.isNative() &&
                   result.nativePointer() == &fetch_calls && result.nativeTypeName() == "TestObject",
               "script native handle round trip");
@@ -489,6 +499,12 @@ void do_nothing() {
         check(script.setGlobal("base_value", ScriptValue(50)) == 0, "script host set global");
         check(script.runFunction("read_base", {}, &result) == 0 && result.isInt() && result.asInt() == 50,
               "script global variable updated from host");
+        check(script.setPaused(true) == 0 && script.isPaused(), "script interpreter paused");
+        check(script.runFunction("add", {ScriptValue(2), ScriptValue(3)}, &result) == 0 && result.isNull(),
+              "script paused function call skipped");
+        check(script.setPaused(false) == 0 && !script.isPaused(), "script interpreter resumed");
+        check(script.runFunction("add", {ScriptValue(2), ScriptValue(3)}, &result) == 0 && result.asInt() == 5,
+              "script resumed function call executes");
 
         check(script.runFunction("missing_function", {}, &result) != 0 &&
                   script.lastError().find("undefined function") != std::string::npos,
@@ -608,6 +624,18 @@ void do_nothing() {
 
     // --- map script lifecycle ----------------------------------------------
     {
+        World pause_world;
+        check(pause_world.init(4, 4, 1.0f) == 0, "pause world init");
+        core::Actor& frozen_actor = pause_world.spawnPrimitive(PrimitiveKind::Cube, Vec3(0.0f));
+        pause_world.setPaused(true);
+        check(pause_world.isPaused() && frozen_actor.paused(), "world pause marks existing actors");
+        core::Actor& late_actor = pause_world.spawnPrimitive(PrimitiveKind::Sphere, Vec3(1.0f));
+        check(late_actor.paused(), "world pause applies to newly spawned actors");
+        pause_world.setPaused(false);
+        check(!pause_world.isPaused() && !frozen_actor.paused() && !late_actor.paused(),
+              "world resume clears actor pause flags");
+    }
+    {
         auto writeScript = [](const std::filesystem::path& path, const std::string& text) -> bool {
             std::ofstream out(path, std::ios::binary);
             if (!out.is_open()) return false;
@@ -624,7 +652,7 @@ void do_nothing() {
             "var trace = \"\";\n"
             "void initMap() { trace = trace + \"init;\"; }\n"
             "void gameStart() { trace = trace + \"start;\"; }\n"
-            "void destroy() { trace = trace + \"destroy;\"; }\n"
+            "void destroy() { trace = trace + \"destroy;\"; local h = host_value(); }\n"
             "var read_host() { return host_value(); }\n";
         const std::string only_init_source =
             "package map_only_init;\n"
@@ -668,14 +696,23 @@ void do_nothing() {
                   map_trace.isInt() && map_trace.asInt() == 7,
               "map script host native works");
         check(host_calls == 1, "map script host native called once");
-        check(map_script.destroy() == 0 && !map_script.hasScript(), "map script destroy unloads script");
+        check(map_script.setPaused(true) == 0 && map_script.isPaused() && map_script.interpreter().isPaused(),
+              "map script pause flags set");
+        ScriptValue paused_result(123);
+        check(map_script.interpreter().runFunction("read_host", {}, &paused_result) == 0 &&
+                  paused_result.isNull(),
+              "map script paused function call skipped");
+        check(host_calls == 1, "map script paused host native not called");
+        check(map_script.destroy() == 0 && !map_script.hasScript() && !map_script.isPaused(),
+              "map script destroy while paused unloads script");
+        check(host_calls == 2, "map script destroy hook runs while paused");
         check(map_script.destroy() == 0, "map script destroy is idempotent");
 
         check(map_script.startMap("maps/level_one.stgmap") == 0 &&
                   map_script.interpreter().runFunction("read_host", {}, &map_trace) == 0 &&
                   map_trace.isInt() && map_trace.asInt() == 7,
               "map script host native persists across map reloads");
-        check(host_calls == 2, "map script host native persists call count");
+        check(host_calls == 3, "map script host native persists call count");
         check(map_script.destroy() == 0, "map script destroy after reload");
 
         check(map_script.loadForMap("maps/no_script.stgmap") == 0 && !map_script.hasScript(),

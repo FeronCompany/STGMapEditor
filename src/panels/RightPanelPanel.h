@@ -36,6 +36,10 @@ private:
     core::UiButton* delete_map_btn_ = nullptr;
     core::UiHeader* header_map_name_ = nullptr;
     core::UiTextField* map_name_field_ = nullptr;
+    core::UiIconButton* play_btn_ = nullptr;
+    core::UiIconButton* test_btn_ = nullptr;
+    core::UiIconButton* pause_btn_ = nullptr;
+    core::UiIconButton* end_btn_ = nullptr;
     core::UiSeparator* sep1_ = nullptr;
 
     core::UiCollapseHeader* overview_header_ = nullptr;
@@ -55,6 +59,7 @@ private:
     core::UiSeparator* sep3_ = nullptr;
     core::UiHeader* header_tips_ = nullptr;
     core::UiLabel* tip_labels_[7] = {};
+    core::UiPaint* tooltip_paint_ = nullptr;
 
     std::string map_name_edit_;
 

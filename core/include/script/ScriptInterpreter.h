@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "Export.h"
+#include "diagnostics/Log.h"
 #include "script/ScriptValue.h"
 
 namespace cec {
@@ -44,6 +45,11 @@ public:
     int destroy();
     // 清空已加载脚本与搜索路径，保留宿主原生函数绑定。
     int reset();
+    // 暂停/恢复脚本执行；暂停期间函数调用会被跳过并返回空结果。
+    int setPaused(bool paused);
+    bool isPaused() const;
+    // 设置屏幕日志回调：LOG_SCREEN_* 消息除写入 Logger 外同时转发日志等级与文本。
+    int setScreenLogCallback(std::function<void(LogLevel, const std::string&)> callback);
 
     // 注册宿主原生函数，脚本内可按全局函数名调用。
     int registerNative(const std::string& name, const ScriptNativeFunction& function);

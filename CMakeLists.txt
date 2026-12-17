@@ -34,6 +34,7 @@ add_executable(STGMapEditor WIN32
     src/editor/EditorCamera.cpp
     src/editor/EditorAppTools.cpp
     src/editor/EditorGizmo.cpp
+    src/editor/EditorPlaySession.cpp
     src/editor/EditorProject.cpp
     src/editor/EditorScene.cpp
     src/panels/EditorOverlays.cpp

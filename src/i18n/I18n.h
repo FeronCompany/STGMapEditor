@@ -267,6 +267,13 @@ enum class Str {
     ShortcutToggleLanguage,
     SettingsGeneral,
     SettingsAntialias,
+    SettingsScreenLogLifetime,
+    SettingsDebug,
+    TooltipPlay,
+    TooltipTest,
+    TooltipPause,
+    TooltipResume,
+    TooltipEnd,
     ProjectNameLabel,
     DialogEmptyHint,
 

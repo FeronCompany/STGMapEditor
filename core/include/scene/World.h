@@ -27,6 +27,10 @@ public:
 
     Terrain& terrain() { return terrain_; }
     const Terrain& terrain() const { return terrain_; }
+
+    // 暂停/恢复场景：同步设置 World 与所有 Actor 的暂停状态，并冻结场景动态推进。
+    void setPaused(bool paused);
+    bool isPaused() const { return paused_; }
     RegionMap& regions() { return region_map_; }
     const RegionMap& regions() const { return region_map_; }
 
@@ -78,6 +82,7 @@ public:
 private:
     Terrain terrain_;
     RegionMap region_map_;
+    bool paused_ = false;
     std::vector<std::shared_ptr<Actor>> actors_;
     DirectionalLight sun_;
     SkyEffect sky_;

@@ -17,6 +17,7 @@ protected:
 
 private:
     EditorApp* app_ = nullptr;
+    core::UiPaint* screen_log_paint_ = nullptr;
     core::UiPaint* hint_badge_ = nullptr;
     core::UiLabel* hint_label_ = nullptr;
     core::UiLabel* cursor_label_ = nullptr;

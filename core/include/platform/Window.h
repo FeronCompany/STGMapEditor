@@ -102,6 +102,7 @@ private:
     int width_ = 0;
     int height_ = 0;
     bool quit_ = false;
+    bool closed_ = false;
     bool ime_anchor_valid_ = false;
     int ime_anchor_x_ = 0;
     int ime_anchor_y_ = 0;

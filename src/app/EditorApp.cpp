@@ -42,12 +42,24 @@ namespace editor {
 int EditorApp::init(const AppOptions& options) {
     options_ = options;
     core::Logger::instance().setLogFile("stg_editor_log.txt");
+    session_script_.interpreter().setScreenLogCallback([this](core::LogLevel level, const std::string& message) {
+        ScreenLogEntry entry;
+        entry.level = level;
+        entry.text = message;
+        entry.remaining = screen_log_lifetime_;
+        screen_logs_.push_back(std::move(entry));
+        if (screen_logs_.size() > 8) screen_logs_.erase(screen_logs_.begin());
+    });
 
     interactive_mode_ = options_.screenshot_path.empty() && !options_.hidden && options_.bench_seconds <= 0.0f;
     if (interactive_mode_) loadSettings();
     if (interactive_mode_ && settings_.loaded) {
         if (!options_.width_explicit && settings_.window_width >= 640) options_.width = settings_.window_width;
         if (!options_.height_explicit && settings_.window_height >= 480) options_.height = settings_.window_height;
+        if (std::isfinite(settings_.screen_log_lifetime)) {
+            screen_log_lifetime_ = std::clamp(settings_.screen_log_lifetime, 0.5f, 30.0f);
+        }
+        for (int i = 0; i < 4; ++i) screen_log_colors_[i] = settings_.screen_log_colors[i];
     }
 
     reload();
@@ -169,7 +181,7 @@ int EditorApp::init(const AppOptions& options) {
 
 int EditorApp::destroy() {
     if (interactive_mode_) saveSettings();
-    unloadMapScript();
+    endRunSession();
     ui_.destroy();
     world_.destroy();
     window_.destroy();
@@ -221,6 +233,8 @@ int EditorApp::run() {
         }
         auto frame_start = std::chrono::steady_clock::now();
         if (!window_.pump(&input_)) break;
+        updateScreenLogs(core::clampf(input_.delta_time, 0.0f, 0.1f));
+        if (run_mode_ == RunMode::Play) updatePlayWindow();
 
         if (interactive_mode_) {
             HWND hwnd = static_cast<HWND>(window_.handle());
@@ -840,6 +854,7 @@ void EditorApp::drawUi() {
         if (ui_background_) ui_background_->draw(ui_);
         ui_.restoreInputAfterBackground();
         if (ui_modal_) ui_modal_->draw(ui_);
+        if (ui_popups_) ui_popups_->draw(ui_);
         return;
     }
     if (ui_background_) ui_background_->draw(ui_);

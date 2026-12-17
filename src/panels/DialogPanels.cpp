@@ -147,7 +147,7 @@ SettingsDialogPanel::SettingsDialogPanel(EditorApp* app) : app_(app) {
     setDialogSize(760, 560);
     title_label_ = static_cast<core::UiLabel*>(addChild(std::make_unique<core::UiLabel>("", 16, true)));
     sep_ = static_cast<core::UiSeparator*>(addChild(std::make_unique<core::UiSeparator>()));
-    for (int i = 0; i < 2; ++i) {
+    for (int i = 0; i < 3; ++i) {
         core::UiButton* button = static_cast<core::UiButton*>(addChild(std::make_unique<core::UiButton>("")));
         nav_btns_[i] = button;
         button->setOnClick([this, i]() {
@@ -160,6 +160,21 @@ SettingsDialogPanel::SettingsDialogPanel(EditorApp* app) : app_(app) {
         app_->show_antialias_ = value;
         app_->saveSettings();
     });
+    screen_log_lifetime_label_ = static_cast<core::UiLabel*>(addChild(std::make_unique<core::UiLabel>("", 12)));
+    screen_log_lifetime_field_ = static_cast<core::UiNumberField*>(
+        addChild(std::make_unique<core::UiNumberField>(&app_->screen_log_lifetime_, 0.5f, 30.0f)));
+    screen_log_lifetime_field_->setSuffix("s");
+    screen_log_lifetime_field_->setOnChange([this](float value) {
+        app_->screen_log_lifetime_ = value;
+        app_->saveSettings();
+    });
+    for (int i = 0; i < 4; ++i) {
+        screen_log_color_labels_[i] = static_cast<core::UiLabel*>(addChild(std::make_unique<core::UiLabel>("", 12)));
+        core::UiColorPicker* picker = static_cast<core::UiColorPicker*>(
+            addChild(std::make_unique<core::UiColorPicker>(&app_->screen_log_colors_[i])));
+        picker->setOnChange([this]() { app_->saveSettings(); });
+        screen_log_color_pickers_[i] = picker;
+    }
     for (int i = 0; i < kMaxActions; ++i) {
         action_label_[i] = static_cast<core::UiLabel*>(addChild(std::make_unique<core::UiLabel>("", 12)));
         core::UiButton* chord = static_cast<core::UiButton*>(addChild(std::make_unique<core::UiButton>("")));
@@ -177,7 +192,13 @@ SettingsDialogPanel::SettingsDialogPanel(EditorApp* app) : app_(app) {
     }
     reset_btn_ = static_cast<core::UiButton*>(addChild(std::make_unique<core::UiButton>("")));
     reset_btn_->setOnClick([this]() {
-        app_->shortcuts_.resetDefaults();
+        if (app_->settings_page_ == 0) {
+            app_->show_antialias_ = true;
+        } else if (app_->settings_page_ == 1) {
+            app_->shortcuts_.resetDefaults();
+        } else {
+            app_->resetDebugSettings();
+        }
         app_->capture_action_ = -1;
         app_->saveSettings();
     });
@@ -206,8 +227,8 @@ void SettingsDialogPanel::drawSelf(core::Ui& ui) {
     ui.fill(nav_x, nav_y, nav_w, nav_h, theme::palette().panel_bg);
     ui.stroke(nav_x, nav_y, nav_w, nav_h, theme::palette().panel_border);
 
-    const Str page_labels[2] = {Str::SettingsGeneral, Str::SettingsShortcuts};
-    const int page_count = 2;
+    const Str page_labels[3] = {Str::SettingsGeneral, Str::SettingsShortcuts, Str::SettingsDebug};
+    const int page_count = 3;
     const int nav_row_h = 34;
     const int nav_inner_h = nav_h - 8;
     const core::MouseState& mouse = app_->input_.mouse;
@@ -230,19 +251,43 @@ void SettingsDialogPanel::drawSelf(core::Ui& ui) {
     const int content_y = by + 64;
     const int content_h = box_h - 64 - 68;
 
-    if (app_->settings_page_ == 0) {
+    const bool show_general = app_->settings_page_ == 0;
+    const bool show_shortcuts = app_->settings_page_ == 1;
+    const bool show_debug = app_->settings_page_ == 2;
+    antialias_check_->visible = show_general;
+    screen_log_lifetime_label_->visible = show_debug;
+    screen_log_lifetime_field_->visible = show_debug;
+    for (int i = 0; i < 4; ++i) {
+        screen_log_color_labels_[i]->visible = show_debug;
+        screen_log_color_pickers_[i]->visible = show_debug;
+    }
+    if (!show_shortcuts) {
         for (int i = 0; i < kMaxActions; ++i) {
             action_label_[i]->visible = false;
             chord_btn_[i]->visible = false;
             cancel_btn_[i]->visible = false;
         }
-        antialias_check_->visible = true;
+    }
+    if (show_general) {
         const int cb_w = ui.textWidth(tr(Str::SettingsAntialias), 12) + 26;
         antialias_check_->setBounds(content_x + 4, content_y + 10, cb_w, 18);
         antialias_check_->setLabel(tr(Str::SettingsAntialias));
         antialias_check_->setValue(app_->show_antialias_);
+    } else if (show_debug) {
+        const int lifetime_row_y = content_y + 10;
+        screen_log_lifetime_label_->setBounds(content_x + 4, lifetime_row_y + 1, content_w - 150, 0);
+        screen_log_lifetime_label_->setText(tr(Str::SettingsScreenLogLifetime));
+        screen_log_lifetime_label_->setColorOverride(true, theme::palette().text);
+        screen_log_lifetime_field_->setBounds(content_x + content_w - 130, lifetime_row_y, 126, 18);
+        const char* level_names[4] = {"Debug", "Info", "Warn", "Error"};
+        for (int i = 0; i < 4; ++i) {
+            const int color_row_y = content_y + 52 + i * 36;
+            screen_log_color_labels_[i]->setBounds(content_x + 4, color_row_y + 2, 120, 0);
+            screen_log_color_labels_[i]->setText(level_names[i]);
+            screen_log_color_labels_[i]->setColorOverride(true, app_->screenLogColor(static_cast<core::LogLevel>(i)));
+            screen_log_color_pickers_[i]->setBounds(content_x + content_w - 150, color_row_y, 146, 20);
+        }
     } else {
-        antialias_check_->visible = false;
         const int total = static_cast<int>(ShortcutAction::Count);
         const int row_h = 36;
         const int inner_h = content_h - 8;

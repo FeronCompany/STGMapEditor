@@ -71,7 +71,7 @@ int MapScript::loadForMap(const std::string& map_file_name) {
 
 int MapScript::initMap() {
     last_error_.clear();
-    if (!active_) return 0;
+    if (!active_ || paused_) return 0;
     if (initialized_) return 0;
     if (runHook("initMap") != 0) {
         last_error_ = interpreter_.lastError();
@@ -83,7 +83,7 @@ int MapScript::initMap() {
 
 int MapScript::gameStart() {
     last_error_.clear();
-    if (!active_) return 0;
+    if (!active_ || paused_) return 0;
     if (!initialized_) return fail("gameStart requires initMap to complete first");
     if (started_) return 0;
     if (runHook("gameStart") != 0) {
@@ -100,6 +100,8 @@ int MapScript::destroy() {
         resetLoadedState();
         return 0;
     }
+    const bool was_paused = paused_;
+    if (was_paused) interpreter_.setPaused(false);
     int result = 0;
     if (interpreter_.hasFunction("destroy")) {
         if (interpreter_.runFunction("destroy", {}, nullptr) != 0) {
@@ -110,6 +112,12 @@ int MapScript::destroy() {
     interpreter_.reset();
     resetLoadedState();
     return result;
+}
+
+int MapScript::setPaused(bool paused) {
+    paused_ = paused;
+    interpreter_.setPaused(paused);
+    return 0;
 }
 
 int MapScript::startMap(const std::string& map_file_name) {
@@ -124,6 +132,7 @@ int MapScript::startMap(const std::string& map_file_name) {
 bool MapScript::hasFunction(const std::string& name) const { return interpreter_.hasFunction(name); }
 
 int MapScript::runHook(const char* hook_name) {
+    if (paused_) return 0;
     if (!interpreter_.hasFunction(hook_name)) return 0;
     return interpreter_.runFunction(hook_name, {}, nullptr);
 }
@@ -139,6 +148,7 @@ void MapScript::resetLoadedState() {
     active_ = false;
     initialized_ = false;
     started_ = false;
+    paused_ = false;
 }
 
 }  // namespace core

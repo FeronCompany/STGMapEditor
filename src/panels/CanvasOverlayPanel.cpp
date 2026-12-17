@@ -17,6 +17,18 @@ CanvasOverlayPanel::CanvasOverlayPanel(EditorApp* app) : app_(app) {
     hint_label_ = static_cast<core::UiLabel*>(addChild(std::make_unique<core::UiLabel>("", 12)));
     cursor_label_ = static_cast<core::UiLabel*>(addChild(std::make_unique<core::UiLabel>("", 12)));
     warning_label_ = static_cast<core::UiLabel*>(addChild(std::make_unique<core::UiLabel>("", 12)));
+    screen_log_paint_ = static_cast<core::UiPaint*>(addChild(std::make_unique<core::UiPaint>([this](core::Ui& ui) {
+        if (app_->run_mode_ != EditorApp::RunMode::Test || app_->screen_logs_.empty()) return;
+        int log_y = app_->canvas_.y + 12;
+        for (const EditorApp::ScreenLogEntry& entry : app_->screen_logs_) {
+            const Rgba color = app_->screenLogColor(entry.level);
+            const int text_w = ui.textWidth(entry.text.c_str(), 13);
+            ui.fill(app_->canvas_.x + 12, log_y, text_w + 22, 22, theme::palette().canvas_badge_bg);
+            ui.fill(app_->canvas_.x + 12, log_y, 3, 22, color);
+            ui.text(app_->canvas_.x + 23, log_y + 3, entry.text.c_str(), color, 13);
+            log_y += 24;
+        }
+    })));
     speed_badge_ = static_cast<core::UiPaint*>(addChild(std::make_unique<core::UiPaint>([this](core::Ui& ui) {
         const EditorApp::Rect& r = app_->camera_speed_rect_;
         ui.fill(r.x, r.y, r.w, r.h, theme::palette().canvas_badge_bg);
@@ -112,11 +124,14 @@ void CanvasOverlayPanel::drawSelf(core::Ui& ui) {
     }
     const char* hint = tr(hint_id);
     const int tw = ui.textWidth(hint, 12);
+    const int log_count = app_->run_mode_ == EditorApp::RunMode::Test
+                              ? static_cast<int>(app_->screen_logs_.size())
+                              : 0;
     badge_x_ = app_->canvas_.x + 12;
-    badge_y_ = app_->canvas_.y + 12;
+    badge_y_ = app_->canvas_.y + 12 + (log_count > 0 ? log_count * 24 + 4 : 0);
     badge_w_ = tw + 20;
     badge_h_ = 24;
-    hint_label_->setBounds(app_->canvas_.x + 22, app_->canvas_.y + 18, tw + 20, 0);
+    hint_label_->setBounds(app_->canvas_.x + 22, badge_y_ + 6, tw + 20, 0);
     hint_label_->setText(hint);
     hint_label_->setColorOverride(true, theme::palette().canvas_badge_text);
 

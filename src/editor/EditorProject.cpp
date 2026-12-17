@@ -376,36 +376,13 @@ void EditorApp::resetAfterWorldLoaded() {
     camera_.fov_y_deg = 52.0f;
 }
 
-void EditorApp::unloadMapScript() {
-    if (map_script_.destroy() != 0) {
-        LOG_FILE_ERROR("map script destroy failed: {}", map_script_.lastError());
-    }
-}
-
-void EditorApp::startMapScriptForActiveMap() {
-    if (project_path_.empty() || project_.maps().empty()) return;
-    const int index = project_.activeMap();
-    if (index < 0 || index >= static_cast<int>(project_.maps().size())) return;
-    const std::string map_file = project_.maps()[static_cast<size_t>(index)].resource_path;
-    if (map_file.empty()) return;
-    const std::filesystem::path script_dir = std::filesystem::u8path(project_path_).parent_path() / "script";
-    if (map_script_.setScriptDirectory(script_dir.u8string()) != 0) {
-        LOG_FILE_ERROR("map script setup failed: {}", map_script_.lastError());
-        return;
-    }
-    if (map_script_.startMap(map_file) != 0) {
-        LOG_FILE_ERROR("map script failed: {}", map_script_.lastError());
-    }
-}
-
 bool EditorApp::loadMapIntoWorld(int index) {
     if (index < 0 || index >= static_cast<int>(project_.maps().size())) return false;
-    unloadMapScript();
+    endRunSession();
     if (world_.loadSceneFromString(project_.maps()[static_cast<size_t>(index)].scene_text) != 0) return false;
     project_.setActiveMap(index);
     map_selector_index_ = index;
     resetAfterWorldLoaded();
-    startMapScriptForActiveMap();
     return true;
 }
 
@@ -451,7 +428,7 @@ void EditorApp::deleteActiveMap() {
         return;
     }
     const int index = project_.activeMap();
-    unloadMapScript();
+    endRunSession();
     project_.removeMap(index);
     const int next = std::min(index, static_cast<int>(project_.maps().size()) - 1);
     if (loadMapIntoWorld(next)) {
@@ -516,7 +493,7 @@ bool EditorApp::loadProjectFromFile(const std::string& path, const std::string& 
             }
         }
     }
-    unloadMapScript();
+    endRunSession();
     if (world_.loadSceneFromString(loaded.maps()[static_cast<size_t>(active)].scene_text) != 0) {
         setStatusTransient(trf(Str::StatusProjectLoadFailed, path.c_str()), 3.0f);
         showErrorDialog(path);
@@ -528,7 +505,6 @@ bool EditorApp::loadProjectFromFile(const std::string& path, const std::string& 
     map_selector_index_ = active;
     resetAfterWorldLoaded();
     refreshMapLabels();
-    startMapScriptForActiveMap();
     setStatusTransient(trf(Str::StatusProjectLoaded, path.c_str()), 3.0f);
     return true;
 }
@@ -566,7 +542,7 @@ bool EditorApp::saveProjectAsName(const std::string& parent_dir, const std::stri
 }
 
 void EditorApp::newProject() {
-    unloadMapScript();
+    endRunSession();
     core::World fresh;
     if (fresh.init(world_.terrain().cellsX(), world_.terrain().cellsZ(), world_.terrain().cellSize()) != 0) {
         setStatusTransient(trf(Str::StatusProjectSaveFailed, "new project"), 3.0f);

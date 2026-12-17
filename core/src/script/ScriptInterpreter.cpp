@@ -124,7 +124,9 @@ struct ScriptInterpreter::Impl {
     std::vector<std::string> search_paths;
     std::string root_package;
     std::string last_error;
+    bool paused = false;
     int call_depth = 0;
+    std::function<void(LogLevel, const std::string&)> screen_log_callback;
 
     static constexpr int kMaxCallDepth = 256;
 
@@ -140,12 +142,14 @@ struct ScriptInterpreter::Impl {
         search_paths.clear();
         root_package.clear();
         last_error.clear();
+        paused = false;
         call_depth = 0;
     }
 
     void reset() {
         resetScriptState();
         natives.clear();
+        screen_log_callback = nullptr;
     }
 
     int fail(const std::string& message) {
@@ -185,7 +189,7 @@ struct ScriptInterpreter::Impl {
     }
 
     void registerLogBuiltin(const char* name, LogLevel level, bool write_file) {
-        ScriptNativeFunction function = [level, write_file](ScriptCallContext& context) -> int {
+        ScriptNativeFunction function = [this, level, write_file](ScriptCallContext& context) -> int {
             if (context.arguments.empty() || !context.arguments[0].isString()) {
                 return context.fail("log function requires a format string as the first argument");
             }
@@ -198,6 +202,7 @@ struct ScriptInterpreter::Impl {
                 Logger::instance().log(level, "pdscript", message);
             } else {
                 Logger::instance().logScreenOnly(level, "pdscript", message);
+                if (screen_log_callback) screen_log_callback(level, message);
             }
             context.result = ScriptValue();
             return 0;
@@ -282,6 +287,10 @@ struct ScriptInterpreter::Impl {
     }
 
     int runFunctionInternal(const std::string& name, const std::vector<ScriptValue>& args, ScriptValue* out_result) {
+        if (paused) {
+            if (out_result) *out_result = ScriptValue();
+            return 0;
+        }
         auto function_it = functions.find(name);
         if (function_it != functions.end()) {
             ScriptValue result = callScriptFunction(function_it->second, nullptr, nullptr, args, SourceLoc());
@@ -847,6 +856,7 @@ struct ScriptInterpreter::Impl {
     ScriptValue callScriptFunction(const FunctionInfo& info, const std::shared_ptr<ScriptObject>& this_object,
                                    const ClassInfo* this_class, const std::vector<ScriptValue>& args,
                                    const SourceLoc& call_loc) {
+        if (paused) return ScriptValue();
         const FunctionDecl* decl = info.decl;
         if (!decl) throw ScriptError(call_loc, "invalid script function");
         if (args.size() != decl->params.size()) {
@@ -883,6 +893,7 @@ struct ScriptInterpreter::Impl {
 
     ScriptValue callNativeFunction(const std::string& name, const ScriptNativeFunction& function,
                                    std::vector<ScriptValue> args, const SourceLoc& call_loc) {
+        if (paused) return ScriptValue();
         if (!function) throw ScriptError(call_loc, "native function '" + name + "' is not callable");
         ScriptCallContext context;
         context.interpreter = owner;
@@ -917,6 +928,18 @@ int ScriptInterpreter::destroy() {
 
 int ScriptInterpreter::reset() {
     impl_->resetScriptState();
+    return 0;
+}
+
+int ScriptInterpreter::setPaused(bool paused) {
+    impl_->paused = paused;
+    return 0;
+}
+
+bool ScriptInterpreter::isPaused() const { return impl_->paused; }
+
+int ScriptInterpreter::setScreenLogCallback(std::function<void(LogLevel, const std::string&)> callback) {
+    impl_->screen_log_callback = std::move(callback);
     return 0;
 }
 

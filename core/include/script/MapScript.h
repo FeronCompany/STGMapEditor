@@ -35,6 +35,10 @@ public:
     // 依次加载脚本、执行 initMap() 与 gameStart()，用于一次完成地图启动。
     int startMap(const std::string& map_file_name);
 
+    // 暂停/恢复脚本执行；暂停期间钩子与函数调用不执行，destroy() 仍会执行清理钩子。
+    int setPaused(bool paused);
+    bool isPaused() const { return paused_; }
+
     bool hasScript() const { return active_; }
     bool isInitialized() const { return initialized_; }
     bool isStarted() const { return started_; }
@@ -59,6 +63,7 @@ private:
     bool active_ = false;
     bool initialized_ = false;
     bool started_ = false;
+    bool paused_ = false;
 };
 
 }  // namespace core

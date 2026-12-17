@@ -204,14 +204,17 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
                 if (key >= 0 && key < 256) io.key_down[key] = false;
                 return 0;
             }
-            case WM_CLOSE:
-                io.quit = true;
+            case WM_CLOSE: {
+                bool* closed = reinterpret_cast<bool*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+                if (closed) *closed = true;
                 DestroyWindow(hwnd);
                 return 0;
-            case WM_DESTROY:
-                io.quit = true;
-                PostQuitMessage(0);
+            }
+            case WM_DESTROY: {
+                bool* closed = reinterpret_cast<bool*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+                if (closed) *closed = true;
                 return 0;
+            }
             case WM_ERASEBKGND:
                 return 1;
             default:
@@ -243,7 +246,7 @@ int Win32Window::init(const char* title_utf8, int width, int height) {
     wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
     wc.hbrBackground = nullptr;
     wc.lpszClassName = kWindowClass;
-    if (!RegisterClassExW(&wc)) {
+    if (!RegisterClassExW(&wc) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) {
         LOG_FILE_ERROR("RegisterClassEx failed");
         return -1;
     }
@@ -251,6 +254,8 @@ int Win32Window::init(const char* title_utf8, int width, int height) {
     RECT rect = {0, 0, width, height};
     AdjustWindowRect(&rect, WS_OVERLAPPEDWINDOW, FALSE);
 
+    closed_ = false;
+    quit_ = false;
     std::wstring wide_title = utf8ToWide(title_utf8);
     HWND hwnd = CreateWindowExW(0, kWindowClass, wide_title.c_str(), WS_OVERLAPPEDWINDOW, CW_USEDEFAULT,
                                 CW_USEDEFAULT, rect.right - rect.left, rect.bottom - rect.top, nullptr, nullptr,
@@ -261,6 +266,7 @@ int Win32Window::init(const char* title_utf8, int width, int height) {
     }
 
     hwnd_ = hwnd;
+    SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(&closed_));
     if (app_icon_big) SendMessageW(hwnd, WM_SETICON, ICON_BIG, reinterpret_cast<LPARAM>(app_icon_big));
     if (app_icon_small) SendMessageW(hwnd, WM_SETICON, ICON_SMALL, reinterpret_cast<LPARAM>(app_icon_small));
 
@@ -293,9 +299,14 @@ int Win32Window::destroy() {
     destroyPresent();
     destroySurface();
     if (hwnd_) {
-        DestroyWindow(static_cast<HWND>(hwnd_));
+        HWND hwnd = static_cast<HWND>(hwnd_);
+        if (IsWindow(hwnd)) {
+            SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
+            DestroyWindow(hwnd);
+        }
         hwnd_ = nullptr;
     }
+    closed_ = true;
     return 0;
 }
 
@@ -553,7 +564,7 @@ void Win32Window::setTitle(const char* title_utf8) {
 void Win32Window::setCursorKind(CursorKind kind) {
     if (kind == g_cursor_kind) return;
     g_cursor_kind = kind;
-    if (!hwnd_) return;
+    if (!hwnd_ || closed_) return;
     POINT p = {};
     if (!GetCursorPos(&p) || !ScreenToClient(static_cast<HWND>(hwnd_), &p)) return;
     RECT rc = {};
@@ -563,6 +574,10 @@ void Win32Window::setCursorKind(CursorKind kind) {
 
 bool Win32Window::pump(InputState* io) {
     if (!io) return false;
+    if (!hwnd_ || closed_) {
+        io->quit = true;
+        return false;
+    }
 
     io->mouse.delta_x = 0;
     io->mouse.delta_y = 0;
@@ -580,9 +595,9 @@ bool Win32Window::pump(InputState* io) {
     g_input = io;
 
     MSG msg;
-    while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
+    while (PeekMessageW(&msg, static_cast<HWND>(hwnd_), 0, 0, PM_REMOVE)) {
         if (msg.message == WM_QUIT) {
-            io->quit = true;
+            closed_ = true;
             break;
         }
         TranslateMessage(&msg);
@@ -625,6 +640,7 @@ bool Win32Window::pump(InputState* io) {
     last_time_ = counter.QuadPart;
     io->delta_time = static_cast<float>(dt < 0.0 || dt > 0.5 ? 0.016 : dt);
 
+    if (closed_) io->quit = true;
     if (io->quit) quit_ = true;
     return !quit_;
 }
@@ -644,7 +660,7 @@ double nowSeconds() {
 using namespace detail_window;
 
 void Win32Window::present() {
-    if (!hwnd_ || !mem_dc_ || !pixels_) return;
+    if (!hwnd_ || !mem_dc_ || !pixels_ || closed_) return;
 
     // 首选 DXGI flip-model：Present 与垂直同步对齐，由合成器整帧换入，不可能出现半帧。
     // 基准模式（vsync off）故意走 GDI：flip 模型即使 Present(0) 也会被缓冲队列限速到刷新率，
