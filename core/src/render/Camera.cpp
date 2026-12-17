@@ -37,9 +37,9 @@ Mat4 OrbitCamera::view() const {
 void OrbitCamera::orbit(float dx_pixels, float dy_pixels) {
     yaw -= dx_pixels * 0.006f;
     pitch += dy_pixels * 0.005f;
-    // 严格限制在「略高于地平线」到「近乎俯视」之间：负俯仰会让相机钻到地面以下，
-    // 靠近 90° 又会让 up 向量与视线退化，两种情况都会导致画面一片空白。
-    pitch = clampf(pitch, 0.05f, 1.45f);
+    // 自由视角：俯仰可向下俯视也可向上抬头（负值 = 相机低于焦点向上看）。
+    // 仅避开 ±90° 附近（up 向量与视线共线会导致 lookAt 退化），地面穿透由编辑器 clampCamera 兜底。
+    pitch = clampf(pitch, -1.5f, 1.5f);
 }
 
 void OrbitCamera::pan(float dx_pixels, float dy_pixels) {

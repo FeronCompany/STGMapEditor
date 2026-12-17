@@ -488,6 +488,7 @@ void EditorApp::exportScreenshot(const std::string& path) {
 
 void EditorApp::syncSunAngles() {
     sunAnglesFromDirection(world_.sun().direction, &sun_north_south_, &sun_elevation_);
+    syncSolarFromDirection();
 }
 
 }  // namespace editor

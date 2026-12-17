@@ -16,6 +16,10 @@ struct DirectionalLight {
     Vec3 direction = Vec3(-0.45f, -0.75f, -0.5f);  // travel direction of the light rays
     Vec3 color = Vec3(1.0f, 0.96f, 0.88f);
     float intensity = 1.35f;
+    float scatter = 0.35f;    // 散光度（0~1）：影响太阳展示光晕的扩散与柔化
+    float rays = 0.25f;       // 太阳边缘毛刺/散射光芒强度（0~1，默认只保留轻微毛刺）
+    float ray_length = 0.3f;  // 光芒长度（0~1，默认较短）
+    float ray_density = 0.5f; // 光芒密度（0~1）
 };
 
 enum class LightType { Point = 0, Spot, Directional };
@@ -75,6 +79,16 @@ struct ShadeEnv {
     float shadow_extent = 420.0f;                  // 太阳阴影正交投影半边长
     Vec3 shadow_near_center = Vec3(0.0f, 30.0f, 0.0f);  // 近景级联太阳阴影视锥中心
     float shadow_near_extent = 0.0f;                    // 近景级联半边长，<=0 表示不启用
+    // 天空中的太阳可见外观（圆盘 + 散射光晕）：由太阳高度、色调与散光度决定。
+    Vec3 sun_disc_color = Vec3(1.0f, 0.95f, 0.85f);
+    Vec3 sun_halo_color = Vec3(1.0f, 0.7f, 0.4f);
+    float sun_brightness = 1.0f;
+    float sun_disc_scale = 1.0f;
+    float sun_halo_scale = 1.0f;
+    float sun_halo_alpha = 0.35f;
+    float sun_rays = 0.25f;        // 太阳边缘毛刺/散射光芒强度（0~1）
+    float sun_ray_length = 0.3f;   // 光芒长度（0~1）
+    float sun_ray_density = 0.5f;  // 光芒密度（0~1）
     GroundOverlay overlay;
 };
 
@@ -118,6 +132,13 @@ struct CEC_CORE_API FrameBuffer {
     void clear(const Vec3& c);
     // 填充天空渐变并重置深度缓冲，作为每帧的 begin 使用。
     void fillSkyGradient(const Vec3& zenith, const Vec3& horizon, const Vec3& ground);
+    // 在已填充的天空上叠加太阳圆盘与散射光晕（CPU 渲染路径）。
+    // forward/right/up 为相机世界空间基向量；tan_half_fov_y 与 aspect 对应投影；
+    // to_sun 为指向太阳的单位方向。
+    void drawSkySun(const Vec3& forward, const Vec3& right, const Vec3& up, float tan_half_fov_y, float aspect,
+                    const Vec3& to_sun, const Vec3& disc_color, const Vec3& halo_color, float brightness,
+                    float disc_scale, float halo_scale, float halo_alpha, float rays, float ray_length,
+                    float ray_density);
     // 轻量 FXAA：只对高对比像素按边缘方向做加权平均，消掉几何边缘与材质色带的锯齿。
     void applyAntiAlias(float threshold = 0.055f);
 

@@ -55,7 +55,7 @@ struct AppOptions {
     bool lang_explicit = false;  // 命令行显式指定语言时不跟随系统
     float bench_seconds = 0.0f;  // >0 时取消帧率限制，跑指定秒数后输出帧耗时统计并退出
     int antialias = 1;           // 0 关闭 FXAA，便于对比与排查
-    float target_fps = 120.0f;   // 帧率上限（软件光栅性能足够时可跑满；--fps 可调）
+    float target_fps = 60.0f;    // 帧率上限（默认 60；--fps 可调）
     bool ui_gdi = false;          // 强制用 GDI 画 UI（默认走 GPU）
     float camera_distance = 0.0f;  // >0 时覆盖初始相机距离（QA/截图用）
     float camera_target[3] = {0.0f, 0.0f, 0.0f};
@@ -227,6 +227,9 @@ private:
     bool loadProjectFromFile(const std::string& path, const std::string& preferred_map = std::string());
     void exportScreenshot(const std::string& path);
     void syncSunAngles();
+    // 由纬度/经度/时间计算太阳方向并同步轨道角；以及从当前方向反推纬度/时间。
+    void applySolarDirection();
+    void syncSolarFromDirection();
     void applyLanguage();
     void syncLanguageFromUi();
     // 约束相机位置，避免视点低于地表。
@@ -308,6 +311,9 @@ private:
 
     float sun_north_south_ = 90.0f;  // 南北向角 0~180°：太阳运行轨道的南北倾斜
     float sun_elevation_ = 45.0f;    // 高度角 -5~185°：沿东升西落弧线的位置
+    float sun_latitude_ = 40.0f;     // 纬度（北纬为正）
+    float sun_longitude_ = 0.0f;     // 经度（东经为正，用于把 UTC 时间换算为地方太阳时）
+    float sun_time_ = 12.0f;         // 太阳时间（UTC 小时，0~24）
     core::DirectionalLight sun_last_state_;
     bool sun_change_active_ = false;
 

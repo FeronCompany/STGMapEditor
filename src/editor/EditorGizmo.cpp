@@ -4,6 +4,7 @@
 #include <cmath>
 
 #include "diagnostics/Log.h"
+#include "render/Sun.h"
 
 namespace cec {
 namespace editor {
@@ -187,35 +188,23 @@ core::Vec3 EditorApp::sunUpTiltDir(float north_south_deg) const {
 }
 
 core::Vec3 EditorApp::sunDirectionFromAngles(float north_south_deg, float elevation_deg) const {
-    const float e = elevation_deg * core::kDegToRad;
-    const core::Vec3 up_tilt = sunUpTiltDir(north_south_deg);
-    const core::Vec3 to_sun = core::Vec3(1.0f, 0.0f, 0.0f) * std::cos(e) + up_tilt * std::sin(e);
-    return -core::normalize(to_sun);
+    return core::sunDirectionFromArcAngles(north_south_deg, elevation_deg);
 }
 
 void EditorApp::sunAnglesFromDirection(const core::Vec3& direction, float* out_north_south,
                                        float* out_elevation) const {
-    core::Vec3 to_sun = direction * -1.0f;
-    const float dir_len = core::length(to_sun);
-    if (dir_len < 1e-5f) to_sun = core::Vec3(0.0f, 1.0f, 0.0f);
-    else to_sun = to_sun * (1.0f / dir_len);
-    const float yz = std::sqrt(std::max(0.0f, to_sun.y * to_sun.y + to_sun.z * to_sun.z));
-    float sin_el = 0.0f;
-    float ns_rad = core::kPi * 0.5f;
-    if (yz > 1e-4f) {
-        sin_el = to_sun.y < -1e-4f ? -yz : yz;
-        const float sin_n = core::clampf(to_sun.y / sin_el, -1.0f, 1.0f);
-        const float cos_n = core::clampf(-to_sun.z / sin_el, -1.0f, 1.0f);
-        ns_rad = std::atan2(sin_n, cos_n);
-    }
-    float el_deg = std::atan2(sin_el, to_sun.x) * core::kRadToDeg;
-    el_deg = std::fmod(el_deg, 360.0f);
-    if (el_deg < 0.0f) el_deg += 360.0f;
-    if (el_deg > 355.0f) el_deg -= 360.0f;
-    el_deg = core::clampf(el_deg, -5.0f, 185.0f);
-    float ns_deg = core::clampf(ns_rad * core::kRadToDeg, 0.0f, 180.0f);
-    if (out_north_south) *out_north_south = ns_deg;
-    if (out_elevation) *out_elevation = el_deg;
+    core::solarArcAnglesFromDirection(direction, out_north_south, out_elevation);
+}
+
+void EditorApp::applySolarDirection() {
+    const core::Vec3 dir = core::sunDirectionFromSolar(sun_latitude_, sun_longitude_, sun_time_);
+    world_.sun().direction = dir;
+    core::solarArcAnglesFromDirection(dir, &sun_north_south_, &sun_elevation_);
+}
+
+void EditorApp::syncSolarFromDirection() {
+    sun_latitude_ = core::sunLatitudeFromArcAngle(sun_north_south_);
+    sun_time_ = core::sunTimeFromArcAngle(sun_elevation_, sun_longitude_);
 }
 
 core::Vec3 EditorApp::sunIconCenter() const {
@@ -367,14 +356,17 @@ void EditorApp::updateSunRingDrag(int canvas_x, int canvas_y) {
         if (sun_drag_ring_ == 0) el = std::round(el / 15.0f) * 15.0f;
         else ns = std::round(ns / 15.0f) * 15.0f;
     }
-    // 高度角 -5~185°（模拟早晚），南北向 0~180°（模拟经纬度导致的倾斜）。
-    el = core::clampf(el, -5.0f, 185.0f);
+    // 轨道弧角 -90~270°（覆盖全天），轨道倾角 0~180°（由纬度决定）。
+    el = core::clampf(el, -90.0f, 270.0f);
     ns = core::clampf(ns, 0.0f, 180.0f);
     const core::Vec3 new_dir = sunDirectionFromAngles(ns, el);
     if (core::length(new_dir - world_.sun().direction) > 1e-4f) {
         world_.sun().direction = new_dir;
         sun_north_south_ = ns;
         sun_elevation_ = el;
+        // 拖拽环直接改方向，这里同步回纬度与时间，保持面板输入一致。
+        sun_latitude_ = core::sunLatitudeFromArcAngle(ns);
+        sun_time_ = core::sunTimeFromArcAngle(el, sun_longitude_);
         setStatus(trf(Str::StatusSunDirection, static_cast<double>(new_dir.x),
                       static_cast<double>(new_dir.y), static_cast<double>(new_dir.z)));
     }

@@ -26,9 +26,15 @@ private:
 
     EditorApp* app_ = nullptr;
     core::UiHeader* header_sun_ = nullptr;
-    core::UiSlider* azimuth_slider_ = nullptr;
-    core::UiSlider* elevation_slider_ = nullptr;
+    core::UiSlider* latitude_slider_ = nullptr;
+    core::UiSlider* longitude_slider_ = nullptr;
+    core::UiSlider* time_slider_ = nullptr;
     core::UiSlider* intensity_slider_ = nullptr;
+    core::UiSlider* scatter_slider_ = nullptr;
+    core::UiHeader* header_rays_ = nullptr;
+    core::UiSlider* rays_slider_ = nullptr;
+    core::UiSlider* ray_length_slider_ = nullptr;
+    core::UiSlider* ray_density_slider_ = nullptr;
     core::UiHeader* header_sun_tint_ = nullptr;
     core::UiColorSwatch* sun_swatches_[4] = {};
     core::UiColorPicker* sun_picker_ = nullptr;

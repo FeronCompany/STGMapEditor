@@ -171,6 +171,26 @@ void EditorApp::renderScene() {
 
     core::ShadeEnv env = world_.makeShadeEnv(camera_.position());
 
+    // CPU 渲染路径：在天空渐变上叠加太阳圆盘与散射光晕（GPU 路径由天空着色器绘制）。
+    {
+        const core::Vec3 cam_eye = camera_.position();
+        core::Vec3 cam_fwd = camera_.target - cam_eye;
+        if (core::length(cam_fwd) > 1e-5f) {
+            cam_fwd = core::normalize(cam_fwd);
+            core::Vec3 cam_right = core::cross(cam_fwd, core::Vec3(0.0f, 1.0f, 0.0f));
+            if (core::length(cam_right) < 1e-5f) cam_right = core::Vec3(1.0f, 0.0f, 0.0f);
+            else cam_right = core::normalize(cam_right);
+            const core::Vec3 cam_up = core::normalize(core::cross(cam_right, cam_fwd));
+            const float aspect = camera_.viewport_height > 0
+                ? static_cast<float>(camera_.viewport_width) / static_cast<float>(camera_.viewport_height) : 1.0f;
+            const float tan_half = std::tan(camera_.fov_y_deg * 0.5f * core::kDegToRad);
+            frame_.drawSkySun(cam_fwd, cam_right, cam_up, tan_half, aspect, -env.sun.direction,
+                              env.sun_disc_color, env.sun_halo_color, env.sun_brightness,
+                              env.sun_disc_scale, env.sun_halo_scale, env.sun_halo_alpha, env.sun_rays,
+                              env.sun_ray_length, env.sun_ray_density);
+        }
+    }
+
     // 近景太阳阴影级联：跟随相机目标收紧正交范围，大幅提高近距离物体接触阴影的纹素密度，
     // 避免贴图精度导致的接触边缘漏光或多出阴影；范围与全局级联平滑融合。
     const float cam_target_dist = core::length(camera_.position() - camera_.target);
@@ -554,7 +574,7 @@ void EditorApp::drawLightGizmos() {
         }
     }
 
-    // 太阳图标：发光圆盘 + 一圈放射状光芒，面朝相机显示。
+    // 太阳图标：仅作为太阳方向与位置的可视化标识，固定外观；太阳本体由天空渲染表现。
     const core::Vec3 sun_center = sunIconCenter();
     const core::Vec3 sun_handle = sunDirectionHandleWorld();
     rasterizer_.drawLine(sun_center, sun_handle, core::Vec3(1.0f, 0.84f, 0.30f),

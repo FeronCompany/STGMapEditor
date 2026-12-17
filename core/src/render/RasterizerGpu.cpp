@@ -69,6 +69,13 @@ cbuffer Frame : register(b0)
     row_major float4x4 g_shadowNearVP;
     float4 g_shadowNearParams; // x=1/尺寸 y=基础偏移 z=斜率偏移 w=启用
     float4 g_shadowNearGrad[3];
+    float4 g_camRight;   // xyz=相机右向量, w=tanHalfFovY
+    float4 g_camUp;      // xyz=相机上向量, w=aspect
+    float4 g_camFwd;     // xyz=相机前向量
+    float4 g_sunDisc;    // rgb=太阳圆盘色, a=亮度
+    float4 g_sunHalo;    // rgb=光晕色, a=光晕浓度
+    float4 g_sunVisual;  // x=圆盘尺寸系数, y=光晕扩散系数, z=光芒强度
+    float4 g_sunRays;    // x=光芒长度, y=光芒密度, z,w=保留
 };
 cbuffer Shadow : register(b2)
 {
@@ -591,6 +598,57 @@ float4 PS_Sky(SkyOut i) : SV_Target
     float3 c = (t < horizonT)
         ? lerp(g_skyZenith.rgb, g_skyHorizon.rgb, smoothstep(0.0, 1.0, t / horizonT))
         : lerp(g_skyHorizon.rgb, g_skyGround.rgb, smoothstep(0.0, 1.0, (t - horizonT) / (1.0 - horizonT)));
+
+    // 太阳圆盘与散射光晕：按相机方向与太阳方向的夹角绘制。
+    float2 uv = i.pos.xy / float2(max(1.0, g_screen.y), max(1.0, g_screen.x));
+    float2 ndc = float2(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
+    float tanHalf = g_camRight.w;
+    float3 ray = normalize(g_camFwd.xyz + g_camRight.xyz * (ndc.x * tanHalf * g_camUp.w) +
+                           g_camUp.xyz * (ndc.y * tanHalf));
+    float3 toSun = -normalize(g_sunDir.xyz);
+    float ang = acos(clamp(dot(ray, toSun), -1.0, 1.0));
+    float discAng = 0.022 * max(0.05, g_sunVisual.x);
+    float haloSigma = max(1e-4, 0.09 * max(0.05, g_sunVisual.y));
+    float haloCore = max(1e-4, haloSigma * 0.28);
+
+    // 光芒：绕太阳方向取方位角，用多个谐波叠加出不规则放射光芒；
+    // 圆盘保持正圆，光芒靠近太阳处模糊柔和、向外逐渐过渡为清晰的细光芒。
+    float rayAmount = clamp(g_sunVisual.z, 0.0, 1.0);
+    float rayLen = clamp(g_sunRays.x, 0.0, 1.0);
+    float rayDens = clamp(g_sunRays.y, 0.0, 1.0);
+    float rayLenFactor = sqrt(rayLen);
+    float raySigma = 0.03 + 0.22 * rayLen;
+    float rayExp = 1.2 + 3.0 * rayDens;
+    float rayFreq = 5.0 + 10.0 * rayDens;
+    float blurRange = max(0.02, (discAng * 1.8 + 0.10 * rayLen) * (1.0 + 1.0 * rayAmount));
+    float baseBlur = 0.32 + 0.58 * rayAmount;
+    float3 refUp = (abs(toSun.y) < 0.99) ? float3(0.0, 1.0, 0.0) : float3(1.0, 0.0, 0.0);
+    float3 sunU = normalize(cross(refUp, toSun));
+    float3 sunV = cross(toSun, sunU);
+    float az = atan2(dot(ray, sunV), dot(ray, sunU));
+    float spikes = 0.55 * cos(az * rayFreq) + 0.30 * cos(az * (rayFreq * 1.6 + 2.0) + 1.7) +
+                   0.15 * cos(az * (rayFreq * 2.4 + 1.0) + 0.4);
+    spikes = clamp(spikes, 0.0, 1.0);
+    // 正圆太阳：边缘更柔化（宽过渡），并且更亮。
+    float disc = 1.0 - smoothstep(discAng * 0.68, discAng * 1.10, ang);
+    // 近太阳处模糊：混合（平滑宽轮廓）与（清晰细光芒）；强度越高越偏向柔化轮廓。
+    float rayD = max(0.0, ang - discAng);
+    float nearBlur = saturate(1.0 - rayD / blurRange);
+    float sharp = pow(spikes, rayExp);
+    float soft = 0.30 + 0.55 * spikes;
+    float blurMix = saturate(max(nearBlur, baseBlur));
+    float rayProfile = lerp(sharp, soft, blurMix);
+    float rayFalloff = rayProfile * exp(-rayD / max(1e-4, raySigma)) *
+                       smoothstep(discAng * 0.72, discAng * 1.12, ang);
+    float rayTerm = rayFalloff * rayAmount * rayLenFactor;
+
+    float glow = exp(-ang / haloSigma) * g_sunHalo.a * 0.9;
+    float core = exp(-ang / haloCore) * g_sunHalo.a * 1.5;
+    float skyMask = smoothstep(-0.03, 0.03, ray.y) * saturate((toSun.y + 0.02) / 0.08);
+    float3 sun = g_sunDisc.rgb * (disc * 6.5 + core * 1.2 + rayTerm * 1.6) +
+                 g_sunHalo.rgb * (glow + rayTerm * g_sunHalo.a * 2.4);
+    c += sun * (skyMask * g_sunDisc.a);
+
     return float4(toneMap(c), 1.0);
 }
 
@@ -881,6 +939,8 @@ struct Rasterizer::GpuBackend {
         float shadow_near_vp[16];
         float shadow_near_params[4];
         float shadow_near_grad[3][4];
+        float cam_right[4], cam_up[4], cam_fwd[4];
+        float sun_disc[4], sun_halo[4], sun_visual[4], sun_rays[4];
     };
     struct DrawCB {
         float albedo[4], draw[4], flags[4];
@@ -1587,10 +1647,31 @@ void Rasterizer::GpuBackend::begin(const ShadeEnv& env, const Mat4& view, const 
     cb.sky_horizon[0] = env.fog_color.x; cb.sky_horizon[1] = env.fog_color.y; cb.sky_horizon[2] = env.fog_color.z;
     cb.sky_ground[0] = env.sky_ground.x; cb.sky_ground[1] = env.sky_ground.y; cb.sky_ground[2] = env.sky_ground.z;
     cb.screen[0] = static_cast<float>(height);
+    cb.screen[1] = static_cast<float>(width);
     cb.hi_color[0] = env.overlay.highlight_color.x;
     cb.hi_color[1] = env.overlay.highlight_color.y;
     cb.hi_color[2] = env.overlay.highlight_color.z;
     cb.hi_color[3] = 1.0f;
+
+    // 相机世界空间基向量（由视图矩阵前三行提取：right / up / -forward）。
+    const Vec3 cam_right(view.m[0][0], view.m[0][1], view.m[0][2]);
+    const Vec3 cam_up(view.m[1][0], view.m[1][1], view.m[1][2]);
+    const Vec3 cam_fwd(-view.m[2][0], -view.m[2][1], -view.m[2][2]);
+    const float tan_half = (projection.m[1][1] != 0.0f) ? 1.0f / projection.m[1][1] : 1.0f;
+    const float aspect = (projection.m[0][0] != 0.0f) ? projection.m[1][1] / projection.m[0][0]
+                                                       : (height > 0 ? static_cast<float>(width) / static_cast<float>(height) : 1.0f);
+    cb.cam_right[0] = cam_right.x; cb.cam_right[1] = cam_right.y; cb.cam_right[2] = cam_right.z;
+    cb.cam_right[3] = tan_half;
+    cb.cam_up[0] = cam_up.x; cb.cam_up[1] = cam_up.y; cb.cam_up[2] = cam_up.z; cb.cam_up[3] = aspect;
+    cb.cam_fwd[0] = cam_fwd.x; cb.cam_fwd[1] = cam_fwd.y; cb.cam_fwd[2] = cam_fwd.z; cb.cam_fwd[3] = 0.0f;
+    cb.sun_disc[0] = env.sun_disc_color.x; cb.sun_disc[1] = env.sun_disc_color.y;
+    cb.sun_disc[2] = env.sun_disc_color.z; cb.sun_disc[3] = env.sun_brightness;
+    cb.sun_halo[0] = env.sun_halo_color.x; cb.sun_halo[1] = env.sun_halo_color.y;
+    cb.sun_halo[2] = env.sun_halo_color.z; cb.sun_halo[3] = env.sun_halo_alpha;
+    cb.sun_visual[0] = env.sun_disc_scale; cb.sun_visual[1] = env.sun_halo_scale;
+    cb.sun_visual[2] = env.sun_rays; cb.sun_visual[3] = 0.0f;
+    cb.sun_rays[0] = env.sun_ray_length; cb.sun_rays[1] = env.sun_ray_density;
+    cb.sun_rays[2] = 0.0f; cb.sun_rays[3] = 0.0f;
 
     D3D11_MAPPED_SUBRESOURCE mapped = {};
     if (SUCCEEDED(context->Map(cb_frame, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped))) {

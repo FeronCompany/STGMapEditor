@@ -31,9 +31,16 @@ LightSectionPanel::LightSectionPanel(EditorApp* app) : app_(app) {
     }
 
     header_sun_ = static_cast<core::UiHeader*>(addChild(std::make_unique<core::UiHeader>("")));
-    azimuth_slider_ = static_cast<core::UiSlider*>(addChild(std::make_unique<core::UiSlider>(nullptr, 0.0f, 180.0f)));
-    elevation_slider_ = static_cast<core::UiSlider*>(addChild(std::make_unique<core::UiSlider>(nullptr, -5.0f, 185.0f)));
+    latitude_slider_ = static_cast<core::UiSlider*>(addChild(std::make_unique<core::UiSlider>(nullptr, -90.0f, 90.0f)));
+    longitude_slider_ =
+        static_cast<core::UiSlider*>(addChild(std::make_unique<core::UiSlider>(nullptr, -180.0f, 180.0f)));
+    time_slider_ = static_cast<core::UiSlider*>(addChild(std::make_unique<core::UiSlider>(nullptr, 0.0f, 24.0f)));
     intensity_slider_ = static_cast<core::UiSlider*>(addChild(std::make_unique<core::UiSlider>(nullptr, 0.0f, 8.0f)));
+    scatter_slider_ = static_cast<core::UiSlider*>(addChild(std::make_unique<core::UiSlider>(nullptr, 0.0f, 1.0f)));
+    rays_slider_ = static_cast<core::UiSlider*>(addChild(std::make_unique<core::UiSlider>(nullptr, 0.0f, 1.0f)));
+    ray_length_slider_ = static_cast<core::UiSlider*>(addChild(std::make_unique<core::UiSlider>(nullptr, 0.0f, 1.0f)));
+    ray_density_slider_ = static_cast<core::UiSlider*>(addChild(std::make_unique<core::UiSlider>(nullptr, 0.0f, 1.0f)));
+    header_rays_ = static_cast<core::UiHeader*>(addChild(std::make_unique<core::UiHeader>("")));
     header_sun_tint_ = static_cast<core::UiHeader*>(addChild(std::make_unique<core::UiHeader>("")));
     for (int i = 0; i < 4; ++i) {
         core::UiColorSwatch* swatch = static_cast<core::UiColorSwatch*>(
@@ -146,7 +153,6 @@ void LightSectionPanel::applyDirection() {
 }
 
 void LightSectionPanel::drawSelf(core::Ui& ui) {
-    (void)ui;
     const int cx = app_->left_panel_.x + 14;
     const int cw = app_->left_panel_.w - 28;
     int cy = app_->docker_content_y_ + 32;
@@ -155,23 +161,71 @@ void LightSectionPanel::drawSelf(core::Ui& ui) {
     header_sun_->setText(tr(Str::HeaderSun));
     cy += 16;
 
-    azimuth_slider_->setBounds(cx, cy, cw, 30);
-    azimuth_slider_->setLabel(tr(Str::SliderAzimuth));
-    azimuth_slider_->setSuffix("°");
-    azimuth_slider_->setValue(&app_->sun_north_south_);
+    latitude_slider_->setBounds(cx, cy, cw, 30);
+    latitude_slider_->setLabel(tr(Str::SliderSunLatitude));
+    latitude_slider_->setSuffix("°");
+    latitude_slider_->setRange(-90.0f, 90.0f);
+    latitude_slider_->setValue(&app_->sun_latitude_);
     cy += 32;
 
-    elevation_slider_->setBounds(cx, cy, cw, 30);
-    elevation_slider_->setLabel(tr(Str::SliderElevation));
-    elevation_slider_->setSuffix("°");
-    elevation_slider_->setValue(&app_->sun_elevation_);
+    longitude_slider_->setBounds(cx, cy, cw, 30);
+    longitude_slider_->setLabel(tr(Str::SliderSunLongitude));
+    longitude_slider_->setSuffix("°");
+    longitude_slider_->setRange(-180.0f, 180.0f);
+    longitude_slider_->setValue(&app_->sun_longitude_);
+    cy += 32;
+
+    time_slider_->setBounds(cx, cy, cw, 30);
+    time_slider_->setLabel(tr(Str::SliderSunTime));
+    time_slider_->setSuffix(" h");
+    time_slider_->setRange(0.0f, 24.0f);
+    time_slider_->setValue(&app_->sun_time_);
     cy += 32;
 
     intensity_slider_->setBounds(cx, cy, cw, 30);
     intensity_slider_->setLabel(tr(Str::SliderIntensity));
     intensity_slider_->setSuffix("");
+    intensity_slider_->setRange(0.0f, 8.0f);
     intensity_slider_->setValue(&app_->world_.sun().intensity);
     cy += 32;
+
+    scatter_slider_->setBounds(cx, cy, cw, 30);
+    scatter_slider_->setLabel(tr(Str::SliderSunScatter));
+    scatter_slider_->setSuffix("");
+    scatter_slider_->setRange(0.0f, 1.0f);
+    scatter_slider_->setValue(&app_->world_.sun().scatter);
+    cy += 32;
+
+    // 光芒参数分组：用线框围起来（强度 / 长度 / 密度）。
+    const int rays_box_y = cy;
+    header_rays_->setBounds(cx + 8, cy + 4, cw - 16, 0);
+    header_rays_->setText(tr(Str::HeaderSunRays));
+    cy += 18;
+
+    rays_slider_->setBounds(cx + 8, cy, cw - 16, 30);
+    rays_slider_->setLabel(tr(Str::SliderSunRays));
+    rays_slider_->setSuffix("");
+    rays_slider_->setRange(0.0f, 1.0f);
+    rays_slider_->setValue(&app_->world_.sun().rays);
+    cy += 32;
+
+    ray_length_slider_->setBounds(cx + 8, cy, cw - 16, 30);
+    ray_length_slider_->setLabel(tr(Str::SliderSunRayLength));
+    ray_length_slider_->setSuffix("");
+    ray_length_slider_->setRange(0.0f, 1.0f);
+    ray_length_slider_->setValue(&app_->world_.sun().ray_length);
+    cy += 32;
+
+    ray_density_slider_->setBounds(cx + 8, cy, cw - 16, 30);
+    ray_density_slider_->setLabel(tr(Str::SliderSunRayDensity));
+    ray_density_slider_->setSuffix("");
+    ray_density_slider_->setRange(0.0f, 1.0f);
+    ray_density_slider_->setValue(&app_->world_.sun().ray_density);
+    cy += 32;
+
+    const int rays_box_h = cy - rays_box_y;
+    ui.fill(cx, rays_box_y, cw, rays_box_h, theme::palette().panel_bg_soft);
+    ui.stroke(cx, rays_box_y, cw, rays_box_h, theme::palette().panel_border);
 
     header_sun_tint_->setBounds(cx, cy, cw, 0);
     header_sun_tint_->setText(tr(Str::HeaderSunTint));

@@ -10,6 +10,7 @@
 #include <sstream>
 
 #include "diagnostics/Log.h"
+#include "render/Sun.h"
 
 namespace cec {
 namespace core {
@@ -87,6 +88,10 @@ int World::init(int cells_x, int cells_z, float cell_size) {
     sun_.direction = normalize(Vec3(-0.55f, -0.72f, -0.42f));
     sun_.color = Vec3(1.0f, 0.94f, 0.82f);
     sun_.intensity = 1.45f;
+    sun_.scatter = 0.35f;
+    sun_.rays = 0.25f;
+    sun_.ray_length = 0.3f;
+    sun_.ray_density = 0.5f;
 
     lights_.clear();
     actors_.clear();
@@ -336,6 +341,18 @@ ShadeEnv World::makeShadeEnv(const Vec3& eye) const {
     env.fog_density = 0.00040f;
     env.sky_zenith = decodeColor(skyZenith());
     env.sky_ground = decodeColor(skyGround());
+    // 天空太阳外观：由太阳高度、色调与散光度决定。
+    const float sun_elev_deg = std::asin(clampf(-sun_.direction.y, -1.0f, 1.0f)) * kRadToDeg;
+    const SunAppearance sun_app = computeSunAppearance(sun_.color, sun_elev_deg, sun_.scatter);
+    env.sun_disc_color = sun_app.disc_color;
+    env.sun_halo_color = sun_app.halo_color;
+    env.sun_brightness = sun_app.brightness;
+    env.sun_disc_scale = sun_app.disc_scale;
+    env.sun_halo_scale = sun_app.halo_scale;
+    env.sun_halo_alpha = sun_app.halo_alpha;
+    env.sun_rays = sun_.rays;
+    env.sun_ray_length = sun_.ray_length;
+    env.sun_ray_density = sun_.ray_density;
     env.shadow_center = Vec3(0.0f, 20.0f, 0.0f);
     // 阴影正交范围只需覆盖地形外接圆；收紧范围提高有效阴影像素密度，减少低角度侧光下边缘的拉伸与模糊。
     const float half_diag = 0.5f * std::sqrt(terrain_.sizeX() * terrain_.sizeX() + terrain_.sizeZ() * terrain_.sizeZ());
@@ -378,7 +395,7 @@ int World::saveScene(const std::string& path) const {
 
 std::string World::saveSceneToString() const {
     std::ostringstream out;
-    out << "cec_scene 7\n";
+    out << "cec_scene 10\n";
     out << "grid " << terrain_.cellsX() << ' ' << terrain_.cellsZ() << ' ' << terrain_.cellSize() << "\n";
 
     const std::vector<float>& heights = terrain_.heights();
@@ -441,7 +458,8 @@ std::string World::saveSceneToString() const {
     }
 
     out << "sun " << sun_.direction.x << ' ' << sun_.direction.y << ' ' << sun_.direction.z << ' ' << sun_.color.x
-        << ' ' << sun_.color.y << ' ' << sun_.color.z << ' ' << sun_.intensity << "\n";
+        << ' ' << sun_.color.y << ' ' << sun_.color.z << ' ' << sun_.intensity << ' ' << sun_.scatter << ' '
+        << sun_.rays << ' ' << sun_.ray_length << ' ' << sun_.ray_density << "\n";
 
     out << "lights " << lights_.size() << "\n";
     for (const Light& light : lights_) {
@@ -622,6 +640,17 @@ int World::loadSceneFromString(const std::string& text) {
     if (token == "sun") {
         in >> sun_.direction.x >> sun_.direction.y >> sun_.direction.z >> sun_.color.x >> sun_.color.y >>
             sun_.color.z >> sun_.intensity;
+        sun_.scatter = 0.35f;
+        if (version >= 8) in >> sun_.scatter;
+        sun_.scatter = clampf(sun_.scatter, 0.0f, 1.0f);
+        sun_.rays = 0.25f;
+        if (version >= 9) in >> sun_.rays;
+        sun_.rays = clampf(sun_.rays, 0.0f, 1.0f);
+        sun_.ray_length = 0.3f;
+        sun_.ray_density = 0.5f;
+        if (version >= 10) in >> sun_.ray_length >> sun_.ray_density;
+        sun_.ray_length = clampf(sun_.ray_length, 0.0f, 1.0f);
+        sun_.ray_density = clampf(sun_.ray_density, 0.0f, 1.0f);
         sun_.direction = normalize(sun_.direction);
     }
 

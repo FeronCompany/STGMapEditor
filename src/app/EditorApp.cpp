@@ -186,6 +186,24 @@ int EditorApp::run() {
     if (bench_mode) bench_samples.reserve(4096);
 
     while (true) {
+        // 帧节奏：在帧起始处按目标帧率节流。放在 present 之前而不是之后，
+        // 这样开启 vsync 时也会被限制到 target_fps（高刷新率屏幕同样稳定在 60）。
+        if (!bench_mode) {
+            const auto now = std::chrono::steady_clock::now();
+            if (next_frame > now) {
+                const double remain_ms =
+                    static_cast<double>(
+                        std::chrono::duration_cast<std::chrono::microseconds>(next_frame - now).count()) /
+                    1000.0;
+                if (remain_ms > 2.0) {
+                    Sleep(static_cast<DWORD>(remain_ms - 1.5));
+                }
+                while (std::chrono::steady_clock::now() < next_frame) std::this_thread::yield();
+            } else if (now - next_frame > std::chrono::milliseconds(100)) {
+                next_frame = now;  // 落后太多（拖窗、系统卡顿）就不补帧
+            }
+            next_frame += std::chrono::microseconds(static_cast<long long>(target_frame_ms * 1000.0));
+        }
         auto frame_start = std::chrono::steady_clock::now();
         if (!window_.pump(&input_)) break;
 
@@ -278,27 +296,6 @@ int EditorApp::run() {
                 break;
             }
             continue;  // 基准模式不做帧率限制
-        }
-
-        // 帧节奏：开启 vsync 时 present() 里的 DwmFlush 已经按刷新率节流，主循环不再叠加等待
-        // （叠加只会多出一次 16 ms 的 Sleep 延迟）。关掉 vsync（基准测试）时才用这套自旋补帧。
-        if (window_.vsync()) {
-            next_frame = frame_end;
-            continue;
-        }
-
-        next_frame += std::chrono::microseconds(static_cast<long long>(target_frame_ms * 1000.0));
-        if (next_frame > frame_end) {
-            double remain_ms =
-                static_cast<double>(
-                    std::chrono::duration_cast<std::chrono::microseconds>(next_frame - frame_end).count()) /
-                1000.0;
-            if (remain_ms > 2.0) {
-                Sleep(static_cast<DWORD>(remain_ms - 1.5));
-            }
-            while (std::chrono::steady_clock::now() < next_frame) std::this_thread::yield();
-        } else if (frame_end - next_frame > std::chrono::milliseconds(100)) {
-            next_frame = frame_end;  // 落后太多（拖窗、系统卡顿）就不补帧
         }
     }
     return 0;
@@ -747,7 +744,7 @@ void EditorApp::buildUiTree() {
 
 void EditorApp::drawUi() {
     if (theme_index_ != theme::currentIndex()) theme::setIndex(theme_index_);
-    world_.sun().direction = sunDirectionFromAngles(sun_north_south_, sun_elevation_);
+    applySolarDirection();
     pollSunUndo();
 
     const bool modal_open = confirm_action_ != ConfirmAction::None || about_open_ || settings_open_ ||
