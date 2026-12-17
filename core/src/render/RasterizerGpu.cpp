@@ -248,7 +248,8 @@ float SampleLocalDirectionalShadowPCF(float2 suv, float layer, float depth, floa
     {
         [unroll]
         for (int ox = 0; ox < 4; ++ox)
-        {
+)"
+R"(        {
             float2 center = start + float2(ox, oy) + 0.5;
             float2 dd = abs(center - p);
             if (dd.x >= filter_width || dd.y >= filter_width) continue;
@@ -449,7 +450,8 @@ float4 PS_Mesh(VSOut i) : SV_Target
             float kind = lt.dirKind.w;
             float falloff = 0.0;
             float3 lDir = float3(0.0, 1.0, 0.0);
-            float factor = 1.0;
+)"
+R"(            float factor = 1.0;
             if (kind > 1.5)
             {
                 float3 emitDir = normalize(lt.dirKind.xyz);
