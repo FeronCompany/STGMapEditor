@@ -11,6 +11,7 @@
 #include "platform/Window.h"
 #include "scene/Project.h"
 #include "scene/World.h"
+#include "script/MapScript.h"
 
 #include "app/KeyBindings.h"
 #include "editor/EditorCamera.h"
@@ -231,6 +232,8 @@ private:
     void refreshMapLabels();
     void syncActiveMap();
     bool loadMapIntoWorld(int index);
+    void unloadMapScript();
+    void startMapScriptForActiveMap();
     void switchMap(int index);
     void createNewMap();
     void deleteActiveMap();
@@ -388,6 +391,7 @@ private:
     float pan_pending_y_ = 0.0f;
 
     core::Project project_;
+    core::MapScript map_script_;
     std::string project_path_;
     std::vector<std::string> map_label_storage_;
     std::vector<const char*> map_label_ptrs_;

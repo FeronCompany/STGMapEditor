@@ -169,6 +169,7 @@ int EditorApp::init(const AppOptions& options) {
 
 int EditorApp::destroy() {
     if (interactive_mode_) saveSettings();
+    unloadMapScript();
     ui_.destroy();
     world_.destroy();
     window_.destroy();

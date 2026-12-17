@@ -1,0 +1,73 @@
+#pragma once
+
+#include <memory>
+#include <string>
+
+#include "Export.h"
+
+namespace cec {
+namespace core {
+
+class ScriptObject;
+
+// PD Script 运行时值：弱类型，支持空值、布尔、整数、浮点、字符串、脚本对象与宿主原生句柄。
+class CEC_CORE_API ScriptValue {
+public:
+    enum class Type { Null, Bool, Int, Double, String, Object, Native };
+
+    ScriptValue();
+    explicit ScriptValue(bool value);
+    explicit ScriptValue(int value);
+    explicit ScriptValue(long long value);
+    explicit ScriptValue(double value);
+    explicit ScriptValue(const std::string& value);
+    explicit ScriptValue(std::string&& value);
+    explicit ScriptValue(const char* value);
+
+    Type type() const { return type_; }
+    bool isNull() const { return type_ == Type::Null; }
+    bool isBool() const { return type_ == Type::Bool; }
+    bool isInt() const { return type_ == Type::Int; }
+    bool isDouble() const { return type_ == Type::Double; }
+    bool isNumber() const { return type_ == Type::Int || type_ == Type::Double; }
+    bool isString() const { return type_ == Type::String; }
+    bool isObject() const { return type_ == Type::Object; }
+    bool isNative() const { return type_ == Type::Native; }
+
+    // 按脚本真值规则转换当前值。
+    bool asBool() const;
+    // 读取整数视图，非整数类型按零值或截断处理。
+    long long asInt() const;
+    // 读取浮点视图，非数值类型按零值处理。
+    double asDouble() const;
+    // 读取字符串内容，非字符串类型返回空串。
+    const std::string& asString() const;
+    // 读取脚本对象引用，非对象类型返回空指针。
+    std::shared_ptr<ScriptObject> asObject() const { return object_; }
+    // 读取宿主原生句柄指针与类型名。
+    void* nativePointer() const { return native_pointer_; }
+    const std::string& nativeTypeName() const { return native_type_; }
+
+    // 生成用于日志与字符串拼接的文本表示。
+    std::string toString() const;
+    // 按类型规则比较两个值是否相等。
+    bool equals(const ScriptValue& other) const;
+
+    // 由脚本对象引用构造值，供解释器内部使用。
+    static ScriptValue makeObject(std::shared_ptr<ScriptObject> object);
+    // 由宿主指针与类型名构造原生对象值，句柄生命周期由宿主管理。
+    static ScriptValue makeNative(void* pointer, const std::string& type_name);
+
+private:
+    Type type_ = Type::Null;
+    bool bool_ = false;
+    long long int_ = 0;
+    double double_ = 0.0;
+    std::string string_;
+    std::shared_ptr<ScriptObject> object_;
+    void* native_pointer_ = nullptr;
+    std::string native_type_;
+};
+
+}  // namespace core
+}  // namespace cec

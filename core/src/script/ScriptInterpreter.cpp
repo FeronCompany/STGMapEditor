@@ -1,0 +1,972 @@
+#include "script/ScriptInterpreter.h"
+
+#include <algorithm>
+#include <cmath>
+#include <exception>
+#include <filesystem>
+#include <fstream>
+#include <map>
+#include <memory>
+#include <set>
+#include <sstream>
+#include <system_error>
+#include <unordered_map>
+#include <unordered_set>
+#include <utility>
+#include <vector>
+
+#include "ScriptAst.h"
+#include "ScriptObject.h"
+#include "diagnostics/Log.h"
+
+namespace cec {
+namespace core {
+
+int ScriptCallContext::fail(const std::string& message) {
+    error = message;
+    return -1;
+}
+
+namespace detail_pdscript {
+
+bool readTextFile(const std::filesystem::path& path, std::string* out_text) {
+    std::ifstream in(path, std::ios::binary);
+    if (!in.is_open()) return false;
+    std::ostringstream buffer;
+    buffer << in.rdbuf();
+    if (!in.good() && !in.eof()) return false;
+    if (out_text) *out_text = buffer.str();
+    return true;
+}
+
+std::string lowerAscii(std::string text) {
+    for (char& c : text) {
+        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+    }
+    return text;
+}
+
+bool formatLogMessage(const std::string& format, const std::vector<ScriptValue>& args, size_t start_index,
+                      std::string* out_text, std::string* out_error) {
+    out_text->clear();
+    size_t argument_index = start_index;
+    for (size_t i = 0; i < format.size(); ++i) {
+        const char c = format[i];
+        if (c == '{' && i + 1 < format.size() && format[i + 1] == '}') {
+            if (argument_index >= args.size()) {
+                if (out_error) *out_error = "not enough arguments for format placeholders";
+                return false;
+            }
+            out_text->append(args[argument_index].toString());
+            ++argument_index;
+            ++i;
+            continue;
+        }
+        if (c == '{' && i + 1 < format.size() && format[i + 1] == '{') {
+            out_text->push_back('{');
+            ++i;
+            continue;
+        }
+        if (c == '}' && i + 1 < format.size() && format[i + 1] == '}') {
+            out_text->push_back('}');
+            ++i;
+            continue;
+        }
+        out_text->push_back(c);
+    }
+    return true;
+}
+
+}  // namespace detail_pdscript
+
+using namespace detail_pdscript;
+
+struct ScriptInterpreter::Impl {
+    struct ClassInfo;
+    struct FunctionInfo {
+        const FunctionDecl* decl = nullptr;
+        const ClassInfo* owner = nullptr;
+    };
+    struct ClassInfo {
+        const ClassDecl* decl = nullptr;
+        std::map<std::string, const FunctionDecl*> methods;
+    };
+    struct LoadedModule {
+        std::shared_ptr<Module> ast;
+        std::string key;
+        std::string source_name;
+        std::string package_name;
+        std::filesystem::path directory;
+        bool loading = false;
+        bool executed = false;
+    };
+    struct ExecContext {
+        Impl* impl = nullptr;
+        std::shared_ptr<ScriptObject> this_object;
+        const ClassInfo* this_class = nullptr;
+        const FunctionDecl* current_function = nullptr;
+        bool is_top_level = false;
+        std::unordered_map<std::string, ScriptValue> locals;
+    };
+
+    explicit Impl(ScriptInterpreter* interpreter) : owner(interpreter) {}
+
+    ScriptInterpreter* owner = nullptr;
+    std::map<std::string, FunctionInfo> functions;
+    std::map<std::string, ClassInfo> classes;
+    std::map<std::string, ScriptValue> globals;
+    std::set<std::string> declared_globals;
+    std::map<std::string, ScriptNativeFunction> natives;
+    std::map<std::string, std::unique_ptr<LoadedModule>> modules;
+    std::map<std::string, std::map<std::string, std::string>> package_index;
+    std::set<std::string> loading_packages;
+    std::set<std::string> loaded_packages;
+    std::vector<std::string> search_paths;
+    std::string root_package;
+    std::string last_error;
+    int call_depth = 0;
+
+    static constexpr int kMaxCallDepth = 256;
+
+    void resetScriptState() {
+        functions.clear();
+        classes.clear();
+        globals.clear();
+        declared_globals.clear();
+        modules.clear();
+        package_index.clear();
+        loading_packages.clear();
+        loaded_packages.clear();
+        search_paths.clear();
+        root_package.clear();
+        last_error.clear();
+        call_depth = 0;
+    }
+
+    void reset() {
+        resetScriptState();
+        natives.clear();
+    }
+
+    int fail(const std::string& message) {
+        last_error = message;
+        return -1;
+    }
+
+    template <typename Fn>
+    int guard(Fn&& fn) {
+        last_error.clear();
+        try {
+            return fn();
+        } catch (const ScriptError& error) {
+            last_error = error.format();
+            LOG_FILE_ERROR("script error: {}", last_error);
+            return -1;
+        } catch (const std::exception& error) {
+            last_error = error.what();
+            LOG_FILE_ERROR("script error: {}", last_error);
+            return -1;
+        } catch (...) {
+            last_error = "unknown script error";
+            LOG_FILE_ERROR("script error: {}", last_error);
+            return -1;
+        }
+    }
+
+    void registerBuiltins() {
+        registerLogBuiltin("LOG_SCREEN_DEBUG", LogLevel::Debug, false);
+        registerLogBuiltin("LOG_SCREEN_INFO", LogLevel::Info, false);
+        registerLogBuiltin("LOG_SCREEN_WARN", LogLevel::Warn, false);
+        registerLogBuiltin("LOG_SCREEN_ERROR", LogLevel::Error, false);
+        registerLogBuiltin("LOG_FILE_DEBUG", LogLevel::Debug, true);
+        registerLogBuiltin("LOG_FILE_INFO", LogLevel::Info, true);
+        registerLogBuiltin("LOG_FILE_WARN", LogLevel::Warn, true);
+        registerLogBuiltin("LOG_FILE_ERROR", LogLevel::Error, true);
+    }
+
+    void registerLogBuiltin(const char* name, LogLevel level, bool write_file) {
+        ScriptNativeFunction function = [level, write_file](ScriptCallContext& context) -> int {
+            if (context.arguments.empty() || !context.arguments[0].isString()) {
+                return context.fail("log function requires a format string as the first argument");
+            }
+            std::string message;
+            std::string error;
+            if (!formatLogMessage(context.arguments[0].asString(), context.arguments, 1, &message, &error)) {
+                return context.fail(error);
+            }
+            if (write_file) {
+                Logger::instance().log(level, "pdscript", message);
+            } else {
+                Logger::instance().logScreenOnly(level, "pdscript", message);
+            }
+            context.result = ScriptValue();
+            return 0;
+        };
+        natives[name] = function;
+    }
+
+    int registerNative(const std::string& name, const ScriptNativeFunction& function) {
+        last_error.clear();
+        if (name.empty()) return fail("native function name cannot be empty");
+        if (!function) return fail("native function '" + name + "' is not callable");
+        if (functions.count(name) || classes.count(name) || declared_globals.count(name)) {
+            return fail("symbol '" + name + "' is already defined");
+        }
+        natives[name] = function;
+        return 0;
+    }
+
+    int unregisterNative(const std::string& name) {
+        last_error.clear();
+        auto found = natives.find(name);
+        if (found == natives.end()) return fail("native function '" + name + "' is not registered");
+        natives.erase(found);
+        return 0;
+    }
+
+    int addSearchPath(const std::string& directory) {
+        last_error.clear();
+        if (directory.empty()) return fail("search path cannot be empty");
+        search_paths.push_back(directory);
+        return 0;
+    }
+
+    int loadFile(const std::string& path) {
+        return guard([this, &path]() { return loadFileInternal(path); });
+    }
+
+    int loadSource(const std::string& source_name, const std::string& source) {
+        return guard([this, &source_name, &source]() { return loadSourceInternal(source_name, source); });
+    }
+
+    int runFunction(const std::string& name, const std::vector<ScriptValue>& args, ScriptValue* out_result) {
+        return guard([this, &name, &args, out_result]() { return runFunctionInternal(name, args, out_result); });
+    }
+
+    int loadFileInternal(const std::string& path) {
+        const std::filesystem::path given = std::filesystem::u8path(path);
+        std::string text;
+        if (!readTextFile(given, &text)) return fail("cannot open script file: " + path);
+        std::error_code ec;
+        std::filesystem::path absolute = std::filesystem::absolute(given, ec);
+        if (ec) absolute = given;
+        absolute = absolute.lexically_normal();
+        const std::string key = absolute.u8string();
+        auto found = modules.find(key);
+        if (found != modules.end()) {
+            root_package = found->second->package_name;
+            return 0;
+        }
+        return loadModule(key, path, text, absolute.parent_path(), std::string(), true);
+    }
+
+    int loadSourceInternal(const std::string& source_name, const std::string& source) {
+        const std::string key = "memory:" + source_name;
+        auto found = modules.find(key);
+        if (found != modules.end()) {
+            root_package = found->second->package_name;
+            return 0;
+        }
+        std::filesystem::path directory;
+        const std::filesystem::path name_path = std::filesystem::u8path(source_name);
+        if (!name_path.parent_path().empty()) {
+            std::error_code ec;
+            std::filesystem::path absolute = std::filesystem::absolute(name_path, ec);
+            directory = (ec ? name_path : absolute).parent_path();
+        } else {
+            std::error_code ec;
+            directory = std::filesystem::current_path(ec);
+            if (ec) directory.clear();
+        }
+        return loadModule(key, source_name, source, directory, std::string(), true);
+    }
+
+    int runFunctionInternal(const std::string& name, const std::vector<ScriptValue>& args, ScriptValue* out_result) {
+        auto function_it = functions.find(name);
+        if (function_it != functions.end()) {
+            ScriptValue result = callScriptFunction(function_it->second, nullptr, nullptr, args, SourceLoc());
+            if (out_result) *out_result = result;
+            return 0;
+        }
+        auto native_it = natives.find(name);
+        if (native_it != natives.end()) {
+            ScriptValue result = callNativeFunction(name, native_it->second, args, SourceLoc());
+            if (out_result) *out_result = result;
+            return 0;
+        }
+        return fail("undefined function '" + name + "'");
+    }
+
+    std::string fallbackPackageName(const std::string& source_name) const {
+        std::string stem = std::filesystem::u8path(source_name).stem().u8string();
+        if (stem.empty()) stem = "script";
+        return stem;
+    }
+
+    std::string canonicalKey(const std::filesystem::path& path) const {
+        std::error_code ec;
+        std::filesystem::path canonical = std::filesystem::canonical(path, ec);
+        if (ec) {
+            canonical = std::filesystem::absolute(path, ec);
+            if (ec) canonical = path;
+            canonical = canonical.lexically_normal();
+        }
+        return canonical.u8string();
+    }
+
+    int loadModule(const std::string& key, const std::string& source_name, const std::string& source,
+                   const std::filesystem::path& directory, const std::string& expected_package, bool is_root) {
+        std::shared_ptr<Module> ast = parseScriptModule(source_name, source);
+        std::string package = ast->package_name;
+        if (!expected_package.empty() && !package.empty() && package != expected_package) {
+            SourceLoc loc = ast->package_loc;
+            if (loc.source.empty()) loc.source = source_name;
+            throw ScriptError(loc, "package '" + package + "' does not match import '" + expected_package + "'");
+        }
+        if (package.empty()) package = expected_package.empty() ? fallbackPackageName(source_name) : expected_package;
+        if (loaded_packages.count(package) || loading_packages.count(package)) {
+            SourceLoc loc{source_name, 1, 1};
+            if (!ast->package_loc.source.empty()) loc = ast->package_loc;
+            if (!is_root) return 0;
+            throw ScriptError(loc, "package '" + package + "' is already loaded");
+        }
+
+        std::unique_ptr<LoadedModule> module = std::make_unique<LoadedModule>();
+        module->ast = ast;
+        module->key = key;
+        module->source_name = source_name;
+        module->package_name = package;
+        module->directory = directory;
+        module->loading = true;
+        module->executed = false;
+        LoadedModule* module_ptr = module.get();
+        modules[key] = std::move(module);
+        loading_packages.insert(package);
+        std::vector<std::string> registered_functions;
+        std::vector<std::string> registered_classes;
+        std::vector<std::string> registered_globals;
+
+        try {
+            for (const ImportDecl& import : ast->imports) {
+                importModule(import.name, directory, import.loc);
+            }
+            for (const std::unique_ptr<ModuleItem>& item : ast->items) {
+                if (item->kind == ModuleItem::Kind::Function) {
+                    registerFunction(item->function.get());
+                    registered_functions.push_back(item->function->name);
+                } else if (item->kind == ModuleItem::Kind::Class) {
+                    registerClass(item->klass.get());
+                    registered_classes.push_back(item->klass->name);
+                } else if (item->kind == ModuleItem::Kind::Global) {
+                    declareGlobal(item->global.get());
+                    registered_globals.push_back(item->global->name);
+                }
+            }
+            ExecContext context;
+            context.impl = this;
+            context.is_top_level = true;
+            for (const std::unique_ptr<ModuleItem>& item : ast->items) {
+                if (item->kind == ModuleItem::Kind::Global) {
+                    if (item->global->initializer) {
+                        globals[item->global->name] = evalExpr(*item->global->initializer, context);
+                    }
+                } else if (item->kind == ModuleItem::Kind::Statement) {
+                    ScriptValue return_value;
+                    if (execStatement(*item->statement, context, &return_value)) {
+                        throw ScriptError(item->statement->loc, "return is not allowed at top level");
+                    }
+                }
+            }
+        } catch (...) {
+            loading_packages.erase(package);
+            modules.erase(key);
+            for (const std::string& name : registered_functions) functions.erase(name);
+            for (const std::string& name : registered_classes) classes.erase(name);
+            for (const std::string& name : registered_globals) {
+                declared_globals.erase(name);
+                globals.erase(name);
+            }
+            throw;
+        }
+
+        module_ptr->loading = false;
+        module_ptr->executed = true;
+        loading_packages.erase(package);
+        loaded_packages.insert(package);
+        if (is_root) root_package = package;
+        return 0;
+    }
+
+    void importModule(const std::string& name, const std::filesystem::path& from_dir, const SourceLoc& loc) {
+        if (loaded_packages.count(name) || loading_packages.count(name)) return;
+        std::filesystem::path resolved;
+        std::string error;
+        if (!resolveImport(name, from_dir, &resolved, &error)) throw ScriptError(loc, error);
+        const std::string key = canonicalKey(resolved);
+        auto found = modules.find(key);
+        if (found != modules.end()) {
+            const LoadedModule* existing = found->second.get();
+            if (existing->package_name != name) {
+                throw ScriptError(loc, "script '" + resolved.u8string() + "' is already loaded as package '" +
+                                           existing->package_name + "'");
+            }
+            if (existing->executed) loaded_packages.insert(name);
+            return;
+        }
+        std::string text;
+        if (!readTextFile(resolved, &text)) {
+            throw ScriptError(loc, "cannot read imported script '" + resolved.u8string() + "'");
+        }
+        loadModule(key, resolved.u8string(), text, resolved.parent_path(), name, false);
+    }
+
+    const std::map<std::string, std::string>& packageIndexFor(const std::filesystem::path& directory) {
+        const std::string key = directory.lexically_normal().u8string();
+        auto found = package_index.find(key);
+        if (found != package_index.end()) return found->second;
+
+        std::map<std::string, std::string> index;
+        std::vector<std::filesystem::path> files;
+        std::error_code ec;
+        std::filesystem::directory_iterator it(directory,
+                                               std::filesystem::directory_options::skip_permission_denied, ec);
+        std::filesystem::directory_iterator end;
+        while (!ec && it != end) {
+            std::error_code type_ec;
+            if (it->is_regular_file(type_ec)) {
+                const std::filesystem::path candidate = it->path();
+                if (lowerAscii(candidate.extension().u8string()) == ".pdscript") files.push_back(candidate);
+            }
+            it.increment(ec);
+        }
+        std::sort(files.begin(), files.end(), [](const std::filesystem::path& a, const std::filesystem::path& b) {
+            return a.filename().u8string() < b.filename().u8string();
+        });
+        for (const std::filesystem::path& file : files) {
+            std::string text;
+            if (!readTextFile(file, &text)) continue;
+            std::string package;
+            if (!scanScriptPackageName(text, &package) || package.empty()) continue;
+            if (!index.count(package)) index[package] = file.u8string();
+        }
+        auto inserted = package_index.emplace(key, std::move(index));
+        return inserted.first->second;
+    }
+
+    bool resolveImport(const std::string& name, const std::filesystem::path& from_dir,
+                       std::filesystem::path* out_path, std::string* out_error) {
+        std::vector<std::filesystem::path> directories;
+        auto addDirectory = [&directories](const std::filesystem::path& directory) {
+            if (directory.empty()) return;
+            const std::string key = directory.lexically_normal().u8string();
+            for (const std::filesystem::path& existing : directories) {
+                if (existing.lexically_normal().u8string() == key) return;
+            }
+            directories.push_back(directory);
+        };
+        addDirectory(from_dir);
+        for (const std::string& path : search_paths) addDirectory(std::filesystem::u8path(path));
+        std::error_code cwd_ec;
+        addDirectory(std::filesystem::current_path(cwd_ec));
+
+        for (const std::filesystem::path& directory : directories) {
+            std::error_code dir_ec;
+            if (!std::filesystem::is_directory(directory, dir_ec)) continue;
+            const std::map<std::string, std::string>& index = packageIndexFor(directory);
+            auto found = index.find(name);
+            if (found != index.end()) {
+                const std::filesystem::path candidate = std::filesystem::u8path(found->second);
+                std::error_code file_ec;
+                if (std::filesystem::is_regular_file(candidate, file_ec)) {
+                    *out_path = candidate;
+                    return true;
+                }
+            }
+            const std::filesystem::path direct = directory / std::filesystem::u8path(name + ".pdscript");
+            std::error_code direct_ec;
+            if (std::filesystem::is_regular_file(direct, direct_ec)) {
+                std::string text;
+                if (readTextFile(direct, &text)) {
+                    std::string declared;
+                    const bool has_package = scanScriptPackageName(text, &declared);
+                    if (!has_package || declared.empty() || declared == name) {
+                        *out_path = direct;
+                        return true;
+                    }
+                }
+            }
+        }
+        if (out_error) *out_error = "cannot resolve import '" + name + "'";
+        return false;
+    }
+
+    void ensureSymbolAvailable(const std::string& name, const SourceLoc& loc) const {
+        if (functions.count(name) || classes.count(name) || declared_globals.count(name) || natives.count(name)) {
+            throw ScriptError(loc, "symbol '" + name + "' is already defined");
+        }
+    }
+
+    void registerFunction(const FunctionDecl* decl) {
+        ensureSymbolAvailable(decl->name, decl->loc);
+        FunctionInfo info;
+        info.decl = decl;
+        info.owner = nullptr;
+        functions[decl->name] = info;
+    }
+
+    void registerClass(const ClassDecl* decl) {
+        ensureSymbolAvailable(decl->name, decl->loc);
+        ClassInfo info;
+        info.decl = decl;
+        for (const std::unique_ptr<FunctionDecl>& method : decl->methods) {
+            if (info.methods.count(method->name)) {
+                throw ScriptError(method->loc, "duplicate method '" + method->name + "'");
+            }
+            info.methods[method->name] = method.get();
+        }
+        classes[decl->name] = std::move(info);
+    }
+
+    void declareGlobal(const GlobalDecl* decl) {
+        ensureSymbolAvailable(decl->name, decl->loc);
+        declared_globals.insert(decl->name);
+        globals[decl->name] = ScriptValue();
+    }
+
+    ScriptValue evalExpr(const Expr& expr, ExecContext& context) {
+        switch (expr.kind) {
+            case ExprKind::Literal:
+                return expr.literal;
+            case ExprKind::Identifier:
+                return evalIdentifier(expr, context);
+            case ExprKind::Unary:
+                return evalUnary(expr, context);
+            case ExprKind::Binary:
+                return evalBinary(expr, context);
+            case ExprKind::Call:
+                return evalCall(expr, context);
+            case ExprKind::Member:
+                return evalMember(expr, context);
+            case ExprKind::New:
+                return evalNew(expr, context);
+        }
+        throw ScriptError(expr.loc, "invalid expression");
+    }
+
+    ScriptValue evalIdentifier(const Expr& expr, ExecContext& context) {
+        if (expr.name == "this") {
+            if (!context.this_object) {
+                throw ScriptError(expr.loc, "'this' can only be used inside a class method");
+            }
+            return ScriptValue::makeObject(context.this_object);
+        }
+        auto local = context.locals.find(expr.name);
+        if (local != context.locals.end()) return local->second;
+        if (context.this_object) {
+            auto field = context.this_object->fields.find(expr.name);
+            if (field != context.this_object->fields.end()) return field->second;
+        }
+        auto global = globals.find(expr.name);
+        if (global != globals.end()) return global->second;
+        throw ScriptError(expr.loc, "undefined identifier '" + expr.name + "'");
+    }
+
+    ScriptValue evalUnary(const Expr& expr, ExecContext& context) {
+        ScriptValue operand = evalExpr(*expr.left, context);
+        if (expr.op == "-") {
+            if (operand.isInt()) return ScriptValue(-operand.asInt());
+            if (operand.isDouble()) return ScriptValue(-operand.asDouble());
+            throw ScriptError(expr.loc, "unary '-' requires a numeric operand");
+        }
+        if (expr.op == "!") return ScriptValue(!operand.asBool());
+        throw ScriptError(expr.loc, "unknown unary operator '" + expr.op + "'");
+    }
+
+    ScriptValue evalBinary(const Expr& expr, ExecContext& context) {
+        if (expr.op == "&&") {
+            const ScriptValue left = evalExpr(*expr.left, context);
+            if (!left.asBool()) return ScriptValue(false);
+            const ScriptValue right = evalExpr(*expr.right, context);
+            return ScriptValue(right.asBool());
+        }
+        if (expr.op == "||") {
+            const ScriptValue left = evalExpr(*expr.left, context);
+            if (left.asBool()) return ScriptValue(true);
+            const ScriptValue right = evalExpr(*expr.right, context);
+            return ScriptValue(right.asBool());
+        }
+        const ScriptValue left = evalExpr(*expr.left, context);
+        const ScriptValue right = evalExpr(*expr.right, context);
+        if (expr.op == "==") return ScriptValue(left.equals(right));
+        if (expr.op == "!=") return ScriptValue(!left.equals(right));
+        if (expr.op == "<" || expr.op == "<=" || expr.op == ">" || expr.op == ">=") {
+            return evalComparison(expr, left, right);
+        }
+        return evalArithmetic(expr, left, right);
+    }
+
+    ScriptValue evalComparison(const Expr& expr, const ScriptValue& left, const ScriptValue& right) {
+        int order = 0;
+        if (left.isNumber() && right.isNumber()) {
+            if (left.isInt() && right.isInt()) {
+                const long long a = left.asInt();
+                const long long b = right.asInt();
+                order = a < b ? -1 : (a > b ? 1 : 0);
+            } else {
+                const double a = left.asDouble();
+                const double b = right.asDouble();
+                order = a < b ? -1 : (a > b ? 1 : 0);
+            }
+        } else if (left.isString() && right.isString()) {
+            const int compared = left.asString().compare(right.asString());
+            order = compared < 0 ? -1 : (compared > 0 ? 1 : 0);
+        } else {
+            throw ScriptError(expr.loc, "operator '" + expr.op + "' cannot compare these values");
+        }
+        if (expr.op == "<") return ScriptValue(order < 0);
+        if (expr.op == "<=") return ScriptValue(order <= 0);
+        if (expr.op == ">") return ScriptValue(order > 0);
+        return ScriptValue(order >= 0);
+    }
+
+    ScriptValue evalArithmetic(const Expr& expr, const ScriptValue& left, const ScriptValue& right) {
+        if (expr.op == "+" && (left.isString() || right.isString())) {
+            return ScriptValue(left.toString() + right.toString());
+        }
+        if (!left.isNumber() || !right.isNumber()) {
+            throw ScriptError(expr.loc, "operator '" + expr.op + "' requires numeric operands");
+        }
+        const bool both_int = left.isInt() && right.isInt();
+        if (expr.op == "+" || expr.op == "-" || expr.op == "*") {
+            if (both_int) {
+                const long long a = left.asInt();
+                const long long b = right.asInt();
+                if (expr.op == "+") return ScriptValue(a + b);
+                if (expr.op == "-") return ScriptValue(a - b);
+                return ScriptValue(a * b);
+            }
+            const double a = left.asDouble();
+            const double b = right.asDouble();
+            if (expr.op == "+") return ScriptValue(a + b);
+            if (expr.op == "-") return ScriptValue(a - b);
+            return ScriptValue(a * b);
+        }
+        if (expr.op == "/") {
+            if (both_int) {
+                const long long divisor = right.asInt();
+                if (divisor == 0) throw ScriptError(expr.loc, "division by zero");
+                return ScriptValue(left.asInt() / divisor);
+            }
+            const double divisor = right.asDouble();
+            if (divisor == 0.0) throw ScriptError(expr.loc, "division by zero");
+            return ScriptValue(left.asDouble() / divisor);
+        }
+        if (expr.op == "%") {
+            if (both_int) {
+                const long long divisor = right.asInt();
+                if (divisor == 0) throw ScriptError(expr.loc, "division by zero");
+                return ScriptValue(left.asInt() % divisor);
+            }
+            const double divisor = right.asDouble();
+            if (divisor == 0.0) throw ScriptError(expr.loc, "division by zero");
+            return ScriptValue(std::fmod(left.asDouble(), divisor));
+        }
+        throw ScriptError(expr.loc, "unknown binary operator '" + expr.op + "'");
+    }
+
+    ScriptValue evalMember(const Expr& expr, ExecContext& context) {
+        const ScriptValue target = evalExpr(*expr.left, context);
+        if (!target.isObject() || !target.asObject()) {
+            throw ScriptError(expr.loc, "cannot access member '" + expr.name + "' on a non-object value");
+        }
+        const std::shared_ptr<ScriptObject> object = target.asObject();
+        auto field = object->fields.find(expr.name);
+        if (field == object->fields.end()) {
+            throw ScriptError(expr.loc, "class '" + object->type_name + "' has no field '" + expr.name + "'");
+        }
+        return field->second;
+    }
+
+    std::vector<ScriptValue> evalArguments(const std::vector<ExprPtr>& argument_exprs, ExecContext& context) {
+        std::vector<ScriptValue> args;
+        args.reserve(argument_exprs.size());
+        for (const ExprPtr& argument : argument_exprs) {
+            args.push_back(evalExpr(*argument, context));
+        }
+        return args;
+    }
+
+    ScriptValue evalCall(const Expr& expr, ExecContext& context) {
+        const Expr& callee = *expr.left;
+        if (callee.kind == ExprKind::Member) {
+            const ScriptValue target = evalExpr(*callee.left, context);
+            if (!target.isObject() || !target.asObject()) {
+                throw ScriptError(expr.loc, "cannot call method '" + callee.name + "' on a non-object value");
+            }
+            const std::shared_ptr<ScriptObject> object = target.asObject();
+            auto class_it = classes.find(object->type_name);
+            if (class_it == classes.end()) {
+                throw ScriptError(expr.loc, "unknown class '" + object->type_name + "'");
+            }
+            const ClassInfo& class_info = class_it->second;
+            auto method_it = class_info.methods.find(callee.name);
+            if (method_it == class_info.methods.end()) {
+                throw ScriptError(expr.loc, "class '" + object->type_name + "' has no method '" + callee.name + "'");
+            }
+            std::vector<ScriptValue> args = evalArguments(expr.arguments, context);
+            FunctionInfo info;
+            info.decl = method_it->second;
+            info.owner = &class_info;
+            return callScriptFunction(info, object, &class_info, args, expr.loc);
+        }
+        if (callee.kind == ExprKind::Identifier) {
+            const std::string& name = callee.name;
+            auto function_it = functions.find(name);
+            if (function_it != functions.end()) {
+                std::vector<ScriptValue> args = evalArguments(expr.arguments, context);
+                return callScriptFunction(function_it->second, nullptr, nullptr, args, expr.loc);
+            }
+            auto native_it = natives.find(name);
+            if (native_it != natives.end()) {
+                std::vector<ScriptValue> args = evalArguments(expr.arguments, context);
+                return callNativeFunction(name, native_it->second, std::move(args), expr.loc);
+            }
+            if (context.this_object && context.this_class) {
+                auto method_it = context.this_class->methods.find(name);
+                if (method_it != context.this_class->methods.end()) {
+                    std::vector<ScriptValue> args = evalArguments(expr.arguments, context);
+                    FunctionInfo info;
+                    info.decl = method_it->second;
+                    info.owner = context.this_class;
+                    return callScriptFunction(info, context.this_object, context.this_class, args, expr.loc);
+                }
+            }
+            throw ScriptError(expr.loc, "undefined function '" + name + "'");
+        }
+        throw ScriptError(expr.loc, "expression is not callable");
+    }
+
+    ScriptValue evalNew(const Expr& expr, ExecContext& context) {
+        if (!expr.arguments.empty()) {
+            throw ScriptError(expr.loc, "class '" + expr.name + "' does not accept constructor arguments");
+        }
+        auto class_it = classes.find(expr.name);
+        if (class_it == classes.end()) throw ScriptError(expr.loc, "undefined class '" + expr.name + "'");
+        const ClassInfo& class_info = class_it->second;
+        std::shared_ptr<ScriptObject> object = std::make_shared<ScriptObject>();
+        object->type_name = expr.name;
+        for (const FieldDecl& field : class_info.decl->fields) {
+            object->fields[field.name] = ScriptValue();
+        }
+        ExecContext init_context;
+        init_context.impl = this;
+        init_context.this_object = object;
+        init_context.this_class = &class_info;
+        for (const FieldDecl& field : class_info.decl->fields) {
+            if (field.initializer) object->fields[field.name] = evalExpr(*field.initializer, init_context);
+        }
+        (void)context;
+        return ScriptValue::makeObject(object);
+    }
+
+    bool execStatement(const Stmt& stmt, ExecContext& context, ScriptValue* out_return) {
+        switch (stmt.kind) {
+            case StmtKind::LocalDecl: {
+                if (context.locals.count(stmt.name)) {
+                    throw ScriptError(stmt.loc, "local variable '" + stmt.name + "' is already defined");
+                }
+                ScriptValue value;
+                if (stmt.value) value = evalExpr(*stmt.value, context);
+                context.locals[stmt.name] = value;
+                return false;
+            }
+            case StmtKind::Return: {
+                if (context.is_top_level || !context.current_function) {
+                    throw ScriptError(stmt.loc, "return is only allowed inside functions");
+                }
+                if (!context.current_function->returns_value && stmt.value) {
+                    throw ScriptError(stmt.loc, "void function '" + context.current_function->name +
+                                                    "' cannot return a value");
+                }
+                if (stmt.value) {
+                    *out_return = evalExpr(*stmt.value, context);
+                } else {
+                    *out_return = ScriptValue();
+                }
+                return true;
+            }
+            case StmtKind::ExprStmt:
+                evalExpr(*stmt.value, context);
+                return false;
+            case StmtKind::Assign: {
+                const ScriptValue value = evalExpr(*stmt.value, context);
+                assignTarget(*stmt.target, value, context);
+                return false;
+            }
+        }
+        throw ScriptError(stmt.loc, "invalid statement");
+    }
+
+    void assignTarget(const Expr& target, const ScriptValue& value, ExecContext& context) {
+        if (target.kind == ExprKind::Identifier) {
+            if (target.name == "this") throw ScriptError(target.loc, "'this' cannot be assigned");
+            auto local = context.locals.find(target.name);
+            if (local != context.locals.end()) {
+                local->second = value;
+                return;
+            }
+            if (context.this_object) {
+                auto field = context.this_object->fields.find(target.name);
+                if (field != context.this_object->fields.end()) {
+                    field->second = value;
+                    return;
+                }
+            }
+            if (declared_globals.count(target.name)) {
+                globals[target.name] = value;
+                return;
+            }
+            throw ScriptError(target.loc, "assignment to undefined variable '" + target.name + "'");
+        }
+        if (target.kind == ExprKind::Member) {
+            const ScriptValue object_value = evalExpr(*target.left, context);
+            if (!object_value.isObject() || !object_value.asObject()) {
+                throw ScriptError(target.loc, "cannot assign member '" + target.name + "' on a non-object value");
+            }
+            const std::shared_ptr<ScriptObject> object = object_value.asObject();
+            auto field = object->fields.find(target.name);
+            if (field == object->fields.end()) {
+                throw ScriptError(target.loc, "class '" + object->type_name + "' has no field '" + target.name + "'");
+            }
+            field->second = value;
+            return;
+        }
+        throw ScriptError(target.loc, "invalid assignment target");
+    }
+
+    ScriptValue callScriptFunction(const FunctionInfo& info, const std::shared_ptr<ScriptObject>& this_object,
+                                   const ClassInfo* this_class, const std::vector<ScriptValue>& args,
+                                   const SourceLoc& call_loc) {
+        const FunctionDecl* decl = info.decl;
+        if (!decl) throw ScriptError(call_loc, "invalid script function");
+        if (args.size() != decl->params.size()) {
+            throw ScriptError(call_loc, "function '" + decl->name + "' expects " +
+                                            std::to_string(decl->params.size()) + " argument(s), got " +
+                                            std::to_string(args.size()));
+        }
+        if (call_depth >= kMaxCallDepth) {
+            throw ScriptError(call_loc, "call depth limit exceeded while calling '" + decl->name + "'");
+        }
+        ++call_depth;
+        ScriptValue result;
+        try {
+            ExecContext child;
+            child.impl = this;
+            child.this_object = this_object;
+            child.this_class = this_class;
+            child.current_function = decl;
+            child.is_top_level = false;
+            for (size_t i = 0; i < decl->params.size(); ++i) {
+                child.locals[decl->params[i].name] = args[i];
+            }
+            for (const StmtPtr& stmt : decl->body) {
+                if (execStatement(*stmt, child, &result)) break;
+            }
+        } catch (...) {
+            --call_depth;
+            throw;
+        }
+        --call_depth;
+        if (!decl->returns_value) return ScriptValue();
+        return result;
+    }
+
+    ScriptValue callNativeFunction(const std::string& name, const ScriptNativeFunction& function,
+                                   std::vector<ScriptValue> args, const SourceLoc& call_loc) {
+        if (!function) throw ScriptError(call_loc, "native function '" + name + "' is not callable");
+        ScriptCallContext context;
+        context.interpreter = owner;
+        context.function_name = name;
+        context.arguments = std::move(args);
+        const int result_code = function(context);
+        if (result_code != 0) {
+            const std::string message =
+                context.error.empty() ? ("native function '" + name + "' failed") : context.error;
+            throw ScriptError(call_loc, message);
+        }
+        return context.result;
+    }
+};
+
+ScriptInterpreter::ScriptInterpreter() : impl_(std::make_unique<Impl>(this)) {
+    impl_->registerBuiltins();
+}
+
+ScriptInterpreter::~ScriptInterpreter() = default;
+
+int ScriptInterpreter::init() {
+    impl_->reset();
+    impl_->registerBuiltins();
+    return 0;
+}
+
+int ScriptInterpreter::destroy() {
+    impl_->reset();
+    return 0;
+}
+
+int ScriptInterpreter::reset() {
+    impl_->resetScriptState();
+    return 0;
+}
+
+int ScriptInterpreter::registerNative(const std::string& name, const ScriptNativeFunction& function) {
+    return impl_->registerNative(name, function);
+}
+
+int ScriptInterpreter::unregisterNative(const std::string& name) { return impl_->unregisterNative(name); }
+
+int ScriptInterpreter::addSearchPath(const std::string& directory) { return impl_->addSearchPath(directory); }
+
+int ScriptInterpreter::loadFile(const std::string& path) { return impl_->loadFile(path); }
+
+int ScriptInterpreter::loadSource(const std::string& source_name, const std::string& source) {
+    return impl_->loadSource(source_name, source);
+}
+
+int ScriptInterpreter::runFunction(const std::string& name, const std::vector<ScriptValue>& args,
+                                   ScriptValue* out_result) {
+    return impl_->runFunction(name, args, out_result);
+}
+
+bool ScriptInterpreter::hasFunction(const std::string& name) const {
+    return impl_->functions.count(name) || impl_->natives.count(name);
+}
+
+bool ScriptInterpreter::hasClass(const std::string& name) const { return impl_->classes.count(name) > 0; }
+
+bool ScriptInterpreter::hasGlobal(const std::string& name) const { return impl_->globals.count(name) > 0; }
+
+int ScriptInterpreter::getGlobal(const std::string& name, ScriptValue* out_value) const {
+    impl_->last_error.clear();
+    auto found = impl_->globals.find(name);
+    if (found == impl_->globals.end()) return impl_->fail("undefined global '" + name + "'");
+    if (out_value) *out_value = found->second;
+    return 0;
+}
+
+int ScriptInterpreter::setGlobal(const std::string& name, const ScriptValue& value) {
+    impl_->last_error.clear();
+    if (name.empty()) return impl_->fail("global variable name cannot be empty");
+    impl_->globals[name] = value;
+    return 0;
+}
+
+const std::string& ScriptInterpreter::lastError() const { return impl_->last_error; }
+
+const std::string& ScriptInterpreter::packageName() const { return impl_->root_package; }
+
+void ScriptInterpreter::clearError() { impl_->last_error.clear(); }
+
+}  // namespace core
+}  // namespace cec

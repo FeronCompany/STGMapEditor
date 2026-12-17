@@ -23,7 +23,10 @@ include/                     对外头文件（命名空间 cec::core，目录�
   ui/UiRenderer.h            GPU UI 绘制器（字形图集 + 四边形批）
   concurrency/TaskPool.h     持久线程池
   diagnostics/SelfTest.h     无界面自检入口
-src/                         对应实现（按 concurrency / diagnostics / platform / render / scene / ui 分组）
+  script/ScriptValue.h       PD Script 值对象（空值/布尔/整数/浮点/字符串/对象/宿主原生句柄）
+  script/ScriptInterpreter.h PD Script 解释器（加载脚本、import 包解析、调用函数、注册宿主函数）
+  script/MapScript.h         地图专属脚本 map_{地图文件名}.pdscript 与生命周期钩子管理
+src/                         对应实现（按 concurrency / diagnostics / platform / render / scene / ui / script 分组）
 ```
 
 ## 渲染管线要点
@@ -62,6 +65,26 @@ build\bin\cec_selftest.exe
 依赖情况：无第三方库；构建期仅需 MSVC 2017+ 与 CMake 3.21+（VS 2019 之后自带 cmake 与 ninja，`build.bat` 会自动回退使用）。踩坑记录见 `STGMapEditor/Readme.md` 的「依赖与工具链问题记录」。
 
 Ninja/NMake 构建会导出 `build\compile_commands.json`；日常经 `STGMapEditor/build.bat` 构建时，引擎源文件出现在根仓库那份 DB 里，根目录 `.vscode/settings.json` 同时覆盖引擎与编辑器源码（详见 `STGMapEditor/Readme.md` 的「IntelliSense」小节）。
+
+## PD Script
+
+面向 PDCreator 的胶水脚本（`.pdscript`），语法以 `script/test_grammar.pdscript` 为准：
+
+- 支持 `#` 行注释、`package` 声明、`import 包名;`、全局 `var` 变量、`var`/`void` 函数、`class`（字段与方法）、`local` 局部变量、`new Class`、成员访问、方法调用、`return`、`+ - * / %`、比较与 `&& ||` 运算符。
+- 没有主入口：`loadFile`/`loadSource` 执行顶层声明与顶层语句，宿主通过 `runFunction` 调用脚本函数；`import` 在脚本目录及搜索路径中按文件内 `package 名称;` 匹配解析，容忍循环引用。
+- 内置 `LOG_SCREEN_DEBUG/INFO/WARN/ERROR`、`LOG_FILE_DEBUG/INFO/WARN/ERROR`，字符串中的 `{}` 占位符按参数顺序格式化并接入 `Logger`。
+- 宿主通过 `registerNative` 注册原生函数（如 `fetchObject`），参数与返回值使用 `ScriptValue`；原生句柄通过 `ScriptValue::makeNative` 传递，生命周期由宿主管理。
+- 错误信息统一为 `文件:行:列: 描述`，可从 `lastError()` 读取；模块加载失败会回滚已注册符号。
+
+### 地图专属脚本
+
+地图专属脚本位于项目根目录 `script/` 下，文件名为 `map_{地图文件名}.pdscript`（地图资源 `maps/physics_simulation.stgmap` 对应 `script/map_physics_simulation.pdscript`），由 `MapScript` 管理生命周期：
+
+- `initMap()`：地图初始化时执行；脚本未定义该函数时跳过。
+- `gameStart()`：`initMap()` 执行完毕后立即执行；脚本未定义该函数时跳过，未完成 `initMap()` 前调用会报错。
+- `destroy()`：地图析构时执行，随后卸载脚本；重复销毁或脚本缺失时为空操作。
+- 加载下一张地图前会先执行旧地图脚本的 `destroy()`；`MapScript::startMap()` 按“加载脚本 -> `initMap` -> `gameStart`”顺序执行。
+- 地图脚本缺失视为正常情况；脚本加载或钩子运行时出错会通过 `lastError()` 返回错误并保留模块回滚行为。
 
 ## 代码约定
 

@@ -3,12 +3,15 @@
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
+#include <fstream>
 #include <sstream>
 #include <vector>
 
 #include "diagnostics/Log.h"
 #include "scene/Project.h"
 #include "scene/World.h"
+#include "script/MapScript.h"
+#include "script/ScriptInterpreter.h"
 #include "ui/UiNode.h"
 
 namespace cec {
@@ -359,6 +362,348 @@ int runCoreSelfTest() {
         sky_off.init(8, 8, 1.0f);
         check(sky_off.loadSceneFromString(world.saveSceneToString()) == 0 && !sky_off.sky().enabled,
               "sky removal restored");
+    }
+
+    // --- pd script interpreter ---------------------------------------------
+    {
+        auto writeScript = [](const std::filesystem::path& path, const std::string& text) -> bool {
+            std::ofstream out(path, std::ios::binary);
+            if (!out.is_open()) return false;
+            out << text;
+            return out.good();
+        };
+
+        ScriptInterpreter script;
+        check(script.hasFunction("LOG_SCREEN_INFO") && script.hasFunction("LOG_FILE_INFO"),
+              "script builtin log functions registered");
+
+        int fetch_calls = 0;
+        std::string fetch_name;
+        const int native_registered = script.registerNative("fetchObject", [&](ScriptCallContext& ctx) -> int {
+            ++fetch_calls;
+            if (ctx.arguments.size() != 1 || !ctx.arguments[0].isString()) {
+                return ctx.fail("fetchObject expects one string argument");
+            }
+            fetch_name = ctx.arguments[0].asString();
+            ctx.result = ScriptValue::makeNative(&fetch_calls, "TestObject");
+            return 0;
+        });
+        check(native_registered == 0, "script native function registered");
+
+        const char* basic_source = R"PDS(
+# comment line
+package basic_demo;
+
+var add(a, b) {
+  return a + b;
+}
+
+var join_text(a, b) {
+  return a + b;
+}
+
+var calc() {
+  return (1 + 2) * 3 - 4 / 2 + 10 % 3;
+}
+
+var logic() {
+  return (true && !false) || false;
+}
+
+class Counter {
+  void set(value) {
+    value_ = value;
+  }
+
+  var get() {
+    return value_;
+  }
+
+  var doubled() {
+    return value_ * 2;
+  }
+
+  var value_ = 5;
+}
+
+var base_value = 40;
+var joined = join_text("PD", "Script");
+var initialized = add(base_value, 2);
+
+var read_base() {
+  return base_value;
+}
+
+var make_counter() {
+  local counter = new Counter;
+  counter.set(21);
+  return counter.doubled();
+}
+
+var no_return() {
+  local x = 1;
+}
+
+var use_native() {
+  local handle = fetchObject("handle_name");
+  return handle;
+}
+
+void do_nothing() {
+  LOG_SCREEN_DEBUG("joined {}", joined);
+}
+)PDS";
+        check(script.loadSource("basic.pdscript", basic_source) == 0, "script basic source loaded");
+        check(script.packageName() == "basic_demo", "script package name read");
+        check(script.hasFunction("add") && script.hasClass("Counter") && script.hasGlobal("initialized"),
+              "script declarations registered");
+
+        ScriptValue result;
+        check(script.runFunction("add", {ScriptValue(2), ScriptValue(3)}, &result) == 0 && result.isInt() &&
+                  result.asInt() == 5,
+              "script function returns integer sum");
+        check(script.runFunction("join_text", {ScriptValue("A"), ScriptValue("B")}, &result) == 0 &&
+                  result.isString() && result.asString() == "AB",
+              "script string concatenation");
+        check(script.runFunction("calc", {}, &result) == 0 && result.isInt() && result.asInt() == 8,
+              "script arithmetic precedence");
+        check(script.runFunction("logic", {}, &result) == 0 && result.isBool() && result.asBool(),
+              "script logical operators");
+        check(script.runFunction("make_counter", {}, &result) == 0 && result.isInt() && result.asInt() == 42,
+              "script class new/method/field");
+        ScriptValue initialized_value;
+        check(script.getGlobal("initialized", &initialized_value) == 0 && initialized_value.asInt() == 42,
+              "script global initializer executed");
+        ScriptValue joined_value;
+        check(script.getGlobal("joined", &joined_value) == 0 && joined_value.asString() == "PDScript",
+              "script global string initializer");
+        check(script.runFunction("no_return", {}, &result) == 0 && result.isNull(),
+              "script var function without return yields null");
+        check(script.runFunction("do_nothing", {}, &result) == 0 && result.isNull(),
+              "script void function executes");
+        check(script.runFunction("use_native", {}, &result) == 0 && result.isNative() &&
+                  result.nativePointer() == &fetch_calls && result.nativeTypeName() == "TestObject",
+              "script native handle round trip");
+        check(fetch_calls == 1 && fetch_name == "handle_name", "script native function arguments passed");
+
+        check(script.setGlobal("base_value", ScriptValue(50)) == 0, "script host set global");
+        check(script.runFunction("read_base", {}, &result) == 0 && result.isInt() && result.asInt() == 50,
+              "script global variable updated from host");
+
+        check(script.runFunction("missing_function", {}, &result) != 0 &&
+                  script.lastError().find("undefined function") != std::string::npos,
+              "script undefined function error");
+        check(script.runFunction("add", {ScriptValue(1)}, &result) != 0 &&
+                  script.lastError().find("expects 2") != std::string::npos,
+              "script argument count error");
+        check(script.loadSource("broken.pdscript", "void broken() {\n  local x = ;\n}\n") != 0 &&
+                  script.lastError().find("broken.pdscript:2:") != std::string::npos,
+              "script syntax error reports line and column");
+        check(script.loadSource("failing_load.pdscript",
+                                "var leaky() { return 1; }\nvar bad_global = missing_value;\n") != 0 &&
+                  !script.hasFunction("leaky") && !script.hasGlobal("bad_global"),
+              "script failed load rolls back registered symbols");
+        check(script.unregisterNative("fetchObject") == 0 && !script.hasFunction("fetchObject"),
+              "script native function unregistered");
+
+        const std::filesystem::path script_dir = "selftest_scripts";
+        std::error_code script_ec;
+        std::filesystem::remove_all(script_dir, script_ec);
+        std::filesystem::create_directories(script_dir, script_ec);
+        const std::string package_source =
+            "package test_package;\n"
+            "var imported_value = 7;\n"
+            "var multiply(a, b) { return a * b; }\n";
+        const std::string entry_source =
+            "import test_package;\n"
+            "var use_import() { return multiply(imported_value, 6); }\n";
+        const std::string grammar_source =
+            "\n\n"
+            "# PD Script 语法介绍示例\n"
+            "# 号注释\n\n"
+            "import test_package; # 引入其它文件\n\n"
+            "# 没有主入口，不追求图灵完备，只作为本编辑器的胶水语言\n\n"
+            "# 函数定义\n"
+            "# 带返回参数\n"
+            "var fooBar(test_var_1, test_var_2) {\n"
+            "  LOG_SCREEN_INFO(\"{} and {}.\", test_var_1, test_var_2);\n"
+            "  LOG_FILE_INFO(\"{} and {}.\", test_var_1, test_var_2);\n"
+            "  return test_var_1 + test_var_2;\n"
+            "}\n\n"
+            "class FooClass {\n"
+            "  void testFunc() {\n"
+            "    LOG_SCREEN_INFO(\"Hello.\");\n"
+            "    local test_var = fooBar(1, 2);\n"
+            "    LOG_SCREEN_INFO(\"{}.\", test_var);\n"
+            "    test_param_ = test_var;\n"
+            "  }\n\n"
+            "  var test_param_; # 弱类型\n"
+            "}\n\n"
+            "var happy_global = 100;\n"
+            "void testFunc() {\n"
+            "  local object = new FooClass;\n"
+            "  object.testFunc();\n"
+            "  LOG_FILE_INFO(\"Happy result {}\", fooBar(1, happy_global));\n"
+            "  # PD内核函数调用\n"
+            "  local object_core = fetchObject(\"test_object_name\");\n"
+            "}\n";
+        check(writeScript(script_dir / "test_pkg.pdscript", package_source), "script package file written");
+        check(writeScript(script_dir / "entry.pdscript", entry_source), "script entry file written");
+        check(writeScript(script_dir / "test_grammar.pdscript", grammar_source), "script grammar file written");
+
+        ScriptInterpreter import_script;
+        check(import_script.loadFile((script_dir / "entry.pdscript").u8string()) == 0,
+              "script import resolved by package declaration");
+        check(import_script.packageName() == "entry", "script root fallback package name");
+        check(import_script.runFunction("use_import", {}, &result) == 0 && result.isInt() &&
+                  result.asInt() == 42,
+              "script imported function executed");
+
+        Logger::instance().setLogFile("selftest_script.log");
+        ScriptInterpreter grammar;
+        int grammar_fetch_calls = 0;
+        std::string grammar_fetch_name;
+        grammar.registerNative("fetchObject", [&](ScriptCallContext& ctx) -> int {
+            ++grammar_fetch_calls;
+            if (!ctx.arguments.empty() && ctx.arguments[0].isString()) {
+                grammar_fetch_name = ctx.arguments[0].asString();
+            }
+            ctx.result = ScriptValue();
+            return 0;
+        });
+        check(grammar.loadFile((script_dir / "test_grammar.pdscript").u8string()) == 0,
+              "script grammar sample loaded");
+        check(grammar.hasFunction("fooBar") && grammar.hasFunction("testFunc") && grammar.hasClass("FooClass"),
+              "script grammar sample declarations registered");
+        check(grammar.runFunction("fooBar", {ScriptValue(4), ScriptValue(5)}, &result) == 0 && result.asInt() == 9,
+              "script grammar fooBar callable");
+        check(grammar.runFunction("testFunc", {}, &result) == 0, "script grammar testFunc executes");
+        check(grammar_fetch_calls == 1 && grammar_fetch_name == "test_object_name",
+              "script grammar fetchObject invoked");
+        Logger::instance().setLogFile("");
+        std::ifstream log_in("selftest_script.log", std::ios::binary);
+        std::ostringstream log_buffer;
+        log_buffer << log_in.rdbuf();
+        const std::string grammar_log = log_buffer.str();
+        check(grammar_log.find("1 and 2.") != std::string::npos &&
+                  grammar_log.find("4 and 5.") != std::string::npos &&
+                  grammar_log.find("Happy result 101") != std::string::npos,
+              "script grammar log formatting");
+
+        const std::string cycle_a = "package cycle_a;\nimport cycle_b;\nvar a_value = 1;\n";
+        const std::string cycle_b = "package cycle_b;\nimport cycle_a;\nvar b_value = 2;\n";
+        check(writeScript(script_dir / "cycle_a.pdscript", cycle_a), "script cycle file a written");
+        check(writeScript(script_dir / "cycle_b.pdscript", cycle_b), "script cycle file b written");
+        ScriptInterpreter cycle_script;
+        check(cycle_script.loadFile((script_dir / "cycle_a.pdscript").u8string()) == 0,
+              "script cyclic imports tolerated");
+        ScriptValue cycle_value;
+        check(cycle_script.getGlobal("a_value", &cycle_value) == 0 && cycle_value.asInt() == 1 &&
+                  cycle_script.getGlobal("b_value", &cycle_value) == 0 && cycle_value.asInt() == 2,
+              "script cyclic import globals initialized");
+
+        std::filesystem::remove_all(script_dir, script_ec);
+        std::filesystem::remove("selftest_script.log", script_ec);
+    }
+
+    // --- map script lifecycle ----------------------------------------------
+    {
+        auto writeScript = [](const std::filesystem::path& path, const std::string& text) -> bool {
+            std::ofstream out(path, std::ios::binary);
+            if (!out.is_open()) return false;
+            out << text;
+            return out.good();
+        };
+
+        const std::filesystem::path map_script_dir = "selftest_map_scripts";
+        std::error_code map_script_ec;
+        std::filesystem::remove_all(map_script_dir, map_script_ec);
+        std::filesystem::create_directories(map_script_dir, map_script_ec);
+        const std::string level_one_source =
+            "package map_level_one;\n"
+            "var trace = \"\";\n"
+            "void initMap() { trace = trace + \"init;\"; }\n"
+            "void gameStart() { trace = trace + \"start;\"; }\n"
+            "void destroy() { trace = trace + \"destroy;\"; }\n"
+            "var read_host() { return host_value(); }\n";
+        const std::string only_init_source =
+            "package map_only_init;\n"
+            "var inited = false;\n"
+            "void initMap() { inited = true; }\n";
+        const std::string broken_hook_source =
+            "package map_broken_hook;\n"
+            "void initMap() { local x = missing_thing; }\n";
+        check(writeScript(map_script_dir / "map_level_one.pdscript", level_one_source),
+              "map script level one file written");
+        check(writeScript(map_script_dir / "map_only_init.pdscript", only_init_source),
+              "map script only init file written");
+        check(writeScript(map_script_dir / "map_broken_hook.pdscript", broken_hook_source),
+              "map script broken hook file written");
+
+        MapScript map_script;
+        check(map_script.setScriptDirectory(map_script_dir.u8string()) == 0, "map script directory set");
+        check(MapScript::scriptFileNameForMap("maps/level_one.stgmap") == "map_level_one.pdscript" &&
+                  MapScript::scriptFileNameForMap("level_one") == "map_level_one.pdscript" &&
+                  MapScript::scriptFileNameForMap("").empty(),
+              "map script file name derived from map file name");
+
+        int host_calls = 0;
+        check(map_script.interpreter().registerNative("host_value", [&](ScriptCallContext& ctx) -> int {
+            ++host_calls;
+            ctx.result = ScriptValue(7);
+            return 0;
+        }) == 0, "map script host native registered");
+
+        check(map_script.startMap("maps/level_one.stgmap") == 0, "map script startMap succeeds");
+        check(map_script.hasScript() && map_script.isInitialized() && map_script.isStarted(),
+              "map script lifecycle flags updated");
+        check(map_script.scriptPath().find("map_level_one.pdscript") != std::string::npos,
+              "map script path resolved");
+        ScriptValue map_trace;
+        check(map_script.interpreter().getGlobal("trace", &map_trace) == 0 &&
+                  map_trace.asString() == "init;start;",
+              "map script initMap runs before gameStart");
+        check(map_script.hasFunction("read_host") &&
+                  map_script.interpreter().runFunction("read_host", {}, &map_trace) == 0 &&
+                  map_trace.isInt() && map_trace.asInt() == 7,
+              "map script host native works");
+        check(host_calls == 1, "map script host native called once");
+        check(map_script.destroy() == 0 && !map_script.hasScript(), "map script destroy unloads script");
+        check(map_script.destroy() == 0, "map script destroy is idempotent");
+
+        check(map_script.startMap("maps/level_one.stgmap") == 0 &&
+                  map_script.interpreter().runFunction("read_host", {}, &map_trace) == 0 &&
+                  map_trace.isInt() && map_trace.asInt() == 7,
+              "map script host native persists across map reloads");
+        check(host_calls == 2, "map script host native persists call count");
+        check(map_script.destroy() == 0, "map script destroy after reload");
+
+        check(map_script.loadForMap("maps/no_script.stgmap") == 0 && !map_script.hasScript(),
+              "missing map script is allowed");
+        check(map_script.initMap() == 0 && map_script.gameStart() == 0 && map_script.destroy() == 0,
+              "missing map script hooks are no-ops");
+
+        check(map_script.loadForMap("maps/only_init.stgmap") == 0 && map_script.hasScript(),
+              "map script with optional hooks loaded");
+        check(map_script.gameStart() != 0 &&
+                  map_script.lastError().find("initMap") != std::string::npos,
+              "map script gameStart requires initMap first");
+        check(map_script.initMap() == 0 && map_script.gameStart() == 0,
+              "map script missing gameStart hook is allowed");
+        check(map_script.destroy() == 0 && !map_script.hasScript(), "map script optional hooks unloaded");
+
+        check(map_script.startMap("maps/broken_hook.stgmap") != 0 &&
+                  map_script.lastError().find("missing_thing") != std::string::npos,
+              "map script initMap error reported");
+        check(map_script.hasScript() && map_script.destroy() == 0 && !map_script.hasScript(),
+              "map script unloads after initMap failure");
+
+        MapScript unconfigured;
+        check(unconfigured.loadForMap("maps/any.stgmap") != 0 &&
+                  unconfigured.lastError().find("script directory") != std::string::npos,
+              "map script requires script directory");
+
+        std::filesystem::remove_all(map_script_dir, map_script_ec);
     }
 
     std::printf("---- core self test: %d failure(s) ----\n", g_failures);

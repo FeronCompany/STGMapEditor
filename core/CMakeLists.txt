@@ -27,6 +27,10 @@ add_library(cec_core SHARED
     src/input/KeyBindings.cpp
     src/diagnostics/Log.cpp
     src/diagnostics/SelfTest.cpp
+    src/script/MapScript.cpp
+    src/script/ScriptInterpreter.cpp
+    src/script/ScriptParser.cpp
+    src/script/ScriptValue.cpp
     src/platform/Window.cpp
     src/render/Camera.cpp
     src/render/Image.cpp
