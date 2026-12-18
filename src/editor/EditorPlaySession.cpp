@@ -127,7 +127,7 @@ int EditorApp::startPlaySession() {
     play_camera_ = camera_;
     play_camera_.setViewport(width, height);
     play_frame_.resize(std::max(1, width), std::max(1, height));
-    screen_logs_.clear();
+    clearScreenLogs();
     session_snapshot_ = world_.saveSceneToString();
     run_mode_ = RunMode::Play;
     session_paused_ = false;
@@ -138,7 +138,7 @@ int EditorApp::startPlaySession() {
 
 int EditorApp::startTestSession() {
     if (run_mode_ != RunMode::None) endRunSession();
-    screen_logs_.clear();
+    clearScreenLogs();
     session_snapshot_ = world_.saveSceneToString();
     run_mode_ = RunMode::Test;
     session_paused_ = false;
@@ -175,7 +175,7 @@ void EditorApp::endRunSession() {
     run_mode_ = RunMode::None;
     session_paused_ = false;
     session_snapshot_.clear();
-    screen_logs_.clear();
+    clearScreenLogs();
     LOG_FILE_INFO("run session ended");
 }
 
@@ -198,13 +198,11 @@ void EditorApp::updatePlayWindow() {
     play_window_.present(play_render_result_.direct);
 }
 
-void EditorApp::updateScreenLogs(float dt) {
-    if (screen_logs_.empty() || dt <= 0.0f) return;
-    for (ScreenLogEntry& entry : screen_logs_) entry.remaining -= dt;
-    screen_logs_.erase(
-        std::remove_if(screen_logs_.begin(), screen_logs_.end(),
-                       [](const ScreenLogEntry& entry) { return entry.remaining <= 0.0f; }),
-        screen_logs_.end());
+void EditorApp::clearScreenLogs() {
+    for (const ScreenLogEntry& entry : screen_logs_) {
+        if (entry.timer_id != 0) core::Timer::instance().cancel(entry.timer_id);
+    }
+    screen_logs_.clear();
 }
 
 core::Rgba EditorApp::screenLogColor(core::LogLevel level) const {

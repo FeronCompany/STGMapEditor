@@ -22,6 +22,7 @@ include/                     对外头文件（命名空间 cec::core，目录�
   platform/Window.h          Win32 窗口 + 32bpp DIB 表面 + 键鼠输入
   ui/UiRenderer.h            GPU UI 绘制器（字形图集 + 四边形批）
   concurrency/TaskPool.h     持久线程池
+  concurrency/Timer.h        高性能定时器：延迟/周期/异步任务、最小堆调度与主线程派发
   diagnostics/SelfTest.h     无界面自检入口
   script/ScriptValue.h       PD Script 值对象（空值/布尔/整数/浮点/字符串/对象/宿主原生句柄）
   script/ScriptInterpreter.h PD Script 解释器（加载脚本、import 包解析、调用函数、注册宿主函数）
@@ -71,10 +72,17 @@ Ninja/NMake 构建会导出 `build\compile_commands.json`；日常经 `STGMapEdi
 面向 PDCreator 的胶水脚本（`.pdscript`），语法以 `script/test_grammar.pdscript` 为准：
 
 - 支持 `#` 行注释、`package` 声明、`import 包名;`、全局 `var` 变量、`var`/`void` 函数、`class`（字段与方法）、`local` 局部变量、`new Class`、成员访问、方法调用、`return`、`+ - * / %`、比较与 `&& ||` 运算符。
+- 支持 `lambda(参数列表) { ... }` 匿名函数表达式：可赋值给局部变量/字段/全局变量、立即调用或作为参数传递；创建时按值捕获当前局部变量与 `this`，返回 `return` 的值，未写 `return` 时返回空值。
 - 支持作用域解析语法 `::`：`::fetchObject(...)` 调用系统/宿主原生函数，`pkg::func(...)` 调用指定包内函数，`new pkg::Class` 实例化指定包内的类；`pkg::name` 也可读取该包声明的全局变量。
 - `local` 变量是函数调用帧内的局部变量：每次函数调用创建独立的局部作用域，函数返回或异常退出时局部变量随之销毁；若返回值/成员变量持有脚本对象引用，对象本身可继续存活。
 - 没有主入口：`loadFile`/`loadSource` 执行顶层声明与顶层语句，宿主通过 `runFunction` 调用脚本函数；`import` 在脚本目录及搜索路径中按文件内 `package 名称;` 匹配解析，容忍循环引用。
 - 内置 `LOG_SCREEN_DEBUG/INFO/WARN/ERROR`、`LOG_FILE_DEBUG/INFO/WARN/ERROR`，字符串中的 `{}` 占位符按参数顺序格式化并接入 `Logger`。
+- 内置定时器接口（回调参数可以是脚本全局函数名字符串或 lambda 表达式，回调在主线程定时派发时执行）：
+  - `SetTimer("callback", interval_seconds)` / `SetTimer(lambda() { ... }, interval_seconds)`：定时任务，按间隔重复执行，返回 `timer_id`。
+  - `SetTimeout("callback", delay_seconds)` / `SetTimeout(lambda() { ... }, delay_seconds)`：延迟任务，延迟后执行一次，返回 `timer_id`。
+  - `PostAsync("callback")` / `PostAsync(lambda() { ... })`：单次异步任务，在本次脚本调用结束后的主线程定时派发阶段执行一次，返回 `timer_id`。
+  - `CancelTimer(timer_id)`：取消尚未执行的定时/延迟/异步任务，返回 `bool`。
+  - 脚本卸载或地图脚本重置时会自动取消该解释器创建的全部定时器。
 - 宿主通过 `registerNative` 注册原生函数（如 `fetchObject`），参数与返回值使用 `ScriptValue`；原生句柄通过 `ScriptValue::makeNative` 传递，生命周期由宿主管理。
 - 错误信息统一为 `文件:行:列: 描述`，可从 `lastError()` 读取；模块加载失败会回滚已注册符号。
 
@@ -88,6 +96,18 @@ Ninja/NMake 构建会导出 `build\compile_commands.json`；日常经 `STGMapEdi
 - 加载下一张地图前会先执行旧地图脚本的 `destroy()`；`MapScript::startMap()` 按“加载脚本 -> `initMap` -> `gameStart`”顺序执行。
 - 地图脚本缺失视为正常情况；脚本加载或钩子运行时出错会通过 `lastError()` 返回错误并保留模块回滚行为。
 - 编辑器地图面板下方提供四个图标按钮：游玩（新建无辅助线的独立窗口）、测试（当前窗口执行且保留辅助标志）、暂停（中断脚本并冻结 `World`/`Actor` 暂停状态，再点恢复）、结束（执行 `destroy` 钩子并按快照恢复地图原状）；暂停与结束对游玩、测试均有效。脚本仅在进入游玩/测试会话时执行，普通编辑加载地图不触发。
+
+## 核心定时器（concurrency/Timer.h）
+
+`Timer::instance()` 提供统一的引擎内核计时器：
+
+- `delay(seconds, callback)`：延迟任务，到期后在主线程执行一次。
+- `repeat(seconds, callback)`：定时任务，按周期重复执行，直到 `cancel(id)`。
+- `post(callback)`：单次异步任务，立即投递到后台工作线程线程池执行。
+- `cancel(id)`：取消任务；周期任务取消后不再触发。
+- `pump()`：主线程每帧调用，派发到期的 `delay`/`repeat` 回调，回调执行期间不持锁，可安全调用脚本与修改场景。
+- 调度使用按到期时间排序的最小堆（O(log n) 插入），取消采用标记位惰性清理；后台最多 4 个工作线程处理 `post` 异步任务。
+- 编辑器主循环已每帧调用 `Timer::instance().pump()`，状态栏临时提示自动恢复、屏幕日志存活时间均已改用延迟任务实现。
 
 ## 代码约定
 

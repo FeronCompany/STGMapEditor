@@ -30,7 +30,9 @@ private:
     std::string message_;
 };
 
-enum class ExprKind { Literal, Identifier, Qualified, Unary, Binary, Call, Member, New };
+struct LambdaDecl;
+
+enum class ExprKind { Literal, Identifier, Qualified, Unary, Binary, Call, Member, New, Lambda };
 
 struct Expr {
     Expr(ExprKind expr_kind, const SourceLoc& expr_loc) : kind(expr_kind), loc(expr_loc) {}
@@ -45,6 +47,7 @@ struct Expr {
     std::unique_ptr<Expr> left;
     std::unique_ptr<Expr> right;
     std::vector<std::unique_ptr<Expr>> arguments;
+    std::shared_ptr<LambdaDecl> lambda;
 };
 
 using ExprPtr = std::unique_ptr<Expr>;
@@ -71,6 +74,12 @@ struct ParamDecl {
 struct FunctionDecl {
     std::string name;
     bool returns_value = true;
+    SourceLoc loc;
+    std::vector<ParamDecl> params;
+    std::vector<StmtPtr> body;
+};
+
+struct LambdaDecl {
     SourceLoc loc;
     std::vector<ParamDecl> params;
     std::vector<StmtPtr> body;

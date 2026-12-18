@@ -32,6 +32,7 @@ enum class TokenKind {
     KwNew,
     KwReturn,
     KwThis,
+    KwLambda,
     KwTrue,
     KwFalse,
     KwNull,
@@ -90,6 +91,7 @@ TokenKind keywordKind(const std::string& text) {
     if (text == "new") return TokenKind::KwNew;
     if (text == "return") return TokenKind::KwReturn;
     if (text == "this") return TokenKind::KwThis;
+    if (text == "lambda") return TokenKind::KwLambda;
     if (text == "true") return TokenKind::KwTrue;
     if (text == "false") return TokenKind::KwFalse;
     if (text == "null") return TokenKind::KwNull;
@@ -708,6 +710,19 @@ private:
             const Token& token = advance();
             std::unique_ptr<Expr> expr = std::make_unique<Expr>(ExprKind::Identifier, token.loc);
             expr->name = "this";
+            return expr;
+        }
+        if (check(TokenKind::KwLambda)) {
+            const Token& keyword = advance();
+            std::shared_ptr<LambdaDecl> lambda = std::make_shared<LambdaDecl>();
+            lambda->loc = keyword.loc;
+            if (match(TokenKind::LParen)) {
+                parseParameterList(&lambda->params);
+                expect(TokenKind::RParen, "')' after lambda parameters");
+            }
+            parseBlock(&lambda->body);
+            std::unique_ptr<Expr> expr = std::make_unique<Expr>(ExprKind::Lambda, keyword.loc);
+            expr->lambda = std::move(lambda);
             return expr;
         }
         if (check(TokenKind::ColonColon)) {

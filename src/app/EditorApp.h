@@ -6,6 +6,7 @@
 #include <utility>
 #include <vector>
 
+#include "concurrency/Timer.h"
 #include "render/Camera.h"
 #include "render/SceneRenderer.h"
 #include "platform/Window.h"
@@ -108,7 +109,7 @@ private:
     struct ScreenLogEntry {
         core::LogLevel level = core::LogLevel::Info;
         std::string text;
-        float remaining = 0.0f;
+        core::TimerId timer_id = 0;
     };
 
     struct UserSettings {
@@ -254,7 +255,8 @@ private:
     void togglePauseSession();
     void endRunSession();
     void updatePlayWindow();
-    void updateScreenLogs(float dt);
+    void clearScreenLogs();
+    void cancelStatusTimer();
     int nativeMoveActorSimple(core::ScriptCallContext& context);
     core::Rgba screenLogColor(core::LogLevel level) const;
     void resetDebugSettings();
@@ -283,14 +285,8 @@ private:
     // 平滑消耗累积的拖拽增量，输出本帧位移。
     void drainSmoothed(float dt, float* pending_x, float* pending_y, float* out_x, float* out_y);
 
-    void setStatus(const std::string& message) {
-        status_ = message;
-        status_ttl_ = 0.0f;
-    }
-    void setStatusTransient(const std::string& message, float seconds = 3.0f) {
-        status_ = message;
-        status_ttl_ = seconds;
-    }
+    void setStatus(const std::string& message);
+    void setStatusTransient(const std::string& message, float seconds = 3.0f);
 
     AppOptions options_;
     core::Win32Window window_;
@@ -472,7 +468,7 @@ private:
     std::string error_dialog_path_;
 
     std::string status_;
-    float status_ttl_ = 0.0f;  // >0 表示临时提示，倒计时结束后恢复“就绪”
+    core::TimerId status_timer_id_ = 0;  // 临时状态提示的自动恢复定时任务
     int lang_index_ = 0;  // 语言下拉框的选中项（对应已加载语言索引）
     std::vector<const char*> lang_items_;  // 语言下拉框条目
     int theme_index_ = 0;  // 主题下拉框的选中项（对应 theme 模块中的主题索引）

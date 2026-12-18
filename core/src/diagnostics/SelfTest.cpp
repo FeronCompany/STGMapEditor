@@ -1,12 +1,16 @@
 #include "diagnostics/SelfTest.h"
 
+#include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
+#include <thread>
 #include <vector>
 
+#include "concurrency/Timer.h"
 #include "diagnostics/Log.h"
 #include "scene/Project.h"
 #include "scene/World.h"
@@ -461,6 +465,16 @@ var local_counter_test() {
   return count;
 }
 
+var lambda_call_test() {
+  local base = 40;
+  local add = lambda(a) { return a + base; };
+  return add(2);
+}
+
+var lambda_immediate_test() {
+  return lambda(x) { return x * 3; }(4);
+}
+
 var no_return() {
   local x = 1;
 }
@@ -496,6 +510,10 @@ void do_nothing() {
                   script.runFunction("local_counter_test", {}, &result) == 0 && result.isInt() &&
                   result.asInt() == 1 && !script.hasGlobal("count"),
               "script locals are fresh per call and not global");
+        check(script.runFunction("lambda_call_test", {}, &result) == 0 && result.isInt() && result.asInt() == 42,
+              "script lambda captures local and is callable");
+        check(script.runFunction("lambda_immediate_test", {}, &result) == 0 && result.isInt() && result.asInt() == 12,
+              "script lambda immediate invocation");
         ScriptValue initialized_value;
         check(script.getGlobal("initialized", &initialized_value) == 0 && initialized_value.asInt() == 42,
               "script global initializer executed");
@@ -665,6 +683,134 @@ void do_nothing() {
 
         std::filesystem::remove_all(script_dir, script_ec);
         std::filesystem::remove("selftest_script.log", script_ec);
+    }
+
+    // --- timer --------------------------------------------------------------
+    {
+        Timer& timer = Timer::instance();
+        auto waitUntil = [&timer](double timeout_seconds, const std::function<bool()>& condition) -> bool {
+            const double start = Timer::nowSeconds();
+            while (Timer::nowSeconds() - start < timeout_seconds) {
+                timer.pump();
+                if (condition()) return true;
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+            timer.pump();
+            return condition();
+        };
+
+        int delayed = 0;
+        const TimerId delay_id = timer.delay(0.02, [&]() { ++delayed; });
+        check(delay_id != 0, "timer delay task accepted");
+        check(waitUntil(0.5, [&]() { return delayed == 1; }), "timer delay task fires");
+        waitUntil(0.04, []() { return false; });
+        check(delayed == 1, "timer delay task fires once");
+        check(!timer.cancel(delay_id), "timer cancel after fire returns false");
+
+        int cancelled_hits = 0;
+        const TimerId cancelled_id = timer.delay(0.02, [&]() { ++cancelled_hits; });
+        check(cancelled_id != 0 && timer.cancel(cancelled_id), "timer pending task cancelled");
+        waitUntil(0.04, []() { return false; });
+        check(cancelled_hits == 0, "timer cancelled task does not fire");
+
+        int repeat_hits = 0;
+        const TimerId repeat_id = timer.repeat(0.01, [&]() { ++repeat_hits; });
+        check(repeat_id != 0 && waitUntil(0.5, [&]() { return repeat_hits >= 3; }), "timer repeat task fires periodically");
+        check(timer.cancel(repeat_id), "timer repeat task cancelled");
+        timer.pump();
+        const int repeat_frozen = repeat_hits;
+        waitUntil(0.04, []() { return false; });
+        check(repeat_hits == repeat_frozen, "timer repeat stops after cancel");
+
+        std::atomic<int> async_hits{0};
+        std::atomic<std::thread::id> async_thread;
+        const TimerId async_id = timer.post([&]() {
+            async_thread.store(std::this_thread::get_id());
+            async_hits.fetch_add(1, std::memory_order_relaxed);
+        });
+        check(async_id != 0, "timer async task accepted");
+        check(waitUntil(1.0, [&]() { return async_hits.load(std::memory_order_acquire) == 1; }),
+              "timer async task completes");
+        check(async_hits.load(std::memory_order_acquire) == 1 &&
+                  async_thread.load() != std::this_thread::get_id(),
+              "timer async task runs on worker thread");
+
+        ScriptInterpreter timer_script;
+        const char* timer_source = R"PDS(
+var ticks = 0;
+var later = 0;
+var posted = 0;
+var periodic_id = 0;
+var lambda_ticks = 0;
+var lambda_delay = 0;
+var lambda_post = 0;
+var lambda_captured = 0;
+var lambda_periodic_id = 0;
+void on_tick() { ticks = ticks + 1; }
+void on_later() { later = later + 1; }
+void on_post() { posted = posted + 1; }
+void start_timers() {
+  periodic_id = SetTimer("on_tick", 0.01);
+  SetTimeout("on_later", 0.03);
+  PostAsync("on_post");
+}
+void stop_timers() { CancelTimer(periodic_id); }
+void start_lambda_timers() {
+  lambda_periodic_id = SetTimer(lambda() { lambda_ticks = lambda_ticks + 1; }, 0.01);
+  SetTimeout(lambda() { lambda_delay = lambda_delay + 1; }, 0.03);
+  PostAsync(lambda() { lambda_post = lambda_post + 1; });
+  local offset = 100;
+  SetTimeout(lambda() { lambda_captured = lambda_captured + offset; }, 0.01);
+}
+void stop_lambda_timers() { CancelTimer(lambda_periodic_id); }
+)PDS";
+        check(timer_script.loadSource("timer_test.pdscript", timer_source) == 0, "script timer source loaded");
+        ScriptValue timer_result;
+        check(timer_script.runFunction("start_timers", {}, &timer_result) == 0, "script timer APIs executed");
+        check(waitUntil(1.0, [&]() {
+                  ScriptValue ticks_value;
+                  ScriptValue later_value;
+                  ScriptValue posted_value;
+                  timer_script.getGlobal("ticks", &ticks_value);
+                  timer_script.getGlobal("later", &later_value);
+                  timer_script.getGlobal("posted", &posted_value);
+                  return ticks_value.asInt() >= 3 && later_value.asInt() == 1 && posted_value.asInt() == 1;
+              }),
+              "script timer callbacks execute on main thread");
+        check(timer_script.runFunction("stop_timers", {}, &timer_result) == 0, "script timer cancel executed");
+        timer.pump();
+        ScriptValue ticks_after_cancel;
+        timer_script.getGlobal("ticks", &ticks_after_cancel);
+        waitUntil(0.04, []() { return false; });
+        ScriptValue ticks_later;
+        timer_script.getGlobal("ticks", &ticks_later);
+        check(ticks_later.asInt() == ticks_after_cancel.asInt(), "script periodic timer stops after cancel");
+
+        check(timer_script.runFunction("start_lambda_timers", {}, &timer_result) == 0,
+              "script lambda timer APIs executed");
+        check(waitUntil(1.0, [&]() {
+                  ScriptValue lambda_ticks_value;
+                  ScriptValue lambda_delay_value;
+                  ScriptValue lambda_post_value;
+                  ScriptValue lambda_captured_value;
+                  timer_script.getGlobal("lambda_ticks", &lambda_ticks_value);
+                  timer_script.getGlobal("lambda_delay", &lambda_delay_value);
+                  timer_script.getGlobal("lambda_post", &lambda_post_value);
+                  timer_script.getGlobal("lambda_captured", &lambda_captured_value);
+                  return lambda_ticks_value.asInt() >= 3 && lambda_delay_value.asInt() == 1 &&
+                         lambda_post_value.asInt() == 1 && lambda_captured_value.asInt() == 100;
+              }),
+              "script lambda timer callbacks execute with captured locals");
+        check(timer_script.runFunction("stop_lambda_timers", {}, &timer_result) == 0,
+              "script lambda timer cancel executed");
+        timer.pump();
+        ScriptValue lambda_ticks_after_cancel;
+        timer_script.getGlobal("lambda_ticks", &lambda_ticks_after_cancel);
+        waitUntil(0.04, []() { return false; });
+        ScriptValue lambda_ticks_later;
+        timer_script.getGlobal("lambda_ticks", &lambda_ticks_later);
+        check(lambda_ticks_later.asInt() == lambda_ticks_after_cancel.asInt(),
+              "script periodic lambda timer stops after cancel");
     }
 
     // --- map script lifecycle ----------------------------------------------

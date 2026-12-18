@@ -17,10 +17,18 @@
 
 #include "ScriptAst.h"
 #include "ScriptObject.h"
+#include "concurrency/Timer.h"
 #include "diagnostics/Log.h"
 
 namespace cec {
 namespace core {
+
+class ScriptClosure {
+public:
+    std::shared_ptr<detail_pdscript::LambdaDecl> decl;
+    std::unordered_map<std::string, ScriptValue> captured;
+    std::shared_ptr<ScriptObject> this_object;
+};
 
 int ScriptCallContext::fail(const std::string& message) {
     error = message;
@@ -109,9 +117,12 @@ struct ScriptInterpreter::Impl {
         Impl* impl = nullptr;
         std::shared_ptr<ScriptObject> this_object;
         const ClassInfo* this_class = nullptr;
-        const FunctionDecl* current_function = nullptr;
+        std::string function_name;
+        bool inside_function = false;
+        bool returns_value = true;
         bool is_top_level = false;
         std::unordered_map<std::string, ScriptValue> locals;
+        std::unordered_map<std::string, ScriptValue> captured;
     };
 
     explicit Impl(ScriptInterpreter* interpreter) : owner(interpreter) {}
@@ -133,10 +144,18 @@ struct ScriptInterpreter::Impl {
     bool paused = false;
     int call_depth = 0;
     std::function<void(LogLevel, const std::string&)> screen_log_callback;
+    std::unordered_set<TimerId> timers;
 
     static constexpr int kMaxCallDepth = 256;
 
+    void cancelScriptTimers() {
+        if (timers.empty()) return;
+        for (TimerId id : timers) Timer::instance().cancel(id);
+        timers.clear();
+    }
+
     void resetScriptState() {
+        cancelScriptTimers();
         functions.clear();
         classes.clear();
         packages.clear();
@@ -193,6 +212,126 @@ struct ScriptInterpreter::Impl {
         registerLogBuiltin("LOG_FILE_INFO", LogLevel::Info, true);
         registerLogBuiltin("LOG_FILE_WARN", LogLevel::Warn, true);
         registerLogBuiltin("LOG_FILE_ERROR", LogLevel::Error, true);
+        registerTimerBuiltins();
+    }
+
+    bool resolveTimerCallback(const ScriptValue& value, std::string* out_name,
+                              std::shared_ptr<ScriptClosure>* out_closure, const char* api_name,
+                              std::string* out_error) const {
+        if (value.isString()) {
+            const std::string callback_name = value.asString();
+            if (!functions.count(callback_name) && !natives.count(callback_name)) {
+                *out_error = std::string(api_name) + " callback function not found: " + callback_name;
+                return false;
+            }
+            *out_name = callback_name;
+            return true;
+        }
+        if (value.isFunction() && value.asFunction()) {
+            *out_closure = value.asFunction();
+            return true;
+        }
+        *out_error = std::string(api_name) + " callback must be a function name or lambda";
+        return false;
+    }
+
+    TimerId addScriptTimer(bool repeat, double seconds, const std::string& callback_name,
+                           const std::shared_ptr<ScriptClosure>& closure) {
+        auto id_box = std::make_shared<TimerId>(0);
+        std::function<void()> callback = [this, id_box, callback_name, closure, repeat]() {
+            if (!repeat && *id_box != 0) timers.erase(*id_box);
+            if (closure) {
+                (void)guard([&]() {
+                    callScriptClosure(closure, {}, SourceLoc());
+                    return 0;
+                });
+                return;
+            }
+            if (owner->runFunction(callback_name, {}, nullptr) != 0) {
+                LOG_FILE_ERROR("timer callback '{}' failed: {}", callback_name, last_error);
+            }
+        };
+        const TimerId id = repeat ? Timer::instance().repeat(seconds, std::move(callback))
+                                  : Timer::instance().delay(seconds, std::move(callback));
+        if (id == 0) return 0;
+        *id_box = id;
+        timers.insert(id);
+        return id;
+    }
+
+    void registerTimerBuiltins() {
+        natives["SetTimer"] = [this](ScriptCallContext& context) -> int {
+            if (context.arguments.size() != 2 ||
+                (!context.arguments[0].isString() && !context.arguments[0].isFunction()) ||
+                !context.arguments[1].isNumber()) {
+                return context.fail("SetTimer expects (callback_name_or_lambda, interval_seconds)");
+            }
+            const double interval = context.arguments[1].asDouble();
+            if (!std::isfinite(interval) || interval <= 0.0) {
+                return context.fail("SetTimer interval must be > 0");
+            }
+            std::string callback_name;
+            std::shared_ptr<ScriptClosure> closure;
+            std::string error;
+            if (!resolveTimerCallback(context.arguments[0], &callback_name, &closure, "SetTimer", &error)) {
+                return context.fail(error);
+            }
+            const TimerId id = addScriptTimer(true, interval, callback_name, closure);
+            if (id == 0) return context.fail("SetTimer failed to schedule timer");
+            context.result = ScriptValue(static_cast<long long>(id));
+            return 0;
+        };
+        natives["SetTimeout"] = [this](ScriptCallContext& context) -> int {
+            if (context.arguments.size() != 2 ||
+                (!context.arguments[0].isString() && !context.arguments[0].isFunction()) ||
+                !context.arguments[1].isNumber()) {
+                return context.fail("SetTimeout expects (callback_name_or_lambda, delay_seconds)");
+            }
+            const double delay = context.arguments[1].asDouble();
+            if (!std::isfinite(delay) || delay < 0.0) {
+                return context.fail("SetTimeout delay must be >= 0");
+            }
+            std::string callback_name;
+            std::shared_ptr<ScriptClosure> closure;
+            std::string error;
+            if (!resolveTimerCallback(context.arguments[0], &callback_name, &closure, "SetTimeout", &error)) {
+                return context.fail(error);
+            }
+            const TimerId id = addScriptTimer(false, delay, callback_name, closure);
+            if (id == 0) return context.fail("SetTimeout failed to schedule timer");
+            context.result = ScriptValue(static_cast<long long>(id));
+            return 0;
+        };
+        natives["PostAsync"] = [this](ScriptCallContext& context) -> int {
+            if (context.arguments.size() != 1 ||
+                (!context.arguments[0].isString() && !context.arguments[0].isFunction())) {
+                return context.fail("PostAsync expects (callback_name_or_lambda)");
+            }
+            std::string callback_name;
+            std::shared_ptr<ScriptClosure> closure;
+            std::string error;
+            if (!resolveTimerCallback(context.arguments[0], &callback_name, &closure, "PostAsync", &error)) {
+                return context.fail(error);
+            }
+            const TimerId id = addScriptTimer(false, 0.0, callback_name, closure);
+            if (id == 0) return context.fail("PostAsync failed to schedule task");
+            context.result = ScriptValue(static_cast<long long>(id));
+            return 0;
+        };
+        natives["CancelTimer"] = [this](ScriptCallContext& context) -> int {
+            if (context.arguments.size() != 1 || !context.arguments[0].isNumber()) {
+                return context.fail("CancelTimer expects (timer_id)");
+            }
+            const long long raw = context.arguments[0].asInt();
+            const TimerId id = raw > 0 ? static_cast<TimerId>(raw) : 0;
+            if (id == 0 || !timers.erase(id)) {
+                context.result = ScriptValue(false);
+                return 0;
+            }
+            Timer::instance().cancel(id);
+            context.result = ScriptValue(true);
+            return 0;
+        };
     }
 
     void registerLogBuiltin(const char* name, LogLevel level, bool write_file) {
@@ -576,8 +715,20 @@ struct ScriptInterpreter::Impl {
                 return evalMember(expr, context);
             case ExprKind::New:
                 return evalNew(expr, context);
+            case ExprKind::Lambda:
+                return evalLambda(expr, context);
         }
         throw ScriptError(expr.loc, "invalid expression");
+    }
+
+    ScriptValue evalLambda(const Expr& expr, ExecContext& context) {
+        if (!expr.lambda) throw ScriptError(expr.loc, "invalid lambda expression");
+        std::shared_ptr<ScriptClosure> closure = std::make_shared<ScriptClosure>();
+        closure->decl = expr.lambda;
+        closure->captured = context.captured;
+        for (const auto& entry : context.locals) closure->captured[entry.first] = entry.second;
+        closure->this_object = context.this_object;
+        return ScriptValue::makeFunction(std::move(closure));
     }
 
     ScriptValue evalIdentifier(const Expr& expr, ExecContext& context) {
@@ -589,6 +740,8 @@ struct ScriptInterpreter::Impl {
         }
         auto local = context.locals.find(expr.name);
         if (local != context.locals.end()) return local->second;
+        auto captured = context.captured.find(expr.name);
+        if (captured != context.captured.end()) return captured->second;
         if (context.this_object) {
             auto field = context.this_object->fields.find(expr.name);
             if (field != context.this_object->fields.end()) return field->second;
@@ -775,6 +928,11 @@ struct ScriptInterpreter::Impl {
             const ClassInfo& class_info = class_it->second;
             auto method_it = class_info.methods.find(callee.name);
             if (method_it == class_info.methods.end()) {
+                auto field_it = object->fields.find(callee.name);
+                if (field_it != object->fields.end() && field_it->second.isFunction()) {
+                    std::vector<ScriptValue> args = evalArguments(expr.arguments, context);
+                    return callScriptClosure(field_it->second.asFunction(), args, expr.loc);
+                }
                 throw ScriptError(expr.loc, "class '" + object->type_name + "' has no method '" + callee.name + "'");
             }
             std::vector<ScriptValue> args = evalArguments(expr.arguments, context);
@@ -785,6 +943,23 @@ struct ScriptInterpreter::Impl {
         }
         if (callee.kind == ExprKind::Identifier) {
             const std::string& name = callee.name;
+            auto local = context.locals.find(name);
+            if (local != context.locals.end() && local->second.isFunction()) {
+                std::vector<ScriptValue> args = evalArguments(expr.arguments, context);
+                return callScriptClosure(local->second.asFunction(), args, expr.loc);
+            }
+            auto captured = context.captured.find(name);
+            if (captured != context.captured.end() && captured->second.isFunction()) {
+                std::vector<ScriptValue> args = evalArguments(expr.arguments, context);
+                return callScriptClosure(captured->second.asFunction(), args, expr.loc);
+            }
+            if (context.this_object) {
+                auto field = context.this_object->fields.find(name);
+                if (field != context.this_object->fields.end() && field->second.isFunction()) {
+                    std::vector<ScriptValue> args = evalArguments(expr.arguments, context);
+                    return callScriptClosure(field->second.asFunction(), args, expr.loc);
+                }
+            }
             auto function_it = functions.find(name);
             if (function_it != functions.end()) {
                 std::vector<ScriptValue> args = evalArguments(expr.arguments, context);
@@ -806,6 +981,11 @@ struct ScriptInterpreter::Impl {
                 }
             }
             throw ScriptError(expr.loc, "undefined function '" + name + "'");
+        }
+        const ScriptValue callable = evalExpr(callee, context);
+        if (callable.isFunction()) {
+            std::vector<ScriptValue> args = evalArguments(expr.arguments, context);
+            return callScriptClosure(callable.asFunction(), args, expr.loc);
         }
         throw ScriptError(expr.loc, "expression is not callable");
     }
@@ -859,11 +1039,11 @@ struct ScriptInterpreter::Impl {
                 return false;
             }
             case StmtKind::Return: {
-                if (context.is_top_level || !context.current_function) {
+                if (context.is_top_level || !context.inside_function) {
                     throw ScriptError(stmt.loc, "return is only allowed inside functions");
                 }
-                if (!context.current_function->returns_value && stmt.value) {
-                    throw ScriptError(stmt.loc, "void function '" + context.current_function->name +
+                if (!context.returns_value && stmt.value) {
+                    throw ScriptError(stmt.loc, "void function '" + context.function_name +
                                                     "' cannot return a value");
                 }
                 if (stmt.value) {
@@ -891,6 +1071,11 @@ struct ScriptInterpreter::Impl {
             auto local = context.locals.find(target.name);
             if (local != context.locals.end()) {
                 local->second = value;
+                return;
+            }
+            auto captured = context.captured.find(target.name);
+            if (captured != context.captured.end()) {
+                captured->second = value;
                 return;
             }
             if (context.this_object) {
@@ -943,7 +1128,9 @@ struct ScriptInterpreter::Impl {
             child.impl = this;
             child.this_object = this_object;
             child.this_class = this_class;
-            child.current_function = decl;
+            child.function_name = decl->name;
+            child.inside_function = true;
+            child.returns_value = decl->returns_value;
             child.is_top_level = false;
             for (size_t i = 0; i < decl->params.size(); ++i) {
                 child.locals[decl->params[i].name] = args[i];
@@ -957,6 +1144,47 @@ struct ScriptInterpreter::Impl {
         }
         --call_depth;
         if (!decl->returns_value) return ScriptValue();
+        return result;
+    }
+
+    ScriptValue callScriptClosure(const std::shared_ptr<ScriptClosure>& closure,
+                                  const std::vector<ScriptValue>& args, const SourceLoc& call_loc) {
+        if (paused) return ScriptValue();
+        if (!closure || !closure->decl) throw ScriptError(call_loc, "invalid lambda");
+        const LambdaDecl& decl = *closure->decl;
+        if (args.size() != decl.params.size()) {
+            throw ScriptError(call_loc, "lambda expects " + std::to_string(decl.params.size()) +
+                                            " argument(s), got " + std::to_string(args.size()));
+        }
+        if (call_depth >= kMaxCallDepth) {
+            throw ScriptError(call_loc, "call depth limit exceeded while calling lambda");
+        }
+        ++call_depth;
+        ScriptValue result;
+        try {
+            ExecContext child;
+            child.impl = this;
+            child.this_object = closure->this_object;
+            if (closure->this_object) {
+                auto class_it = classes.find(closure->this_object->type_name);
+                if (class_it != classes.end()) child.this_class = &class_it->second;
+            }
+            child.function_name = "<lambda>";
+            child.inside_function = true;
+            child.returns_value = true;
+            child.is_top_level = false;
+            child.captured = closure->captured;
+            for (size_t i = 0; i < decl.params.size(); ++i) {
+                child.locals[decl.params[i].name] = args[i];
+            }
+            for (const StmtPtr& stmt : decl.body) {
+                if (execStatement(*stmt, child, &result)) break;
+            }
+        } catch (...) {
+            --call_depth;
+            throw;
+        }
+        --call_depth;
         return result;
     }
 
@@ -982,7 +1210,9 @@ ScriptInterpreter::ScriptInterpreter() : impl_(std::make_unique<Impl>(this)) {
     impl_->registerBuiltins();
 }
 
-ScriptInterpreter::~ScriptInterpreter() = default;
+ScriptInterpreter::~ScriptInterpreter() {
+    if (impl_) impl_->cancelScriptTimers();
+}
 
 int ScriptInterpreter::init() {
     impl_->reset();

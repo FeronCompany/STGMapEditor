@@ -9,11 +9,12 @@ namespace cec {
 namespace core {
 
 class ScriptObject;
+class ScriptClosure;
 
-// PD Script 运行时值：弱类型，支持空值、布尔、整数、浮点、字符串、脚本对象与宿主原生句柄。
+// PD Script 运行时值：弱类型，支持空值、布尔、整数、浮点、字符串、脚本对象、函数闭包与宿主原生句柄。
 class CEC_CORE_API ScriptValue {
 public:
-    enum class Type { Null, Bool, Int, Double, String, Object, Native };
+    enum class Type { Null, Bool, Int, Double, String, Object, Function, Native };
 
     ScriptValue();
     explicit ScriptValue(bool value);
@@ -32,6 +33,7 @@ public:
     bool isNumber() const { return type_ == Type::Int || type_ == Type::Double; }
     bool isString() const { return type_ == Type::String; }
     bool isObject() const { return type_ == Type::Object; }
+    bool isFunction() const { return type_ == Type::Function; }
     bool isNative() const { return type_ == Type::Native; }
 
     // 按脚本真值规则转换当前值。
@@ -44,6 +46,8 @@ public:
     const std::string& asString() const;
     // 读取脚本对象引用，非对象类型返回空指针。
     std::shared_ptr<ScriptObject> asObject() const { return object_; }
+    // 读取脚本函数闭包引用，非函数类型返回空指针。
+    std::shared_ptr<ScriptClosure> asFunction() const { return closure_; }
     // 读取宿主原生句柄指针与类型名。
     void* nativePointer() const { return native_pointer_; }
     const std::string& nativeTypeName() const { return native_type_; }
@@ -55,6 +59,8 @@ public:
 
     // 由脚本对象引用构造值，供解释器内部使用。
     static ScriptValue makeObject(std::shared_ptr<ScriptObject> object);
+    // 由脚本函数闭包构造值，供解释器内部使用。
+    static ScriptValue makeFunction(std::shared_ptr<ScriptClosure> closure);
     // 由宿主指针与类型名构造原生对象值，句柄生命周期由宿主管理。
     static ScriptValue makeNative(void* pointer, const std::string& type_name);
 
@@ -65,6 +71,7 @@ private:
     double double_ = 0.0;
     std::string string_;
     std::shared_ptr<ScriptObject> object_;
+    std::shared_ptr<ScriptClosure> closure_;
     void* native_pointer_ = nullptr;
     std::string native_type_;
 };

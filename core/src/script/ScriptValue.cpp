@@ -41,6 +41,8 @@ bool ScriptValue::asBool() const {
             return !string_.empty();
         case Type::Object:
             return object_ != nullptr;
+        case Type::Function:
+            return closure_ != nullptr;
         case Type::Native:
             return native_pointer_ != nullptr;
     }
@@ -95,6 +97,8 @@ std::string ScriptValue::toString() const {
             return string_;
         case Type::Object:
             return object_ ? object_->type_name : std::string("null");
+        case Type::Function:
+            return "<lambda>";
         case Type::Native:
             return native_type_.empty() ? std::string("<native>") : "<" + native_type_ + ">";
     }
@@ -120,6 +124,8 @@ bool ScriptValue::equals(const ScriptValue& other) const {
             return string_ == other.string_;
         case Type::Object:
             return object_ == other.object_;
+        case Type::Function:
+            return closure_ == other.closure_;
         case Type::Native:
             return native_pointer_ == other.native_pointer_;
     }
@@ -130,6 +136,13 @@ ScriptValue ScriptValue::makeObject(std::shared_ptr<ScriptObject> object) {
     ScriptValue value;
     value.type_ = Type::Object;
     value.object_ = std::move(object);
+    return value;
+}
+
+ScriptValue ScriptValue::makeFunction(std::shared_ptr<ScriptClosure> closure) {
+    ScriptValue value;
+    value.type_ = Type::Function;
+    value.closure_ = std::move(closure);
     return value;
 }
 

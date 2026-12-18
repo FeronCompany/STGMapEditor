@@ -43,12 +43,27 @@ int EditorApp::init(const AppOptions& options) {
     options_ = options;
     core::Logger::instance().setLogFile("stg_editor_log.txt");
     session_script_.interpreter().setScreenLogCallback([this](core::LogLevel level, const std::string& message) {
+        auto id_box = std::make_shared<core::TimerId>(0);
+        const core::TimerId timer_id = core::Timer::instance().delay(
+            std::max(0.05f, screen_log_lifetime_), [this, id_box]() {
+                const core::TimerId expired = *id_box;
+                for (auto it = screen_logs_.begin(); it != screen_logs_.end(); ++it) {
+                    if (it->timer_id == expired) {
+                        screen_logs_.erase(it);
+                        break;
+                    }
+                }
+            });
+        *id_box = timer_id;
         ScreenLogEntry entry;
         entry.level = level;
         entry.text = message;
-        entry.remaining = screen_log_lifetime_;
+        entry.timer_id = timer_id;
         screen_logs_.push_back(std::move(entry));
-        if (screen_logs_.size() > 8) screen_logs_.erase(screen_logs_.begin());
+        if (screen_logs_.size() > 8) {
+            core::Timer::instance().cancel(screen_logs_.front().timer_id);
+            screen_logs_.erase(screen_logs_.begin());
+        }
     });
     session_script_.interpreter().registerNative("MoveActorSimple",
                                                 [this](core::ScriptCallContext& context) -> int {
@@ -184,7 +199,9 @@ int EditorApp::init(const AppOptions& options) {
 
 int EditorApp::destroy() {
     if (interactive_mode_) saveSettings();
+    cancelStatusTimer();
     endRunSession();
+    clearScreenLogs();
     ui_.setGpuRenderer(nullptr);
     window_.setUiOverlay(nullptr);
     ui_renderer_.shutdown();
@@ -243,13 +260,13 @@ int EditorApp::run() {
         }
         auto frame_start = std::chrono::steady_clock::now();
         if (!window_.pump(&input_)) break;
+        core::Timer::instance().pump();
         if (ui_.usingGpu() && !window_.backbufferView()) {
             ui_.setGpuRenderer(nullptr);
             window_.setUiOverlay(nullptr);
             ui_renderer_.shutdown();
         }
         const float frame_dt = core::clampf(input_.delta_time, 0.0f, 0.1f);
-        updateScreenLogs(frame_dt);
         if (run_mode_ != RunMode::None) world_.update(frame_dt);
         if (world_.probes.baking) world_.probes.advance(world_, 2);
         if (run_mode_ == RunMode::Play) updatePlayWindow();
@@ -351,6 +368,27 @@ int EditorApp::run() {
         }
     }
     return 0;
+}
+
+void EditorApp::cancelStatusTimer() {
+    if (status_timer_id_ == 0) return;
+    core::Timer::instance().cancel(status_timer_id_);
+    status_timer_id_ = 0;
+}
+
+void EditorApp::setStatus(const std::string& message) {
+    cancelStatusTimer();
+    status_ = message;
+}
+
+void EditorApp::setStatusTransient(const std::string& message, float seconds) {
+    cancelStatusTimer();
+    status_ = message;
+    const double delay_seconds = std::max(0.05f, seconds);
+    status_timer_id_ = core::Timer::instance().delay(delay_seconds, [this]() {
+        status_timer_id_ = 0;
+        status_ = tr(Str::StatusReady);
+    });
 }
 
 void EditorApp::layout() {
@@ -591,13 +629,6 @@ bool isModifierKey(int vk) {
 
 void EditorApp::handleInput() {
     left_panel_resize_hover_ = false;
-    if (status_ttl_ > 0.0f) {
-        status_ttl_ -= core::clampf(input_.delta_time, 0.0f, 0.1f);
-        if (status_ttl_ <= 0.0f) {
-            status_ttl_ = 0.0f;
-            status_ = tr(Str::StatusReady);
-        }
-    }
     if (error_dialog_open_) {
         if (input_.key_pressed[VK_ESCAPE] || input_.key_pressed[VK_RETURN]) error_dialog_open_ = false;
         return;
