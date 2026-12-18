@@ -204,14 +204,17 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
                 if (key >= 0 && key < 256) io.key_down[key] = false;
                 return 0;
             }
-            case WM_CLOSE:
-                io.quit = true;
+            case WM_CLOSE: {
+                bool* closed = reinterpret_cast<bool*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+                if (closed) *closed = true;
                 DestroyWindow(hwnd);
                 return 0;
-            case WM_DESTROY:
-                io.quit = true;
-                PostQuitMessage(0);
+            }
+            case WM_DESTROY: {
+                bool* closed = reinterpret_cast<bool*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+                if (closed) *closed = true;
                 return 0;
+            }
             case WM_ERASEBKGND:
                 return 1;
             default:
@@ -224,7 +227,7 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
 }  // namespace detail_window
 using namespace detail_window;
 
-int Win32Window::init(const char* title_utf8, int width, int height) {
+int Win32Window::init(const char* title_utf8, int width, int height, void* shared_device) {
     HINSTANCE instance = GetModuleHandleW(nullptr);
 
     HICON app_icon_big = static_cast<HICON>(LoadImageW(instance, MAKEINTRESOURCEW(1), IMAGE_ICON,
@@ -243,7 +246,7 @@ int Win32Window::init(const char* title_utf8, int width, int height) {
     wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
     wc.hbrBackground = nullptr;
     wc.lpszClassName = kWindowClass;
-    if (!RegisterClassExW(&wc)) {
+    if (!RegisterClassExW(&wc) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) {
         LOG_FILE_ERROR("RegisterClassEx failed");
         return -1;
     }
@@ -251,6 +254,8 @@ int Win32Window::init(const char* title_utf8, int width, int height) {
     RECT rect = {0, 0, width, height};
     AdjustWindowRect(&rect, WS_OVERLAPPEDWINDOW, FALSE);
 
+    closed_ = false;
+    quit_ = false;
     std::wstring wide_title = utf8ToWide(title_utf8);
     HWND hwnd = CreateWindowExW(0, kWindowClass, wide_title.c_str(), WS_OVERLAPPEDWINDOW, CW_USEDEFAULT,
                                 CW_USEDEFAULT, rect.right - rect.left, rect.bottom - rect.top, nullptr, nullptr,
@@ -261,6 +266,7 @@ int Win32Window::init(const char* title_utf8, int width, int height) {
     }
 
     hwnd_ = hwnd;
+    SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(&closed_));
     if (app_icon_big) SendMessageW(hwnd, WM_SETICON, ICON_BIG, reinterpret_cast<LPARAM>(app_icon_big));
     if (app_icon_small) SendMessageW(hwnd, WM_SETICON, ICON_SMALL, reinterpret_cast<LPARAM>(app_icon_small));
 
@@ -277,7 +283,7 @@ int Win32Window::init(const char* title_utf8, int width, int height) {
         LOG_FILE_INFO("display refresh: {} Hz", refresh_hz_);
     }
 
-    createSurface(width, height);
+    createSurface(width, height, shared_device);
     ShowWindow(hwnd, SW_SHOW);
     UpdateWindow(hwnd);
 
@@ -293,21 +299,29 @@ int Win32Window::destroy() {
     destroyPresent();
     destroySurface();
     if (hwnd_) {
-        DestroyWindow(static_cast<HWND>(hwnd_));
+        HWND hwnd = static_cast<HWND>(hwnd_);
+        if (IsWindow(hwnd)) {
+            SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
+            DestroyWindow(hwnd);
+        }
         hwnd_ = nullptr;
     }
+    closed_ = true;
     return 0;
 }
 
-bool Win32Window::initPresent() {
+bool Win32Window::initPresent(void* shared_device) {
     if (!hwnd_ || width_ <= 0 || height_ <= 0) return false;
 
-    ID3D11Device* device = nullptr;
+    auto* device = static_cast<ID3D11Device*>(shared_device);
     ID3D11DeviceContext* context = nullptr;
     D3D_FEATURE_LEVEL level = D3D_FEATURE_LEVEL_11_0;
     const UINT flags = D3D11_CREATE_DEVICE_BGRA_SUPPORT;
-    if (FAILED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, flags, nullptr, 0, D3D11_SDK_VERSION,
-                                 &device, &level, &context))) {
+    if (device) {
+        device->AddRef();
+        device->GetImmediateContext(&context);
+    } else if (FAILED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, flags, nullptr, 0, D3D11_SDK_VERSION,
+                                        &device, &level, &context))) {
         LOG_FILE_INFO("D3D11 device creation failed; present falls back to GDI BitBlt");
         return false;
     }
@@ -368,6 +382,10 @@ bool Win32Window::initPresent() {
     if (adapter) adapter->Release();
     if (dxgi_device) dxgi_device->Release();
     if (!ok) {
+        if (backbuffer_rtv_) {
+            static_cast<ID3D11RenderTargetView*>(backbuffer_rtv_)->Release();
+            backbuffer_rtv_ = nullptr;
+        }
         if (chain) chain->Release();
         context->Release();
         device->Release();
@@ -378,6 +396,7 @@ bool Win32Window::initPresent() {
 
 void Win32Window::resizePresent(int width, int height) {
     if (!dxgi_ok_ || width <= 0 || height <= 0) return;
+    static_cast<ID3D11DeviceContext*>(d3d_context_)->OMSetRenderTargets(0, nullptr, nullptr);
     auto* chain = static_cast<IDXGISwapChain1*>(swap_chain_);
     auto* device = static_cast<ID3D11Device*>(d3d_device_);
     if (upload_texture_) {
@@ -449,30 +468,55 @@ void Win32Window::destroyPresent() {
     dxgi_ok_ = false;
 }
 
-bool Win32Window::presentFrameDxgi() {
-    if (!dxgi_ok_ || !upload_texture_ || !pixels_) return false;
+bool Win32Window::presentFrameDxgi(bool direct, bool capture) {
+    if (!dxgi_ok_ || !pixels_) return false;
     auto* context = static_cast<ID3D11DeviceContext*>(d3d_context_);
     auto* chain = static_cast<IDXGISwapChain1*>(swap_chain_);
-    auto* upload = static_cast<ID3D11Texture2D*>(upload_texture_);
-
-    D3D11_MAPPED_SUBRESOURCE mapped = {};
-    if (FAILED(context->Map(upload, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped))) return false;
     const size_t row_bytes = static_cast<size_t>(width_) * 4;
-    for (int y = 0; y < height_; ++y) {
-        std::memcpy(static_cast<unsigned char*>(mapped.pData) + static_cast<size_t>(y) * mapped.RowPitch,
-                    pixels_ + static_cast<size_t>(y) * row_bytes, row_bytes);
+    if (!direct) {
+        auto* upload = static_cast<ID3D11Texture2D*>(upload_texture_);
+        D3D11_MAPPED_SUBRESOURCE mapped = {};
+        if (!upload || FAILED(context->Map(upload, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped))) return false;
+        for (int y = 0; y < height_; ++y) {
+            std::memcpy(static_cast<unsigned char*>(mapped.pData) + static_cast<size_t>(y) * mapped.RowPitch,
+                        pixels_ + static_cast<size_t>(y) * row_bytes, row_bytes);
+        }
+        context->Unmap(upload, 0);
+        ID3D11Texture2D* back = nullptr;
+        if (FAILED(chain->GetBuffer(0, IID_PPV_ARGS(&back)))) return false;
+        context->CopyResource(back, upload);
+        back->Release();
     }
-    context->Unmap(upload, 0);
-
-    ID3D11Texture2D* back_buffer = nullptr;
-    if (FAILED(chain->GetBuffer(0, __uuidof(ID3D11Texture2D), reinterpret_cast<void**>(&back_buffer)))) return false;
-    context->CopyResource(back_buffer, upload);
-
-    // UI 由显卡绘制：直接在后台缓冲上叠四边形，不再走 GDI
     if (ui_overlay_ && backbuffer_rtv_) {
         static_cast<UiRenderer*>(ui_overlay_)->submit(backbuffer_rtv_, width_, height_);
     }
-    back_buffer->Release();
+    context->OMSetRenderTargets(0, nullptr, nullptr);
+    if (capture && (direct || ui_overlay_)) {
+        ID3D11Texture2D* back = nullptr;
+        if (FAILED(chain->GetBuffer(0, IID_PPV_ARGS(&back)))) return false;
+        D3D11_TEXTURE2D_DESC desc = {};
+        back->GetDesc(&desc);
+        desc.Usage = D3D11_USAGE_STAGING;
+        desc.BindFlags = desc.MiscFlags = 0;
+        desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+        ID3D11Texture2D* staging = nullptr;
+        const HRESULT created = static_cast<ID3D11Device*>(d3d_device_)->CreateTexture2D(&desc, nullptr, &staging);
+        if (SUCCEEDED(created)) context->CopyResource(staging, back);
+        back->Release();
+        if (!staging) return false;
+        D3D11_MAPPED_SUBRESOURCE mapped = {};
+        const HRESULT hr = context->Map(staging, 0, D3D11_MAP_READ, 0, &mapped);
+        if (SUCCEEDED(hr)) {
+            for (int y = 0; y < height_; ++y) {
+                std::memcpy(pixels_ + static_cast<size_t>(y) * row_bytes,
+                            static_cast<const unsigned char*>(mapped.pData) + static_cast<size_t>(y) * mapped.RowPitch,
+                            row_bytes);
+            }
+            context->Unmap(staging, 0);
+        }
+        staging->Release();
+        if (FAILED(hr)) return false;
+    }
 
     // sync interval 1：由 DXGI 与垂直同步对齐，不会出现部分更新的一帧；
     // 基准模式（vsync 关）传 0 以测真实渲染吞吐。
@@ -487,7 +531,7 @@ bool Win32Window::presentFrameDxgi() {
     return true;
 }
 
-void Win32Window::createSurface(int width, int height) {
+void Win32Window::createSurface(int width, int height, void* shared_device) {
     destroySurface();
     if (width <= 0 || height <= 0) return;
 
@@ -523,7 +567,7 @@ void Win32Window::createSurface(int width, int height) {
     if (dxgi_ok_) {
         resizePresent(width, height);
     } else {
-        initPresent();
+        initPresent(shared_device);
     }
 
     ReleaseDC(static_cast<HWND>(hwnd_), window_dc);
@@ -553,7 +597,7 @@ void Win32Window::setTitle(const char* title_utf8) {
 void Win32Window::setCursorKind(CursorKind kind) {
     if (kind == g_cursor_kind) return;
     g_cursor_kind = kind;
-    if (!hwnd_) return;
+    if (!hwnd_ || closed_) return;
     POINT p = {};
     if (!GetCursorPos(&p) || !ScreenToClient(static_cast<HWND>(hwnd_), &p)) return;
     RECT rc = {};
@@ -563,6 +607,10 @@ void Win32Window::setCursorKind(CursorKind kind) {
 
 bool Win32Window::pump(InputState* io) {
     if (!io) return false;
+    if (!hwnd_ || closed_) {
+        io->quit = true;
+        return false;
+    }
 
     io->mouse.delta_x = 0;
     io->mouse.delta_y = 0;
@@ -580,9 +628,9 @@ bool Win32Window::pump(InputState* io) {
     g_input = io;
 
     MSG msg;
-    while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
+    while (PeekMessageW(&msg, static_cast<HWND>(hwnd_), 0, 0, PM_REMOVE)) {
         if (msg.message == WM_QUIT) {
-            io->quit = true;
+            closed_ = true;
             break;
         }
         TranslateMessage(&msg);
@@ -625,6 +673,7 @@ bool Win32Window::pump(InputState* io) {
     last_time_ = counter.QuadPart;
     io->delta_time = static_cast<float>(dt < 0.0 || dt > 0.5 ? 0.016 : dt);
 
+    if (closed_) io->quit = true;
     if (io->quit) quit_ = true;
     return !quit_;
 }
@@ -643,16 +692,14 @@ double nowSeconds() {
 }  // namespace detail_window
 using namespace detail_window;
 
-void Win32Window::present() {
-    if (!hwnd_ || !mem_dc_ || !pixels_) return;
-
-    // 首选 DXGI flip-model：Present 与垂直同步对齐，由合成器整帧换入，不可能出现半帧。
-    // 基准模式（vsync off）故意走 GDI：flip 模型即使 Present(0) 也会被缓冲队列限速到刷新率，
-    // 会把「渲染吞吐」测成 60 fps。
-    if (vsync_ && presentFrameDxgi()) {
+bool Win32Window::present(bool direct, bool capture) {
+    if (!hwnd_ || !mem_dc_ || !pixels_ || closed_) return false;
+    if (presentFrameDxgi(direct, capture)) {
         last_present_s_ = nowSeconds();
-        return;
+        return true;
     }
+    // 直显模式下 DIB 并不是本帧画面，不能拿旧内容替代。
+    if (direct || ui_overlay_) return false;
 
     const double now_s = nowSeconds();
 
@@ -675,6 +722,7 @@ void Win32Window::present() {
         // 保证这一帧的内容被本次合成取走，然后进入下一帧绘制（顺带完成按刷新率节流）。
         DwmFlush();
     }
+    return true;
 }
 
 }  // namespace core

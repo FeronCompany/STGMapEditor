@@ -7,6 +7,7 @@
 #include "Export.h"
 #include "math/Math.h"
 #include "render/Mesh.h"
+#include "render/GraphicsSettings.h"
 #include "concurrency/TaskPool.h"
 
 namespace cec {
@@ -21,6 +22,10 @@ struct DirectionalLight {
     float rays = 0.25f;       // 太阳边缘毛刺/散射光芒强度（0~1，默认只保留轻微毛刺）
     float ray_length = 0.3f;  // 光芒长度（0~1，默认较短）
     float ray_density = 0.5f; // 光芒密度（0~1）
+    bool physical = false;
+    float lux = 10000;
+    float kelvin = 6500;
+    float angular_diameter = 0.53f;
 };
 
 // 云层外观参数（属于天空效果的一部分，全部可在编辑器中调节）。
@@ -36,9 +41,17 @@ struct CloudSettings {
 struct SkyEffect {
     bool enabled = false;  // 地图是否已添加天空效果（未添加时天空全黑、无太阳外观与云层）
     CloudSettings clouds;
+    bool independent = false;
+    float skylight = 1.0f;
+    float rotation = 0.0f;
+    std::string environment_map;
 };
 
 enum class LightType { Point = 0, Spot, Directional };
+
+// 仅供本次运行中区分场景和灯光，不写入地图。
+CEC_CORE_API unsigned long long nextRenderId();
+class ShadowManager;
 
 struct Light {
     std::string name;
@@ -50,6 +63,14 @@ struct Light {
     float radius = 40.0f;      // 照射范围（Directional 用作照射距离）
     float cone_angle = 30.0f;  // 圆锥半角（度，仅 Spot 使用）
     float attenuation = 2.0f;  // 衰减指数：falloff = (1 - d / radius) ^ attenuation
+    bool cast_shadows = true;
+    float shadow_priority = 1.0f;
+    bool physical = false;
+    float candela = 160.0f;
+    float kelvin = 6500.0f;
+    float source_radius = 0.08f;
+    float inner_cone = 20.0f;
+    unsigned long long runtime_id = nextRenderId();
 };
 
 // 定向光源胶囊范围的端盖半径（与可视化、CPU/GPU 着色共用同一比例）。
@@ -63,9 +84,7 @@ inline float maxLightRange(LightType type) {
     return type == LightType::Directional ? 3000.0f : 1400.0f;
 }
 
-constexpr int kLocalShadowSlots = 4;
-
-    // 地面着色层：贴地表颜色的覆盖图与距离场。
+// 地面着色层：贴地表颜色的覆盖图与距离场。
 struct GroundOverlay {
     const Vec4* texels = nullptr;
     const float* distance = nullptr;  // 到边界的世界距离
@@ -81,10 +100,40 @@ struct GroundOverlay {
     float far_blend = 0.0f;    // 0 = 只画边界带；1 = 整个区块着色（拉远时）
 };
 
+enum class RenderMode {
+    Lit, BaseColor, Lighting, WorldNormal, LinearDepth, SunVisibility, Cascades, TexelDensity,
+    ShadowBias, ShadowFilter, LocalVisibility, TileLights, GlobalMap, NearMap, GroundMap, LocalMap, Count
+};
+
+// 只在 render 调用期间借用目标视图。空目标表示离屏渲染，输出到 CPU 画布。
+struct RenderOutput {
+    void* d3d11_rtv = nullptr;
+    int x = 0;
+    int y = 0;
+};
+
+struct ProbeVolume;
 struct ShadeEnv {
+    GraphicsSettings graphics;
+    int effect_view = 0;
+    const ProbeVolume* probes = nullptr;
+    std::string asset_root, environment_map;
+    float environment_rotation = 0, environment_strength = 0;
+    bool sky_visible = false;
+    RenderMode mode = RenderMode::Lit;
+    int debug_light = -1;
     Vec3 eye;
     DirectionalLight sun;
     std::vector<Light> lights;
+    // 底层接口默认按顺序绑定；SceneRenderer 每帧填入实际光源下标，-1 表示空槽。
+    int shadow_lights[kLocalShadowSlots] = {0, 1, 2, 3};
+    int shadowSlot(int light_index) const {
+        if (light_index < 0 || light_index >= static_cast<int>(lights.size())) return -1;
+        for (int i = 0; i < kLocalShadowSlots && i < graphics.local_shadow_limit; ++i) {
+            if (shadow_lights[i] == light_index) return i;
+        }
+        return -1;
+    }
     Vec3 ambient_sky = Vec3(0.42f, 0.52f, 0.68f);
     Vec3 ambient_ground = Vec3(0.16f, 0.15f, 0.13f);
     Vec3 fog_color = Vec3(0.62f, 0.70f, 0.82f);
@@ -130,6 +179,7 @@ struct Material {
     float depth_bias = 0.0f;
     // false 时不做深度测试也不写深度，用于始终压在最上层的 gizmo 交互区域。
     bool depth_test = true;
+    bool receive_ground_shadow = false;
 };
 
 // 实例化网格的单个实例：共享一份基础网格，用逐实例变换与材质参数绘制。
@@ -141,6 +191,8 @@ struct CEC_CORE_API MeshInstance {
     float specular = 0.35f;
     float shininess = 42.0f;
     bool unlit = false;
+    int actor_id = 0;
+    Surface surface;
 };
 
 // CPU framebuffer: float RGB + 1/z depth buffer.
@@ -183,6 +235,39 @@ struct CEC_CORE_API FrameBuffer {
                        int offset_y = 0) const;
 };
 
+enum class RenderPass { Global, Near, Ground, Local, Scene, Ambient, Contact, Temporal, Bloom, Display, Resolve, Count };
+
+enum class ShadowSelection { Assigned, Disabled, Invisible, Budget, Unavailable };
+
+struct ShadowStats {
+    int reused = 0, redrawn = 0;
+    int cold = 0, projection = 0, geometry = 0, terrain = 0, reassigned = 0, forced = 0;
+    int lights[kLocalShadowSlots] = {-1, -1, -1, -1};
+    int debug_slot = -1;
+    ShadowSelection debug_selection = ShadowSelection::Unavailable;
+    float debug_score = 0;
+    int slotFor(int index) const {
+        if (index >= 0) {
+            for (int i = 0; i < kLocalShadowSlots; ++i) if (lights[i] == index) return i;
+        }
+        return -1;
+    }
+};
+
+struct RenderProfile {
+    ShadowStats shadows;
+    unsigned long long frame = 0;
+    unsigned int draws = 0;
+    unsigned long long triangles = 0;
+    unsigned long long readback_bytes = 0;
+    int width = 0, height = 0;
+    int instances = 0, lights = 0, sun_maps = 0, local_faces = 0;
+    RenderMode mode = RenderMode::Lit;
+    double cpu_ms = 0.0;
+    double gpu_ms = -1.0;
+    double pass_ms[static_cast<int>(RenderPass::Count)] = {};
+};
+
 class CEC_CORE_API Rasterizer {
 public:
     Rasterizer();
@@ -192,10 +277,15 @@ public:
     void begin(FrameBuffer& fb, const ShadeEnv& env, const Mat4& view, const Mat4& projection);
     void end();
 
+    // 在帧间重载场景与输出着色器；空路径恢复内置版本，失败保留原管线。
+    bool reloadSceneShaders(const std::string& directory);
+
     // 太阳阴影预通道：先渲染投影物深度，随后 begin() 的主通道会采样该阴影图。
     bool beginShadow(const ShadeEnv& env);
     // 近景太阳阴影级联预通道（跟随相机焦点，高分辨率覆盖观察区域，与远景级联平滑融合）。
     bool beginNearShadow(const ShadeEnv& env);
+    // 地面太阳阴影预通道：以地表焦点为中心，extent 为地面覆盖范围的半边长。
+    bool beginGroundShadow(const ShadeEnv& env, const Vec3& center, float extent);
     // 局部光源阴影预通道：light_index 为 env.lights 下标，shadow_slot 为阴影槽位，face 为点光源立方体面（其他类型传 0）。
     bool beginLocalShadow(const ShadeEnv& env, int light_index, int shadow_slot, int face);
     void drawShadowMesh(const Mesh& mesh);
@@ -225,6 +315,14 @@ public:
                float view_distance = 0.0f) const;
 
 private:
+    friend class SceneRenderer;
+    ShadowManager& shadowManager();
+    void prepareOutput(const RenderOutput& output, unsigned long long scene_generation);
+    void outputInfo(GraphicsSettings& effective, bool& direct, int& width, int& height) const;
+    void beginProfile(bool enabled);
+    void markPass(RenderPass pass);
+    RenderProfile finishProfile(const RenderProfile& info);
+
     struct ClipVertex {
         Vec4 clip;
         Vec3 world_pos;

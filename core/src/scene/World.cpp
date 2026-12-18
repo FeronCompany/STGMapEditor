@@ -74,6 +74,11 @@ Vec3 skyPaletteGround(const Vec3& sun_direction) {
     return lerp(night, day, smoothstepf(up));
 }
 
+bool aabbOverlap(const Aabb& a, const Aabb& b) {
+    return a.min.x <= b.max.x && a.max.x >= b.min.x && a.min.y <= b.max.y && a.max.y >= b.min.y &&
+           a.min.z <= b.max.z && a.max.z >= b.min.z;
+}
+
 }  // namespace detail_world
 using namespace detail_world;
 
@@ -98,6 +103,8 @@ Light defaultLight(LightType type) {
 }
 
 int World::init(int cells_x, int cells_z, float cell_size) {
+    scene_generation_ = nextRenderId();
+    probes.clear();
     int ret = terrain_.init(cells_x, cells_z, cell_size);
     if (ret != 0) return ret;
     ret = region_map_.init(cells_x, cells_z);
@@ -105,7 +112,7 @@ int World::init(int cells_x, int cells_z, float cell_size) {
 
     primitives_[static_cast<int>(PrimitiveKind::Cube)] = MeshBuilder::cube();
     primitives_[static_cast<int>(PrimitiveKind::Sphere)] = MeshBuilder::sphere(28, 18);
-    primitives_[static_cast<int>(PrimitiveKind::Cylinder)] = MeshBuilder::cylinder(28);
+    primitives_[static_cast<int>(PrimitiveKind::Cylinder)] = MeshBuilder::cylinder(64);
     primitives_[static_cast<int>(PrimitiveKind::Cone)] = MeshBuilder::cone(28);
     primitives_[static_cast<int>(PrimitiveKind::Pyramid)] = MeshBuilder::pyramid();
     primitives_[static_cast<int>(PrimitiveKind::Torus)] = MeshBuilder::torus(32, 14);
@@ -118,26 +125,107 @@ int World::init(int cells_x, int cells_z, float cell_size) {
     sun_.rays = 0.25f;
     sun_.ray_length = 0.3f;
     sun_.ray_density = 0.5f;
+    sun_.physical = false; sun_.lux = 10000.0f; sun_.kelvin = 6500.0f; sun_.angular_diameter = 0.53f;
 
     sky_ = SkyEffect();  // 新地图默认不添加天空效果
 
     lights_.clear();
     actors_.clear();
+    movers_.clear();
     next_actor_id_ = 1;
+    paused_ = false;
     LOG_FILE_INFO("world created {}x{} cells", cells_x, cells_z);
     return 0;
+}
+
+void World::setPaused(bool paused) {
+    paused_ = paused;
+    for (const std::shared_ptr<Actor>& actor : actors_) {
+        if (actor) actor->setPaused(paused);
+    }
+}
+
+int World::moveActorSimple(int actor_id, const Vec3& target, float speed, bool stop_on_obstacle) {
+    Actor* actor = findActor(actor_id);
+    if (!actor) return -1;
+    if (!std::isfinite(speed) || speed < 0.0f) return -2;
+    movers_.erase(std::remove_if(movers_.begin(), movers_.end(),
+                                 [actor_id](const ActorMoveState& move) { return move.actor_id == actor_id; }),
+                  movers_.end());
+    if (speed == 0.0f) {
+        actor->setPosition(target);
+        return 0;
+    }
+    movers_.push_back(ActorMoveState{actor_id, target, speed, stop_on_obstacle});
+    return 0;
+}
+
+void World::update(float dt) {
+    if (paused_ || dt <= 0.0f || movers_.empty()) return;
+    for (size_t i = 0; i < movers_.size();) {
+        const ActorMoveState move = movers_[i];
+        Actor* actor = findActor(move.actor_id);
+        if (!actor) {
+            movers_.erase(movers_.begin() + static_cast<long>(i));
+            continue;
+        }
+        Vec3 current = actor->position();
+        const Vec3 to_target = move.target - current;
+        float remaining = length(to_target);
+        if (remaining <= 1e-4f) {
+            movers_.erase(movers_.begin() + static_cast<long>(i));
+            continue;
+        }
+        const Vec3 direction = to_target * (1.0f / remaining);
+        float travel = std::min(move.speed * dt, remaining);
+        bool blocked = false;
+        bool reached = false;
+        const float max_substep = 0.5f;
+        while (travel > 1e-5f) {
+            const float step = std::min(std::min(travel, max_substep), remaining);
+            const Vec3 next = current + direction * step;
+            if (move.stop_on_obstacle && collidesWithOtherActor(*actor, next)) {
+                blocked = true;
+                break;
+            }
+            current = next;
+            remaining -= step;
+            travel -= step;
+            if (remaining <= 1e-4f) {
+                reached = true;
+                break;
+            }
+        }
+        actor->setPosition(current);
+        if (blocked || reached) {
+            movers_.erase(movers_.begin() + static_cast<long>(i));
+            continue;
+        }
+        ++i;
+    }
+}
+
+bool World::isActorMoving(int actor_id) const {
+    for (const ActorMoveState& move : movers_) {
+        if (move.actor_id == actor_id) return true;
+    }
+    return false;
 }
 
 int World::destroy() {
     terrain_.destroy();
     region_map_.destroy();
     actors_.clear();
+    movers_.clear();
     lights_.clear();
+    paused_ = false;
     for (auto& mesh : primitives_) mesh.clear();
     return 0;
 }
 
 int World::buildDemoScene(int seed) {
+    scene_generation_ = nextRenderId();
+    probes.clear();
     terrain_.reset(0.0f);
     terrain_.generateHills(46.0f, seed);
 
@@ -157,6 +245,7 @@ int World::buildDemoScene(int seed) {
 
     actors_.clear();
     lights_.clear();
+    movers_.clear();
     next_actor_id_ = 1;
 
     auto place = [&](PrimitiveKind kind, float wx, float wz, float size, const Vec3& color) {
@@ -220,6 +309,7 @@ Actor& World::addActor(std::shared_ptr<Actor> actor) {
         const std::string base = mesh_component ? primitiveKindName(mesh_component->mesh()) : "Actor";
         actor->setName(makeUniqueName(base + " " + std::to_string(actor->id())));
     }
+    actor->setPaused(paused_);
     actors_.push_back(std::move(actor));
     return *actors_.back();
 }
@@ -233,6 +323,9 @@ Actor& World::spawnPrimitive(PrimitiveKind kind, const Vec3& position) {
 }
 
 void World::removeActor(int actor_id) {
+    movers_.erase(std::remove_if(movers_.begin(), movers_.end(),
+                                 [actor_id](const ActorMoveState& move) { return move.actor_id == actor_id; }),
+                  movers_.end());
     for (size_t i = 0; i < actors_.size(); ++i) {
         if (actors_[i] && actors_[i]->id() == actor_id) {
             actors_.erase(actors_.begin() + static_cast<long>(i));
@@ -443,6 +536,7 @@ ShadeEnv World::makeShadeEnv(const Vec3& eye) const {
             env.overlay.highlight_color = decodeColor(info->color);
         }
     }
+    applyLighting(*this, env);
     return env;
 }
 
@@ -461,7 +555,7 @@ int World::saveScene(const std::string& path) const {
 
 std::string World::saveSceneToString() const {
     std::ostringstream out;
-    out << "cec_scene 12\n";
+    out << std::setprecision(9) << "cec_scene 14\n";
     out << "grid " << terrain_.cellsX() << ' ' << terrain_.cellsZ() << ' ' << terrain_.cellSize() << "\n";
 
     const std::vector<float>& heights = terrain_.heights();
@@ -538,9 +632,10 @@ std::string World::saveSceneToString() const {
             << light.position.z << ' ' << light.direction.x << ' ' << light.direction.y << ' ' << light.direction.z
             << ' ' << light.color.x << ' ' << light.color.y << ' ' << light.color.z << ' ' << light.intensity << ' '
             << light.radius << ' ' << light.cone_angle << ' ' << light.attenuation << ' ' << std::quoted(light.name)
-            << "\n";
+            << ' ' << light.cast_shadows << ' ' << light.shadow_priority << "\n";
     }
 
+    writeLighting(out, *this);
     return out.str();
 }
 
@@ -571,6 +666,8 @@ int World::loadSceneFromString(const std::string& text) {
     float cell_size = 1.0f;
     in >> token >> cells_x >> cells_z >> cell_size;
     if (token != "grid") return -1;
+    scene_generation_ = nextRenderId();
+    probes.clear();
     terrain_.init(cells_x, cells_z, cell_size);
     region_map_.init(cells_x, cells_z);
 
@@ -764,6 +861,13 @@ int World::loadSceneFromString(const std::string& text) {
                     light.direction.y >> light.direction.z >> light.color.x >> light.color.y >> light.color.z >>
                     light.intensity >> light.radius >> light.cone_angle >> light.attenuation >> std::quoted(light.name);
                 light.type = lightTypeFromKey(type_key);
+                if (version >= 13) {
+                    int enabled = 1;
+                    float priority = 1.0f;
+                    if (!(row >> enabled >> priority) || !std::isfinite(priority)) return -1;
+                    light.cast_shadows = enabled != 0;
+                    light.shadow_priority = std::clamp(priority, 0.25f, 4.0f);
+                }
                 if (length(light.direction) > 1e-5f) light.direction = normalize(light.direction);
             } else {
                 row >> light.position.x >> light.position.y >> light.position.z >> light.color.x >> light.color.y >>
@@ -786,10 +890,51 @@ int World::loadSceneFromString(const std::string& text) {
         }
     }
 
+    probes.clear();
+    sun_.physical = false;
+    sun_.lux = 10000;
+    sun_.kelvin = 6500;
+    sun_.angular_diameter = 0.53f;
+    if (version >= 14 && !readLighting(in, *this)) return -1;
+    paused_ = false;
+    movers_.clear();
+    for (const std::shared_ptr<Actor>& actor : actors_) {
+        if (actor) actor->setPaused(false);
+    }
     terrain_.markDirty();
     region_map_.markDirty();
     LOG_FILE_INFO("scene loaded from data ({} actors)", actors_.size());
     return 0;
+}
+
+Aabb World::boundsAtPosition(const Actor& actor, const Vec3& position) const {
+    Aabb box;
+    box.min = Vec3(1e30f);
+    box.max = Vec3(-1e30f);
+    const StaticMeshComponent* mesh_component = actor.getComponent<StaticMeshComponent>();
+    if (!mesh_component) {
+        box.grow(position);
+        return box;
+    }
+    const Aabb local = primitive(mesh_component->mesh()).bounds();
+    const Mat4 rot = Mat4::rotationEuler(actor.rotation());
+    const Vec3 scale = actor.scale();
+    for (int i = 0; i < 8; ++i) {
+        const Vec3 corner(((i & 1) ? local.max.x : local.min.x), ((i & 2) ? local.max.y : local.min.y),
+                          ((i & 4) ? local.max.z : local.min.z));
+        const Vec3 world = rot.transformVector(corner * scale) + position;
+        box.grow(world);
+    }
+    return box;
+}
+
+bool World::collidesWithOtherActor(const Actor& actor, const Vec3& position) const {
+    const Aabb moved_box = boundsAtPosition(actor, position);
+    for (const std::shared_ptr<Actor>& other : actors_) {
+        if (!other || other.get() == &actor) continue;
+        if (aabbOverlap(moved_box, objectBounds(*other))) return true;
+    }
+    return false;
 }
 
 }  // namespace core

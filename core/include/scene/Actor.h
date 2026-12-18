@@ -30,6 +30,10 @@ public:
     const std::string& name() const { return name_; }
     void setName(const std::string& name) { name_ = name; }
 
+    // 暂停标记：由 World 统一设置，暂停期间场景物体不推进动态状态。
+    bool paused() const { return paused_; }
+    void setPaused(bool paused) { paused_ = paused; }
+
     Vec3& position() { return position_; }
     const Vec3& position() const { return position_; }
     void setPosition(const Vec3& position) { position_ = position; }
@@ -88,6 +92,7 @@ protected:
 private:
     int id_ = 0;
     std::string name_;
+    bool paused_ = false;
     Vec3 position_ = Vec3(0.0f);
     Vec3 rotation_ = Vec3(0.0f);
     Vec3 scale_ = Vec3(1.0f);

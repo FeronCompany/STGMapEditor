@@ -42,12 +42,43 @@ namespace editor {
 int EditorApp::init(const AppOptions& options) {
     options_ = options;
     core::Logger::instance().setLogFile("stg_editor_log.txt");
+    session_script_.interpreter().setScreenLogCallback([this](core::LogLevel level, const std::string& message) {
+        auto id_box = std::make_shared<core::TimerId>(0);
+        const core::TimerId timer_id = core::Timer::instance().delay(
+            std::max(0.05f, screen_log_lifetime_), [this, id_box]() {
+                const core::TimerId expired = *id_box;
+                for (auto it = screen_logs_.begin(); it != screen_logs_.end(); ++it) {
+                    if (it->timer_id == expired) {
+                        screen_logs_.erase(it);
+                        break;
+                    }
+                }
+            });
+        *id_box = timer_id;
+        ScreenLogEntry entry;
+        entry.level = level;
+        entry.text = message;
+        entry.timer_id = timer_id;
+        screen_logs_.push_back(std::move(entry));
+        if (screen_logs_.size() > 8) {
+            core::Timer::instance().cancel(screen_logs_.front().timer_id);
+            screen_logs_.erase(screen_logs_.begin());
+        }
+    });
+    session_script_.interpreter().registerNative("MoveActorSimple",
+                                                [this](core::ScriptCallContext& context) -> int {
+                                                    return nativeMoveActorSimple(context);
+                                                });
 
     interactive_mode_ = options_.screenshot_path.empty() && !options_.hidden && options_.bench_seconds <= 0.0f;
     if (interactive_mode_) loadSettings();
     if (interactive_mode_ && settings_.loaded) {
         if (!options_.width_explicit && settings_.window_width >= 640) options_.width = settings_.window_width;
         if (!options_.height_explicit && settings_.window_height >= 480) options_.height = settings_.window_height;
+        if (std::isfinite(settings_.screen_log_lifetime)) {
+            screen_log_lifetime_ = std::clamp(settings_.screen_log_lifetime, 0.5f, 30.0f);
+        }
+        for (int i = 0; i < 4; ++i) screen_log_colors_[i] = settings_.screen_log_colors[i];
     }
 
     reload();
@@ -140,7 +171,6 @@ int EditorApp::init(const AppOptions& options) {
     }
     initial_tool = initial_tool < 0 ? 0 : (initial_tool > 2 ? 2 : initial_tool);
     tool_ = static_cast<ToolMode>(initial_tool);
-    show_antialias_ = options_.antialias != 0;
     if (interactive_mode_ && settings_.loaded) {
         object_category_ = static_cast<ObjectCategory>(std::clamp(settings_.object_category, 0, 2));
         show_regions_ = settings_.show_regions;
@@ -169,6 +199,12 @@ int EditorApp::init(const AppOptions& options) {
 
 int EditorApp::destroy() {
     if (interactive_mode_) saveSettings();
+    cancelStatusTimer();
+    endRunSession();
+    clearScreenLogs();
+    ui_.setGpuRenderer(nullptr);
+    window_.setUiOverlay(nullptr);
+    ui_renderer_.shutdown();
     ui_.destroy();
     world_.destroy();
     window_.destroy();
@@ -192,17 +228,21 @@ using namespace detail_editorapp;
 int EditorApp::run() {
     const bool screenshot_mode = !options_.screenshot_path.empty();
     const bool bench_mode = options_.bench_seconds > 0.0f;
-    const double target_frame_ms = 1000.0 / std::max(30.0f, options_.target_fps);
     auto next_frame = std::chrono::steady_clock::now();
-
+    int previous_limit = -1;
     std::vector<float> bench_samples;
     auto bench_start = std::chrono::steady_clock::now();
     if (bench_mode) bench_samples.reserve(4096);
 
     while (true) {
-        // 帧节奏：在帧起始处按目标帧率节流。放在 present 之前而不是之后，
-        // 这样开启 vsync 时也会被限制到 target_fps（高刷新率屏幕同样稳定在 60）。
-        if (!bench_mode) {
+        const auto graphics = effectiveGraphics();
+        window_.setVSync(graphics.vsync);
+        if (graphics.fps_limit != previous_limit) {
+            next_frame = std::chrono::steady_clock::now();
+            previous_limit = graphics.fps_limit;
+        }
+        if (graphics.fps_limit > 0) {
+            const double target_frame_ms = 1000.0 / graphics.fps_limit;
             const auto now = std::chrono::steady_clock::now();
             if (next_frame > now) {
                 const double remain_ms =
@@ -220,6 +260,16 @@ int EditorApp::run() {
         }
         auto frame_start = std::chrono::steady_clock::now();
         if (!window_.pump(&input_)) break;
+        core::Timer::instance().pump();
+        if (ui_.usingGpu() && !window_.backbufferView()) {
+            ui_.setGpuRenderer(nullptr);
+            window_.setUiOverlay(nullptr);
+            ui_renderer_.shutdown();
+        }
+        const float frame_dt = core::clampf(input_.delta_time, 0.0f, 0.1f);
+        if (run_mode_ != RunMode::None) world_.update(frame_dt);
+        if (world_.probes.baking) world_.probes.advance(world_, 2);
+        if (run_mode_ == RunMode::Play) updatePlayWindow();
 
         if (interactive_mode_) {
             HWND hwnd = static_cast<HWND>(window_.handle());
@@ -255,7 +305,12 @@ int EditorApp::run() {
 
         t_stage = std::chrono::steady_clock::now();
         render_ms_ = static_cast<float>(elapsedMs(frame_start));
-        window_.present();
+        const bool presented = window_.present(render_result_.direct, !pending_screenshot_.empty());
+        if (!pending_screenshot_.empty()) {
+            if (presented) exportScreenshot(pending_screenshot_);
+            else LOG_FILE_ERROR("Screenshot capture failed");
+            pending_screenshot_.clear();
+        }
         if (bench_mode) bench_ms_present_.push_back(static_cast<float>(elapsedMs(t_stage)));
 
         // 本帧 CPU 耗时（含渲染 + UI + 呈现），基准与节奏控制都用这个值。
@@ -313,6 +368,27 @@ int EditorApp::run() {
         }
     }
     return 0;
+}
+
+void EditorApp::cancelStatusTimer() {
+    if (status_timer_id_ == 0) return;
+    core::Timer::instance().cancel(status_timer_id_);
+    status_timer_id_ = 0;
+}
+
+void EditorApp::setStatus(const std::string& message) {
+    cancelStatusTimer();
+    status_ = message;
+}
+
+void EditorApp::setStatusTransient(const std::string& message, float seconds) {
+    cancelStatusTimer();
+    status_ = message;
+    const double delay_seconds = std::max(0.05f, seconds);
+    status_timer_id_ = core::Timer::instance().delay(delay_seconds, [this]() {
+        status_timer_id_ = 0;
+        status_ = tr(Str::StatusReady);
+    });
 }
 
 void EditorApp::layout() {
@@ -553,13 +629,6 @@ bool isModifierKey(int vk) {
 
 void EditorApp::handleInput() {
     left_panel_resize_hover_ = false;
-    if (status_ttl_ > 0.0f) {
-        status_ttl_ -= core::clampf(input_.delta_time, 0.0f, 0.1f);
-        if (status_ttl_ <= 0.0f) {
-            status_ttl_ = 0.0f;
-            status_ = tr(Str::StatusReady);
-        }
-    }
     if (error_dialog_open_) {
         if (input_.key_pressed[VK_ESCAPE] || input_.key_pressed[VK_RETURN]) error_dialog_open_ = false;
         return;
@@ -631,7 +700,14 @@ void EditorApp::handleInput() {
     const float dt = core::clampf(input_.delta_time, 0.001f, 0.05f);
     // 正在数值输入框里打字时，屏蔽所有快捷键与相机移动，避免输入 "3" 反而切了工具。
     const bool typing = ui_.isEditingText();
-    if (m.right) {
+    // 放置模式下右键结束放置（虚影仍随鼠标显示时），并吞掉本次右键避免顺带转动视角。
+    if (m.right_pressed && tool_ == ToolMode::Object && place_enabled_ && over_canvas && !typing) {
+        place_enabled_ = false;
+        suppress_right_orbit_ = true;
+        setStatus(tr(Str::StatusPlacementCancelled));
+    }
+    if (!m.right) suppress_right_orbit_ = false;
+    if (m.right && !suppress_right_orbit_) {
         orbit_pending_x_ += static_cast<float>(m.delta_x);
         orbit_pending_y_ += static_cast<float>(m.delta_y);
         // 类 UE5 运镜：按住右键时方向键转动视角（左右偏航、上下俯仰），Shift 加速。
@@ -744,7 +820,7 @@ void EditorApp::handleInput() {
         if (shortcuts_.pressed(ShortcutAction::BrushShrink, input_)) brush_radius_ = std::max(2.0f, brush_radius_ - 3.0f);
         if (shortcuts_.pressed(ShortcutAction::BrushGrow, input_)) brush_radius_ = std::min(120.0f, brush_radius_ + 3.0f);
         if (shortcuts_.pressed(ShortcutAction::Focus, input_) && hover_valid_) camera_.focus(hover_point_, camera_.distance);
-        if (shortcuts_.pressed(ShortcutAction::Screenshot, input_)) exportScreenshot("screenshot.png");
+        if (shortcuts_.pressed(ShortcutAction::Screenshot, input_)) pending_screenshot_ = "screenshot.png";
         if (shortcuts_.pressed(ShortcutAction::ToggleLanguage, input_)) {
             const int count = languageCount();
             if (count > 0) {
@@ -839,6 +915,7 @@ void EditorApp::drawUi() {
         if (ui_background_) ui_background_->draw(ui_);
         ui_.restoreInputAfterBackground();
         if (ui_modal_) ui_modal_->draw(ui_);
+        if (ui_popups_) ui_popups_->draw(ui_);
         return;
     }
     if (ui_background_) ui_background_->draw(ui_);

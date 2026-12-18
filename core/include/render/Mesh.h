@@ -12,6 +12,8 @@ struct Vertex {
     Vec3 position;
     Vec3 normal;
     Vec3 color = Vec3(1.0f);
+    Vec2 uv;
+    Vec4 tangent;  // w 为副切线手性，0 表示使用基础图元的自动投影。
 
     Vertex() = default;
     Vertex(const Vec3& p, const Vec3& n, const Vec3& c = Vec3(1.0f)) : position(p), normal(n), color(c) {}

@@ -39,13 +39,16 @@ StaticMeshComponent::StaticMeshComponent(PrimitiveKind mesh) : mesh_(mesh) {}
 const char* StaticMeshComponent::typeKey() const { return "static_mesh"; }
 
 std::shared_ptr<Component> StaticMeshComponent::clone() const {
-    return std::make_shared<StaticMeshComponent>(mesh_);
+    auto copy = std::make_shared<StaticMeshComponent>(mesh_);
+    copy->surface = surface;
+    return copy;
 }
 
 void StaticMeshComponent::inheritFromParent(const Component& parent) {
     const StaticMeshComponent* parent_mesh = dynamic_cast<const StaticMeshComponent*>(&parent);
     if (!parent_mesh) return;
     mesh_ = parent_mesh->mesh();
+    surface = parent_mesh->surface;
 }
 
 void StaticMeshComponent::setMesh(PrimitiveKind mesh) {

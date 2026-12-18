@@ -120,6 +120,40 @@ ObjectSectionPanel::ObjectSectionPanel(EditorApp* app) : app_(app) {
     header_color_ = static_cast<core::UiHeader*>(addChild(std::make_unique<core::UiHeader>("")));
     obj_picker_ = static_cast<core::UiColorPicker*>(addChild(std::make_unique<core::UiColorPicker>(nullptr)));
 
+    header_material_ = static_cast<core::UiHeader*>(addChild(std::make_unique<core::UiHeader>("")));
+    auto surfaceOf = [this]() -> core::StaticMeshComponent* {
+        core::Actor* obj = app_->world_.findActor(app_->selected_object_id_);
+        return obj ? obj->getComponent<core::StaticMeshComponent>() : nullptr;
+    };
+    mat_pbr_box_ = static_cast<core::UiCheckbox*>(addChild(std::make_unique<core::UiCheckbox>("", false)));
+    mat_pbr_box_->setOnChange([this](bool value) {
+        if (auto* obj = app_->world_.findActor(app_->selected_object_id_))
+            if (auto* m = obj->getComponent<core::StaticMeshComponent>()) m->surface.pbr = value;
+    });
+    mat_bake_box_ = static_cast<core::UiCheckbox*>(addChild(std::make_unique<core::UiCheckbox>("", true)));
+    mat_bake_box_->setOnChange([this, surfaceOf](bool value) {
+        if (auto* m = surfaceOf()) m->surface.bake_static = value; });
+    mat_metallic_ = static_cast<core::UiSlider*>(addChild(std::make_unique<core::UiSlider>(nullptr, 0.0f, 1.0f)));
+    mat_roughness_ = static_cast<core::UiSlider*>(addChild(std::make_unique<core::UiSlider>(nullptr, 0.04f, 1.0f)));
+    mat_occlusion_ = static_cast<core::UiSlider*>(addChild(std::make_unique<core::UiSlider>(nullptr, 0.0f, 1.0f)));
+    mat_emission_ = static_cast<core::UiSlider*>(addChild(std::make_unique<core::UiSlider>(nullptr, 0.0f, 20.0f)));
+    mat_cutoff_ = static_cast<core::UiSlider*>(addChild(std::make_unique<core::UiSlider>(nullptr, 0.0f, 0.95f)));
+    auto mapField = [this](std::string& text, core::UiTextField** out, auto assign) {
+        core::UiTextField* field = static_cast<core::UiTextField*>(
+            addChild(std::make_unique<core::UiTextField>(&text)));
+        *out = field;
+        field->setOnChange([this, assign](const std::string& value) {
+            if (auto* obj = app_->world_.findActor(app_->selected_object_id_))
+                if (auto* m = obj->getComponent<core::StaticMeshComponent>()) {
+                    app_->pushUndo(Str::UndoRenameObject);
+                    assign(m->surface, value);
+                }
+        });
+    };
+    mapField(mat_color_text_, &mat_color_field_, [](core::Surface& s, const std::string& v) { s.color_map = v; });
+    mapField(mat_normal_text_, &mat_normal_field_, [](core::Surface& s, const std::string& v) { s.normal_map = v; });
+    mapField(mat_orm_text_, &mat_orm_field_, [](core::Surface& s, const std::string& v) { s.orm_map = v; });
+
     delete_btn_ = static_cast<core::UiButton*>(addChild(std::make_unique<core::UiButton>("")));
     delete_btn_->setOnClick([this]() { app_->deleteSelectedObject(); });
 }
@@ -256,6 +290,18 @@ void ObjectSectionPanel::drawSelf(core::Ui& ui) {
     }
 
     const core::StaticMeshComponent* mesh_component = obj->getComponent<core::StaticMeshComponent>();
+    const bool has_surface = mesh_component != nullptr;
+    header_material_->visible = has_surface;
+    mat_pbr_box_->visible = has_surface;
+    mat_bake_box_->visible = has_surface;
+    mat_metallic_->visible = has_surface;
+    mat_roughness_->visible = has_surface;
+    mat_occlusion_->visible = has_surface;
+    mat_emission_->visible = has_surface;
+    mat_cutoff_->visible = has_surface;
+    mat_color_field_->visible = has_surface;
+    mat_normal_field_->visible = has_surface;
+    mat_orm_field_->visible = has_surface;
     const int mesh_kind = mesh_component ? static_cast<int>(mesh_component->mesh()) : 0;
     header_selected_->setBounds(cx, cy, cw, 0);
     header_selected_->setText(trf(Str::HeaderSelected, obj->id(), primitiveLabel(mesh_kind)));
@@ -326,6 +372,32 @@ void ObjectSectionPanel::drawSelf(core::Ui& ui) {
     obj_picker_->setBounds(cx, cy, 24, 18);
     obj_picker_->setColor(&obj->color());
     cy += 28;
+
+    if (mesh_component) {
+        auto& s = const_cast<core::Surface&>(mesh_component->surface);
+        header_material_->setBounds(cx, cy, cw, 0);
+        header_material_->setText(tr(Str::MaterialHeader)); cy += 18;
+        mat_pbr_box_->setLabel(tr(Str::MaterialPBR)); mat_pbr_box_->setValue(s.pbr);
+        mat_pbr_box_->setBounds(cx, cy, cw, 18); cy += 22;
+        auto slider = [&](core::UiSlider* slider, Str label, float lo, float hi, float* value) {
+            slider->setBounds(cx, cy, cw, 26);
+            slider->setLabel(tr(label)); slider->setRange(lo, hi); slider->setValue(value); cy += 28;
+        };
+        slider(mat_metallic_, Str::MaterialMetallic, 0, 1, &s.metallic);
+        slider(mat_roughness_, Str::MaterialRoughness, 0.04f, 1, &s.roughness);
+        slider(mat_occlusion_, Str::MaterialOcclusion, 0, 1, &s.occlusion);
+        slider(mat_emission_, Str::MaterialEmission, 0, 20, &s.emission);
+        slider(mat_cutoff_, Str::MaterialCutoff, 0, 0.95f, &s.cutoff);
+        mat_bake_box_->setLabel(tr(Str::MaterialBakeStatic)); mat_bake_box_->setValue(s.bake_static);
+        mat_bake_box_->setBounds(cx, cy, cw, 18); cy += 22;
+        auto mapRow = [&](Str label, std::string& text, const std::string& current, core::UiTextField* field) {
+            ui.text(cx, cy + 2, tr(label), theme::palette().text_dim, 11);
+            text = current; field->setBounds(cx + 76, cy, cw - 76, 18); cy += 22;
+        };
+        mapRow(Str::MaterialColorMap, mat_color_text_, s.color_map, mat_color_field_);
+        mapRow(Str::MaterialNormalMap, mat_normal_text_, s.normal_map, mat_normal_field_);
+        mapRow(Str::MaterialORMMap, mat_orm_text_, s.orm_map, mat_orm_field_);
+    }
 
     delete_btn_->setBounds(cx, cy, cw, 24);
     delete_btn_->setLabel(tr(Str::ButtonDeleteObject));

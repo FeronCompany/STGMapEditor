@@ -6,11 +6,13 @@
 #include <utility>
 #include <vector>
 
+#include "concurrency/Timer.h"
 #include "render/Camera.h"
-#include "render/Rasterizer.h"
+#include "render/SceneRenderer.h"
 #include "platform/Window.h"
 #include "scene/Project.h"
 #include "scene/World.h"
+#include "script/MapScript.h"
 
 #include "app/KeyBindings.h"
 #include "editor/EditorCamera.h"
@@ -54,8 +56,8 @@ struct AppOptions {
     Lang lang = "zh";
     bool lang_explicit = false;  // 命令行显式指定语言时不跟随系统
     float bench_seconds = 0.0f;  // >0 时取消帧率限制，跑指定秒数后输出帧耗时统计并退出
-    int antialias = 1;           // 0 关闭 FXAA，便于对比与排查
-    float target_fps = 60.0f;    // 帧率上限（默认 60；--fps 可调）
+    int antialias = -1;          // 未指定时使用本地偏好
+    float target_fps = -1.0f;    // 0 不限帧，负值使用本地偏好
     bool ui_gdi = false;          // 强制用 GDI 画 UI（默认走 GPU）
     float camera_distance = 0.0f;  // >0 时覆盖初始相机距离（QA/截图用）
     float camera_target[3] = {0.0f, 0.0f, 0.0f};
@@ -102,6 +104,13 @@ private:
     };
 
     enum class ConfirmAction { None, DeleteMap };
+    enum class RunMode { None = 0, Test, Play };
+
+    struct ScreenLogEntry {
+        core::LogLevel level = core::LogLevel::Info;
+        std::string text;
+        core::TimerId timer_id = 0;
+    };
 
     struct UserSettings {
         bool loaded = false;
@@ -133,12 +142,22 @@ private:
         float camera_yaw = -2.35f;
         float camera_pitch = 0.34f;
         float camera_speed = 1.0f;
+        float screen_log_lifetime = 3.0f;
+        core::Vec3 screen_log_colors[4] = {
+            core::Vec3(146.0f / 255.0f, 166.0f / 255.0f, 190.0f / 255.0f),
+            core::Vec3(112.0f / 255.0f, 214.0f / 255.0f, 255.0f / 255.0f),
+            core::Vec3(255.0f / 255.0f, 204.0f / 255.0f, 102.0f / 255.0f),
+            core::Vec3(255.0f / 255.0f, 104.0f / 255.0f, 104.0f / 255.0f),
+        };
     };
 
     void layout();
     void buildUiTree();
     void handleInput();
     void renderScene();
+    void drawTerrainGrid();
+    void drawSceneOverlay();
+    void exportRenderStats();
     void drawUi();
     void openDockPanel(ToolMode mode);
     void closeDockPanel(ToolMode mode);
@@ -231,6 +250,19 @@ private:
     void refreshMapLabels();
     void syncActiveMap();
     bool loadMapIntoWorld(int index);
+    int startTestSession();
+    int startPlaySession();
+    void togglePauseSession();
+    void endRunSession();
+    void updatePlayWindow();
+    void clearScreenLogs();
+    void cancelStatusTimer();
+    int nativeMoveActorSimple(core::ScriptCallContext& context);
+    core::Rgba screenLogColor(core::LogLevel level) const;
+    void resetDebugSettings();
+    void renderPlayScene();
+    void startSessionMapScript();
+    void restoreSessionSnapshot();
     void switchMap(int index);
     void createNewMap();
     void deleteActiveMap();
@@ -253,14 +285,8 @@ private:
     // 平滑消耗累积的拖拽增量，输出本帧位移。
     void drainSmoothed(float dt, float* pending_x, float* pending_y, float* out_x, float* out_y);
 
-    void setStatus(const std::string& message) {
-        status_ = message;
-        status_ttl_ = 0.0f;
-    }
-    void setStatusTransient(const std::string& message, float seconds = 3.0f) {
-        status_ = message;
-        status_ttl_ = seconds;
-    }
+    void setStatus(const std::string& message);
+    void setStatusTransient(const std::string& message, float seconds = 3.0f);
 
     AppOptions options_;
     core::Win32Window window_;
@@ -323,7 +349,15 @@ private:
     bool show_light_gizmos_ = true;
     bool scene_overview_expanded_ = true;
     bool show_contours_ = true;
-    bool show_antialias_ = true;
+    core::GraphicsSettings graphics_;
+    core::GraphicsSettings effectiveGraphics() const;
+    void setAntialiasEnabled(bool enabled);
+    std::string pending_screenshot_;
+    int render_mode_ = 0;
+    int effect_view_ = 0;
+    bool show_render_stats_ = false;
+    core::SceneRenderResult render_result_;
+    core::SceneRenderResult play_render_result_;
     float render_ms_ = 0.0f;         // 纯渲染耗时（不含 vsync 等待），用于区分「上屏帧率」与「渲染帧率」
     float region_band_width_ = 0.0f;  // 当前行政区着色带宽度（状态栏显示，便于核对判据）
 
@@ -381,6 +415,7 @@ private:
     core::Vec3 drag_start_object_pos_ = core::Vec3(0.0f);
     core::Vec3 drag_start_hit_ = core::Vec3(0.0f);
     bool orbiting_ = false;
+    bool suppress_right_orbit_ = false;  // 右键结束放置时吞掉本次右键，避免顺带转动视角
     bool panning_ = false;
     float orbit_pending_x_ = 0.0f;
     float orbit_pending_y_ = 0.0f;
@@ -388,7 +423,26 @@ private:
     float pan_pending_y_ = 0.0f;
 
     core::Project project_;
+    core::MapScript session_script_;
     std::string project_path_;
+    RunMode run_mode_ = RunMode::None;
+    bool session_paused_ = false;
+    std::string session_snapshot_;
+    std::vector<ScreenLogEntry> screen_logs_;
+    float screen_log_lifetime_ = 3.0f;
+    core::Vec3 screen_log_colors_[4] = {
+        core::Vec3(146.0f / 255.0f, 166.0f / 255.0f, 190.0f / 255.0f),
+        core::Vec3(112.0f / 255.0f, 214.0f / 255.0f, 255.0f / 255.0f),
+        core::Vec3(255.0f / 255.0f, 204.0f / 255.0f, 102.0f / 255.0f),
+        core::Vec3(255.0f / 255.0f, 104.0f / 255.0f, 104.0f / 255.0f),
+    };
+    core::Win32Window play_window_;
+    core::FrameBuffer play_frame_;
+    core::Rasterizer play_rasterizer_;
+    core::Ui play_ui_;
+    core::UiRenderer play_ui_renderer_;
+    core::InputState play_input_;
+    EditorCamera play_camera_;
     std::vector<std::string> map_label_storage_;
     std::vector<const char*> map_label_ptrs_;
     int map_selector_index_ = 0;
@@ -414,7 +468,7 @@ private:
     std::string error_dialog_path_;
 
     std::string status_;
-    float status_ttl_ = 0.0f;  // >0 表示临时提示，倒计时结束后恢复“就绪”
+    core::TimerId status_timer_id_ = 0;  // 临时状态提示的自动恢复定时任务
     int lang_index_ = 0;  // 语言下拉框的选中项（对应已加载语言索引）
     std::vector<const char*> lang_items_;  // 语言下拉框条目
     int theme_index_ = 0;  // 主题下拉框的选中项（对应 theme 模块中的主题索引）

@@ -1,6 +1,8 @@
 #include "panels/RightPanelPanel.h"
 
 #include <algorithm>
+#include <cmath>
+#include <cstdlib>
 #include <memory>
 #include <string>
 
@@ -10,6 +12,37 @@
 
 namespace cec {
 namespace editor {
+
+namespace detail_rightpanel {
+
+void paintPlayIcon(core::Ui& ui, int cx, int cy, core::Rgba color) {
+    for (int dy = -6; dy <= 6; ++dy) {
+        const float t = 1.0f - static_cast<float>(std::abs(dy)) / 6.0f;
+        const int width = std::max(1, static_cast<int>(std::lround(t * 11.0f)) + 1);
+        ui.fill(cx - 5, cy + dy, width, 1, color);
+    }
+}
+
+void paintTestIcon(core::Ui& ui, int cx, int cy, core::Rgba color) {
+    ui.fill(cx - 4, cy - 8, 9, 2, color);
+    ui.fill(cx - 2, cy - 6, 5, 4, color);
+    for (int i = 0; i <= 8; ++i) {
+        const int half = 3 + (i * 5) / 8;
+        ui.fill(cx - half, cy - 2 + i, half * 2 + 1, 1, color);
+    }
+}
+
+void paintPauseIcon(core::Ui& ui, int cx, int cy, core::Rgba color) {
+    ui.fill(cx - 6, cy - 6, 4, 13, color);
+    ui.fill(cx + 2, cy - 6, 4, 13, color);
+}
+
+void paintEndIcon(core::Ui& ui, int cx, int cy, core::Rgba color) {
+    ui.fill(cx - 6, cy - 6, 13, 13, color);
+}
+
+}  // namespace detail_rightpanel
+using namespace detail_rightpanel;
 
 RightPanelPanel::RightPanelPanel(EditorApp* app) : app_(app) {
     expand_btn_ = static_cast<core::UiArrowButton*>(addChild(std::make_unique<core::UiArrowButton>(true)));
@@ -29,6 +62,36 @@ RightPanelPanel::RightPanelPanel(EditorApp* app) : app_(app) {
     map_name_field_ = static_cast<core::UiTextField*>(
         content_group_->addChild(std::make_unique<core::UiTextField>(&map_name_edit_)));
     map_name_field_->setOnChange([this](const std::string& value) { app_->renameActiveMap(value); });
+
+    play_btn_ = static_cast<core::UiIconButton*>(content_group_->addChild(std::make_unique<core::UiIconButton>(
+        [this](core::Ui& ui, int cx, int cy, int /*w*/, int /*h*/) {
+            const bool active = app_->run_mode_ == EditorApp::RunMode::Play;
+            paintPlayIcon(ui, cx, cy, active ? theme::palette().accent : theme::palette().text);
+        })));
+    play_btn_->setOnClick([this]() { app_->startPlaySession(); });
+    test_btn_ = static_cast<core::UiIconButton*>(content_group_->addChild(std::make_unique<core::UiIconButton>(
+        [this](core::Ui& ui, int cx, int cy, int /*w*/, int /*h*/) {
+            const bool active = app_->run_mode_ == EditorApp::RunMode::Test;
+            paintTestIcon(ui, cx, cy, active ? theme::palette().accent : theme::palette().text);
+        })));
+    test_btn_->setOnClick([this]() { app_->startTestSession(); });
+    pause_btn_ = static_cast<core::UiIconButton*>(content_group_->addChild(std::make_unique<core::UiIconButton>(
+        [this](core::Ui& ui, int cx, int cy, int /*w*/, int /*h*/) {
+            const bool active_session = app_->run_mode_ != EditorApp::RunMode::None;
+            const core::Rgba color = app_->session_paused_
+                                         ? theme::palette().warning
+                                         : (active_session ? theme::palette().text : theme::palette().text_faint);
+            paintPauseIcon(ui, cx, cy, color);
+        })));
+    pause_btn_->setOnClick([this]() { app_->togglePauseSession(); });
+    end_btn_ = static_cast<core::UiIconButton*>(content_group_->addChild(std::make_unique<core::UiIconButton>(
+        [this](core::Ui& ui, int cx, int cy, int /*w*/, int /*h*/) {
+            const bool active_session = app_->run_mode_ != EditorApp::RunMode::None;
+            const core::Rgba color = active_session ? theme::palette().warning : theme::palette().text_faint;
+            paintEndIcon(ui, cx, cy, color);
+        })));
+    end_btn_->setOnClick([this]() { app_->endRunSession(); });
+
     sep1_ = static_cast<core::UiSeparator*>(content_group_->addChild(std::make_unique<core::UiSeparator>()));
 
     overview_header_ = static_cast<core::UiCollapseHeader*>(
@@ -117,6 +180,37 @@ RightPanelPanel::RightPanelPanel(EditorApp* app) : app_(app) {
     for (int i = 0; i < 7; ++i) {
         tip_labels_[i] = static_cast<core::UiLabel*>(content_group_->addChild(std::make_unique<core::UiLabel>("", 12)));
     }
+    tooltip_paint_ = static_cast<core::UiPaint*>(addChild(std::make_unique<core::UiPaint>([this](core::Ui& ui) {
+        if (app_->right_panel_collapsed_ || content_group_ == nullptr || !content_group_->visible) return;
+        const core::MouseState& mouse = app_->input_.mouse;
+        auto hovered = [&mouse](const core::UiWidget* widget) {
+            if (!widget || !widget->visible) return false;
+            return mouse.x >= widget->x() && mouse.x < widget->x() + widget->width() && mouse.y >= widget->y() &&
+                   mouse.y < widget->y() + widget->height();
+        };
+        const char* text = nullptr;
+        if (hovered(play_btn_)) {
+            text = tr(Str::TooltipPlay);
+        } else if (hovered(test_btn_)) {
+            text = tr(Str::TooltipTest);
+        } else if (hovered(pause_btn_)) {
+            text = tr(app_->session_paused_ ? Str::TooltipResume : Str::TooltipPause);
+        } else if (hovered(end_btn_)) {
+            text = tr(Str::TooltipEnd);
+        }
+        if (!text) return;
+        const int text_w = ui.textWidth(text, 12);
+        const int box_w = text_w + 16;
+        const int box_h = 24;
+        int bx = play_btn_->x();
+        int by = play_btn_->y() + play_btn_->height() + 6;
+        bx = std::max(4, std::min(bx, app_->window_.width() - box_w - 4));
+        if (by + box_h > app_->window_.height() - 4) by = play_btn_->y() - box_h - 6;
+        ui.fill(bx + 2, by + 2, box_w, box_h, core::rgba(0, 0, 0, 90));
+        ui.fill(bx, by, box_w, box_h, theme::palette().panel_bg_soft);
+        ui.stroke(bx, by, box_w, box_h, theme::palette().panel_border);
+        ui.text(bx + 8, by + 3, text, theme::palette().text, 12);
+    })));
 }
 
 void RightPanelPanel::drawSelf(core::Ui& ui) {
@@ -172,6 +266,18 @@ void RightPanelPanel::drawSelf(core::Ui& ui) {
         map_name_edit_ = app_->project_.maps()[static_cast<size_t>(active)].name;
         map_name_field_->setBounds(cx, cy, cw, 20);
         cy += 26;
+    }
+    {
+        const int action_w = (cw - 3 * 6) / 4;
+        play_btn_->setBounds(cx, cy, action_w, 24);
+        test_btn_->setBounds(cx + action_w + 6, cy, action_w, 24);
+        pause_btn_->setBounds(cx + (action_w + 6) * 2, cy, action_w, 24);
+        end_btn_->setBounds(cx + (action_w + 6) * 3, cy, action_w, 24);
+        play_btn_->setActive(app_->run_mode_ == EditorApp::RunMode::Play);
+        test_btn_->setActive(app_->run_mode_ == EditorApp::RunMode::Test);
+        pause_btn_->setActive(app_->session_paused_);
+        end_btn_->setActive(false);
+        cy += 30;
     }
     sep1_->setBounds(cx, cy, cw, 1);
     cy += 12;

@@ -5,6 +5,8 @@
 #include <windows.h>
 #include <shlobj.h>
 
+#include <algorithm>
+#include <charconv>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -72,8 +74,38 @@ std::string trimSpaces(const std::string& text) {
     return text.substr(first, last - first + 1);
 }
 
+bool parseColorValue(const std::string& text, core::Vec3* out_color) {
+    std::istringstream in(text);
+    float r = 0.0f;
+    float g = 0.0f;
+    float b = 0.0f;
+    if (!(in >> r >> g >> b)) return false;
+    *out_color = core::Vec3(std::clamp(r, 0.0f, 1.0f), std::clamp(g, 0.0f, 1.0f), std::clamp(b, 0.0f, 1.0f));
+    return true;
+}
+
 }  // namespace detail_editorsettings
 using namespace detail_editorsettings;
+
+core::GraphicsSettings EditorApp::effectiveGraphics() const {
+    auto value = graphics_;
+    if (options_.antialias == 0) value.aa = core::AntiAliasing::Off;
+    else if (options_.antialias > 0 && value.aa == core::AntiAliasing::Off) value.aa = core::AntiAliasing::Msaa4;
+    if (options_.target_fps >= 0.0f) value.fps_limit = static_cast<int>(std::min(360.0f, options_.target_fps));
+    if (options_.bench_seconds > 0.0f) {
+        value.vsync = false;
+        value.fps_limit = 0;
+    }
+    value.normalize();
+    return value;
+}
+
+void EditorApp::setAntialiasEnabled(bool enabled) {
+    options_.antialias = -1;
+    if (!enabled) graphics_.aa = core::AntiAliasing::Off;
+    else if (graphics_.aa == core::AntiAliasing::Off) graphics_.aa = core::AntiAliasing::Msaa4;
+    saveSettings();
+}
 
 void EditorApp::loadSettings() {
     std::ifstream in(settingsFilePath());
@@ -93,7 +125,9 @@ void EditorApp::loadSettings() {
             std::string unquoted;
             if (quoted_stream >> std::quoted(unquoted)) val = unquoted;
         }
-        if (key == "maximized") {
+        if (key.rfind("graphics.", 0) == 0) {
+            graphics_.readOption(key, val);
+        } else if (key == "maximized") {
             s.maximized = (val == "1");
         } else if (key == "window_width") {
             s.window_width = std::atoi(val.c_str());
@@ -153,6 +187,16 @@ void EditorApp::loadSettings() {
             s.has_camera = true;
         } else if (key == "camera_speed") {
             s.camera_speed = std::strtof(val.c_str(), nullptr);
+        } else if (key == "screen_log_lifetime") {
+            s.screen_log_lifetime = std::strtof(val.c_str(), nullptr);
+        } else if (key == "screen_log_color_debug") {
+            parseColorValue(val, &s.screen_log_colors[0]);
+        } else if (key == "screen_log_color_info") {
+            parseColorValue(val, &s.screen_log_colors[1]);
+        } else if (key == "screen_log_color_warn") {
+            parseColorValue(val, &s.screen_log_colors[2]);
+        } else if (key == "screen_log_color_error") {
+            parseColorValue(val, &s.screen_log_colors[3]);
         } else if (key.rfind("shortcut.", 0) == 0) {
             ShortcutAction action;
             if (ShortcutBindings::fromId(key.substr(9), &action)) {
@@ -174,6 +218,7 @@ void EditorApp::saveSettings() const {
         LOG_FILE_WARN("cannot write editor preferences: {}", path.u8string());
         return;
     }
+    out << graphics_.serialize();
     out << "maximized " << (window_maximized_ ? 1 : 0) << "\n";
     out << "window_width " << window_normal_width_ << "\n";
     out << "window_height " << window_normal_height_ << "\n";
@@ -207,6 +252,13 @@ void EditorApp::saveSettings() const {
     out << "camera_yaw " << camera_.yaw << "\n";
     out << "camera_pitch " << camera_.pitch << "\n";
     out << "camera_speed " << camera_move_speed_ << "\n";
+    out << "screen_log_lifetime " << screen_log_lifetime_ << "\n";
+    const char* color_keys[4] = {"screen_log_color_debug", "screen_log_color_info", "screen_log_color_warn",
+                                 "screen_log_color_error"};
+    for (int i = 0; i < 4; ++i) {
+        out << color_keys[i] << ' ' << screen_log_colors_[i].x << ' ' << screen_log_colors_[i].y << ' '
+            << screen_log_colors_[i].z << "\n";
+    }
     for (int i = 0; i < static_cast<int>(ShortcutAction::Count); ++i) {
         const ShortcutAction action = static_cast<ShortcutAction>(i);
         out << "shortcut." << ShortcutBindings::id(action) << " " << shortcuts_.get(action).toString() << "\n";

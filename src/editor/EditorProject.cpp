@@ -343,6 +343,9 @@ void EditorApp::syncActiveMap() {
 }
 
 void EditorApp::resetAfterWorldLoaded() {
+    world_.asset_root = project_path_.empty() ? std::string()
+        : std::filesystem::u8path(project_path_).parent_path().u8string();
+    world_.probes.validate(world_);
     syncSunAngles();
     sun_last_state_ = world_.sun();
     sun_change_active_ = false;
@@ -378,6 +381,7 @@ void EditorApp::resetAfterWorldLoaded() {
 
 bool EditorApp::loadMapIntoWorld(int index) {
     if (index < 0 || index >= static_cast<int>(project_.maps().size())) return false;
+    endRunSession();
     if (world_.loadSceneFromString(project_.maps()[static_cast<size_t>(index)].scene_text) != 0) return false;
     project_.setActiveMap(index);
     map_selector_index_ = index;
@@ -427,6 +431,7 @@ void EditorApp::deleteActiveMap() {
         return;
     }
     const int index = project_.activeMap();
+    endRunSession();
     project_.removeMap(index);
     const int next = std::min(index, static_cast<int>(project_.maps().size()) - 1);
     if (loadMapIntoWorld(next)) {
@@ -491,6 +496,7 @@ bool EditorApp::loadProjectFromFile(const std::string& path, const std::string& 
             }
         }
     }
+    endRunSession();
     if (world_.loadSceneFromString(loaded.maps()[static_cast<size_t>(active)].scene_text) != 0) {
         setStatusTransient(trf(Str::StatusProjectLoadFailed, path.c_str()), 3.0f);
         showErrorDialog(path);
@@ -539,6 +545,7 @@ bool EditorApp::saveProjectAsName(const std::string& parent_dir, const std::stri
 }
 
 void EditorApp::newProject() {
+    endRunSession();
     core::World fresh;
     if (fresh.init(world_.terrain().cellsX(), world_.terrain().cellsZ(), world_.terrain().cellSize()) != 0) {
         setStatusTransient(trf(Str::StatusProjectSaveFailed, "new project"), 3.0f);

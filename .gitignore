@@ -10,3 +10,4 @@ CMakeUserPresets.json
 *.png
 *.stgmap
 stg_editor_log.txt
+*.log

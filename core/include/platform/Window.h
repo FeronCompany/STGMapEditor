@@ -52,11 +52,12 @@ enum class CursorKind { Arrow = 0, Hand, SizeWE };
 // Thin Win32 window with a 32bpp top-down DIB surface (also used as the GDI overlay target).
 class CEC_CORE_API Win32Window {
 public:
-    int init(const char* title_utf8, int width, int height);
+    int init(const char* title_utf8, int width, int height, void* shared_device = nullptr);
     int destroy();
 
     bool pump(InputState* io);
-    void present();
+    // direct 表示场景已画到本窗口后台；capture 仅在需要截图时回读合成后的窗口。
+    bool present(bool direct = false, bool capture = false);
     // 设置当前鼠标指针形状；鼠标位于窗口内时立即生效。
     void setCursorKind(CursorKind kind);
     // 垂直同步开关：开启时上屏与桌面合成器对齐。
@@ -78,15 +79,14 @@ public:
     void setTitle(const char* title_utf8);
 
 private:
-    void createSurface(int width, int height);
+    void createSurface(int width, int height, void* shared_device = nullptr);
     void destroySurface();
 
-    // 上屏：优先用 DXGI flip-model 交换链（与刷新同步、由合成器原子换帧，不会撕裂）；
-    // 创建失败（无 D3D11 / 老系统）时自动回退到 GDI BitBlt。
-    bool initPresent();
+    // 每个窗口持有单独的交换链，可以共享同一个设备。
+    bool initPresent(void* shared_device);
     void resizePresent(int width, int height);
     void destroyPresent();
-    bool presentFrameDxgi();
+    bool presentFrameDxgi(bool direct, bool capture);
     void* d3d_device_ = nullptr;
     void* d3d_context_ = nullptr;
     void* swap_chain_ = nullptr;
@@ -102,6 +102,7 @@ private:
     int width_ = 0;
     int height_ = 0;
     bool quit_ = false;
+    bool closed_ = false;
     bool ime_anchor_valid_ = false;
     int ime_anchor_x_ = 0;
     int ime_anchor_y_ = 0;

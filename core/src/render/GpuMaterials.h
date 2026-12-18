@@ -1,0 +1,119 @@
+#pragma once
+
+#include <d3d11.h>
+#include <wincodec.h>
+#include <wrl/client.h>
+#include <filesystem>
+#include <unordered_map>
+
+#include "render/Lighting.h"
+#include "diagnostics/Log.h"
+
+namespace cec {
+namespace core {
+namespace detail_rasterizergpu {
+
+class GpuMaterials {
+    template<class T> using Ptr = Microsoft::WRL::ComPtr<T>;
+    using View = Ptr<ID3D11ShaderResourceView>;
+    std::unordered_map<std::string, View> textures_;
+    Ptr<ID3D11SamplerState> sampler_;
+    View probes_;
+    unsigned long long revision_ = 0;
+    std::string root_;
+    int missing_ = 0;
+
+    static bool decode(const std::filesystem::path& path, UINT& w, UINT& h, std::vector<unsigned char>& pixels) {
+        const HRESULT init = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+        struct Scope { bool owns; ~Scope() { if (owns) CoUninitialize(); } } scope{SUCCEEDED(init)};
+        Ptr<IWICImagingFactory> factory;
+        Ptr<IWICBitmapDecoder> decoder;
+        Ptr<IWICBitmapFrameDecode> frame;
+        Ptr<IWICFormatConverter> converter;
+        if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&factory))) ||
+            FAILED(factory->CreateDecoderFromFilename(path.c_str(), nullptr, GENERIC_READ, WICDecodeMetadataCacheOnLoad, &decoder)) ||
+            FAILED(decoder->GetFrame(0, &frame)) || FAILED(frame->GetSize(&w, &h)) || !w || !h || w > 8192 || h > 8192 ||
+            FAILED(factory->CreateFormatConverter(&converter)) || FAILED(converter->Initialize(frame.Get(), GUID_WICPixelFormat32bppRGBA,
+                WICBitmapDitherTypeNone, nullptr, 0, WICBitmapPaletteTypeCustom))) return false;
+        pixels.resize(size_t(w) * h * 4);
+        return SUCCEEDED(converter->CopyPixels(nullptr, w * 4, static_cast<UINT>(pixels.size()), pixels.data()));
+    }
+
+    ID3D11ShaderResourceView* texture(ID3D11Device* dev, ID3D11DeviceContext* ctx, const std::string& name, bool srgb) {
+        namespace fs = std::filesystem;
+        if (name.empty()) return nullptr;
+        auto [it, inserted] = textures_.try_emplace((srgb ? "c:" : "d:") + name);
+        if (!inserted) return it->second.Get();
+        const auto path = fs::u8path(name).lexically_normal();
+        UINT w = 0, h = 0;
+        std::vector<unsigned char> pixels;
+        if (root_.empty() || path.has_root_path() || *path.begin() == ".." ||
+            !decode(fs::u8path(root_) / path, w, h, pixels)) {
+            ++missing_;
+            LOG_FILE_WARN("Material texture unavailable: {}", name);
+            return nullptr;
+        }
+        D3D11_TEXTURE2D_DESC desc = {};
+        desc.Width = w; desc.Height = h; desc.ArraySize = desc.SampleDesc.Count = 1;
+        desc.Format = srgb ? DXGI_FORMAT_R8G8B8A8_UNORM_SRGB : DXGI_FORMAT_R8G8B8A8_UNORM;
+        desc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET;
+        desc.MiscFlags = D3D11_RESOURCE_MISC_GENERATE_MIPS;
+        Ptr<ID3D11Texture2D> tex;
+        if (FAILED(dev->CreateTexture2D(&desc, nullptr, &tex)) ||
+            FAILED(dev->CreateShaderResourceView(tex.Get(), nullptr, &it->second))) { ++missing_; return nullptr; }
+        ctx->UpdateSubresource(tex.Get(), 0, nullptr, pixels.data(), 4 * w, 0);
+        ctx->GenerateMips(it->second.Get());
+        return it->second.Get();
+    }
+public:
+    int missing() const { return missing_; }
+    void clear() { textures_.clear(); root_.clear(); revision_ = 0; probes_.Reset(); missing_ = 0; }
+    void prepare(ID3D11Device* dev, ID3D11DeviceContext* ctx, const std::string& root) {
+        if (root_ != root) { clear(); root_ = root; }
+        if (!sampler_) {
+            D3D11_SAMPLER_DESC s = {};
+            s.Filter = D3D11_FILTER_ANISOTROPIC;
+            s.MaxAnisotropy = 8; s.MaxLOD = D3D11_FLOAT32_MAX;
+            s.AddressU = s.AddressV = s.AddressW = D3D11_TEXTURE_ADDRESS_WRAP;
+            s.ComparisonFunc = D3D11_COMPARISON_NEVER;
+            dev->CreateSamplerState(&s, &sampler_);
+        }
+        ctx->PSSetSamplers(3, 1, sampler_.GetAddressOf());
+    }
+    int bind(ID3D11Device* dev, ID3D11DeviceContext* ctx, const Surface& m, bool depth) {
+        ID3D11ShaderResourceView* views[] = {texture(dev,ctx,m.color_map,true),
+            depth ? nullptr : texture(dev,ctx,m.normal_map,false), depth ? nullptr : texture(dev,ctx,m.orm_map,false)};
+        ctx->PSSetShaderResources(10, 3, views);
+        ctx->PSSetSamplers(3, 1, sampler_.GetAddressOf());
+        return (views[0] ? 1 : 0) | (views[1] ? 2 : 0) | (views[2] ? 4 : 0);
+    }
+    template<class Frame> void environment(ID3D11Device* dev, ID3D11DeviceContext* ctx, const ShadeEnv& env, Frame& cb) {
+        prepare(dev,ctx,env.asset_root);
+        auto* sky = texture(dev,ctx,env.environment_map,true);
+        cb.environment = Vec4(env.environment_rotation, env.environment_strength, sky ? 1.0f : 0.0f, env.sky_visible ? 1.0f : 0.0f);
+        const auto* v = env.probes;
+        if (v && v->valid() && v->revision != revision_) {
+            probes_.Reset();
+            D3D11_BUFFER_DESC desc = {};
+            desc.ByteWidth = sizeof(LightProbe) * ProbeVolume::count;
+            desc.StructureByteStride = sizeof(LightProbe);
+            desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+            desc.MiscFlags = D3D11_RESOURCE_MISC_BUFFER_STRUCTURED;
+            desc.Usage = D3D11_USAGE_IMMUTABLE;
+            D3D11_SUBRESOURCE_DATA input{v->data.data(), 0, 0};
+            Ptr<ID3D11Buffer> buffer;
+            if (SUCCEEDED(dev->CreateBuffer(&desc, &input, &buffer)) &&
+                SUCCEEDED(dev->CreateShaderResourceView(buffer.Get(), nullptr, &probes_))) revision_ = v->revision;
+        }
+        if (v && probes_) {
+            cb.probe_origin = Vec4(v->origin, env.graphics.indirect ? 1.0f : 0.0f);
+            cb.probe_step = Vec4(v->spacing, env.graphics.reflections ? 1.0f : 0.0f);
+        }
+        ID3D11ShaderResourceView* views[] = {sky, v ? probes_.Get() : nullptr};
+        ctx->PSSetShaderResources(13, 2, views);
+    }
+};
+
+}  // namespace detail_rasterizergpu
+}  // namespace core
+}  // namespace cec

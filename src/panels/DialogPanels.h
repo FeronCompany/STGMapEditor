@@ -77,8 +77,26 @@ private:
     EditorApp* app_ = nullptr;
     core::UiLabel* title_label_ = nullptr;
     core::UiSeparator* sep_ = nullptr;
-    core::UiButton* nav_btns_[2] = {};
+    core::UiButton* nav_btns_[4] = {};
+    enum GraphicsRow { Preset, Scale, AA, Sun, Local, Exposure, Fps, EffectView, Hdr, Bloom, Ao, Soft, Contact,
+                       Indirect, Reflections, WhiteBalance, AoRadius, ContactRange, GraphicsRows };
+    int graphics_indices_[GraphicsRows] = {};
+    int displayed_indices_[GraphicsRows] = {};
+    core::UiLabel* graphics_labels_[GraphicsRows] = {};
+    core::UiDropdown* graphics_lists_[GraphicsRows] = {};
+    core::UiCheckbox* graphics_checks_[3] = {};
+    core::UiLabel* graphics_status_ = nullptr;
+    void changeGraphics(int row, int index);
+    void layoutGraphics(core::Ui& ui, int x, int y, int w, int h);
     core::UiCheckbox* antialias_check_ = nullptr;
+    core::UiLabel* render_mode_label_ = nullptr;
+    core::UiDropdown* render_mode_ = nullptr;
+    core::UiCheckbox* render_stats_ = nullptr;
+    core::UiButton* render_export_ = nullptr;
+    core::UiLabel* screen_log_lifetime_label_ = nullptr;
+    core::UiNumberField* screen_log_lifetime_field_ = nullptr;
+    core::UiLabel* screen_log_color_labels_[4] = {};
+    core::UiColorPicker* screen_log_color_pickers_[4] = {};
     core::UiLabel* action_label_[kMaxActions] = {};
     core::UiButton* chord_btn_[kMaxActions] = {};
     core::UiButton* cancel_btn_[kMaxActions] = {};

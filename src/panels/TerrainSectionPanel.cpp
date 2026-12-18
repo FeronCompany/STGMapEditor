@@ -44,7 +44,7 @@ TerrainSectionPanel::TerrainSectionPanel(EditorApp* app) : app_(app) {
     show_contours_box_ = static_cast<core::UiCheckbox*>(addChild(std::make_unique<core::UiCheckbox>("", false)));
     show_contours_box_->setOnChange([this](bool value) { app_->show_contours_ = value; });
     antialias_box_ = static_cast<core::UiCheckbox*>(addChild(std::make_unique<core::UiCheckbox>("", false)));
-    antialias_box_->setOnChange([this](bool value) { app_->show_antialias_ = value; });
+    antialias_box_->setOnChange([this](bool value) { app_->setAntialiasEnabled(value); });
 
     separator_ = static_cast<core::UiSeparator*>(addChild(std::make_unique<core::UiSeparator>()));
     cursor_label_ = static_cast<core::UiLabel*>(addChild(std::make_unique<core::UiLabel>("", 12)));
@@ -102,7 +102,7 @@ void TerrainSectionPanel::drawSelf(core::Ui& ui) {
     cy += 24;
     antialias_box_->setBounds(cx, cy, cw, 18);
     antialias_box_->setLabel(tr(Str::CheckAntiAlias));
-    antialias_box_->setValue(app_->show_antialias_);
+    antialias_box_->setValue(app_->effectiveGraphics().aa != core::AntiAliasing::Off);
     cy += 26;
 
     separator_->setBounds(cx, cy, cw, 1);

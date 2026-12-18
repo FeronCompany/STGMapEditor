@@ -65,6 +65,8 @@ private:
     core::UiSlider* light_radius_slider_ = nullptr;
     core::UiSlider* light_attenuation_slider_ = nullptr;
     core::UiSlider* light_cone_slider_ = nullptr;
+    core::UiCheckbox* cast_shadow_box_ = nullptr;
+    core::UiSlider* shadow_priority_slider_ = nullptr;
     core::UiHeader* header_light_direction_ = nullptr;
     core::UiNumberField* light_dir_fields_[3] = {};
     core::UiLabel* hint_light_gizmo_ = nullptr;
@@ -73,6 +75,25 @@ private:
     core::UiColorPicker* light_picker_ = nullptr;
     core::UiButton* delete_light_button_ = nullptr;
     core::UiCheckbox* show_gizmos_box_ = nullptr;
+    core::UiCheckbox* sun_physical_box_ = nullptr;
+    core::UiSlider* sun_lux_slider_ = nullptr;
+    core::UiSlider* sun_kelvin_slider_ = nullptr;
+    core::UiSlider* sun_diameter_slider_ = nullptr;
+    core::UiCheckbox* sky_independent_box_ = nullptr;
+    core::UiSlider* sky_strength_slider_ = nullptr;
+    core::UiSlider* sky_rotation_slider_ = nullptr;
+    core::UiTextField* sky_env_field_ = nullptr;
+    std::string sky_env_edit_;
+    core::UiCheckbox* light_physical_box_ = nullptr;
+    core::UiSlider* light_candela_slider_ = nullptr;
+    core::UiSlider* light_kelvin_slider_ = nullptr;
+    core::UiSlider* light_source_slider_ = nullptr;
+    core::UiSlider* light_inner_cone_slider_ = nullptr;
+    core::UiHeader* header_probe_ = nullptr;
+    core::UiButton* probe_bake_button_ = nullptr;
+    core::UiButton* probe_local_button_ = nullptr;
+    core::UiButton* probe_cancel_button_ = nullptr;
+    core::UiLabel* probe_status_ = nullptr;
 
     std::string light_name_edit_;
     core::Vec3 sun_swatch_colors_[4];

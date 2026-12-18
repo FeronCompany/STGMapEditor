@@ -147,7 +147,7 @@ SettingsDialogPanel::SettingsDialogPanel(EditorApp* app) : app_(app) {
     setDialogSize(760, 560);
     title_label_ = static_cast<core::UiLabel*>(addChild(std::make_unique<core::UiLabel>("", 16, true)));
     sep_ = static_cast<core::UiSeparator*>(addChild(std::make_unique<core::UiSeparator>()));
-    for (int i = 0; i < 2; ++i) {
+    for (int i = 0; i < 4; ++i) {
         core::UiButton* button = static_cast<core::UiButton*>(addChild(std::make_unique<core::UiButton>("")));
         nav_btns_[i] = button;
         button->setOnClick([this, i]() {
@@ -156,10 +156,43 @@ SettingsDialogPanel::SettingsDialogPanel(EditorApp* app) : app_(app) {
         });
     }
     antialias_check_ = static_cast<core::UiCheckbox*>(addChild(std::make_unique<core::UiCheckbox>("", false)));
-    antialias_check_->setOnChange([this](bool value) {
-        app_->show_antialias_ = value;
+    antialias_check_->setOnChange([this](bool value) { app_->setAntialiasEnabled(value); });
+    for (int i = 0; i < GraphicsRows; ++i) {
+        graphics_labels_[i] = static_cast<core::UiLabel*>(addChild(std::make_unique<core::UiLabel>("", 12)));
+        graphics_lists_[i] = static_cast<core::UiDropdown*>(addChild(std::make_unique<core::UiDropdown>(&graphics_indices_[i])));
+    }
+    for (int i = 0; i < 3; ++i) {
+        auto* check = static_cast<core::UiCheckbox*>(addChild(std::make_unique<core::UiCheckbox>("", false)));
+        graphics_checks_[i] = check;
+        check->setOnChange([this, i](bool enabled) {
+            if (i == 0) app_->graphics_.vsync = enabled;
+            if (i == 1) app_->graphics_.clouds = enabled;
+            if (i == 2) app_->graphics_.fog = enabled;
+            app_->saveSettings();
+        });
+    }
+    graphics_status_ = static_cast<core::UiLabel*>(addChild(std::make_unique<core::UiLabel>("", 12)));
+    render_mode_label_ = static_cast<core::UiLabel*>(addChild(std::make_unique<core::UiLabel>("", 12)));
+    render_mode_ = static_cast<core::UiDropdown*>(addChild(std::make_unique<core::UiDropdown>(&app_->render_mode_)));
+    render_stats_ = static_cast<core::UiCheckbox*>(addChild(std::make_unique<core::UiCheckbox>("", false)));
+    render_stats_->setOnChange([this](bool value) { app_->show_render_stats_ = value; });
+    render_export_ = static_cast<core::UiButton*>(addChild(std::make_unique<core::UiButton>("")));
+    render_export_->setOnClick([this]() { app_->exportRenderStats(); });
+    screen_log_lifetime_label_ = static_cast<core::UiLabel*>(addChild(std::make_unique<core::UiLabel>("", 12)));
+    screen_log_lifetime_field_ = static_cast<core::UiNumberField*>(
+        addChild(std::make_unique<core::UiNumberField>(&app_->screen_log_lifetime_, 0.5f, 30.0f)));
+    screen_log_lifetime_field_->setSuffix("s");
+    screen_log_lifetime_field_->setOnChange([this](float value) {
+        app_->screen_log_lifetime_ = value;
         app_->saveSettings();
     });
+    for (int i = 0; i < 4; ++i) {
+        screen_log_color_labels_[i] = static_cast<core::UiLabel*>(addChild(std::make_unique<core::UiLabel>("", 12)));
+        core::UiColorPicker* picker = static_cast<core::UiColorPicker*>(
+            addChild(std::make_unique<core::UiColorPicker>(&app_->screen_log_colors_[i])));
+        picker->setOnChange([this]() { app_->saveSettings(); });
+        screen_log_color_pickers_[i] = picker;
+    }
     for (int i = 0; i < kMaxActions; ++i) {
         action_label_[i] = static_cast<core::UiLabel*>(addChild(std::make_unique<core::UiLabel>("", 12)));
         core::UiButton* chord = static_cast<core::UiButton*>(addChild(std::make_unique<core::UiButton>("")));
@@ -177,7 +210,19 @@ SettingsDialogPanel::SettingsDialogPanel(EditorApp* app) : app_(app) {
     }
     reset_btn_ = static_cast<core::UiButton*>(addChild(std::make_unique<core::UiButton>("")));
     reset_btn_->setOnClick([this]() {
-        app_->shortcuts_.resetDefaults();
+        if (app_->settings_page_ == 0) {
+            app_->options_.antialias = -1;
+            app_->graphics_.aa = core::GraphicsSettings{}.aa;
+        } else if (app_->settings_page_ == 1) {
+            app_->shortcuts_.resetDefaults();
+        } else if (app_->settings_page_ == 2) {
+            app_->resetDebugSettings();
+        } else {
+            app_->options_.antialias = -1;
+            app_->options_.target_fps = -1;
+            app_->graphics_ = core::GraphicsSettings{};
+            app_->effect_view_ = 0;
+        }
         app_->capture_action_ = -1;
         app_->saveSettings();
     });
@@ -188,7 +233,142 @@ SettingsDialogPanel::SettingsDialogPanel(EditorApp* app) : app_(app) {
     });
 }
 
+namespace detail_graphics {
+constexpr int scales[] = {50, 67, 75, 85, 100, 125, 150};
+constexpr int limits[] = {0, 30, 60, 75, 90, 120, 144, 165, 240, 360};
+constexpr int temperatures[] = {3500, 4500, 5500, 6500, 7500, 8500, 9500};
+constexpr int aoRadius[] = {30, 60, 120, 200, 300};
+constexpr int contactRange[] = {15, 30, 60, 100, 200};
+}  // namespace detail_graphics
+
+void SettingsDialogPanel::changeGraphics(int row, int index) {
+    auto& g = app_->graphics_;
+    switch (row) {
+        case Preset:
+            if (index == static_cast<int>(core::GraphicsPreset::Custom)) return;
+            app_->options_.antialias = -1;
+            g.applyPreset(static_cast<core::GraphicsPreset>(index));
+            break;
+        case Scale:
+            if (index < 0 || index >= static_cast<int>(std::size(detail_graphics::scales))) return;
+            g.scale_percent = detail_graphics::scales[index];
+            break;
+        case AA:
+            app_->options_.antialias = -1;
+            g.aa = static_cast<core::AntiAliasing>(index);
+            break;
+        case EffectView: app_->effect_view_ = index; break;
+        case Hdr: g.hdr = index != 0; break;
+        case Bloom: g.bloom = index != 0; break;
+        case Ao: g.ao = static_cast<core::Occlusion>(index); break;
+        case Soft: g.soft_shadows = index != 0; break;
+        case Contact: g.contact_shadows = index != 0; break;
+        case Indirect: g.indirect = index != 0; break;
+        case Reflections: g.reflections = index != 0; break;
+        case WhiteBalance: g.white_balance = detail_graphics::temperatures[index]; break;
+        case AoRadius: g.ao_radius_cm = detail_graphics::aoRadius[index]; break;
+        case ContactRange: g.contact_cm = detail_graphics::contactRange[index]; break;
+        case Sun: g.sun = static_cast<core::SunShadows>(index); break;
+        case Local: g.local_shadow_limit = index; break;
+        case Exposure: g.exposure_quarters = index - 8; break;
+        case Fps:
+            if (index < 0 || index >= static_cast<int>(std::size(detail_graphics::limits))) return;
+            app_->options_.target_fps = -1;
+            g.fps_limit = detail_graphics::limits[index];
+            break;
+        default: return;
+    }
+    g.normalize();
+    if (row != EffectView) app_->saveSettings();
+}
+
+void SettingsDialogPanel::layoutGraphics(core::Ui& ui, int x, int y, int w, int h) {
+    // 弹出列表在帧末提交选择；先消费变更，再同步预设和外部快捷开关。
+    for (int i = 0; i < GraphicsRows; ++i) {
+        if (graphics_indices_[i] != displayed_indices_[i]) changeGraphics(i, graphics_indices_[i]);
+    }
+    const auto g = app_->effectiveGraphics();
+    const auto& palette = theme::palette();
+    const int col_w = w / 2 - 10;
+    const int left_x = x, right_x = x + w / 2 + 6;
+    const int step = std::clamp((h - 92) / 10, 23, 32);
+    const int field_w = col_w / 2 - 4;
+    ui.text(left_x + 4, y, tr(Str::GraphicsQuality), palette.accent, 13);
+    ui.text(right_x + 4, y, tr(Str::GraphicsDisplay), palette.accent, 13);
+    const Str labels[] = {Str::GraphicsPreset, Str::GraphicsScale, Str::GraphicsAA, Str::GraphicsSun,
+                          Str::GraphicsLocal, Str::GraphicsExposure, Str::GraphicsFps, Str::GraphicsEffectMode,
+                          Str::GraphicsHdr, Str::GraphicsBloom, Str::GraphicsAo, Str::GraphicsSoftShadows,
+                          Str::GraphicsContact, Str::GraphicsIndirect, Str::GraphicsReflections,
+                          Str::GraphicsWhiteBalance, Str::GraphicsAoRadius, Str::GraphicsContactRange};
+    const char* aa[] = {tr(Str::GraphicsOff), "FXAA", "MSAA 2x", "MSAA 4x", "TAA"};
+    const char* onoff[] = {tr(Str::GraphicsOff), tr(Str::GraphicsOn)};
+    auto row = [&](int i, int current, const std::vector<std::string>& items) {
+        const bool right = i >= Hdr;
+        const int rx = right ? right_x : left_x;
+        const int top = y + 20 + (right ? i - Hdr : i) * step;
+        ui.fill(rx, top, col_w, step - 2, i % 2 ? palette.panel_bg_soft : palette.panel_bg);
+        graphics_labels_[i]->setText(tr(labels[i]));
+        graphics_labels_[i]->setBounds(rx + 8, top + (step - 16) / 2, col_w - field_w - 16, 0);
+        graphics_lists_[i]->setBounds(rx + col_w - field_w - 4, top + (step - 22) / 2, field_w, 20);
+        graphics_lists_[i]->setItems(items);
+        displayed_indices_[i] = graphics_indices_[i] = current;
+    };
+    auto numbers = [&](int id, const auto& values, int current, const char* suffix) {
+        std::vector<std::string> names;
+        int index = -1;
+        for (int value : values) {
+            if (current == value) index = static_cast<int>(names.size());
+            names.emplace_back(value ? std::to_string(value) + suffix : tr(Str::GraphicsUnlimited));
+        }
+        if (index < 0) {
+            index = static_cast<int>(names.size());
+            names.push_back(std::to_string(current) + suffix);
+        }
+        row(id, index, names);
+    };
+    std::vector<std::string> presets = {tr(Str::GraphicsLow), tr(Str::GraphicsMedium), tr(Str::GraphicsHigh), tr(Str::GraphicsUltra)};
+    const auto preset = g.preset();
+    if (preset == core::GraphicsPreset::Custom) presets.emplace_back(tr(Str::GraphicsCustom));
+    row(Preset, static_cast<int>(preset), presets);
+    numbers(Scale, detail_graphics::scales, g.scale_percent, "%");
+    row(AA, static_cast<int>(g.aa), {aa[0], aa[1], aa[2], aa[3], aa[4]});
+    row(Sun, static_cast<int>(g.sun), {tr(Str::GraphicsOff), tr(Str::GraphicsGlobal), tr(Str::GraphicsNear), tr(Str::GraphicsGround)});
+    row(Local, g.local_shadow_limit, {tr(Str::GraphicsOff), "1", "2", "3", "4"});
+    std::vector<std::string> exposure;
+    for (int i = -8; i <= 8; ++i) exposure.push_back(formatString("%+.2f EV", i * 0.25));
+    row(Exposure, g.exposure_quarters + 8, exposure);
+    numbers(Fps, detail_graphics::limits, g.fps_limit, " FPS");
+    row(EffectView, app_->effect_view_, {tr(Str::GraphicsEffectNone), tr(Str::GraphicsEffectAO),
+        tr(Str::GraphicsEffectContact), tr(Str::GraphicsEffectLinear), tr(Str::GraphicsEffectIndirect),
+        tr(Str::GraphicsEffectMotion)});
+    row(Hdr, g.hdr, {onoff[0], onoff[1]});
+    row(Bloom, g.bloom, {onoff[0], onoff[1]});
+    row(Ao, static_cast<int>(g.ao), {tr(Str::GraphicsOff), "SSAO", "GTAO"});
+    row(Soft, g.soft_shadows, {onoff[0], onoff[1]}); row(Contact, g.contact_shadows, {onoff[0], onoff[1]});
+    row(Indirect, g.indirect, {onoff[0], onoff[1]}); row(Reflections, g.reflections, {onoff[0], onoff[1]});
+    numbers(WhiteBalance, detail_graphics::temperatures, g.white_balance, " K");
+    numbers(AoRadius, detail_graphics::aoRadius, g.ao_radius_cm, " cm");
+    numbers(ContactRange, detail_graphics::contactRange, g.contact_cm, " cm");
+    const int toggles = y + 20 + 10 * step + 4;
+    const Str switches[] = {Str::GraphicsSync, Str::GraphicsClouds, Str::GraphicsFog};
+    const bool values[] = {g.vsync, g.clouds, g.fog};
+    for (int i = 0; i < 3; ++i) {
+        graphics_checks_[i]->setLabel(tr(switches[i]));
+        graphics_checks_[i]->setValue(values[i]);
+        graphics_checks_[i]->setBounds(x + 8 + i * w / 3, toggles + 5, w / 3 - 10, 20);
+    }
+    const auto& result = app_->render_result_;
+    const bool fallback = result.effective.aa != g.aa || !app_->rasterizer_.usingGpu();
+    graphics_status_->setText(trf(fallback ? Str::GraphicsFallback : Str::GraphicsActive,
+        app_->rasterizer_.usingGpu() ? "D3D11" : "CPU", result.render_width, result.render_height,
+        aa[static_cast<int>(result.effective.aa)]));
+    graphics_status_->setColorOverride(true, fallback ? palette.warning : palette.text);
+    graphics_status_->setBounds(x + 6, toggles + 30, w - 12, 0);
+    if (toggles + 54 <= y + h) ui.text(x + 6, toggles + 50, tr(Str::GraphicsHint), palette.text_dim, 12);
+}
+
 void SettingsDialogPanel::drawSelf(core::Ui& ui) {
+    setDialogSize(std::min(760, ui.screenWidth() - 16), std::min(560, ui.screenHeight() - 16));
     beginModalFrame(ui);
     const int box_w = frameWidth();
     const int box_h = frameHeight();
@@ -206,8 +386,8 @@ void SettingsDialogPanel::drawSelf(core::Ui& ui) {
     ui.fill(nav_x, nav_y, nav_w, nav_h, theme::palette().panel_bg);
     ui.stroke(nav_x, nav_y, nav_w, nav_h, theme::palette().panel_border);
 
-    const Str page_labels[2] = {Str::SettingsGeneral, Str::SettingsShortcuts};
-    const int page_count = 2;
+    const Str page_labels[] = {Str::SettingsGeneral, Str::SettingsShortcuts, Str::SettingsDebug, Str::GraphicsTitle};
+    const int page_count = 4;
     const int nav_row_h = 34;
     const int nav_inner_h = nav_h - 8;
     const core::MouseState& mouse = app_->input_.mouse;
@@ -230,19 +410,71 @@ void SettingsDialogPanel::drawSelf(core::Ui& ui) {
     const int content_y = by + 64;
     const int content_h = box_h - 64 - 68;
 
-    if (app_->settings_page_ == 0) {
+    const bool show_general = app_->settings_page_ == 0;
+    const bool show_shortcuts = app_->settings_page_ == 1;
+    const bool show_debug = app_->settings_page_ == 2;
+    antialias_check_->visible = show_general;
+    render_mode_label_->visible = show_debug;
+    render_mode_->visible = show_debug;
+    render_stats_->visible = show_debug;
+    render_export_->visible = show_debug && app_->show_render_stats_ && app_->render_result_.profile.frame != 0;
+    if (show_debug) {
+        render_export_->setBounds(content_x + 4, content_y + 290, 176, 26);
+        render_export_->setLabel(tr(Str::RenderExport));
+        static_assert(static_cast<int>(Str::RenderLocalMap) - static_cast<int>(Str::RenderLit) + 1 ==
+                      static_cast<int>(core::RenderMode::Count));
+        std::vector<std::string> modes;
+        for (int i = 0; i < static_cast<int>(core::RenderMode::Count); ++i) {
+            modes.emplace_back(tr(static_cast<Str>(static_cast<int>(Str::RenderLit) + i)));
+        }
+        render_mode_label_->setBounds(content_x + 4, content_y + 196, content_w - 8, 0);
+        render_mode_label_->setText(tr(Str::RenderViewMode));
+        render_mode_->setBounds(content_x + 4, content_y + 218, content_w - 8, 21);
+        render_mode_->setItems(modes);
+        render_stats_->setBounds(content_x + 4, content_y + 254, content_w - 8, 20);
+        render_stats_->setLabel(tr(Str::RenderStatistics));
+        render_stats_->setValue(app_->show_render_stats_);
+    }
+    screen_log_lifetime_label_->visible = show_debug;
+    screen_log_lifetime_field_->visible = show_debug;
+    for (int i = 0; i < 4; ++i) {
+        screen_log_color_labels_[i]->visible = show_debug;
+        screen_log_color_pickers_[i]->visible = show_debug;
+    }
+    if (!show_shortcuts) {
         for (int i = 0; i < kMaxActions; ++i) {
             action_label_[i]->visible = false;
             chord_btn_[i]->visible = false;
             cancel_btn_[i]->visible = false;
         }
-        antialias_check_->visible = true;
+    }
+    const bool show_graphics = app_->settings_page_ == 3;
+    for (auto* label : graphics_labels_) label->visible = show_graphics;
+    for (auto* list : graphics_lists_) list->visible = show_graphics;
+    for (auto* check : graphics_checks_) check->visible = show_graphics;
+    graphics_status_->visible = show_graphics;
+    if (show_graphics) {
+        layoutGraphics(ui, content_x, content_y, content_w, content_h);
+    } else if (show_general) {
         const int cb_w = ui.textWidth(tr(Str::SettingsAntialias), 12) + 26;
         antialias_check_->setBounds(content_x + 4, content_y + 10, cb_w, 18);
         antialias_check_->setLabel(tr(Str::SettingsAntialias));
-        antialias_check_->setValue(app_->show_antialias_);
+        antialias_check_->setValue(app_->effectiveGraphics().aa != core::AntiAliasing::Off);
+    } else if (show_debug) {
+        const int lifetime_row_y = content_y + 10;
+        screen_log_lifetime_label_->setBounds(content_x + 4, lifetime_row_y + 1, content_w - 150, 0);
+        screen_log_lifetime_label_->setText(tr(Str::SettingsScreenLogLifetime));
+        screen_log_lifetime_label_->setColorOverride(true, theme::palette().text);
+        screen_log_lifetime_field_->setBounds(content_x + content_w - 130, lifetime_row_y, 126, 18);
+        const char* level_names[4] = {"Debug", "Info", "Warn", "Error"};
+        for (int i = 0; i < 4; ++i) {
+            const int color_row_y = content_y + 52 + i * 36;
+            screen_log_color_labels_[i]->setBounds(content_x + 4, color_row_y + 2, 120, 0);
+            screen_log_color_labels_[i]->setText(level_names[i]);
+            screen_log_color_labels_[i]->setColorOverride(true, app_->screenLogColor(static_cast<core::LogLevel>(i)));
+            screen_log_color_pickers_[i]->setBounds(content_x + content_w - 150, color_row_y, 146, 20);
+        }
     } else {
-        antialias_check_->visible = false;
         const int total = static_cast<int>(ShortcutAction::Count);
         const int row_h = 36;
         const int inner_h = content_h - 8;
