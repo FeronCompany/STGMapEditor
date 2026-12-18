@@ -669,7 +669,14 @@ void EditorApp::handleInput() {
     const float dt = core::clampf(input_.delta_time, 0.001f, 0.05f);
     // 正在数值输入框里打字时，屏蔽所有快捷键与相机移动，避免输入 "3" 反而切了工具。
     const bool typing = ui_.isEditingText();
-    if (m.right) {
+    // 放置模式下右键结束放置（虚影仍随鼠标显示时），并吞掉本次右键避免顺带转动视角。
+    if (m.right_pressed && tool_ == ToolMode::Object && place_enabled_ && over_canvas && !typing) {
+        place_enabled_ = false;
+        suppress_right_orbit_ = true;
+        setStatus(tr(Str::StatusPlacementCancelled));
+    }
+    if (!m.right) suppress_right_orbit_ = false;
+    if (m.right && !suppress_right_orbit_) {
         orbit_pending_x_ += static_cast<float>(m.delta_x);
         orbit_pending_y_ += static_cast<float>(m.delta_y);
         // 类 UE5 运镜：按住右键时方向键转动视角（左右偏航、上下俯仰），Shift 加速。

@@ -419,6 +419,7 @@ private:
     core::Vec3 drag_start_object_pos_ = core::Vec3(0.0f);
     core::Vec3 drag_start_hit_ = core::Vec3(0.0f);
     bool orbiting_ = false;
+    bool suppress_right_orbit_ = false;  // 右键结束放置时吞掉本次右键，避免顺带转动视角
     bool panning_ = false;
     float orbit_pending_x_ = 0.0f;
     float orbit_pending_y_ = 0.0f;
