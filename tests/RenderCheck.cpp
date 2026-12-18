@@ -2,14 +2,18 @@
 #include <cmath>
 #include <cstdio>
 #include <numeric>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <vector>
 
 #include "editor/EditorCamera.h"
+#include "platform/Window.h"
 #include "render/Image.h"
 #include "render/SceneRenderer.h"
+#include "render/Lighting.h"
 #include "scene/World.h"
+#include "ui/UiRenderer.h"
 
 namespace render_check {
 using namespace cec::core;
@@ -194,6 +198,7 @@ void checkLights(World& world, Viewport& view) {
     for (int i = 0; i < 5; ++i) {
         auto& light = world.addLight(i == 0 ? LightType::Point : LightType::Spot, Vec3(i * 2.0f - 4, 9, 2));
         light.direction = normalize(Vec3(0.1f, -1, -0.2f));
+        light.intensity = i == 0 ? 12.0f : i == 4 ? 0.2f : 2.0f;
     }
     view.settings.debug_light = 0;
     for (int mode = 0; mode < static_cast<int>(RenderMode::Count); ++mode) {
@@ -208,12 +213,23 @@ void checkLights(World& world, Viewport& view) {
     view.settings.debug_light = 4;
     view.render(world, RenderMode::LocalMap);
     require(view.red(480, 270) == 0, "T04: unassigned light sampled another slot");
-    std::swap(world.lights().front(), world.lights().back());
-    world.lights()[0].position.x += 1;
-    world.lights()[0].intensity *= 2;
+    auto& lights = world.lights();
+    lights[4].intensity = 16;
+    const auto promoted = view.render(world, RenderMode::LocalMap);
+    const int slot = promoted.shadows.debug_slot;
+    require(slot >= 0 && promoted.shadows.slotFor(4) == slot, "T04: important fifth light rejected");
+    const auto depth = view.pixels;
+    std::swap(lights.front(), lights.back());
     view.settings.debug_light = 0;
-    require(view.render(world, RenderMode::LocalMap).local_shadow_faces == 4, "T04: slot remap failed");
-    std::puts("T04: all modes, current first-four budget and remap passed");
+    const auto reordered = view.render(world, RenderMode::LocalMap);
+    require(reordered.shadows.debug_slot == slot && view.pixels == depth, "T04: slot changed after reorder");
+    lights[4].cast_shadows = false;
+    require(view.render(world, RenderMode::LocalMap).local_shadow_faces == 4, "T04: disabled point still assigned");
+    lights[4].cast_shadows = true;
+    lights[4].intensity = 0.1f;
+    lights[0].position.x += 1;
+    require(view.render(world, RenderMode::LocalMap).local_shadow_faces == 4, "T04: low contribution point not evicted");
+    std::puts("T04: all modes, fifth light promotion, slot stability, disable and eviction passed");
 }
 
 void checkViews(World& world, Viewport& editor) {
@@ -251,6 +267,417 @@ void checkViews(World& world, Viewport& editor) {
     std::puts("T05: two independent viewports and resize passed");
 }
 
+void checkCache(World& world, Viewport& view) {
+    auto draw = [&]() { return view.render(world, RenderMode::Lit); };
+    auto compare = [&]() {
+        const auto cached = view.pixels;
+        view.settings.force_shadow_redraw = true;
+        const auto redraw = draw();
+        view.settings.force_shadow_redraw = false;
+        require(redraw.shadows.forced == redraw.shadows.redrawn && !redraw.shadows.reused && view.pixels == cached,
+                "cached shadows differ from forced redraw");
+    };
+    draw();
+    const auto idle = draw();
+    const int total = idle.global_shadow + idle.near_shadow + idle.ground_shadow + idle.local_shadow_faces;
+    require(total == 7 && idle.shadows.reused == total && idle.shadows.redrawn == 0, "idle shadows redrawn");
+    compare();
+    auto& lamp = world.lights()[0];
+    const Vec3 saved = lamp.position;
+    lamp.position.x += 0.75f;
+    const auto moved = draw();
+    require(moved.shadows.redrawn == 1 && moved.shadows.projection == 1, "single spot should redraw one layer");
+    compare();
+    lamp.position = saved;
+    draw();
+    auto& actor = *world.actors().back();
+    const auto color = actor.color();
+    actor.setColor(Vec3(0.81f, 0.26f, 0.41f));
+    require(draw().shadows.redrawn == 0, "opaque albedo invalidated shadows");
+    actor.setColor(color);
+    const Vec3 pos = actor.position();
+    actor.position().x += 67.0f;
+    require(draw().shadows.geometry > 0, "caster movement missed");
+    compare();
+    actor.position() = pos;
+    draw();
+    compare();
+    auto& terrain = world.terrain();
+    const float height = terrain.heightAt(64, 64);
+    terrain.setHeightAt(64, 64, height + 0.75f);
+    require(draw().shadows.terrain > 0, "terrain edit missed");
+    compare();
+    terrain.setHeightAt(64, 64, height);
+    draw();
+    const auto sun = world.sun().direction;
+    world.sun().direction = normalize(Vec3(0.47f, -0.5f, 0.23f));
+    require(draw().shadows.redrawn == 3, "sun rotation invalidated local lights");
+    compare();
+    world.sun().direction = sun;
+    draw();
+    const auto camera = view.camera;
+    view.camera.target.x += 2.0f;
+    const auto pan = draw();
+    require(pan.shadows.redrawn > 0 && pan.shadows.redrawn <= 2, "camera invalidated fixed lights");
+    compare();
+    view.camera = camera;
+    draw();
+    std::printf("Cache: %d idle hits, zero redraws; spot, sun, camera, geometry, terrain and forced comparison passed\n", total);
+}
+
+void checkGraphics(World& world, Viewport& view) {
+    auto& g = view.settings.graphics;
+    const auto map = world.saveSceneToString();
+    g.fps_limit = 144;
+    g.vsync = false;
+    g.exposure_quarters = -2;
+    for (auto level : {GraphicsPreset::Low, GraphicsPreset::Medium, GraphicsPreset::High, GraphicsPreset::Ultra}) {
+        g.applyPreset(level);
+        require(g.preset() == level && !g.vsync && g.fps_limit == 144 && g.exposure_quarters == -2,
+                "preset changed display preferences");
+        const auto result = view.render(world, RenderMode::Lit);
+        require(result.render_width == (view.frame.width * g.scale_percent + 50) / 100 &&
+                result.render_height == (view.frame.height * g.scale_percent + 50) / 100, "wrong render scale");
+        require(result.global_shadow && result.near_shadow == (g.sun >= SunShadows::Near) &&
+                result.ground_shadow == (g.sun == SunShadows::Ground), "wrong sun layers");
+        require(result.local_shadow_faces == g.local_shadow_limit, "local light limit not applied");
+    }
+    g.scale_percent = 85;
+    g.sun = SunShadows::Off;
+    g.local_shadow_limit = 0;
+    g.aa = AntiAliasing::Off;
+    require(g.preset() == GraphicsPreset::Custom, "custom preset not detected");
+    const auto off = view.render(world, RenderMode::Lit);
+    require(off.effective.aa == AntiAliasing::Off && !off.global_shadow && !off.near_shadow && !off.ground_shadow &&
+            !off.local_shadow_faces, "disabled shadows or AA still active");
+    const auto without_aa = view.pixels;
+    g.aa = AntiAliasing::Fxaa;
+    require(view.render(world, RenderMode::Lit).effective.aa == AntiAliasing::Fxaa && without_aa != view.pixels,
+            "FXAA did not change pixels at constant size");
+    const auto dark = view.pixels;
+    g.exposure_quarters = 4;
+    view.render(world, RenderMode::Lit);
+    require(dark != view.pixels, "exposure not applied");
+    require(GraphicsSettings::supportedAA(AntiAliasing::Msaa4, true, false) == AntiAliasing::Msaa2 &&
+            GraphicsSettings::supportedAA(AntiAliasing::Msaa4, false, false) == AntiAliasing::Fxaa,
+            "invalid hardware fallback");
+    GraphicsSettings restored;
+    std::istringstream input(g.serialize());
+    std::string key, value;
+    while (input >> key >> value) require(restored.readOption(key, value), "invalid serialized option");
+    require(!restored.readOption("graphics.scale_percent", "101bad") && !restored.readOption("graphics.sun", "9") &&
+            !restored.readOption("graphics.local_shadows", "5") && restored.serialize() == g.serialize(),
+            "graphics settings did not round trip");
+    require(map == world.saveSceneToString(), "graphics changed the map");
+    g = GraphicsSettings{};
+    view.render(world, RenderMode::Lit);
+    std::puts("Graphics: presets, scale, AA, exposure, shadows, fallback, persistence and map isolation passed");
+}
+
+void checkPresentation(World& world, Viewport& view) {
+    Win32Window window;
+    require(window.init("Render check", 640, 400) == 0 && window.backbufferView(), "DXGI not available");
+    window.setVSync(false);
+    UiRenderer ui;
+    require(ui.init(window.d3dDevice(), window.d3dContext()), "GPU UI unavailable");
+    window.setUiOverlay(&ui);
+    view.resize(480, 270);
+    view.settings.graphics.applyPreset(GraphicsPreset::Low);
+    view.settings.profile = true;
+    view.settings.mode = RenderMode::Lit;
+    InputState input;
+    for (int i = 0; i < 306; ++i) {
+        require(window.pump(&input), "window closed");
+        const RenderView target{view.camera, view.rasterizer, view.frame, view.camera.terrainFocus(world.terrain()),
+                                {window.backbufferView(), 40, 40}};
+        const auto result = SceneRenderer::render(world, target, view.settings);
+        require(result.direct && result.profile.readback_bytes == 0 && result.render_width == 360,
+                "presentation still copies scene to CPU");
+        ui.begin(window.width(), window.height());
+        ui.fillRect(2, 2, 24, 24, 0xffff0000u);
+        require(window.present(true, i == 305), "presentation/capture failed");
+    }
+    const auto* surface = window.surface();
+    require(surface[(8 * window.width() + 8) * 4 + 2] > 240, "capture missing UI");
+    const auto pixel = (175 * window.width() + 280) * 4;
+    require(surface[pixel] || surface[pixel + 1] || surface[pixel + 2], "capture missing scene");
+    // 两个交换链交替使用同一即时上下文，预览关开后不得污染主画布或复用旧 RTV。
+    Viewport preview;
+    preview.resize(view.frame.width, view.frame.height);
+    preview.camera = view.camera;
+    preview.settings = view.settings;
+    for (int session = 0; session < 2; ++session) {
+        Win32Window second;
+        require(second.init("Preview check", 640, 400, window.d3dDevice()) == 0 && second.backbufferView(),
+                "preview swap chain unavailable");
+        require(second.d3dDevice() == window.d3dDevice() && second.d3dContext() == window.d3dContext(),
+                "preview did not reuse the graphics device");
+        second.setVSync(false);
+        for (auto level : {GraphicsPreset::Low, GraphicsPreset::High}) {
+            auto draw = [&](Viewport& port, Win32Window& dest) {
+                port.settings.graphics.applyPreset(level);
+                const RenderView target{port.camera, port.rasterizer, port.frame, port.camera.terrainFocus(world.terrain()),
+                                        {dest.backbufferView(), 40, 40}};
+                const auto result = SceneRenderer::render(world, target, port.settings);
+                require(result.direct && dest.present(true, true), "shared-device frame failed");
+            };
+            draw(preview, second);
+            draw(view, window);
+            for (int y = 40; y < 310; ++y) {
+                const auto* a = window.surface() + (y * window.width() + 40) * 4;
+                const auto* b = second.surface() + (y * second.width() + 40) * 4;
+                require(std::equal(a, a + view.frame.width * 4, b), "shared-device scene mismatch");
+            }
+        }
+        second.destroy();
+    }
+    std::puts("Presentation: two shared-device preview sessions, low/high pixel comparison passed");
+    window.setUiOverlay(nullptr);
+    ui.shutdown();
+    window.destroy();
+    view.settings.profile = false;
+    view.render(world, RenderMode::Lit);
+    std::puts("Presentation: 300 steady direct frames, zero scene readback, GPU UI capture and offscreen return passed");
+}
+
+void checkSelection(World& world, Viewport& view) {
+    const auto saved_lights = world.lights();
+    const auto old_settings = view.settings;
+    auto& lights = world.lights();
+    lights.clear();
+    for (int i = 0; i < 5; ++i) {
+        auto& light = world.addLight(LightType::Spot, Vec3(0, 12, 0));
+        light.direction = normalize(Vec3(0.1f, -1, 0));
+        light.intensity = 2;
+    }
+    view.settings.debug_light = 4;
+    auto draw = [&]() { return view.render(world, RenderMode::Lit); };
+    const auto initial = draw();
+    require(initial.shadows.debug_selection == ShadowSelection::Budget, "equal score tie was not stable");
+    for (int i = 0; i < 8; ++i) {
+        lights[4].intensity = i % 2 ? 1.98f : 2.2f;
+        const auto stable = draw();
+        require(stable.shadows.debug_slot == -1 && stable.shadows.redrawn == 0, "near tie caused slot churn");
+    }
+    lights[4].shadow_priority = 2;
+    const auto promoted = draw();
+    require(promoted.shadows.debug_slot >= 0 && promoted.shadows.reassigned == 1,
+            "priority did not move the fifth light into the budget");
+    lights[4].position = Vec3(0, 0, 50000);
+    require(draw().shadows.debug_selection == ShadowSelection::Invisible, "offscreen light still assigned");
+    lights[4].position = Vec3(0, 12, 0);
+    lights[4].cast_shadows = false;
+    require(draw().shadows.debug_selection == ShadowSelection::Disabled, "disabled light selected");
+    const auto lit = view.pixels;
+    lights[4].intensity = 0;
+    draw();
+    require(lit != view.pixels, "unassigned light lost direct illumination");
+    lights = saved_lights;
+    view.settings = old_settings;
+    draw();
+    std::puts("Selection: stable ties, priority, visibility, disabled and direct-only lights passed");
+}
+
+void checkSceneSwitch(World& world, Viewport& view) {
+    const auto original = world.saveSceneToString();
+    World next;
+    require(next.init(128, 128, 4.0f) == 0, "second scene init failed");
+    next.terrain().reset(1.0f);
+    next.sun().enabled = true;
+    next.spawnPrimitive(PrimitiveKind::Cube, Vec3(0, 4, 0)).scale() = Vec3(6);
+    const auto other = next.saveSceneToString();
+    for (const auto* text : {&other, &original}) {
+        require(world.loadSceneFromString(*text) == 0, "scene replacement failed");
+        const auto result = view.render(world, RenderMode::Lit);
+        require(!result.shadows.reused && result.shadows.cold > 0, "previous scene depth was reused");
+        const auto cold = view.pixels;
+        const auto warm = view.render(world, RenderMode::Lit);
+        require(!warm.shadows.redrawn && cold == view.pixels, "new scene did not converge");
+        Viewport reference;
+        reference.camera = view.camera;
+        reference.settings = view.settings;
+        reference.resize(view.frame.width, view.frame.height);
+        reference.render(world, RenderMode::Lit);
+        require(reference.pixels == view.pixels, "scene switch differs from fresh viewport");
+    }
+    std::puts("Scene switch: two in-place loads match freshly created viewports");
+}
+
+void checkShaderReload(World& world, Viewport& view, const char* source, const char* invalid) {
+    view.resize(640, 360);
+    view.camera.focus(Vec3(0, 2, 0), 16);
+    world.spawnPrimitive(PrimitiveKind::Cube, Vec3(0, 2, 0)).scale() = Vec3(4);
+    view.render(world, RenderMode::Lit);
+    const auto original = view.pixels;
+    require(view.rasterizer.reloadSceneShaders(source), "valid shader reload failed");
+    const auto valid = view.render(world, RenderMode::Lit);
+    require(view.pixels == original && valid.shadows.cold > 0, "valid reload changed output or kept old depth");
+    require(!view.rasterizer.reloadSceneShaders(invalid), "invalid shader accepted");
+    const auto retained = view.render(world, RenderMode::Lit);
+    require(view.pixels == original && retained.shadows.reused > 0 && retained.shadows.redrawn == 0,
+            "failed reload invalidated the working pipeline");
+    require(view.rasterizer.reloadSceneShaders({}), "embedded shader restore failed");
+    view.render(world, RenderMode::Lit);
+    require(view.pixels == original, "embedded shader restore changed pixels");
+    std::puts("Shaders: source reload, invalid candidate rollback and embedded restore passed");
+}
+
+void checkAdvanced() {
+    World world;
+    require(world.init(64, 64, 4.0f) == 0, "advanced: world init");
+    world.terrain().reset(0.0f);
+    world.sun().enabled = true;
+    world.sun().direction = normalize(Vec3(-0.4f, -0.8f, -0.5f));
+    world.sun().intensity = 1.6f;
+    world.sky().enabled = true;
+    world.sky().independent = true;
+    world.sky().skylight = 1.2f;
+    Actor& box = world.spawnPrimitive(PrimitiveKind::Cube, Vec3(0, 2, 0));
+    box.scale() = Vec3(4);
+    Actor& wall = world.spawnPrimitive(PrimitiveKind::Cube, Vec3(5, 3, 0));
+    wall.scale() = Vec3(1, 6, 8);
+    auto* component = box.getComponent<StaticMeshComponent>();
+    require(component != nullptr, "advanced: missing mesh component");
+    component->surface.pbr = true;
+    component->surface.roughness = 0.45f;
+    Viewport view;
+    view.resize(480, 270);
+    view.settings.regions = false;
+    view.camera.focus(Vec3(0, 2, 0), 14);
+    auto& g = view.settings.graphics;
+    g.aa = AntiAliasing::Off;
+    g.sun = SunShadows::Global;
+    g.local_shadow_limit = 0;
+    g.hdr = true;
+    g.ao = Occlusion::Off;
+    const auto base = view.render(world, RenderMode::Lit);
+    require(base.effective.hdr && view.rasterizer.usingGpu(), "advanced: HDR path unavailable");
+    component->surface.emission = 20.0f;
+    view.render(world, RenderMode::Lit);
+    const auto color = view.pixels;
+    view.settings.effect_view = 3;
+    view.render(world, RenderMode::Lit);
+    int peak = 0;
+    for (int i = 2; i + 3 < static_cast<int>(view.pixels.size()); i += 4) peak = std::max(peak, int(view.pixels[i]));
+    require(peak > 150, "advanced: linear HDR debug did not expose values above one");
+    view.settings.effect_view = 0;
+    component->surface.emission = 0.0f;
+    component->surface.roughness = 0.9f;
+    view.render(world, RenderMode::Lit);
+    require(view.pixels != color, "advanced: roughness had no effect");
+    component->surface.roughness = 0.12f;
+    component->surface.metallic = 1.0f;
+    view.render(world, RenderMode::Lit);
+    const auto metal = view.pixels;
+    component->surface.metallic = 0.0f;
+    view.render(world, RenderMode::Lit);
+    require(metal != view.pixels, "advanced: metallic had no effect");
+    component->surface.metallic = 0.0f;
+    component->surface.roughness = 0.45f;
+    view.render(world, RenderMode::Lit);
+    const auto noAo = view.pixels;
+    g.ao = Occlusion::Gtao;
+    view.render(world, RenderMode::Lit);
+    require(view.pixels != noAo, "advanced: AO had no effect");
+    g.ao = Occlusion::Off;
+    g.contact_shadows = true;
+    view.render(world, RenderMode::Lit);
+    require(view.pixels != noAo, "advanced: contact shadow had no effect");
+    g.contact_shadows = false;
+    g.soft_shadows = true;
+    world.sun().angular_diameter = 20.0f;
+    view.render(world, RenderMode::Lit);
+    const auto soft = view.pixels;
+    g.soft_shadows = false;
+    view.render(world, RenderMode::Lit);
+    require(soft != view.pixels, "advanced: PCSS had no effect");
+    g.aa = AntiAliasing::Taa;
+    view.render(world, RenderMode::Lit);
+    view.render(world, RenderMode::Lit);
+    g.aa = AntiAliasing::Off;
+    view.render(world, RenderMode::Lit);
+    require(view.pixels.size() == color.size(), "advanced: TAA resize failure");
+    g.bloom = true;
+    component->surface.emission = 4.0f;
+    view.render(world, RenderMode::Lit);
+    const auto bloom = view.pixels;
+    g.bloom = false;
+    view.render(world, RenderMode::Lit);
+    require(bloom != view.pixels, "advanced: bloom had no effect");
+    g.white_balance = 3200;
+    view.render(world, RenderMode::Lit);
+    const auto warm = view.pixels;
+    g.white_balance = 9000;
+    view.render(world, RenderMode::Lit);
+    require(warm != view.pixels, "advanced: white balance had no effect");
+    g.white_balance = 6500;
+    component->surface.emission = 0.0f;
+    component->surface.color_map = "missing.png";
+    world.asset_root = "does-not-exist";
+    view.render(world, RenderMode::Lit);
+    bool fallbackVisible = false;
+    for (const auto value : view.pixels) fallbackVisible |= value > 0;
+    require(fallbackVisible, "advanced: missing texture broke fallback");
+
+    // 地形高度之外，物理灯、天空光和相机与环境贴图旋转参数也属于场景。
+    auto& lights = world.lights();
+    lights.clear();
+    auto& light = world.addLight(LightType::Point, Vec3(0, 6, 0));
+    light.physical = true;
+    light.candela = 400.0f;
+    light.radius = 60.0f;
+    light.source_radius = 0.1f;
+    light.kelvin = 2700.0f;
+    const auto env = world.makeShadeEnv(Vec3(0, 1, 0));
+    require(std::fabs(env.lights[0].intensity - 400.0f) < 1e-3f, "advanced: physical light intensity");
+    const float at5 = physicalIlluminance(400, 5, 60, 0.1f);
+    const float at10 = physicalIlluminance(400, 10, 60, 0.1f);
+    require(std::fabs(at5 / at10 - 4.0f) < 0.01f, "advanced: inverse square response");
+    require(temperatureTint(2700).x > temperatureTint(2700).z, "advanced: warm temperature");
+    sun_physical:
+    world.sun().physical = true; world.sun().lux = 25000; world.sun().kelvin = 5600; world.sun().angular_diameter = 0.8f;
+    world.sky().independent = true; world.sky().skylight = 2.0f; world.sun().enabled = false;
+    const auto skyOnly = world.makeShadeEnv(Vec3());
+    require(maxComponent(skyOnly.ambient_sky) > 0.01f, "advanced: independent skylight unavailable");
+    g.hdr = false;
+    const auto saved = world.saveSceneToString();
+    World loaded;
+    require(loaded.init(16, 16, 1.0f) == 0, "advanced: second world init");
+    require(loaded.loadSceneFromString(saved) == 0, "advanced: v14 scene load failed");
+    const auto* loadedComp = loaded.actors().front()->getComponent<StaticMeshComponent>();
+    require(loaded.sun().physical && std::fabs(loaded.sun().lux - 25000) < 0.01f &&
+            std::fabs(loaded.sun().angular_diameter - 0.8f) < 0.01f && loaded.sky().independent &&
+            std::fabs(loaded.sky().skylight - 2.0f) < 0.01f && loaded.lights().front().physical &&
+            loadedComp && loadedComp->surface.pbr && loadedComp->surface.color_map == "missing.png",
+            "advanced: v14 lighting/material round trip failed");
+
+    // 静态探针：完整烘焙、取消、版本失效、序列化后重定位、局部重建。
+    world.probes.begin(world, Vec3(0, 2, 0), 18.0f);
+    require(world.probes.baking, "probe: did not begin");
+    for (int i = 0; i < 300 && world.probes.baking; ++i) world.probes.advance(world, 16);
+    require(world.probes.valid() && !world.probes.baking, "probe: baking did not finish");
+    float energy = 0;
+    for (const auto& p : world.probes.data) energy += p.diffuse.x + p.diffuse.y + p.diffuse.z;
+    require(energy > 0, "probe: no captured radiance");
+    const auto probeText = world.saveSceneToString();
+    World restored;
+    restored.init(16, 16, 1.0f);
+    require(restored.loadSceneFromString(probeText) == 0 && restored.probes.valid(), "probe: save round trip");
+    restored.actors().front()->setColor(Vec3(0.9f, 0.1f, 0.1f));
+    restored.probes.validate(restored);
+    require(restored.probes.stale, "probe: static change was not marked stale");
+    require(restored.makeShadeEnv(Vec3()).probes == nullptr, "probe: stale volume still used");
+    restored.probes.begin(restored, Vec3(0, 2, 0), 18.0f);
+    restored.probes.cancel();
+    require(!restored.probes.baking, "probe: cancel failed");
+    world.probes.begin(world, Vec3(0, 2, 0), 18.0f);
+    for (int i = 0; i < 300 && world.probes.baking; ++i) world.probes.advance(world, 16);
+    world.probes.begin(world, Vec3(0, 2, 0), 9.0f, true);
+    for (int i = 0; i < 300 && world.probes.baking; ++i) world.probes.advance(world, 16);
+    require(world.probes.valid(), "probe: local rebuild failed");
+    std::puts("Advanced: HDR/PBR, physical lights, independent sky, AO/contact/PCSS/TAA/Bloom, v14 maps and probes passed");
+}
+
 }  // namespace render_check
 
 int main(int argc, char** argv) {
@@ -261,11 +688,21 @@ int main(int argc, char** argv) {
         require(world.init(128, 128, 4.0f) == 0, "world init failed");
         world.terrain().reset(0);
         world.sun().enabled = true;
+        if (argc == 4 && std::string(argv[1]) == "--shader-check") {
+            checkShaderReload(world, view, argv[2], argv[3]);
+            return 0;
+        }
         checkZoom(world, view);
         checkReceivers(world, view);
         checkCascades(world, view);
         checkLights(world, view);
         checkViews(world, view);
+        checkCache(world, view);
+        checkSelection(world, view);
+        checkGraphics(world, view);
+        checkAdvanced();
+        checkSceneSwitch(world, view);
+        if (argc == 2 && std::string(argv[1]) == "--present") checkPresentation(world, view);
         if (argc == 2 && std::string(argv[1]) == "--capture") {
             view.save("render_lit.png");
             view.render(world, RenderMode::Cascades);

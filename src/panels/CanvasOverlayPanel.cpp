@@ -131,8 +131,16 @@ void CanvasOverlayPanel::drawSelf(core::Ui& ui) {
         } else if (mode == core::RenderMode::LocalVisibility || mode == core::RenderMode::LocalMap) {
             const int index = app_->selected_light_ >= 0 ? app_->selected_light_ : 0;
             hint += " / ";
-            hint += index < core::kLocalShadowSlots && index < static_cast<int>(app_->world_.lights().size())
-                ? trf(Str::RenderLightSlot, index + 1, index) : std::string(tr(Str::RenderNoSlot));
+            const auto& shadows = app_->render_result_.shadows;
+            switch (shadows.debug_selection) {
+                case core::ShadowSelection::Assigned:
+                    hint += trf(Str::RenderLightSlot, index + 1, shadows.debug_slot);
+                    break;
+                case core::ShadowSelection::Disabled: hint += tr(Str::ShadowDisabled); break;
+                case core::ShadowSelection::Invisible: hint += tr(Str::ShadowInvisible); break;
+                case core::ShadowSelection::Budget: hint += trf(Str::ShadowBudget, shadows.debug_score); break;
+                default: hint += tr(Str::RenderNoSlot); break;
+            }
         } else if ((mode >= core::RenderMode::SunVisibility && mode <= core::RenderMode::ShadowFilter) ||
                    (mode >= core::RenderMode::GlobalMap && mode <= core::RenderMode::GroundMap)) {
             if (!app_->render_result_.global_shadow) hint += std::string(" / ") + tr(Str::RenderNoSun);
@@ -157,12 +165,16 @@ void CanvasOverlayPanel::drawSelf(core::Ui& ui) {
         std::vector<std::string> lines = {
             trf(Str::RenderTiming, stats.cpu_ms, gpu.c_str()),
             trf(Str::RenderDraws, stats.draws, stats.triangles, stats.instances, stats.lights),
-            trf(Str::RenderShadows, stats.sun_maps, stats.local_faces, stats.readback_bytes / 1048576.0)
+            trf(Str::RenderShadows, stats.sun_maps, stats.local_faces, stats.readback_bytes / 1048576.0),
+            trf(Str::ShadowCache, stats.shadows.reused, stats.shadows.redrawn, stats.shadows.cold, stats.shadows.reassigned),
+            trf(Str::ShadowDirty, stats.shadows.projection, stats.shadows.geometry, stats.shadows.terrain, stats.shadows.forced)
         };
         if (stats.gpu_ms >= 0.0) {
             const double* times = stats.pass_ms;
             lines.push_back(trf(Str::RenderPasses, times[0], times[1], times[2]));
             lines.push_back(trf(Str::RenderLocalPasses, times[3], times[4], times[5]));
+            lines.push_back(formatString("AO/Contact/TAA %.2f / %.2f / %.2f ms  Blur/Resolve %.2f / %.2f ms",
+                times[5], times[6], times[7], times[8], times[10]));
         }
         int y = badge_y_ + badge_h_ + 12;
         for (const auto& line : lines) {

@@ -15,6 +15,7 @@
 #include <cstring>
 
 #include "diagnostics/Log.h"
+#include "render/ShaderManager.h"
 
 namespace cec {
 namespace core {
@@ -22,41 +23,6 @@ namespace core {
 namespace detail_uirenderer {
 
 const int kAtlasSize = 1024;
-
-const char* kUiShader = R"(
-struct VSIn
-{
-    float2 pos : POSITION;
-    float2 uv : TEXCOORD0;
-    float4 col : COLOR;
-};
-
-struct VSOut
-{
-    float4 pos : SV_POSITION;
-    float2 uv : TEXCOORD0;
-    float4 col : COLOR;
-};
-
-VSOut VS_Ui(VSIn v)
-{
-    VSOut o;
-    o.pos = float4(v.pos, 0.0, 1.0);  // CPU 端已换算成 NDC
-    o.uv = v.uv;
-    o.col = v.col;
-    return o;
-}
-
-Texture2D g_atlas : register(t0);
-SamplerState g_samp : register(s0);
-
-float4 PS_Ui(VSOut i) : SV_Target
-{
-    // 图集里是「白色 + 覆盖度 alpha」，颜色由顶点色提供
-    float4 t = g_atlas.Sample(g_samp, i.uv);
-    return float4(i.col.rgb, i.col.a * t.a);
-}
-)";
 
 template <typename T>
 void releasePtr(T*& ptr) {
@@ -190,14 +156,8 @@ bool UiRenderer::createPipelines() {
     auto* dev = static_cast<ID3D11Device*>(device_);
     ID3DBlob* vs_blob = nullptr;
     ID3DBlob* ps_blob = nullptr;
-    ID3DBlob* error = nullptr;
-    if (FAILED(D3DCompile(kUiShader, std::strlen(kUiShader), nullptr, nullptr, nullptr, "VS_Ui", "vs_5_0",
-                          D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &vs_blob, &error))) {
-        LOG_FILE_ERROR("UI: VS compile failed: {}",
-                       error ? static_cast<const char*>(error->GetBufferPointer()) : "unknown");
-        if (error) error->Release();
-        return false;
-    }
+    const ShaderManager shaders;
+    if (!shaders.load("VS_Ui", "vs_5_0", &vs_blob)) return false;
     if (FAILED(dev->CreateVertexShader(vs_blob->GetBufferPointer(), vs_blob->GetBufferSize(), nullptr,
                                        reinterpret_cast<ID3D11VertexShader**>(&vertex_shader_)))) {
         vs_blob->Release();
@@ -215,12 +175,7 @@ bool UiRenderer::createPipelines() {
     }
     vs_blob->Release();
 
-    if (FAILED(D3DCompile(kUiShader, std::strlen(kUiShader), nullptr, nullptr, nullptr, "PS_Ui", "ps_5_0",
-                          D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &ps_blob, &error))) {
-        LOG_FILE_ERROR("UI: PS compile failed");
-        if (error) error->Release();
-        return false;
-    }
+    if (!shaders.load("PS_Ui", "ps_5_0", &ps_blob)) return false;
     if (FAILED(dev->CreatePixelShader(ps_blob->GetBufferPointer(), ps_blob->GetBufferSize(), nullptr,
                                       reinterpret_cast<ID3D11PixelShader**>(&pixel_shader_)))) {
         ps_blob->Release();

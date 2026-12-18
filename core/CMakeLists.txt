@@ -33,11 +33,20 @@ add_library(cec_core SHARED
     src/script/ScriptValue.cpp
     src/platform/Window.cpp
     src/render/Camera.cpp
+    src/render/GraphicsSettings.cpp
+    src/render/Lighting.cpp
+    src/render/GpuMaterials.h
+    src/render/GpuEffects.h
     src/render/Image.cpp
     src/render/Mesh.cpp
     src/render/Rasterizer.cpp
     src/render/RasterizerGpu.cpp
     src/render/GpuProfiler.h
+    src/render/GpuOutputPass.h
+    src/render/ShaderManager.cpp
+    src/render/ShaderManager.h
+    src/render/ShadowManager.cpp
+    src/render/ShadowManager.h
     src/render/SceneRenderer.cpp
     src/render/Sun.cpp
     src/scene/Actor.cpp
@@ -57,6 +66,51 @@ add_library(cec_core SHARED
 )
 
 add_library(cec::core ALIAS cec_core)
+
+# D3D11 使用 DXBC。每个入口独立生成头文件，发布 DLL 无需再携带源文件。
+file(GLOB sdk_fxc_dirs "$ENV{ProgramFiles\(x86\)}/Windows Kits/10/bin/*/x64")
+list(SORT sdk_fxc_dirs COMPARE NATURAL ORDER DESCENDING)
+find_program(CEC_FXC fxc HINTS "$ENV{WindowsSdkVerBinPath}/x64" PATHS ${sdk_fxc_dirs} REQUIRED)
+set(shader_dir "${CMAKE_CURRENT_SOURCE_DIR}/shaders")
+set(shader_gen "${CMAKE_CURRENT_BINARY_DIR}/shaders")
+file(MAKE_DIRECTORY "${shader_gen}")
+set(shader_includes "")
+set(shader_entries "")
+function(cec_shader file entry profile)
+    set(source "${shader_dir}/${file}.hlsl")
+    set(deps "${source}" ${ARGN} "${CEC_FXC}")
+    set(header "${shader_gen}/${entry}.h")
+    add_custom_command(OUTPUT "${header}"
+        COMMAND "${CEC_FXC}" /nologo /O3 /T ${profile} /E ${entry} /Vn cec_${entry} /Fh "${header}" "${source}"
+        DEPENDS ${deps} VERBATIM COMMENT "HLSL ${file} / ${entry}")
+    target_sources(cec_core PRIVATE "${header}")
+    set(shader_includes "${shader_includes}#include \"${entry}.h\"\n" PARENT_SCOPE)
+    set(shader_entries "${shader_entries}    {\"${file}.hlsl\", \"${entry}\", \"${profile}\", cec_${entry}, sizeof(cec_${entry})},\n" PARENT_SCOPE)
+endfunction()
+set(common "${shader_dir}/Common.hlsli")
+set(shadows "${shader_dir}/Shadows.hlsli" "${shader_dir}/Surface.hlsli")
+target_link_libraries(cec_core PRIVATE windowscodecs ole32)
+cec_shader(Depth PS_Cutout ps_5_0 ${common})
+foreach(entry IN ITEMS Ambient Contact Temporal Display Bloom)
+    cec_shader(Effects ${entry} ps_5_0 ${common})
+endforeach()
+cec_shader(Mesh VS_Mesh vs_5_0 ${common} ${shadows})
+cec_shader(Mesh VS_MeshInstanced vs_5_0 ${common} ${shadows})
+cec_shader(Mesh PS_Mesh ps_5_0 ${common} ${shadows})
+cec_shader(Depth VS_Shadow vs_5_0 ${common})
+cec_shader(Depth VS_ShadowInstanced vs_5_0 ${common})
+cec_shader(Line VS_Line vs_5_0 ${common})
+cec_shader(Line PS_Line ps_5_0 ${common})
+cec_shader(Sky VS_Sky vs_5_0 ${common})
+cec_shader(Sky PS_Sky ps_5_0 ${common})
+cec_shader(Output VS vs_5_0)
+cec_shader(Output Copy ps_5_0)
+cec_shader(Output Fxaa ps_5_0)
+cec_shader(Ui VS_Ui vs_5_0)
+cec_shader(Ui PS_Ui ps_5_0)
+file(CONFIGURE OUTPUT "${shader_gen}/ShaderPack.inc" CONTENT
+    "${shader_includes}\nstatic const Program programs[] = {\n${shader_entries}};\n" @ONLY)
+target_include_directories(cec_core PRIVATE "${shader_gen}" "${CMAKE_CURRENT_SOURCE_DIR}/src")
 
 # 构建 DLL 时由导出宏切换成 dllexport；使用方不定义，自动走 dllimport。
 target_compile_definitions(cec_core PRIVATE CEC_CORE_EXPORTS)

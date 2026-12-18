@@ -1,4 +1,5 @@
 #include "render/Rasterizer.h"
+#include "render/Lighting.h"
 
 #include <algorithm>
 #include <cmath>
@@ -639,13 +640,14 @@ Vec3 Rasterizer::shade(const Vec3& world_pos, const Vec3& normal, const Vec3& al
             if (dist2 > radius * radius || dist2 < 1e-10f) continue;
             float dist = std::sqrt(dist2);
             l = delta * (1.0f / dist);
-            falloff = std::pow(std::max(0.0f, 1.0f - dist / radius), atten);
+            falloff = light.physical ? physicalIlluminance(1.0f, dist, radius, light.source_radius)
+                                     : std::pow(std::max(0.0f, 1.0f - dist / radius), atten);
             if (light.type == LightType::Spot) {
                 const float dir_len = length(light.direction);
                 const Vec3 dir = dir_len > 1e-5f ? light.direction * (1.0f / dir_len) : Vec3(0.0f, -1.0f, 0.0f);
                 const float half_angle = clampf(light.cone_angle, 1.0f, 89.0f) * kDegToRad;
                 const float cos_outer = std::cos(half_angle);
-                const float cos_inner = std::cos(half_angle * 0.75f);
+                const float cos_inner = std::cos(light.physical ? std::min(half_angle - 0.001f, light.inner_cone * kDegToRad) : half_angle * 0.75f);
                 const float cos_theta = dot(-l, dir);
                 spot_factor = smoothstepf((cos_theta - cos_outer) / std::max(1e-4f, cos_inner - cos_outer));
             }

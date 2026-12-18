@@ -55,8 +55,8 @@ struct AppOptions {
     Lang lang = "zh";
     bool lang_explicit = false;  // 命令行显式指定语言时不跟随系统
     float bench_seconds = 0.0f;  // >0 时取消帧率限制，跑指定秒数后输出帧耗时统计并退出
-    int antialias = 1;           // 0 关闭 FXAA，便于对比与排查
-    float target_fps = 60.0f;    // 帧率上限（默认 60；--fps 可调）
+    int antialias = -1;          // 未指定时使用本地偏好
+    float target_fps = -1.0f;    // 0 不限帧，负值使用本地偏好
     bool ui_gdi = false;          // 强制用 GDI 画 UI（默认走 GPU）
     float camera_distance = 0.0f;  // >0 时覆盖初始相机距离（QA/截图用）
     float camera_target[3] = {0.0f, 0.0f, 0.0f};
@@ -353,8 +353,12 @@ private:
     bool show_light_gizmos_ = true;
     bool scene_overview_expanded_ = true;
     bool show_contours_ = true;
-    bool show_antialias_ = true;
+    core::GraphicsSettings graphics_;
+    core::GraphicsSettings effectiveGraphics() const;
+    void setAntialiasEnabled(bool enabled);
+    std::string pending_screenshot_;
     int render_mode_ = 0;
+    int effect_view_ = 0;
     bool show_render_stats_ = false;
     core::SceneRenderResult render_result_;
     core::SceneRenderResult play_render_result_;
@@ -439,6 +443,7 @@ private:
     core::FrameBuffer play_frame_;
     core::Rasterizer play_rasterizer_;
     core::Ui play_ui_;
+    core::UiRenderer play_ui_renderer_;
     core::InputState play_input_;
     EditorCamera play_camera_;
     std::vector<std::string> map_label_storage_;

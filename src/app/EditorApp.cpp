@@ -156,7 +156,6 @@ int EditorApp::init(const AppOptions& options) {
     }
     initial_tool = initial_tool < 0 ? 0 : (initial_tool > 2 ? 2 : initial_tool);
     tool_ = static_cast<ToolMode>(initial_tool);
-    show_antialias_ = options_.antialias != 0;
     if (interactive_mode_ && settings_.loaded) {
         object_category_ = static_cast<ObjectCategory>(std::clamp(settings_.object_category, 0, 2));
         show_regions_ = settings_.show_regions;
@@ -186,6 +185,9 @@ int EditorApp::init(const AppOptions& options) {
 int EditorApp::destroy() {
     if (interactive_mode_) saveSettings();
     endRunSession();
+    ui_.setGpuRenderer(nullptr);
+    window_.setUiOverlay(nullptr);
+    ui_renderer_.shutdown();
     ui_.destroy();
     world_.destroy();
     window_.destroy();
@@ -209,17 +211,21 @@ using namespace detail_editorapp;
 int EditorApp::run() {
     const bool screenshot_mode = !options_.screenshot_path.empty();
     const bool bench_mode = options_.bench_seconds > 0.0f;
-    const double target_frame_ms = 1000.0 / std::max(30.0f, options_.target_fps);
     auto next_frame = std::chrono::steady_clock::now();
-
+    int previous_limit = -1;
     std::vector<float> bench_samples;
     auto bench_start = std::chrono::steady_clock::now();
     if (bench_mode) bench_samples.reserve(4096);
 
     while (true) {
-        // 帧节奏：在帧起始处按目标帧率节流。放在 present 之前而不是之后，
-        // 这样开启 vsync 时也会被限制到 target_fps（高刷新率屏幕同样稳定在 60）。
-        if (!bench_mode) {
+        const auto graphics = effectiveGraphics();
+        window_.setVSync(graphics.vsync);
+        if (graphics.fps_limit != previous_limit) {
+            next_frame = std::chrono::steady_clock::now();
+            previous_limit = graphics.fps_limit;
+        }
+        if (graphics.fps_limit > 0) {
+            const double target_frame_ms = 1000.0 / graphics.fps_limit;
             const auto now = std::chrono::steady_clock::now();
             if (next_frame > now) {
                 const double remain_ms =
@@ -237,9 +243,15 @@ int EditorApp::run() {
         }
         auto frame_start = std::chrono::steady_clock::now();
         if (!window_.pump(&input_)) break;
+        if (ui_.usingGpu() && !window_.backbufferView()) {
+            ui_.setGpuRenderer(nullptr);
+            window_.setUiOverlay(nullptr);
+            ui_renderer_.shutdown();
+        }
         const float frame_dt = core::clampf(input_.delta_time, 0.0f, 0.1f);
         updateScreenLogs(frame_dt);
         if (run_mode_ != RunMode::None) world_.update(frame_dt);
+        if (world_.probes.baking) world_.probes.advance(world_, 2);
         if (run_mode_ == RunMode::Play) updatePlayWindow();
 
         if (interactive_mode_) {
@@ -276,7 +288,12 @@ int EditorApp::run() {
 
         t_stage = std::chrono::steady_clock::now();
         render_ms_ = static_cast<float>(elapsedMs(frame_start));
-        window_.present();
+        const bool presented = window_.present(render_result_.direct, !pending_screenshot_.empty());
+        if (!pending_screenshot_.empty()) {
+            if (presented) exportScreenshot(pending_screenshot_);
+            else LOG_FILE_ERROR("Screenshot capture failed");
+            pending_screenshot_.clear();
+        }
         if (bench_mode) bench_ms_present_.push_back(static_cast<float>(elapsedMs(t_stage)));
 
         // 本帧 CPU 耗时（含渲染 + UI + 呈现），基准与节奏控制都用这个值。
@@ -765,7 +782,7 @@ void EditorApp::handleInput() {
         if (shortcuts_.pressed(ShortcutAction::BrushShrink, input_)) brush_radius_ = std::max(2.0f, brush_radius_ - 3.0f);
         if (shortcuts_.pressed(ShortcutAction::BrushGrow, input_)) brush_radius_ = std::min(120.0f, brush_radius_ + 3.0f);
         if (shortcuts_.pressed(ShortcutAction::Focus, input_) && hover_valid_) camera_.focus(hover_point_, camera_.distance);
-        if (shortcuts_.pressed(ShortcutAction::Screenshot, input_)) exportScreenshot("screenshot.png");
+        if (shortcuts_.pressed(ShortcutAction::Screenshot, input_)) pending_screenshot_ = "screenshot.png";
         if (shortcuts_.pressed(ShortcutAction::ToggleLanguage, input_)) {
             const int count = languageCount();
             if (count > 0) {

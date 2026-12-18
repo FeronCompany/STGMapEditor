@@ -83,7 +83,12 @@ if(BUILD_TESTING)
     target_link_libraries(stg_render_check PRIVATE cec::core)
     set_target_properties(stg_render_check PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
     add_test(NAME render_d3d11 COMMAND stg_render_check)
-    set_tests_properties(render_d3d11 PROPERTIES LABELS "gpu" TIMEOUT 180)
+    set(bad_shader_dir "${CMAKE_CURRENT_BINARY_DIR}/tests/invalid_shaders")
+    configure_file(core/shaders/Output.hlsl "${bad_shader_dir}/Output.hlsl" COPYONLY)
+    file(GENERATE OUTPUT "${bad_shader_dir}/Mesh.hlsl" CONTENT "#error expected_shader_reload_failure\n")
+    add_test(NAME render_shader_reload COMMAND stg_render_check --shader-check
+        "${CMAKE_CURRENT_SOURCE_DIR}/core/shaders" "${bad_shader_dir}")
+    set_tests_properties(render_d3d11 render_shader_reload PROPERTIES LABELS "gpu" TIMEOUT 180)
 endif()
 
 # 默认主题配置随程序一起输出；主题以配置文件为插件，运行时可继续向 themes/ 目录增删。

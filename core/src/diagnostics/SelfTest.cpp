@@ -180,6 +180,8 @@ int runCoreSelfTest() {
         spot_light.direction = Vec3(0.0f, 0.0f, -1.0f);
         spot_light.cone_angle = 42.0f;
         spot_light.attenuation = 1.25f;
+        spot_light.cast_shadows = false;
+        spot_light.shadow_priority = 3.25f;
         Light& dir_light = world.addLight(LightType::Directional, Vec3(4.0f, 24.0f, 6.0f));
         dir_light.attenuation = 0.75f;
         check(world.saveScene(path) == 0, "scene saved");
@@ -223,7 +225,9 @@ int runCoreSelfTest() {
         for (size_t i = 0; light_params_ok && i < loaded.lights().size(); ++i) {
             const Light& a = loaded.lights()[i];
             const Light& b = world.lights()[i];
-            light_params_ok = a.type == b.type && std::fabs(a.cone_angle - b.cone_angle) < 0.01f &&
+            light_params_ok = a.type == b.type && a.cast_shadows == b.cast_shadows &&
+                              std::fabs(a.shadow_priority - b.shadow_priority) < 0.01f && a.runtime_id != b.runtime_id &&
+                              std::fabs(a.cone_angle - b.cone_angle) < 0.01f &&
                               std::fabs(a.attenuation - b.attenuation) < 0.01f &&
                               std::fabs(a.direction.z - b.direction.z) < 0.01f;
         }
@@ -234,6 +238,17 @@ int runCoreSelfTest() {
             diff = std::max(diff, std::fabs(loaded.terrain().heights()[i] - world.terrain().heights()[i]));
         }
         check(diff < 0.01f, "heights restored within tolerance");
+
+        // v12 灯光记录在带引号的名称后结束，没有投影属性。
+        std::string legacy = world.saveSceneToString();
+        legacy.replace(0, legacy.find('\n'), "cec_scene 12");
+        legacy.resize(legacy.rfind("\nlights ") + 1);
+        legacy += "lights 1\nspot 0 9 2 0 -1 0 1 1 1 2 40 30 2 \"Old lamp\"\n";
+        const auto generation = loaded.sceneGeneration();
+        check(loaded.loadSceneFromString(legacy) == 0 && loaded.lights().size() == 1 &&
+              loaded.lights().front().name == "Old lamp" && loaded.lights().front().cast_shadows &&
+              loaded.lights().front().shadow_priority == 1.0f && loaded.sceneGeneration() != generation,
+              "v12 light defaults and new scene generation");
     }
 
     // --- legacy v5 scene compatibility --------------------------------------

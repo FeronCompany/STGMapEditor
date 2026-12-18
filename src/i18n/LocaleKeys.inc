@@ -273,5 +273,18 @@ const char* const kStrKeys[kStrCount] = {
     "RenderDensity", "RenderBias", "RenderFilter", "RenderLocalShadow", "RenderTiles", "RenderGlobalMap", "RenderNearMap",
     "RenderGroundMap", "RenderLocalMap", "RenderNoSun", "RenderNoSlot", "RenderGroundFallback", "RenderLightSlot",
     "RenderDraws", "RenderShadows", "RenderTiming", "RenderPasses", "RenderLocalPasses",
+    "GraphicsTitle", "GraphicsPreset", "GraphicsScale", "GraphicsAA", "GraphicsSun", "GraphicsLocal", "GraphicsExposure",
+    "GraphicsFps", "GraphicsSync", "GraphicsClouds", "GraphicsFog", "GraphicsLow", "GraphicsMedium", "GraphicsHigh",
+    "GraphicsUltra", "GraphicsCustom", "GraphicsOff", "GraphicsGlobal", "GraphicsNear", "GraphicsGround",
+    "GraphicsUnlimited", "GraphicsActive", "GraphicsFallback", "GraphicsQuality", "GraphicsDisplay", "GraphicsHint",
+    "LightCastShadows", "LightShadowPriority", "ShadowDisabled", "ShadowInvisible", "ShadowBudget", "ShadowCache", "ShadowDirty",
+    "GraphicsEffectMode", "GraphicsEffectNone", "GraphicsEffectAO", "GraphicsEffectContact", "GraphicsEffectLinear",
+    "GraphicsEffectIndirect", "GraphicsEffectMotion", "GraphicsHdr", "GraphicsBloom", "GraphicsAo", "GraphicsSoftShadows",
+    "GraphicsContact", "GraphicsIndirect", "GraphicsReflections", "GraphicsWhiteBalance", "GraphicsAoRadius", "GraphicsContactRange",
+    "GraphicsOn", "MaterialHeader", "MaterialPBR", "MaterialMetallic", "MaterialRoughness", "MaterialOcclusion", "MaterialEmission",
+    "MaterialCutoff", "MaterialColorMap", "MaterialNormalMap", "MaterialORMMap", "MaterialBakeStatic", "PhysicsHeader",
+    "PhysicsEnabled", "PhysicsCandela", "PhysicsKelvin", "PhysicsSourceRadius", "PhysicsInnerCone", "PhysicsLux", "SunDiameter",
+    "SkyIndependent", "SkyStrength", "SkyRotation", "SkyEnvironmentMap", "ProbeHeader", "ProbeBake", "ProbeBakeLocal", "ProbeCancel",
+    "ProbeReady", "ProbeStale", "ProbeMissing", "ProbeProgress",
 };
 

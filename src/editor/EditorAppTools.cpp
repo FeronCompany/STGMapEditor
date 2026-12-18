@@ -563,7 +563,9 @@ void EditorApp::exportRenderStats() {
     std::ofstream out(path);
     out.imbue(std::locale::classic());
     out << "viewport,frame,width,height,mode,draws,triangles,instances,lights,sun_maps,local_faces,readback_bytes,"
-           "cpu_ms,gpu_ms,global_ms,near_ms,ground_ms,local_ms,scene_ms,resolve_ms\n";
+           "cpu_ms,gpu_ms,global_ms,near_ms,ground_ms,local_ms,scene_ms,ambient_ms,contact_ms,temporal_ms,bloom_ms,display_ms,resolve_ms,"
+           "shadow_reused,shadow_redrawn,cold,projection,geometry,terrain,reassigned,forced,"
+           "slot0_light,slot1_light,slot2_light,slot3_light,debug_slot,debug_selection,debug_score\n";
     auto write = [&](const char* name, const core::RenderProfile& stats) {
         out << name << ',' << stats.frame << ',' << stats.width << ',' << stats.height << ','
             << static_cast<int>(stats.mode) << ',' << stats.draws << ',' << stats.triangles << ',' << stats.instances
@@ -574,7 +576,11 @@ void EditorApp::exportRenderStats() {
             out << ',';
             if (stats.gpu_ms >= 0.0) out << ms;
         }
-        out << '\n';
+        const auto& s = stats.shadows;
+        out << ',' << s.reused << ',' << s.redrawn << ',' << s.cold << ',' << s.projection << ',' << s.geometry
+            << ',' << s.terrain << ',' << s.reassigned << ',' << s.forced;
+        for (int index : s.lights) out << ',' << index;
+        out << ',' << s.debug_slot << ',' << static_cast<int>(s.debug_selection) << ',' << s.debug_score << '\n';
     };
     write("editor", render_result_.profile);
     if (play_window_.handle() && play_render_result_.profile.frame) write("play", play_render_result_.profile);

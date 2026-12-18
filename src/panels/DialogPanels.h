@@ -77,7 +77,17 @@ private:
     EditorApp* app_ = nullptr;
     core::UiLabel* title_label_ = nullptr;
     core::UiSeparator* sep_ = nullptr;
-    core::UiButton* nav_btns_[3] = {};
+    core::UiButton* nav_btns_[4] = {};
+    enum GraphicsRow { Preset, Scale, AA, Sun, Local, Exposure, Fps, EffectView, Hdr, Bloom, Ao, Soft, Contact,
+                       Indirect, Reflections, WhiteBalance, AoRadius, ContactRange, GraphicsRows };
+    int graphics_indices_[GraphicsRows] = {};
+    int displayed_indices_[GraphicsRows] = {};
+    core::UiLabel* graphics_labels_[GraphicsRows] = {};
+    core::UiDropdown* graphics_lists_[GraphicsRows] = {};
+    core::UiCheckbox* graphics_checks_[3] = {};
+    core::UiLabel* graphics_status_ = nullptr;
+    void changeGraphics(int row, int index);
+    void layoutGraphics(core::Ui& ui, int x, int y, int w, int h);
     core::UiCheckbox* antialias_check_ = nullptr;
     core::UiLabel* render_mode_label_ = nullptr;
     core::UiDropdown* render_mode_ = nullptr;

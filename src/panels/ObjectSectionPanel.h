@@ -49,6 +49,18 @@ private:
     core::UiNumberField* scale_fields_[3] = {};
     core::UiHeader* header_color_ = nullptr;
     core::UiColorPicker* obj_picker_ = nullptr;
+    core::UiHeader* header_material_ = nullptr;
+    core::UiCheckbox* mat_pbr_box_ = nullptr;
+    core::UiCheckbox* mat_bake_box_ = nullptr;
+    core::UiSlider* mat_metallic_ = nullptr;
+    core::UiSlider* mat_roughness_ = nullptr;
+    core::UiSlider* mat_occlusion_ = nullptr;
+    core::UiSlider* mat_emission_ = nullptr;
+    core::UiSlider* mat_cutoff_ = nullptr;
+    core::UiTextField* mat_color_field_ = nullptr;
+    core::UiTextField* mat_normal_field_ = nullptr;
+    core::UiTextField* mat_orm_field_ = nullptr;
+    std::string mat_color_text_, mat_normal_text_, mat_orm_text_;
     core::UiButton* delete_btn_ = nullptr;
 
     std::string obj_name_edit_;

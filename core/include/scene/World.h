@@ -9,6 +9,7 @@
 #include "scene/StaticMeshComponent.h"
 #include "scene/RegionMap.h"
 #include "render/Rasterizer.h"
+#include "render/Lighting.h"
 #include "scene/Terrain.h"
 
 namespace cec {
@@ -24,6 +25,9 @@ public:
     int destroy();
 
     int buildDemoScene(int seed);
+    unsigned long long sceneGeneration() const { return scene_generation_; }
+    ProbeVolume probes;
+    std::string asset_root;  // 由宿主提供的工程目录，不序列化。
 
     Terrain& terrain() { return terrain_; }
     const Terrain& terrain() const { return terrain_; }
@@ -95,6 +99,7 @@ private:
     Aabb boundsAtPosition(const Actor& actor, const Vec3& position) const;
     bool collidesWithOtherActor(const Actor& actor, const Vec3& position) const;
 
+    unsigned long long scene_generation_ = nextRenderId();
     Terrain terrain_;
     RegionMap region_map_;
     bool paused_ = false;

@@ -161,6 +161,12 @@ LightSectionPanel::LightSectionPanel(EditorApp* app) : app_(app) {
         static_cast<core::UiSlider*>(addChild(std::make_unique<core::UiSlider>(nullptr, 0.25f, 4.0f)));
     light_cone_slider_ =
         static_cast<core::UiSlider*>(addChild(std::make_unique<core::UiSlider>(nullptr, 5.0f, 80.0f)));
+    cast_shadow_box_ = static_cast<core::UiCheckbox*>(addChild(std::make_unique<core::UiCheckbox>("", true)));
+    cast_shadow_box_->setOnChange([this](bool enabled) {
+        if (auto* light = selectedLight()) light->cast_shadows = enabled;
+    });
+    shadow_priority_slider_ =
+        static_cast<core::UiSlider*>(addChild(std::make_unique<core::UiSlider>(nullptr, 0.25f, 4.0f)));
 
     header_light_direction_ = static_cast<core::UiHeader*>(addChild(std::make_unique<core::UiHeader>("")));
     for (int i = 0; i < 3; ++i) {
@@ -188,6 +194,38 @@ LightSectionPanel::LightSectionPanel(EditorApp* app) : app_(app) {
 
     show_gizmos_box_ = static_cast<core::UiCheckbox*>(addChild(std::make_unique<core::UiCheckbox>("", false)));
     show_gizmos_box_->setOnChange([this](bool value) { app_->show_light_gizmos_ = value; });
+
+    sun_physical_box_ = static_cast<core::UiCheckbox*>(addChild(std::make_unique<core::UiCheckbox>("", false)));
+    sun_physical_box_->setOnChange([this](bool value) { app_->world_.sun().physical = value; });
+    sun_lux_slider_ = static_cast<core::UiSlider*>(addChild(std::make_unique<core::UiSlider>(nullptr, 1000.0f, 100000.0f)));
+    sun_kelvin_slider_ = static_cast<core::UiSlider*>(addChild(std::make_unique<core::UiSlider>(nullptr, 2000.0f, 12000.0f)));
+    sun_diameter_slider_ = static_cast<core::UiSlider*>(addChild(std::make_unique<core::UiSlider>(nullptr, 0.1f, 10.0f)));
+    light_physical_box_ = static_cast<core::UiCheckbox*>(addChild(std::make_unique<core::UiCheckbox>("", false)));
+    light_physical_box_->setOnChange([this](bool value) { if (auto* l = selectedLight()) l->physical = value; });
+    light_candela_slider_ = static_cast<core::UiSlider*>(addChild(std::make_unique<core::UiSlider>(nullptr, 1.0f, 5000.0f)));
+    light_kelvin_slider_ = static_cast<core::UiSlider*>(addChild(std::make_unique<core::UiSlider>(nullptr, 2000.0f, 12000.0f)));
+    light_source_slider_ = static_cast<core::UiSlider*>(addChild(std::make_unique<core::UiSlider>(nullptr, 0.01f, 2.0f)));
+    light_inner_cone_slider_ = static_cast<core::UiSlider*>(addChild(std::make_unique<core::UiSlider>(nullptr, 1.0f, 80.0f)));
+    sky_independent_box_ = static_cast<core::UiCheckbox*>(addChild(std::make_unique<core::UiCheckbox>("", false)));
+    sky_independent_box_->setOnChange([this](bool value) { app_->world_.sky().independent = value; });
+    sky_strength_slider_ = static_cast<core::UiSlider*>(addChild(std::make_unique<core::UiSlider>(nullptr, 0.0f, 4.0f)));
+    sky_rotation_slider_ = static_cast<core::UiSlider*>(addChild(std::make_unique<core::UiSlider>(nullptr, 0.0f, 360.0f)));
+    sky_env_field_ = static_cast<core::UiTextField*>(addChild(std::make_unique<core::UiTextField>(&sky_env_edit_)));
+    sky_env_field_->setOnChange([this](const std::string& value) { app_->world_.sky().environment_map = value; });
+    header_probe_ = static_cast<core::UiHeader*>(addChild(std::make_unique<core::UiHeader>("")));
+    probe_bake_button_ = static_cast<core::UiButton*>(addChild(std::make_unique<core::UiButton>("")));
+    probe_bake_button_->setOnClick([this]() {
+        auto& world = app_->world_;
+        world.probes.begin(world, app_->camera_.target, std::max(world.terrain().sizeX(), world.terrain().sizeZ()) * 0.45f);
+    });
+    probe_local_button_ = static_cast<core::UiButton*>(addChild(std::make_unique<core::UiButton>("")));
+    probe_local_button_->setOnClick([this]() {
+        auto& world = app_->world_;
+        world.probes.begin(world, app_->camera_.target, std::min(world.terrain().sizeX(), world.terrain().sizeZ()) * 0.15f, true);
+    });
+    probe_cancel_button_ = static_cast<core::UiButton*>(addChild(std::make_unique<core::UiButton>("")));
+    probe_cancel_button_->setOnClick([this]() { app_->world_.probes.cancel(); });
+    probe_status_ = static_cast<core::UiLabel*>(addChild(std::make_unique<core::UiLabel>("", 11)));
 }
 
 core::Light* LightSectionPanel::selectedLight() {
@@ -290,6 +328,8 @@ void LightSectionPanel::drawSelf(core::Ui& ui) {
     light_radius_slider_->visible = has_selected;
     light_attenuation_slider_->visible = has_selected;
     light_cone_slider_->visible = is_spot;
+    cast_shadow_box_->visible = has_selected;
+    shadow_priority_slider_->visible = has_selected && light->cast_shadows;
     header_light_direction_->visible = has_dir;
     for (int i = 0; i < 3; ++i) light_dir_fields_[i]->visible = has_dir;
     hint_light_gizmo_->visible = has_selected;
@@ -297,6 +337,18 @@ void LightSectionPanel::drawSelf(core::Ui& ui) {
     for (int i = 0; i < 4; ++i) light_swatches_[i]->visible = has_selected;
     light_picker_->visible = has_selected;
     delete_light_button_->visible = has_selected;
+    const bool sun_physical = app_->world_.sun().physical;
+    const bool sky_independent = app_->world_.sky().independent;
+    sun_physical_box_->visible = sun_selected;
+    sun_lux_slider_->visible = sun_selected && sun_physical;
+    sun_kelvin_slider_->visible = sun_selected && sun_physical;
+    sun_diameter_slider_->visible = sun_selected && sun_physical;
+    light_physical_box_->visible = has_selected;
+    light_candela_slider_->visible = has_selected && light->physical;
+    light_kelvin_slider_->visible = has_selected && light->physical;
+    light_source_slider_->visible = has_selected && light->physical;
+    light_inner_cone_slider_->visible = has_selected && light->physical && is_spot;
+    probe_bake_button_->visible = probe_local_button_->visible = probe_cancel_button_->visible = true;
 
     if (sun_selected) {
         // 太阳参数面板：展示位置与物体/光源属性面板一致（位于光源列表/类型下方）。
@@ -379,6 +431,18 @@ void LightSectionPanel::drawSelf(core::Ui& ui) {
         sun_picker_->setColor(&app_->world_.sun().color);
         cy += 22;
 
+        auto& sun = app_->world_.sun();
+        sun_physical_box_->setLabel(tr(Str::PhysicsEnabled));
+        sun_physical_box_->setValue(sun.physical);
+        sun_physical_box_->setBounds(cx, cy, cw, 18); cy += 22;
+        if (sun.physical) {
+            sun_lux_slider_->setBounds(cx, cy, cw, 26); sun_lux_slider_->setLabel(tr(Str::PhysicsLux));
+            sun_lux_slider_->setRange(1000.0f, 100000.0f); sun_lux_slider_->setValue(&sun.lux); cy += 28;
+            sun_kelvin_slider_->setBounds(cx, cy, cw, 26); sun_kelvin_slider_->setLabel(tr(Str::PhysicsKelvin));
+            sun_kelvin_slider_->setRange(2000.0f, 12000.0f); sun_kelvin_slider_->setValue(&sun.kelvin); cy += 28;
+            sun_diameter_slider_->setBounds(cx, cy, cw, 26); sun_diameter_slider_->setLabel(tr(Str::SunDiameter));
+            sun_diameter_slider_->setRange(0.1f, 10.0f); sun_diameter_slider_->setValue(&sun.angular_diameter); cy += 28;
+        }
         delete_sun_button_->setBounds(cx, cy, cw, 22);
         delete_sun_button_->setLabel(tr(Str::ButtonDeleteSun));
         cy += 30;
@@ -434,6 +498,33 @@ void LightSectionPanel::drawSelf(core::Ui& ui) {
         light_attenuation_slider_->setValue(&light->attenuation);
         cy += 32;
 
+        cast_shadow_box_->setBounds(cx, cy, cw, 20);
+        cast_shadow_box_->setLabel(tr(Str::LightCastShadows));
+        cast_shadow_box_->setValue(light->cast_shadows);
+        cy += 24;
+        if (light->cast_shadows) {
+            shadow_priority_slider_->setBounds(cx, cy, cw, 30);
+            shadow_priority_slider_->setLabel(tr(Str::LightShadowPriority));
+            shadow_priority_slider_->setValue(&light->shadow_priority);
+            cy += 32;
+        }
+        light_physical_box_->setLabel(tr(Str::PhysicsEnabled));
+        light_physical_box_->setValue(light->physical);
+        light_physical_box_->setBounds(cx, cy, cw, 20); cy += 24;
+        if (light->physical) {
+            light_candela_slider_->setBounds(cx, cy, cw, 26); light_candela_slider_->setLabel(tr(Str::PhysicsCandela));
+            light_candela_slider_->setRange(1.0f, 5000.0f); light_candela_slider_->setValue(&light->candela); cy += 28;
+            light_kelvin_slider_->setBounds(cx, cy, cw, 26); light_kelvin_slider_->setLabel(tr(Str::PhysicsKelvin));
+            light_kelvin_slider_->setRange(2000.0f, 12000.0f); light_kelvin_slider_->setValue(&light->kelvin); cy += 28;
+            light_source_slider_->setBounds(cx, cy, cw, 26); light_source_slider_->setLabel(tr(Str::PhysicsSourceRadius));
+            light_source_slider_->setRange(0.01f, 2.0f); light_source_slider_->setValue(&light->source_radius); cy += 28;
+            if (is_spot) {
+                light_inner_cone_slider_->setBounds(cx, cy, cw, 26);
+                light_inner_cone_slider_->setLabel(tr(Str::PhysicsInnerCone));
+                light_inner_cone_slider_->setRange(1.0f, 80.0f); light_inner_cone_slider_->setValue(&light->inner_cone); cy += 28;
+            }
+        }
+
         if (is_spot) {
             light_cone_slider_->setBounds(cx, cy, cw, 30);
             light_cone_slider_->setLabel(tr(Str::SliderLightCone));
@@ -475,6 +566,10 @@ void LightSectionPanel::drawSelf(core::Ui& ui) {
     // 天空效果（含云层）：整体添加/删除；选中地图上的云朵图标后才展示云层参数面板。
     const bool has_sky = app_->world_.sky().enabled;
     const bool sky_selected = has_sky && app_->sky_selected_;
+    sky_independent_box_->visible = sky_selected;
+    sky_strength_slider_->visible = sky_selected && sky_independent;
+    sky_rotation_slider_->visible = sky_selected;
+    sky_env_field_->visible = sky_selected;
     header_sky_->visible = true;
     add_sky_button_->visible = !has_sky;
     hint_sky_pick_->visible = has_sky && !sky_selected;
@@ -539,10 +634,32 @@ void LightSectionPanel::drawSelf(core::Ui& ui) {
         cloud_picker_->setColor(&clouds.color);
         cy += 22;
 
+        auto& sky = app_->world_.sky();
+        sky_independent_box_->setLabel(tr(Str::SkyIndependent));
+        sky_independent_box_->setValue(sky.independent); sky_independent_box_->setBounds(cx, cy, cw, 18); cy += 22;
+        if (sky.independent) {
+            sky_strength_slider_->setBounds(cx, cy, cw, 26); sky_strength_slider_->setLabel(tr(Str::SkyStrength));
+            sky_strength_slider_->setRange(0.0f, 4.0f); sky_strength_slider_->setValue(&sky.skylight); cy += 28;
+        }
+        sky_rotation_slider_->setBounds(cx, cy, cw, 26); sky_rotation_slider_->setLabel(tr(Str::SkyRotation));
+        sky_rotation_slider_->setRange(0.0f, 360.0f); sky_rotation_slider_->setValue(&sky.rotation); cy += 28;
+        ui.text(cx, cy + 2, tr(Str::SkyEnvironmentMap), theme::palette().text_dim, 11);
+        sky_env_edit_ = sky.environment_map;
+        sky_env_field_->setBounds(cx + 76, cy, cw - 76, 18); cy += 24;
         delete_sky_button_->setBounds(cx, cy, cw, 22);
         delete_sky_button_->setLabel(tr(Str::ButtonDeleteSky));
         cy += 30;
     }
+    header_probe_->setBounds(cx, cy, cw, 0); header_probe_->setText(tr(Str::ProbeHeader)); cy += 18;
+    const int half = (cw - 6) / 2;
+    probe_bake_button_->setBounds(cx, cy, half, 22); probe_bake_button_->setLabel(tr(Str::ProbeBake));
+    probe_cancel_button_->setBounds(cx + half + 6, cy, half - half / 2, 22); probe_cancel_button_->setLabel(tr(Str::ProbeCancel)); cy += 26;
+    probe_local_button_->setBounds(cx, cy, half, 22); probe_local_button_->setLabel(tr(Str::ProbeBakeLocal));
+    probe_status_->setBounds(cx + half + 6, cy + 2, cw - half - 6, 0);
+    auto& probes = app_->world_.probes;
+    probe_status_->setText(probes.baking ? trf(Str::ProbeProgress, probes.progress * 100 / core::ProbeVolume::count)
+        : probes.stale ? tr(Str::ProbeStale) : probes.valid() ? tr(Str::ProbeReady) : tr(Str::ProbeMissing));
+    cy += 30;
 
     show_gizmos_box_->setBounds(cx, app_->left_panel_.y + app_->left_panel_.h - 28, cw, 18);
     show_gizmos_box_->setLabel(tr(Str::CheckShowGizmos));

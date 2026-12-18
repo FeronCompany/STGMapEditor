@@ -343,6 +343,9 @@ void EditorApp::syncActiveMap() {
 }
 
 void EditorApp::resetAfterWorldLoaded() {
+    world_.asset_root = project_path_.empty() ? std::string()
+        : std::filesystem::u8path(project_path_).parent_path().u8string();
+    world_.probes.validate(world_);
     syncSunAngles();
     sun_last_state_ = world_.sun();
     sun_change_active_ = false;

@@ -6,6 +6,7 @@
 #include <cmath>
 
 #include "scene/World.h"
+#include "ShadowManager.h"
 
 namespace cec {
 namespace core {
@@ -26,6 +27,8 @@ struct RenderScene {
             instance.rotation = actor->rotation();
             instance.scale = actor->scale();
             instance.albedo = decodeColor(actor->color());
+            instance.actor_id = actor->id();
+            instance.surface = component->surface;
             if (settings.style_instance) settings.style_instance(*actor, instance);
             ++result.instances;
         }
@@ -33,10 +36,25 @@ struct RenderScene {
 
     void drawBatches(const World& world, Rasterizer& rasterizer, bool shadow) const {
         for (size_t kind = 0; kind < batches.size(); ++kind) {
-            if (batches[kind].empty()) continue;
+            const auto& batch = batches[kind];
+            if (batch.empty()) continue;
             const Mesh& mesh = world.primitive(static_cast<PrimitiveKind>(kind));
-            if (shadow) rasterizer.drawShadowInstancedMesh(mesh, batches[kind]);
-            else rasterizer.drawInstancedMesh(mesh, batches[kind]);
+            auto submit = [&](const std::vector<MeshInstance>& instances) {
+                if (shadow) rasterizer.drawShadowInstancedMesh(mesh, instances);
+                else rasterizer.drawInstancedMesh(mesh, instances);
+            };
+            for (size_t first = 0; first < batch.size();) {
+                const auto& a = batch[first].surface;
+                size_t end = first + 1;
+                while (end < batch.size()) {
+                    const auto& b = batch[end].surface;
+                    if (a.color_map != b.color_map || a.normal_map != b.normal_map || a.orm_map != b.orm_map) break;
+                    ++end;
+                }
+                if (first == 0 && end == batch.size()) submit(batch);
+                else submit(std::vector<MeshInstance>(batch.begin() + first, batch.begin() + end));
+                first = end;
+            }
         }
     }
 };
@@ -61,9 +79,13 @@ SceneRenderResult SceneRenderer::render(World& world, const RenderView& view, co
     SceneRenderResult result;
     if (view.frame.width <= 0 || view.frame.height <= 0) return result;
     Rasterizer& rasterizer = view.rasterizer;
+    result.effective = settings.graphics;
+    result.effective.normalize();
+    rasterizer.prepareOutput(view.output, world.sceneGeneration());
     const auto start = std::chrono::steady_clock::now();
     auto finish = [&]() {
         rasterizer.end();
+        rasterizer.outputInfo(result.effective, result.direct, result.render_width, result.render_height);
         if (settings.profile) {
             RenderProfile info;
             info.cpu_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
@@ -74,6 +96,7 @@ SceneRenderResult SceneRenderer::render(World& world, const RenderView& view, co
             info.lights = static_cast<int>(world.lights().size());
             info.sun_maps = result.global_shadow + result.near_shadow + result.ground_shadow;
             info.local_faces = result.local_shadow_faces;
+            info.shadows = result.shadows;
             result.profile = rasterizer.finishProfile(info);
         }
         return result;
@@ -85,8 +108,25 @@ SceneRenderResult SceneRenderer::render(World& world, const RenderView& view, co
     world.terrain().rebuildIfDirty();
     world.regions().setHighlightRegion(settings.regions ? settings.highlight_region : 0);
     world.regions().rebuildIfDirty(world.terrain());
+    world.probes.validate(world);
     ShadeEnv env = world.makeShadeEnv(eye);
     env.mode = settings.mode;
+    env.graphics = result.effective;
+    env.effect_view = settings.mode == RenderMode::Lit ? std::clamp(settings.effect_view, 0, 5) : 0;
+    if (env.effect_view) {
+        env.graphics.hdr = true;
+        if (env.effect_view == 1 && env.graphics.ao == Occlusion::Off) env.graphics.ao = Occlusion::Gtao;
+        if (env.effect_view == 2) env.graphics.contact_shadows = true;
+        if (env.effect_view == 5) env.graphics.aa = AntiAliasing::Taa;
+    }
+    if (settings.mode != RenderMode::Lit) {
+        env.graphics.ao = Occlusion::Off;
+        env.graphics.bloom = env.graphics.hdr = env.graphics.contact_shadows = false;
+        env.graphics.white_balance = 6500;
+        if (env.graphics.aa == AntiAliasing::Taa) env.graphics.aa = AntiAliasing::Off;
+    }
+    if (!env.graphics.clouds) env.cloud_density = 0.0f;
+    if (!env.graphics.fog) env.fog_density = 0.0f;
     env.debug_light = settings.debug_light;
     if (settings.regions) {
         const float altitude = std::max(1.0f, eye.y - world.terrain().worldHeight(eye.x, eye.z));
@@ -103,13 +143,20 @@ SceneRenderResult SceneRenderer::render(World& world, const RenderView& view, co
 
     detail_scene_renderer::RenderScene scene;
     scene.collect(world, settings, result);
+    auto& shadows = rasterizer.shadowManager();
+    shadows.begin(world, camera, env, settings.force_shadow_redraw);
+    for (size_t kind = 0; kind < scene.batches.size(); ++kind) {
+        if (!scene.batches[kind].empty()) shadows.track(world.primitive(static_cast<PrimitiveKind>(kind)), scene.batches[kind]);
+    }
+    shadows.finishCasters();
     auto drawCasters = [&]() {
+        if (shadows.reused()) return;
         rasterizer.drawShadowMesh(world.terrain().renderMesh());
         scene.drawBatches(world, rasterizer, true);
         rasterizer.endShadow();
     };
     rasterizer.beginProfile(settings.profile);
-    if (env.sun.intensity > 1e-4f) {
+    if (env.sun.intensity > 1e-4f && env.graphics.sun != SunShadows::Off) {
         const float distance = std::max(camera.near_plane, length(view.terrain_focus - eye));
         const float visible = distance * tan_half * std::max(1.0f, aspect);
         env.shadow_near_center = view.terrain_focus;
@@ -121,31 +168,39 @@ SceneRenderResult SceneRenderer::render(World& world, const RenderView& view, co
             drawCasters();
             rasterizer.markPass(RenderPass::Global);
         }
-        result.near_shadow = rasterizer.beginNearShadow(env);
+        result.near_shadow = env.graphics.sun >= SunShadows::Near && rasterizer.beginNearShadow(env);
         if (result.near_shadow) {
             drawCasters();
             rasterizer.markPass(RenderPass::Near);
         }
-        result.ground_shadow = rasterizer.beginGroundShadow(env, view.terrain_focus, result.ground_extent);
+        result.ground_shadow = env.graphics.sun == SunShadows::Ground &&
+            rasterizer.beginGroundShadow(env, view.terrain_focus, result.ground_extent);
         if (result.ground_shadow) {
             drawCasters();
             rasterizer.markPass(RenderPass::Ground);
         }
     }
-    const int slots = std::min(kLocalShadowSlots, static_cast<int>(env.lights.size()));
-    for (int slot = 0; slot < slots; ++slot) {
-        const int faces = env.lights[slot].type == LightType::Point ? 6 : 1;
+    for (int slot = 0; slot < env.graphics.local_shadow_limit; ++slot) {
+        const int index = env.shadow_lights[slot];
+        if (index < 0) continue;
+        const int faces = env.lights[index].type == LightType::Point ? 6 : 1;
+        int complete = 0;
         for (int face = 0; face < faces; ++face) {
-            if (!rasterizer.beginLocalShadow(env, slot, slot, face)) continue;
+            if (!rasterizer.beginLocalShadow(env, index, slot, face)) break;
             drawCasters();
-            ++result.local_shadow_faces;
+            ++complete;
         }
+        if (complete == faces) result.local_shadow_faces += faces;
+        else env.shadow_lights[slot] = -1;
     }
-
+    result.shadows = shadows.finish(env);
     if (result.local_shadow_faces > 0) rasterizer.markPass(RenderPass::Local);
     const Mat4 camera_view = camera.view();
     rasterizer.begin(view.frame, env, camera_view, camera.projection());
     if (!rasterizer.usingGpu()) {
+        result.render_width = view.frame.width;
+        result.render_height = view.frame.height;
+        view.frame.exposure = 1.15f * std::exp2(env.graphics.exposure_quarters * 0.25f);
         detail_scene_renderer::fillSoftwareSky(world, view, env, camera_view, tan_half, aspect);
     }
     if (rasterizer.usingGpu() && settings.mode >= RenderMode::GlobalMap) return finish();

@@ -103,6 +103,8 @@ Light defaultLight(LightType type) {
 }
 
 int World::init(int cells_x, int cells_z, float cell_size) {
+    scene_generation_ = nextRenderId();
+    probes.clear();
     int ret = terrain_.init(cells_x, cells_z, cell_size);
     if (ret != 0) return ret;
     ret = region_map_.init(cells_x, cells_z);
@@ -123,6 +125,7 @@ int World::init(int cells_x, int cells_z, float cell_size) {
     sun_.rays = 0.25f;
     sun_.ray_length = 0.3f;
     sun_.ray_density = 0.5f;
+    sun_.physical = false; sun_.lux = 10000.0f; sun_.kelvin = 6500.0f; sun_.angular_diameter = 0.53f;
 
     sky_ = SkyEffect();  // 新地图默认不添加天空效果
 
@@ -221,6 +224,8 @@ int World::destroy() {
 }
 
 int World::buildDemoScene(int seed) {
+    scene_generation_ = nextRenderId();
+    probes.clear();
     terrain_.reset(0.0f);
     terrain_.generateHills(46.0f, seed);
 
@@ -531,6 +536,7 @@ ShadeEnv World::makeShadeEnv(const Vec3& eye) const {
             env.overlay.highlight_color = decodeColor(info->color);
         }
     }
+    applyLighting(*this, env);
     return env;
 }
 
@@ -549,7 +555,7 @@ int World::saveScene(const std::string& path) const {
 
 std::string World::saveSceneToString() const {
     std::ostringstream out;
-    out << "cec_scene 12\n";
+    out << std::setprecision(9) << "cec_scene 14\n";
     out << "grid " << terrain_.cellsX() << ' ' << terrain_.cellsZ() << ' ' << terrain_.cellSize() << "\n";
 
     const std::vector<float>& heights = terrain_.heights();
@@ -626,9 +632,10 @@ std::string World::saveSceneToString() const {
             << light.position.z << ' ' << light.direction.x << ' ' << light.direction.y << ' ' << light.direction.z
             << ' ' << light.color.x << ' ' << light.color.y << ' ' << light.color.z << ' ' << light.intensity << ' '
             << light.radius << ' ' << light.cone_angle << ' ' << light.attenuation << ' ' << std::quoted(light.name)
-            << "\n";
+            << ' ' << light.cast_shadows << ' ' << light.shadow_priority << "\n";
     }
 
+    writeLighting(out, *this);
     return out.str();
 }
 
@@ -659,6 +666,8 @@ int World::loadSceneFromString(const std::string& text) {
     float cell_size = 1.0f;
     in >> token >> cells_x >> cells_z >> cell_size;
     if (token != "grid") return -1;
+    scene_generation_ = nextRenderId();
+    probes.clear();
     terrain_.init(cells_x, cells_z, cell_size);
     region_map_.init(cells_x, cells_z);
 
@@ -852,6 +861,13 @@ int World::loadSceneFromString(const std::string& text) {
                     light.direction.y >> light.direction.z >> light.color.x >> light.color.y >> light.color.z >>
                     light.intensity >> light.radius >> light.cone_angle >> light.attenuation >> std::quoted(light.name);
                 light.type = lightTypeFromKey(type_key);
+                if (version >= 13) {
+                    int enabled = 1;
+                    float priority = 1.0f;
+                    if (!(row >> enabled >> priority) || !std::isfinite(priority)) return -1;
+                    light.cast_shadows = enabled != 0;
+                    light.shadow_priority = std::clamp(priority, 0.25f, 4.0f);
+                }
                 if (length(light.direction) > 1e-5f) light.direction = normalize(light.direction);
             } else {
                 row >> light.position.x >> light.position.y >> light.position.z >> light.color.x >> light.color.y >>
@@ -874,6 +890,12 @@ int World::loadSceneFromString(const std::string& text) {
         }
     }
 
+    probes.clear();
+    sun_.physical = false;
+    sun_.lux = 10000;
+    sun_.kelvin = 6500;
+    sun_.angular_diameter = 0.53f;
+    if (version >= 14 && !readLighting(in, *this)) return -1;
     paused_ = false;
     movers_.clear();
     for (const std::shared_ptr<Actor>& actor : actors_) {

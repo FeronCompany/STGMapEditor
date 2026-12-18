@@ -6,6 +6,7 @@
 #include <shlobj.h>
 
 #include <algorithm>
+#include <charconv>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -86,6 +87,26 @@ bool parseColorValue(const std::string& text, core::Vec3* out_color) {
 }  // namespace detail_editorsettings
 using namespace detail_editorsettings;
 
+core::GraphicsSettings EditorApp::effectiveGraphics() const {
+    auto value = graphics_;
+    if (options_.antialias == 0) value.aa = core::AntiAliasing::Off;
+    else if (options_.antialias > 0 && value.aa == core::AntiAliasing::Off) value.aa = core::AntiAliasing::Msaa4;
+    if (options_.target_fps >= 0.0f) value.fps_limit = static_cast<int>(std::min(360.0f, options_.target_fps));
+    if (options_.bench_seconds > 0.0f) {
+        value.vsync = false;
+        value.fps_limit = 0;
+    }
+    value.normalize();
+    return value;
+}
+
+void EditorApp::setAntialiasEnabled(bool enabled) {
+    options_.antialias = -1;
+    if (!enabled) graphics_.aa = core::AntiAliasing::Off;
+    else if (graphics_.aa == core::AntiAliasing::Off) graphics_.aa = core::AntiAliasing::Msaa4;
+    saveSettings();
+}
+
 void EditorApp::loadSettings() {
     std::ifstream in(settingsFilePath());
     if (!in.is_open()) in.open(legacySettingsFilePath());
@@ -104,7 +125,9 @@ void EditorApp::loadSettings() {
             std::string unquoted;
             if (quoted_stream >> std::quoted(unquoted)) val = unquoted;
         }
-        if (key == "maximized") {
+        if (key.rfind("graphics.", 0) == 0) {
+            graphics_.readOption(key, val);
+        } else if (key == "maximized") {
             s.maximized = (val == "1");
         } else if (key == "window_width") {
             s.window_width = std::atoi(val.c_str());
@@ -195,6 +218,7 @@ void EditorApp::saveSettings() const {
         LOG_FILE_WARN("cannot write editor preferences: {}", path.u8string());
         return;
     }
+    out << graphics_.serialize();
     out << "maximized " << (window_maximized_ ? 1 : 0) << "\n";
     out << "window_width " << window_normal_width_ << "\n";
     out << "window_height " << window_normal_height_ << "\n";

@@ -113,11 +113,17 @@ int EditorApp::startPlaySession() {
     const int height = 720;
     play_window_.destroy();
     play_input_ = core::InputState();
-    if (play_window_.init(title.c_str(), width, height) != 0) {
+    if (play_window_.init(title.c_str(), width, height, window_.d3dDevice()) != 0) {
         LOG_FILE_ERROR("failed to create play window");
         return -1;
     }
+    // 主窗口负责等待垂直同步，预览不能再阻塞同一帧。
     play_window_.setVSync(false);
+    if (!options_.ui_gdi && play_window_.backbufferView() &&
+        play_ui_renderer_.init(play_window_.d3dDevice(), play_window_.d3dContext())) {
+        play_ui_.setGpuRenderer(&play_ui_renderer_);
+        play_window_.setUiOverlay(&play_ui_renderer_);
+    }
     play_camera_ = camera_;
     play_camera_.setViewport(width, height);
     play_frame_.resize(std::max(1, width), std::max(1, height));
@@ -158,6 +164,10 @@ void EditorApp::endRunSession() {
         LOG_FILE_ERROR("map script destroy failed: {}", session_script_.lastError());
     }
     if (previous_mode == RunMode::Play) {
+        play_ui_.setGpuRenderer(nullptr);
+        play_window_.setUiOverlay(nullptr);
+        play_ui_renderer_.shutdown();
+        play_render_result_ = {};
         play_window_.destroy();
     }
     restoreSessionSnapshot();
@@ -179,8 +189,13 @@ void EditorApp::updatePlayWindow() {
     const int ph = std::max(1, play_window_.height());
     if (play_frame_.width != pw || play_frame_.height != ph) play_frame_.resize(pw, ph);
     play_camera_.setViewport(pw, ph);
+    if (play_ui_.usingGpu() && !play_window_.backbufferView()) {
+        play_ui_.setGpuRenderer(nullptr);
+        play_window_.setUiOverlay(nullptr);
+        play_ui_renderer_.shutdown();
+    }
     renderPlayScene();
-    play_window_.present();
+    play_window_.present(play_render_result_.direct);
 }
 
 void EditorApp::updateScreenLogs(float dt) {
@@ -199,6 +214,7 @@ core::Rgba EditorApp::screenLogColor(core::LogLevel level) const {
 
 void EditorApp::resetDebugSettings() {
     render_mode_ = 0;
+    effect_view_ = 0;
     show_render_stats_ = false;
     screen_log_lifetime_ = 3.0f;
     screen_log_colors_[0] = core::Vec3(146.0f / 255.0f, 166.0f / 255.0f, 190.0f / 255.0f);

@@ -79,7 +79,7 @@ TopBarPanel::TopBarPanel(EditorApp* app) : app_(app) {
     gear_btn_->setOnClick([this]() { app_->openSettings(); });
 
     shot_btn_ = static_cast<core::UiButton*>(addChild(std::make_unique<core::UiButton>("")));
-    shot_btn_->setOnClick([this]() { app_->exportScreenshot("screenshot.png"); });
+    shot_btn_->setOnClick([this]() { app_->pending_screenshot_ = "screenshot.png"; });
     about_btn_ = static_cast<core::UiButton*>(addChild(std::make_unique<core::UiButton>("")));
     about_btn_->setOnClick([this]() { app_->openAboutDialog(); });
 

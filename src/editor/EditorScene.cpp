@@ -168,6 +168,7 @@ void EditorApp::renderScene() {
     settings.mode = static_cast<core::RenderMode>(render_mode_);
     settings.profile = show_render_stats_;
     settings.debug_light = selected_light_ >= 0 ? selected_light_ : 0;
+    settings.effect_view = effect_view_;
     const bool lit = settings.mode == core::RenderMode::Lit;
     settings.regions = lit && show_regions_;
     settings.highlight_region = lit ? hover_region_id_ : 0;
@@ -187,11 +188,15 @@ void EditorApp::renderScene() {
         settings.draw_overlay = [this]() { drawSceneOverlay(); };
     }
     const core::Vec3 focus = world_.hasSun() ? camera_.terrainFocus(world_.terrain()) : camera_.target;
-    const core::RenderView view{camera_, rasterizer_, frame_, focus};
+    settings.graphics = effectiveGraphics();
+    settings.effect_view = effect_view_;
+    const core::RenderOutput output{ui_.usingGpu() ? window_.backbufferView() : nullptr, canvas_.x, canvas_.y};
+    const core::RenderView view{camera_, rasterizer_, frame_, focus, output};
     render_result_ = core::SceneRenderer::render(world_, view, settings);
     region_band_width_ = render_result_.region_band_width;
+    if (render_result_.direct) return;
     if (!rasterizer_.copyGpuCanvasTo(window_.surface(), window_.width(), window_.height(), canvas_.x, canvas_.y)) {
-        if (show_antialias_) frame_.applyAntiAlias();
+        if (render_result_.effective.aa != core::AntiAliasing::Off) frame_.applyAntiAlias();
         frame_.resolveToBgra(window_.surface(), window_.width(), window_.height(), canvas_.x, canvas_.y);
     }
 }
@@ -269,14 +274,17 @@ void EditorApp::renderPlayScene() {
     settings.regions = show_regions_;
     settings.profile = show_render_stats_;
     const core::Vec3 focus = world_.hasSun() ? play_camera_.terrainFocus(world_.terrain()) : play_camera_.target;
-    const core::RenderView view{play_camera_, play_rasterizer_, play_frame_, focus};
+    settings.graphics = effectiveGraphics();
+    settings.effect_view = effect_view_;
+    const core::RenderOutput output{play_ui_.usingGpu() ? play_window_.backbufferView() : nullptr};
+    const core::RenderView view{play_camera_, play_rasterizer_, play_frame_, focus, output};
     play_render_result_ = core::SceneRenderer::render(world_, view, settings);
 
-    if (!play_rasterizer_.copyGpuCanvasTo(play_window_.surface(), pw, ph, 0, 0)) {
-        if (show_antialias_) play_frame_.applyAntiAlias();
+    if (!play_render_result_.direct && !play_rasterizer_.copyGpuCanvasTo(play_window_.surface(), pw, ph, 0, 0)) {
+        if (play_render_result_.effective.aa != core::AntiAliasing::Off) play_frame_.applyAntiAlias();
         play_frame_.resolveToBgra(play_window_.surface(), pw, ph, 0, 0);
     }
-    if (!screen_logs_.empty()) {
+    if (play_ui_.usingGpu() || !screen_logs_.empty()) {
         play_ui_.setStyle(&theme::palette());
         play_ui_.beginFrame(play_window_.surface(), pw, ph, play_input_, play_window_.deviceContext());
         int log_y = 12;

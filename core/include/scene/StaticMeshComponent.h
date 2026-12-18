@@ -5,6 +5,7 @@
 
 #include "Export.h"
 #include "scene/Component.h"
+#include "render/GraphicsSettings.h"
 
 namespace cec {
 namespace core {
@@ -28,6 +29,7 @@ public:
     // 继承父组件的网格体设置；父组件不是静态网格体组件时忽略。
     void inheritFromParent(const Component& parent) override;
 
+    Surface surface;
     PrimitiveKind mesh() const { return mesh_; }
     // 修改网格体参数，并把新设置同步给子组件。
     void setMesh(PrimitiveKind mesh);
