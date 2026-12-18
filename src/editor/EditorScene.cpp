@@ -5,6 +5,7 @@
 #include <cmath>
 
 #include "diagnostics/Log.h"
+#include "render/SceneRenderer.h"
 
 namespace cec {
 namespace editor {
@@ -163,154 +164,39 @@ using namespace detail_editorscene;
 void EditorApp::renderScene() {
     if (canvas_.w <= 0 || canvas_.h <= 0) return;
 
-    world_.terrain().rebuildIfDirty();
-    world_.regions().setHighlightRegion(hover_region_id_);
-    world_.regions().rebuildIfDirty(world_.terrain());
-
-    const core::Vec3 cam_eye = camera_.position();
-    core::Vec3 cam_fwd = camera_.target - cam_eye;
-    core::Vec3 cam_right(1.0f, 0.0f, 0.0f);
-    core::Vec3 cam_up(0.0f, 1.0f, 0.0f);
-    const float aspect = camera_.viewport_height > 0
-        ? static_cast<float>(camera_.viewport_width) / static_cast<float>(camera_.viewport_height) : 1.0f;
-    const float tan_half = std::tan(camera_.fov_y_deg * 0.5f * core::kDegToRad);
-    bool have_camera_basis = core::length(cam_fwd) > 1e-5f;
-    if (have_camera_basis) {
-        cam_fwd = core::normalize(cam_fwd);
-        cam_right = core::cross(cam_fwd, core::Vec3(0.0f, 1.0f, 0.0f));
-        if (core::length(cam_right) < 1e-5f) cam_right = core::Vec3(1.0f, 0.0f, 0.0f);
-        else cam_right = core::normalize(cam_right);
-        cam_up = core::normalize(core::cross(cam_right, cam_fwd));
-    }
-
-    // CPU 渲染路径使用按视线仰角着色的天穹渐变；GPU 路径下 frame_ 不参与显示，保留轻量渐变作为回退底图。
-    if (!rasterizer_.usingGpu() && have_camera_basis) {
-        frame_.fillSkyDome(world_.skyZenith(), world_.skyHorizon(), world_.skyGround(), cam_fwd, cam_right, cam_up,
-                           tan_half, aspect);
-    } else {
-        frame_.fillSkyGradient(world_.skyZenith(), world_.skyHorizon(), world_.skyGround());
-    }
-
-    core::ShadeEnv env = world_.makeShadeEnv(cam_eye);
-
-    // CPU 渲染路径：在天空穹顶上叠加太阳圆盘、散射光晕与云层（GPU 路径由天空着色器绘制）。
-    if (!rasterizer_.usingGpu() && have_camera_basis) {
-        frame_.drawSkySun(cam_fwd, cam_right, cam_up, tan_half, aspect, -env.sun.direction,
-                          env.sun_disc_color, env.sun_halo_color, env.sun_brightness,
-                          env.sun_disc_scale, env.sun_halo_scale, env.sun_halo_alpha, env.sun_rays,
-                          env.sun_ray_length, env.sun_ray_density);
-        frame_.drawSkyClouds(env, cam_fwd, cam_right, cam_up, tan_half, aspect);
-    }
-
-    // 行政区着色：拉近时只在边界带内着色（越靠边界越浓），拉远时过渡为整块实色。
-    // 带宽度按相机距离缩放，屏幕上看到的宽度大致恒定。
-    if (show_regions_) {
-        // 只用一个连续变化的「边界带宽度」控制浓淡：拉近变窄、拉远变宽直到铺满整个区块。
-        // 之前是「带状 / 整块」两套结果之间做插值，缩放时会突然从蒙版跳到透明；
-        // 现在两端用同一个公式，只是带宽不同，过渡是连续的。
-        // 主判据是轨道半径（它决定了屏幕上能装下多少地形），但轨道半径会被别的机制改写：
-        // 相机贴近地面时 clampCamera() 会不断抬高焦点，此时半径可能还很大、而视点已经贴地了。
-        // 所以再加一条兜底：只要「离地高度」明显小于轨道半径，就按离地高度算，
-        // 保证「真的贴近地面了」一定能看到腹地变透明。
-        const core::Vec3 eye = camera_.position();
-        const float altitude = std::max(1.0f, eye.y - world_.terrain().worldHeight(eye.x, eye.z));
-        float dist = camera_.distance;
-        const float altitude_close = 200.0f;
-        const float altitude_w = core::clampf((altitude_close - altitude) / 10.0f, 0.0f, 1.0f);
-        if (altitude_w > 0.0f) dist = core::lerpf(dist, std::min(dist, altitude), altitude_w);
-
-        const float zoom = core::smoothstepf((dist - 170.0f) / 300.0f);  // 170m 以内纯带状，470m 以外近似整块
-        const float band_near = core::clampf(dist * 0.20f, 8.0f, 90.0f);
-        env.overlay.band_width = core::lerpf(band_near, 340.0f, zoom);
-        region_band_width_ = env.overlay.band_width;
-        env.overlay.far_blend = 0.0f;  // 不再需要「整块直接置 1」的硬切换
-        env.overlay.strength = 0.92f;  // 边界处浓到与 2m 色带一致，接缝无色差
-    } else {
-        env.overlay.strength = 0.0f;
-    }
-
-    // Placed primitives：按图元种类分批实例化绘制。
-    // 基础网格常驻 GPU，每帧只上传逐实例变换与材质参数，同图元物体合并为一次 DrawInstanced。
-    const int kind_count = core::primitiveKindCount();
-    std::vector<std::vector<core::MeshInstance>> batches(static_cast<size_t>(kind_count));
-    const core::Actor* hovered_obj = nullptr;
-    for (const std::shared_ptr<core::Actor>& actor_ptr : world_.actors()) {
-        if (!actor_ptr) continue;
-        const core::Actor& actor = *actor_ptr;
-        const core::StaticMeshComponent* mesh_component = actor.getComponent<core::StaticMeshComponent>();
-        if (!mesh_component) continue;
-        const core::Vec3 base = core::decodeColor(actor.color());
-        const bool hovered = (hover_object_id_ != 0 && actor.id() == hover_object_id_);
-        core::MeshInstance inst;
-        inst.position = actor.position();
-        inst.rotation = actor.rotation();
-        inst.scale = actor.scale();
-        inst.albedo = base;
-        inst.specular = 0.35f;
-        inst.shininess = 42.0f;
-        if (hovered) {
+    core::RenderSettings settings;
+    settings.mode = static_cast<core::RenderMode>(render_mode_);
+    settings.profile = show_render_stats_;
+    settings.debug_light = selected_light_ >= 0 ? selected_light_ : 0;
+    const bool lit = settings.mode == core::RenderMode::Lit;
+    settings.regions = lit && show_regions_;
+    settings.highlight_region = lit ? hover_region_id_ : 0;
+    if (lit && hover_object_id_ != 0) {
+        settings.style_instance = [this](const core::Actor& actor, core::MeshInstance& inst) {
+            if (actor.id() != hover_object_id_) return;
+            const core::Vec3 base = inst.albedo;
             inst.albedo = core::Vec3(std::min(1.0f, base.x * 1.55f + 0.18f),
                                      std::min(1.0f, base.y * 1.55f + 0.14f),
                                      std::min(1.0f, base.z * 1.55f + 0.05f));
             inst.specular = 0.85f;
             inst.shininess = 64.0f;
-            hovered_obj = &actor;
-        }
-        const int kind = static_cast<int>(mesh_component->mesh());
-        if (kind >= 0 && kind < kind_count) batches[static_cast<size_t>(kind)].push_back(inst);
+        };
     }
-
-    auto drawShadowCasters = [&]() {
-        rasterizer_.drawShadowMesh(world_.terrain().renderMesh());
-        for (int kind = 0; kind < kind_count; ++kind) {
-            const auto& list = batches[static_cast<size_t>(kind)];
-            if (list.empty()) continue;
-            rasterizer_.drawShadowInstancedMesh(world_.primitive(static_cast<core::PrimitiveKind>(kind)), list);
-        }
-        rasterizer_.endShadow();
-    };
-    if (env.sun.intensity > 1e-4f) {
-        const core::Vec3 center = camera_.terrainFocus(world_.terrain());
-        const float view_distance = std::max(camera_.near_plane, core::length(center - cam_eye));
-        const float focus_extent = view_distance * tan_half * std::max(1.0f, aspect);
-        env.shadow_near_center = center;
-        env.shadow_near_extent = core::clampf(std::min(view_distance * 0.55f + 30.0f, focus_extent * 1.2f + 4.0f),
-                                             24.0f, 200.0f);
-        // 近距离按可见宽度等比收紧地表级联，使每个纹素覆盖的屏幕像素数保持稳定。
-        const float ground_extent = core::clampf(focus_extent * 1.4f, 1.0f, env.shadow_near_extent);
-        if (rasterizer_.beginShadow(env)) drawShadowCasters();
-        if (rasterizer_.beginNearShadow(env)) drawShadowCasters();
-        if (rasterizer_.beginGroundShadow(env, center, ground_extent)) drawShadowCasters();
+    if (lit) {
+        settings.draw_terrain_overlay = [this]() { drawTerrainGrid(); };
+        settings.draw_overlay = [this]() { drawSceneOverlay(); };
     }
-
-    // 局部光源阴影预通道：前 kLocalShadowSlots 个点/圆锥/定向光源各自渲染阴影图。
-    const int local_shadow_slots = std::min<int>(core::kLocalShadowSlots, static_cast<int>(env.lights.size()));
-    for (int slot = 0; slot < local_shadow_slots; ++slot) {
-        const core::Light& light = env.lights[static_cast<size_t>(slot)];
-        const int face_count = light.type == core::LightType::Point ? 6 : 1;
-        for (int face = 0; face < face_count; ++face) {
-            if (rasterizer_.beginLocalShadow(env, slot, slot, face)) drawShadowCasters();
-        }
+    const core::Vec3 focus = world_.hasSun() ? camera_.terrainFocus(world_.terrain()) : camera_.target;
+    const core::RenderView view{camera_, rasterizer_, frame_, focus};
+    render_result_ = core::SceneRenderer::render(world_, view, settings);
+    region_band_width_ = render_result_.region_band_width;
+    if (!rasterizer_.copyGpuCanvasTo(window_.surface(), window_.width(), window_.height(), canvas_.x, canvas_.y)) {
+        if (show_antialias_) frame_.applyAntiAlias();
+        frame_.resolveToBgra(window_.surface(), window_.width(), window_.height(), canvas_.x, canvas_.y);
     }
+}
 
-    rasterizer_.begin(frame_, env, camera_.view(), camera_.projection());
-
-    // 先画地形再画底平面：底平面几乎覆盖全屏，后画时绝大部分像素会被早深测直接刷掉，
-    // 省掉一整屏着色（软光栅里这一项能省 10 ms 以上）。
-    // 地形不参与高光：省掉每像素一次 pow。
-    {
-        core::Material mat;
-        mat.use_vertex_color = true;
-        mat.specular = 0.0f;
-        mat.ground_overlay = true;   // 行政区着色层在地形着色阶段完成，没有独立几何
-        mat.double_sided = false;    // 地形单面：背面剔除掉一半无效光栅化
-        rasterizer_.drawMesh(world_.terrain().renderMesh(), mat);
-    }
-
-    // 不再画「底平面」：它的直边在任何尺寸下都会在地平线附近留一条硬边，
-    // 而天空渐变下半段本来就是地面色，已经起到接地的观感，还省掉一整屏扫描。
-
-    // Sculpt grid (helps reading the height field while editing).
+void EditorApp::drawTerrainGrid() {
     if (show_contours_) {
         const core::Terrain& terrain = world_.terrain();
         const float step = terrain.cellSize() * 8.0f;
@@ -335,29 +221,14 @@ void EditorApp::renderScene() {
         }
     }
 
-    // 绘制已分批的物体（批次已在阴影预通道前构建好）。
-    for (int kind = 0; kind < kind_count; ++kind) {
-        const auto& list = batches[static_cast<size_t>(kind)];
-        if (list.empty()) continue;
-        rasterizer_.drawInstancedMesh(world_.primitive(static_cast<core::PrimitiveKind>(kind)), list);
-    }
-    if (hovered_obj && hovered_obj->id() != selected_object_id_) {
-        drawObjectWireBox(rasterizer_, world_, *hovered_obj, core::Vec3(1.0f, 0.86f, 0.40f), 0.80f, 2);
-    }
+}
 
-    // Administrative region overlay.
-    // 地面色块由「地形着色阶段逐像素采样覆盖图」完成（见 mat.ground_overlay），
-    // 这里只画贴合地表的边界光带。
-    if (show_regions_) {
-        // 边界：2 m 宽、与区块同色的贴地光带（几何随地形起伏，不是竖直的墙）。
-        // 色带走正常光照（带地形法线），和覆盖层蒙版用的是同一套着色，
-        // 因此边界处两者的颜色能接上，不会出现「蒙版一圈、边线另一圈」的色差。
-        core::Material border_mat;
-        border_mat.use_vertex_color = true;
-        border_mat.alpha = 0.95f;
-        border_mat.specular = 0.0f;
-        border_mat.depth_bias = 1.2f;  // 与地表近乎共面，压一点深度避免闪烁/杂点
-        rasterizer_.drawMesh(world_.regions().borderMesh(), border_mat);
+void EditorApp::drawSceneOverlay() {
+    if (hover_object_id_ != 0 && hover_object_id_ != selected_object_id_) {
+        const core::Actor* hovered = world_.findActor(hover_object_id_);
+        if (hovered && hovered->getComponent<core::StaticMeshComponent>()) {
+            drawObjectWireBox(rasterizer_, world_, *hovered, core::Vec3(1.0f, 0.86f, 0.40f), 0.80f, 2);
+        }
     }
 
     // 悬停高亮：高亮行政区轮廓加一圈更亮更粗的光边，配合地表提亮形成明确反馈。
@@ -387,15 +258,6 @@ void EditorApp::renderScene() {
     if (world_.sky().enabled) drawSkyIcon();
     drawBrushRing();
     drawTransformGizmo();  // 变换 gizmo 最后绘制并关闭深度测试，始终压在最上层
-
-    rasterizer_.end();
-
-    // GPU 后端：画布已是显卡光栅好的 BGRA（天然带亚像素精度），直接贴进窗口表面；
-    // 只有回退到 CPU 软光栅时才需要 FXAA + 色调映射输出。
-    if (!rasterizer_.copyGpuCanvasTo(window_.surface(), window_.width(), window_.height(), canvas_.x, canvas_.y)) {
-        if (show_antialias_) frame_.applyAntiAlias();
-        frame_.resolveToBgra(window_.surface(), window_.width(), window_.height(), canvas_.x, canvas_.y);
-    }
 }
 
 void EditorApp::renderPlayScene() {
@@ -403,127 +265,12 @@ void EditorApp::renderPlayScene() {
     const int ph = play_window_.height();
     if (pw <= 0 || ph <= 0) return;
 
-    world_.terrain().rebuildIfDirty();
-    world_.regions().setHighlightRegion(0);
-    world_.regions().rebuildIfDirty(world_.terrain());
-
-    const core::Vec3 cam_eye = play_camera_.position();
-    core::Vec3 cam_fwd = play_camera_.target - cam_eye;
-    core::Vec3 cam_right(1.0f, 0.0f, 0.0f);
-    core::Vec3 cam_up(0.0f, 1.0f, 0.0f);
-    const float aspect = play_camera_.viewport_height > 0
-        ? static_cast<float>(play_camera_.viewport_width) / static_cast<float>(play_camera_.viewport_height) : 1.0f;
-    const float tan_half = std::tan(play_camera_.fov_y_deg * 0.5f * core::kDegToRad);
-    bool have_camera_basis = core::length(cam_fwd) > 1e-5f;
-    if (have_camera_basis) {
-        cam_fwd = core::normalize(cam_fwd);
-        cam_right = core::cross(cam_fwd, core::Vec3(0.0f, 1.0f, 0.0f));
-        if (core::length(cam_right) < 1e-5f) cam_right = core::Vec3(1.0f, 0.0f, 0.0f);
-        else cam_right = core::normalize(cam_right);
-        cam_up = core::normalize(core::cross(cam_right, cam_fwd));
-    }
-
-    if (!play_rasterizer_.usingGpu() && have_camera_basis) {
-        play_frame_.fillSkyDome(world_.skyZenith(), world_.skyHorizon(), world_.skyGround(), cam_fwd, cam_right, cam_up,
-                                tan_half, aspect);
-    } else {
-        play_frame_.fillSkyGradient(world_.skyZenith(), world_.skyHorizon(), world_.skyGround());
-    }
-
-    core::ShadeEnv env = world_.makeShadeEnv(cam_eye);
-    if (!play_rasterizer_.usingGpu() && have_camera_basis) {
-        play_frame_.drawSkySun(cam_fwd, cam_right, cam_up, tan_half, aspect, -env.sun.direction,
-                               env.sun_disc_color, env.sun_halo_color, env.sun_brightness,
-                               env.sun_disc_scale, env.sun_halo_scale, env.sun_halo_alpha, env.sun_rays,
-                               env.sun_ray_length, env.sun_ray_density);
-        play_frame_.drawSkyClouds(env, cam_fwd, cam_right, cam_up, tan_half, aspect);
-    }
-
-    const float cam_target_dist = core::length(play_camera_.position() - play_camera_.target);
-    env.shadow_near_center = play_camera_.target;
-    env.shadow_near_extent = core::clampf(cam_target_dist * 0.55f + 30.0f, 50.0f, 200.0f);
-
-    {
-        const core::Vec3 eye = play_camera_.position();
-        const float altitude = std::max(1.0f, eye.y - world_.terrain().worldHeight(eye.x, eye.z));
-        float dist = play_camera_.distance;
-        const float altitude_close = 200.0f;
-        const float altitude_w = core::clampf((altitude_close - altitude) / 10.0f, 0.0f, 1.0f);
-        if (altitude_w > 0.0f) dist = core::lerpf(dist, std::min(dist, altitude), altitude_w);
-        const float zoom = core::smoothstepf((dist - 170.0f) / 300.0f);
-        const float band_near = core::clampf(dist * 0.20f, 8.0f, 90.0f);
-        env.overlay.band_width = core::lerpf(band_near, 340.0f, zoom);
-        env.overlay.far_blend = 0.0f;
-        env.overlay.strength = 0.92f;
-    }
-
-    const int kind_count = core::primitiveKindCount();
-    std::vector<std::vector<core::MeshInstance>> batches(static_cast<size_t>(kind_count));
-    for (const std::shared_ptr<core::Actor>& actor_ptr : world_.actors()) {
-        if (!actor_ptr) continue;
-        const core::Actor& actor = *actor_ptr;
-        const core::StaticMeshComponent* mesh_component = actor.getComponent<core::StaticMeshComponent>();
-        if (!mesh_component) continue;
-        core::MeshInstance inst;
-        inst.position = actor.position();
-        inst.rotation = actor.rotation();
-        inst.scale = actor.scale();
-        inst.albedo = core::decodeColor(actor.color());
-        inst.specular = 0.35f;
-        inst.shininess = 42.0f;
-        const int kind = static_cast<int>(mesh_component->mesh());
-        if (kind >= 0 && kind < kind_count) batches[static_cast<size_t>(kind)].push_back(inst);
-    }
-
-    if (play_rasterizer_.beginShadow(env)) {
-        play_rasterizer_.drawShadowMesh(world_.terrain().renderMesh());
-        for (int kind = 0; kind < kind_count; ++kind) {
-            const auto& list = batches[static_cast<size_t>(kind)];
-            if (list.empty()) continue;
-            play_rasterizer_.drawShadowInstancedMesh(world_.primitive(static_cast<core::PrimitiveKind>(kind)), list);
-        }
-        play_rasterizer_.endShadow();
-    }
-    if (play_rasterizer_.beginNearShadow(env)) {
-        play_rasterizer_.drawShadowMesh(world_.terrain().renderMesh());
-        for (int kind = 0; kind < kind_count; ++kind) {
-            const auto& list = batches[static_cast<size_t>(kind)];
-            if (list.empty()) continue;
-            play_rasterizer_.drawShadowInstancedMesh(world_.primitive(static_cast<core::PrimitiveKind>(kind)), list);
-        }
-        play_rasterizer_.endShadow();
-    }
-    const int local_shadow_slots = std::min<int>(core::kLocalShadowSlots, static_cast<int>(env.lights.size()));
-    for (int slot = 0; slot < local_shadow_slots; ++slot) {
-        const core::Light& light = env.lights[static_cast<size_t>(slot)];
-        const int face_count = light.type == core::LightType::Point ? 6 : 1;
-        for (int face = 0; face < face_count; ++face) {
-            if (!play_rasterizer_.beginLocalShadow(env, slot, slot, face)) continue;
-            play_rasterizer_.drawShadowMesh(world_.terrain().renderMesh());
-            for (int kind = 0; kind < kind_count; ++kind) {
-                const auto& list = batches[static_cast<size_t>(kind)];
-                if (list.empty()) continue;
-                play_rasterizer_.drawShadowInstancedMesh(world_.primitive(static_cast<core::PrimitiveKind>(kind)), list);
-            }
-            play_rasterizer_.endShadow();
-        }
-    }
-
-    play_rasterizer_.begin(play_frame_, env, play_camera_.view(), play_camera_.projection());
-    {
-        core::Material mat;
-        mat.use_vertex_color = true;
-        mat.specular = 0.0f;
-        mat.ground_overlay = true;
-        mat.double_sided = false;
-        play_rasterizer_.drawMesh(world_.terrain().renderMesh(), mat);
-    }
-    for (int kind = 0; kind < kind_count; ++kind) {
-        const auto& list = batches[static_cast<size_t>(kind)];
-        if (list.empty()) continue;
-        play_rasterizer_.drawInstancedMesh(world_.primitive(static_cast<core::PrimitiveKind>(kind)), list);
-    }
-    play_rasterizer_.end();
+    core::RenderSettings settings;
+    settings.regions = show_regions_;
+    settings.profile = show_render_stats_;
+    const core::Vec3 focus = world_.hasSun() ? play_camera_.terrainFocus(world_.terrain()) : play_camera_.target;
+    const core::RenderView view{play_camera_, play_rasterizer_, play_frame_, focus};
+    play_render_result_ = core::SceneRenderer::render(world_, view, settings);
 
     if (!play_rasterizer_.copyGpuCanvasTo(play_window_.surface(), pw, ph, 0, 0)) {
         if (show_antialias_) play_frame_.applyAntiAlias();

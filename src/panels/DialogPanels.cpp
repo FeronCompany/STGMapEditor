@@ -160,6 +160,12 @@ SettingsDialogPanel::SettingsDialogPanel(EditorApp* app) : app_(app) {
         app_->show_antialias_ = value;
         app_->saveSettings();
     });
+    render_mode_label_ = static_cast<core::UiLabel*>(addChild(std::make_unique<core::UiLabel>("", 12)));
+    render_mode_ = static_cast<core::UiDropdown*>(addChild(std::make_unique<core::UiDropdown>(&app_->render_mode_)));
+    render_stats_ = static_cast<core::UiCheckbox*>(addChild(std::make_unique<core::UiCheckbox>("", false)));
+    render_stats_->setOnChange([this](bool value) { app_->show_render_stats_ = value; });
+    render_export_ = static_cast<core::UiButton*>(addChild(std::make_unique<core::UiButton>("")));
+    render_export_->setOnClick([this]() { app_->exportRenderStats(); });
     screen_log_lifetime_label_ = static_cast<core::UiLabel*>(addChild(std::make_unique<core::UiLabel>("", 12)));
     screen_log_lifetime_field_ = static_cast<core::UiNumberField*>(
         addChild(std::make_unique<core::UiNumberField>(&app_->screen_log_lifetime_, 0.5f, 30.0f)));
@@ -255,6 +261,27 @@ void SettingsDialogPanel::drawSelf(core::Ui& ui) {
     const bool show_shortcuts = app_->settings_page_ == 1;
     const bool show_debug = app_->settings_page_ == 2;
     antialias_check_->visible = show_general;
+    render_mode_label_->visible = show_debug;
+    render_mode_->visible = show_debug;
+    render_stats_->visible = show_debug;
+    render_export_->visible = show_debug && app_->show_render_stats_ && app_->render_result_.profile.frame != 0;
+    if (show_debug) {
+        render_export_->setBounds(content_x + 4, content_y + 290, 176, 26);
+        render_export_->setLabel(tr(Str::RenderExport));
+        static_assert(static_cast<int>(Str::RenderLocalMap) - static_cast<int>(Str::RenderLit) + 1 ==
+                      static_cast<int>(core::RenderMode::Count));
+        std::vector<std::string> modes;
+        for (int i = 0; i < static_cast<int>(core::RenderMode::Count); ++i) {
+            modes.emplace_back(tr(static_cast<Str>(static_cast<int>(Str::RenderLit) + i)));
+        }
+        render_mode_label_->setBounds(content_x + 4, content_y + 196, content_w - 8, 0);
+        render_mode_label_->setText(tr(Str::RenderViewMode));
+        render_mode_->setBounds(content_x + 4, content_y + 218, content_w - 8, 21);
+        render_mode_->setItems(modes);
+        render_stats_->setBounds(content_x + 4, content_y + 254, content_w - 8, 20);
+        render_stats_->setLabel(tr(Str::RenderStatistics));
+        render_stats_->setValue(app_->show_render_stats_);
+    }
     screen_log_lifetime_label_->visible = show_debug;
     screen_log_lifetime_field_->visible = show_debug;
     for (int i = 0; i < 4; ++i) {

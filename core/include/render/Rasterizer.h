@@ -81,7 +81,14 @@ struct GroundOverlay {
     float far_blend = 0.0f;    // 0 = 只画边界带；1 = 整个区块着色（拉远时）
 };
 
+enum class RenderMode {
+    Lit, BaseColor, Lighting, WorldNormal, LinearDepth, SunVisibility, Cascades, TexelDensity,
+    ShadowBias, ShadowFilter, LocalVisibility, TileLights, GlobalMap, NearMap, GroundMap, LocalMap, Count
+};
+
 struct ShadeEnv {
+    RenderMode mode = RenderMode::Lit;
+    int debug_light = -1;
     Vec3 eye;
     DirectionalLight sun;
     std::vector<Light> lights;
@@ -130,6 +137,7 @@ struct Material {
     float depth_bias = 0.0f;
     // false 时不做深度测试也不写深度，用于始终压在最上层的 gizmo 交互区域。
     bool depth_test = true;
+    bool receive_ground_shadow = false;
 };
 
 // 实例化网格的单个实例：共享一份基础网格，用逐实例变换与材质参数绘制。
@@ -183,6 +191,21 @@ struct CEC_CORE_API FrameBuffer {
                        int offset_y = 0) const;
 };
 
+enum class RenderPass { Global, Near, Ground, Local, Scene, Resolve, Count };
+
+struct RenderProfile {
+    unsigned long long frame = 0;
+    unsigned int draws = 0;
+    unsigned long long triangles = 0;
+    unsigned long long readback_bytes = 0;
+    int width = 0, height = 0;
+    int instances = 0, lights = 0, sun_maps = 0, local_faces = 0;
+    RenderMode mode = RenderMode::Lit;
+    double cpu_ms = 0.0;
+    double gpu_ms = -1.0;
+    double pass_ms[static_cast<int>(RenderPass::Count)] = {};
+};
+
 class CEC_CORE_API Rasterizer {
 public:
     Rasterizer();
@@ -227,6 +250,11 @@ public:
                float view_distance = 0.0f) const;
 
 private:
+    friend class SceneRenderer;
+    void beginProfile(bool enabled);
+    void markPass(RenderPass pass);
+    RenderProfile finishProfile(const RenderProfile& info);
+
     struct ClipVertex {
         Vec4 clip;
         Vec3 world_pos;

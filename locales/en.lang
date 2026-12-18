@@ -273,3 +273,34 @@ UndoAdjustSky = Adjust clouds
 HintSkyPick = Click the cloud icon on the map to edit cloud settings
 StatusSkySelected = Sky effect selected
 SliderCameraSpeed = Camera speed
+RenderViewMode = View diagnostics (session)
+RenderStatistics = Show render stats and collect GPU timings
+RenderExport = Export stats CSV
+RenderSaved = Stats exported: %s
+RenderFailed = Export failed. Check directory permissions.
+RenderUnavailable = Unavailable
+RenderLit = Lit
+RenderBase = Base color / Unlit
+RenderLighting = Lighting only / Neutral gray
+RenderNormal = World normal / RGB = XYZ
+RenderDepth = Linear depth / Black to white 0–500 m
+RenderSunShadow = Sun visibility / Black = occluded
+RenderCascades = Cascades / R global, G near, B ground
+RenderDensity = Texels/pixel / Red <1, green 1, blue >1
+RenderBias = Depth bias / Black to white 0–1 texel
+RenderFilter = Filter / Cyan PCF, orange pixel footprint
+RenderLocalShadow = Local visibility / Black = occluded
+RenderTiles = Lights/tile / Black to yellow 0–16
+RenderGlobalMap = Global sun depth / 0–1
+RenderNearMap = Near sun depth / 0–1
+RenderGroundMap = Ground sun depth / 0–1
+RenderLocalMap = Local depth / Point: ±X, ±Y, ±Z
+RenderNoSun = No active sun shadows
+RenderNoSlot = No slot for this light (first 4 lights only)
+RenderGroundFallback = Ground cascade unavailable; using sun cascades
+RenderLightSlot = Light #%d / Shadow slot %d
+RenderDraws = Draws %u / Tris %llu / Instances %d / Lights %d
+RenderShadows = Sun maps %d / Local faces %d / Readback %.2f MiB
+RenderTiming = Scene CPU %.2f ms / GPU %s
+RenderPasses = GPU ms / Global %.2f  Near %.2f  Ground %.2f
+RenderLocalPasses = Local %.2f  Scene %.2f  Resolve/copy %.2f

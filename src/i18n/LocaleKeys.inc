@@ -268,5 +268,10 @@ const char* const kStrKeys[kStrCount] = {
     "HintSkyPick",
     "StatusSkySelected",
     "SliderCameraSpeed",
+    "RenderViewMode", "RenderStatistics", "RenderExport", "RenderSaved", "RenderFailed", "RenderUnavailable",
+    "RenderLit", "RenderBase", "RenderLighting", "RenderNormal", "RenderDepth", "RenderSunShadow", "RenderCascades",
+    "RenderDensity", "RenderBias", "RenderFilter", "RenderLocalShadow", "RenderTiles", "RenderGlobalMap", "RenderNearMap",
+    "RenderGroundMap", "RenderLocalMap", "RenderNoSun", "RenderNoSlot", "RenderGroundFallback", "RenderLightSlot",
+    "RenderDraws", "RenderShadows", "RenderTiming", "RenderPasses", "RenderLocalPasses",
 };
 

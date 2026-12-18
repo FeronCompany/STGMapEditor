@@ -37,6 +37,8 @@ add_library(cec_core SHARED
     src/render/Mesh.cpp
     src/render/Rasterizer.cpp
     src/render/RasterizerGpu.cpp
+    src/render/GpuProfiler.h
+    src/render/SceneRenderer.cpp
     src/render/Sun.cpp
     src/scene/Actor.cpp
     src/scene/Component.cpp

@@ -3,6 +3,9 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <chrono>
+#include <fstream>
+#include <locale>
 #include <string>
 
 #include "render/Image.h"
@@ -552,6 +555,31 @@ void EditorApp::undo() {
     sky_change_active_ = false;
     setStatus(trf(Str::StatusUndone, tr(snapshot.label)));
     LOG_FILE_INFO("undo {}", tr(snapshot.label));
+}
+
+void EditorApp::exportRenderStats() {
+    const auto now = std::chrono::system_clock::now().time_since_epoch();
+    const std::string path = "render_stats_" + std::to_string(std::chrono::duration_cast<std::chrono::milliseconds>(now).count()) + ".csv";
+    std::ofstream out(path);
+    out.imbue(std::locale::classic());
+    out << "viewport,frame,width,height,mode,draws,triangles,instances,lights,sun_maps,local_faces,readback_bytes,"
+           "cpu_ms,gpu_ms,global_ms,near_ms,ground_ms,local_ms,scene_ms,resolve_ms\n";
+    auto write = [&](const char* name, const core::RenderProfile& stats) {
+        out << name << ',' << stats.frame << ',' << stats.width << ',' << stats.height << ','
+            << static_cast<int>(stats.mode) << ',' << stats.draws << ',' << stats.triangles << ',' << stats.instances
+            << ',' << stats.lights << ',' << stats.sun_maps << ',' << stats.local_faces << ',' << stats.readback_bytes
+            << ',' << stats.cpu_ms << ',';
+        if (stats.gpu_ms >= 0.0) out << stats.gpu_ms;
+        for (double ms : stats.pass_ms) {
+            out << ',';
+            if (stats.gpu_ms >= 0.0) out << ms;
+        }
+        out << '\n';
+    };
+    write("editor", render_result_.profile);
+    if (play_window_.handle() && play_render_result_.profile.frame) write("play", play_render_result_.profile);
+    out.close();
+    setStatus(out ? trf(Str::RenderSaved, path.c_str()) : std::string(tr(Str::RenderFailed)));
 }
 
 void EditorApp::exportScreenshot(const std::string& path) {

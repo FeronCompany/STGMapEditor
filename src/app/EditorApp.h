@@ -7,7 +7,7 @@
 #include <vector>
 
 #include "render/Camera.h"
-#include "render/Rasterizer.h"
+#include "render/SceneRenderer.h"
 #include "platform/Window.h"
 #include "scene/Project.h"
 #include "scene/World.h"
@@ -154,6 +154,9 @@ private:
     void buildUiTree();
     void handleInput();
     void renderScene();
+    void drawTerrainGrid();
+    void drawSceneOverlay();
+    void exportRenderStats();
     void drawUi();
     void openDockPanel(ToolMode mode);
     void closeDockPanel(ToolMode mode);
@@ -351,6 +354,10 @@ private:
     bool scene_overview_expanded_ = true;
     bool show_contours_ = true;
     bool show_antialias_ = true;
+    int render_mode_ = 0;
+    bool show_render_stats_ = false;
+    core::SceneRenderResult render_result_;
+    core::SceneRenderResult play_render_result_;
     float render_ms_ = 0.0f;         // 纯渲染耗时（不含 vsync 等待），用于区分「上屏帧率」与「渲染帧率」
     float region_band_width_ = 0.0f;  // 当前行政区着色带宽度（状态栏显示，便于核对判据）
 

@@ -79,6 +79,10 @@ private:
     core::UiSeparator* sep_ = nullptr;
     core::UiButton* nav_btns_[3] = {};
     core::UiCheckbox* antialias_check_ = nullptr;
+    core::UiLabel* render_mode_label_ = nullptr;
+    core::UiDropdown* render_mode_ = nullptr;
+    core::UiCheckbox* render_stats_ = nullptr;
+    core::UiButton* render_export_ = nullptr;
     core::UiLabel* screen_log_lifetime_label_ = nullptr;
     core::UiNumberField* screen_log_lifetime_field_ = nullptr;
     core::UiLabel* screen_log_color_labels_[4] = {};

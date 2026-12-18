@@ -17,6 +17,7 @@
 
 #include "concurrency/TaskPool.h"
 #include "diagnostics/Log.h"
+#include "GpuProfiler.h"
 
 namespace cec {
 namespace core {
@@ -175,16 +176,18 @@ float SampleSunShadowPCF(Texture2D<float> map, float3 ndc, float3 axis, float4 p
     return sum / weight_sum;
 }
 
-float SunShadow(float3 wpos, float3 normal)
+float SunShadow(float3 wpos, float3 normal, out float2 coverage)
 {
     float3 near_ndc = mul(g_shadowNearVP, float4(wpos, 1.0)).xyz;
     float near_weight = g_shadowNearParams.w * SunCascadeWeight(near_ndc, 0.85);
+    coverage = float2(0.0, near_weight);
     float shadow = 1.0;
     [branch]
     if (g_shadowParams.w > 0.5 && near_weight < 1.0)
     {
         float3 ndc = mul(g_shadowVP, float4(wpos, 1.0)).xyz;
         float weight = SunCascadeWeight(ndc, 0.88);
+        coverage.x = weight * (1.0 - near_weight);
         if (weight > 0.0)
         {
             float3 axis = SunReceiverNormal(normal, g_shadowVP);
@@ -232,12 +235,13 @@ float SampleGroundFootprint(float3 ndc, float3 axis, float2 pixel_x, float2 pixe
     return sum / 9.0;
 }
 
-float ReceiverSunShadow(float3 wpos, float3 normal)
+float ReceiverSunShadow(float3 wpos, float3 normal, out float4 coverage)
 {
+    coverage = 0.0;
     float weight = 0.0;
     float ground = 1.0;
     [branch]
-    if (g_flags.x > 0.5 && g_shadowGroundParams.w > 0.5)
+    if (g_flags.z > 0.5 && g_shadowGroundParams.w > 0.5)
     {
         float3 ndc = mul(g_shadowGroundVP, float4(wpos, 1.0)).xyz;
         float2 to_texels = float2(0.5, -0.5) * g_shadowGroundParams.z;
@@ -252,6 +256,7 @@ float ReceiverSunShadow(float3 wpos, float3 normal)
             float3 axis = normalize(float3(normal.x, -normal.z, -along));
             float span = max(length(pixel_x), length(pixel_y));
             float blend = smoothstep(1.5, 2.5, span);
+            coverage.w = blend * weight;
             [branch]
             if (blend < 1.0)
                 ground = SampleSunShadowPCF(g_shadowGroundTex, ndc, axis, g_shadowGroundParams);
@@ -264,8 +269,15 @@ float ReceiverSunShadow(float3 wpos, float3 normal)
             }
         }
     }
+    coverage.z = weight;
     [branch]
-    if (weight < 1.0) return lerp(SunShadow(wpos, normal), ground, weight);
+    if (weight < 1.0)
+    {
+        float2 cascades;
+        float base = SunShadow(wpos, normal, cascades);
+        coverage.xy = cascades * (1.0 - weight);
+        return lerp(base, ground, weight);
+    }
     return ground;
 }
 
@@ -414,8 +426,40 @@ float3 toneMap(float3 c)
     return sqrt(c);
 }
 
+float TexelsPerPixel(float3 pos, float4x4 vp, float size)
+{
+    float2 p = mul(vp, float4(pos, 1.0)).xy * (size * 0.5);
+    return max(length(ddx(p)), length(ddy(p)));
+}
+
+float3 ShadowDiagnostic(int mode, float4 coverage, float3 pos, float3 normal)
+{
+    if (mode == 6) return coverage.xyz;
+    float total = dot(coverage.xyz, 1.0);
+    if (mode == 7)
+    {
+        float3 density = float3(TexelsPerPixel(pos, g_shadowVP, g_shadowParams.z),
+                                TexelsPerPixel(pos, g_shadowNearVP, g_shadowNearParams.z),
+                                TexelsPerPixel(pos, g_shadowGroundVP, g_shadowGroundParams.z));
+        float scale = clamp(log2(max(dot(coverage.xyz, density), 0.001)), -1.0, 1.0);
+        return float3(saturate(-scale), 1.0 - abs(scale), saturate(scale)) * total;
+    }
+    if (mode == 8)
+    {
+        float incidence = max(abs(dot(normal, g_sunDir.xyz)), 0.001);
+        float along = incidence / max(abs(g_sunDir.y), 0.001);
+        float ground_incidence = along / length(float3(normal.xz, along));
+        float3 angle = float3(incidence, incidence, ground_incidence);
+        float3 units = float3(g_shadowParams.y, g_shadowNearParams.y, g_shadowGroundParams.y);
+        float3 bias = max(1.0e-6 / max(units, 1.0e-9), 0.06 + 0.012 / angle);
+        return dot(bias, coverage.xyz).xxx;
+    }
+    return float3(0.0, 0.8, 1.0) * (total - coverage.w) + float3(1.0, 0.45, 0.0) * coverage.w;
+}
+
 float4 PS_Mesh(VSOut i) : SV_Target
 {
+    const int mode = (int)g_fogParams.y;
     const bool inst = g_flags.y > 0.5;
     float3 albedo = inst ? i.instColor.rgb : ((g_draw.w > 0.5) ? i.col : g_albedo.rgb);
     const float specularStrength = inst ? i.instDraw.x : g_draw.x;
@@ -467,7 +511,13 @@ float4 PS_Mesh(VSOut i) : SV_Target
         float3 shadow_plane = cross(ddy(i.wpos), ddx(i.wpos));
         float shadow_plane_len = length(shadow_plane);
         float3 shadow_n = (shadow_plane_len > 1e-8) ? shadow_plane / shadow_plane_len : n;
-        float shadow = ReceiverSunShadow(i.wpos, shadow_n);
+        float4 coverage;
+        float shadow = ReceiverSunShadow(i.wpos, shadow_n, coverage);
+        if (mode == 1) return float4(sqrt(saturate(albedo)), 1.0);
+        if (mode == 3) return float4(n_raw * 0.5 + 0.5, 1.0);
+        if (mode == 4) return float4(saturate(dot(-eyeDelta, g_camFwd.xyz) / 500.0).xxx, 1.0);
+        if (mode == 5) return float4(shadow.xxx, 1.0);
+        if (mode >= 6 && mode <= 9) return float4(ShadowDiagnostic(mode, coverage, i.wpos, shadow_n), 1.0);
         lighting += g_sunColor.rgb * (g_sunDir.w * ndl * shadow);
         float spec = 0.0;
         if (specularStrength > 0.0 && rawNdl > 0.0)
@@ -600,6 +650,8 @@ R"(            float factor = 1.0;
                     }
                 }
             }
+            if (mode == 10 && (int)li == (int)g_fogParams.z && falloff * factor > 0.0 && shadowSlotVal > 0.5)
+                return float4(localShadow.xxx, 1.0);
             float weight = lc.w * falloff * factor * localShadow;
             lighting += lc.rgb * (weight * localNdl);
             if (specularStrength > 0.0)
@@ -608,6 +660,9 @@ R"(            float factor = 1.0;
                 spec += pow(saturate(dot(n, h)), shininess) * specularStrength * weight;
             }
         }
+        if (mode == 2) return float4(toneMap(lighting * 0.5), 1.0);
+        if (mode == 10) return float4(0.12, 0.16, 0.24, 1.0);
+        if (mode == 11) return float4(saturate(tileHeader.y / 16.0).xx, 0.0, 1.0);
         rgb = albedo * lighting + spec;
         float fogX = dist * g_fogParams.x * 1.13;
         rgb = lerp(rgb, g_fogColor.rgb, min(fogX / (1.0 + fogX), 0.85));
@@ -667,10 +722,31 @@ SkyOut VS_Sky(uint id : SV_VertexID)
     o.pos = float4(p, 0.0, 1.0);
     return o;
 }
-float4 PS_Sky(SkyOut i) : SV_Target
+)"
+R"(float4 PS_Sky(SkyOut i) : SV_Target
 {
-    // 太阳圆盘与散射光晕：按相机方向与太阳方向的夹角绘制。
     float2 uv = i.pos.xy / float2(max(1.0, g_screen.y), max(1.0, g_screen.x));
+    int mode = (int)g_fogParams.y;
+    if (mode != 0)
+    {
+        float depth = 0.0;
+        if (mode == 12 && g_shadowParams.w > 0.5)
+            depth = g_shadowTex.Load(int3(uv * g_shadowParams.z, 0));
+        if (mode == 13 && g_shadowNearParams.w > 0.5)
+            depth = g_shadowNearTex.Load(int3(uv * g_shadowNearParams.z, 0));
+        if (mode == 14 && g_shadowGroundParams.w > 0.5)
+            depth = g_shadowGroundTex.Load(int3(uv * g_shadowGroundParams.z, 0));
+        if (mode == 15 && g_fogParams.z >= 0.0)
+        {
+            float2 grid = g_fogParams.w > 0.5 ? float2(3, 2) : float2(1, 1);
+            float2 cell = floor(uv * grid);
+            int face = g_fogParams.w > 0.5 ? (int)(cell.y * 3 + cell.x) : 6;
+            int layer = (int)g_fogParams.z * 7 + face;
+            depth = g_localShadowTex.Load(int4(frac(uv * grid) * 1024.0, layer, 0));
+        }
+        return float4(depth.xxx, 1.0);
+    }
+    // 太阳圆盘与散射光晕：按相机方向与太阳方向的夹角绘制。
     float2 ndc = float2(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
     float tanHalf = g_camRight.w;
     float3 ray = normalize(g_camFwd.xyz + g_camRight.xyz * (ndc.x * tanHalf * g_camUp.w) +
@@ -1095,6 +1171,7 @@ struct Rasterizer::GpuBackend {
     Mat4 last_vp;
     bool init_attempted = false;
     bool ready = false;
+    GpuProfiler profiler;
     std::vector<LineVertex> pending_lines_;
     bool pending_line_depth_ = true;
     bool pending_line_depth_set_ = false;
@@ -1745,6 +1822,11 @@ void Rasterizer::GpuBackend::begin(const ShadeEnv& env, const Mat4& view, const 
     cb.amb_ground[2] = env.ambient_ground.z;
     cb.fog_color[0] = env.fog_color.x; cb.fog_color[1] = env.fog_color.y; cb.fog_color[2] = env.fog_color.z;
     cb.fog_params[0] = env.fog_density;
+    cb.fog_params[1] = static_cast<float>(env.mode);
+    const int slot = env.debug_light;
+    const bool has_slot = slot >= 0 && slot < kLocalShadowSlots && slot < static_cast<int>(env.lights.size());
+    cb.fog_params[2] = has_slot ? static_cast<float>(slot) : -1.0f;
+    cb.fog_params[3] = has_slot && env.lights[slot].type == LightType::Point ? 1.0f : 0.0f;
     updateLightsAndTiles(env, view, projection);
     const int tiles_x = (width + kLightTileSize - 1) / kLightTileSize;
     const int tiles_y = (height + kLightTileSize - 1) / kLightTileSize;
@@ -1858,13 +1940,18 @@ void Rasterizer::GpuBackend::begin(const ShadeEnv& env, const Mat4& view, const 
     context->PSSetConstantBuffers(0, 1, &cb_frame);
     context->PSSetConstantBuffers(1, 1, &cb_draw);
 
-    // 天空渐变：一个全屏三角形，直接按屏幕 y 做 zenith→horizon→ground 插值
+    if (env.mode >= RenderMode::GlobalMap) {
+        ID3D11ShaderResourceView* maps[] = {shadow_srv, local_shadow_srv, near_shadow_srv, ground_shadow_srv};
+        context->PSSetShaderResources(6, 4, maps);
+    }
+    // 天空和深度图诊断共用全屏三角形。
     context->IASetInputLayout(nullptr);
     context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     context->VSSetShader(sky_vs, nullptr, 0);
     context->PSSetShader(sky_ps, nullptr, 0);
     context->OMSetDepthStencilState(dss_test, 0);
     context->Draw(3, 0);
+    profiler.draw(3);
 }
 ID3D11Buffer* Rasterizer::GpuBackend::cachedMeshBuffer(const Mesh& mesh, UINT vertex_count) {
     CachedMeshVB& cache = static_meshes_[&mesh];
@@ -2081,6 +2168,7 @@ void Rasterizer::GpuBackend::shadowDrawMesh(const Mesh& mesh) {
     context->VSSetShader(shadow_mesh_vs, nullptr, 0);
     context->PSSetShader(nullptr, nullptr, 0);
     context->Draw(vertex_count, 0);
+    profiler.draw(vertex_count);
 }
 
 void Rasterizer::GpuBackend::shadowDrawInstancedMesh(const Mesh& base_mesh,
@@ -2115,6 +2203,7 @@ void Rasterizer::GpuBackend::shadowDrawInstancedMesh(const Mesh& base_mesh,
     context->VSSetShader(shadow_inst_vs, nullptr, 0);
     context->PSSetShader(nullptr, nullptr, 0);
     context->DrawInstanced(vertex_count, shadow_count, 0, 0);
+    profiler.draw(vertex_count, shadow_count);
 }
 
 void Rasterizer::GpuBackend::shadowEnd() {
@@ -2171,6 +2260,7 @@ void Rasterizer::GpuBackend::drawMesh(const Mesh& mesh, const Material& material
     cb.draw[2] = material.unlit ? 1.0f : 0.0f;
     cb.draw[3] = material.use_vertex_color ? 1.0f : 0.0f;
     cb.flags[0] = material.ground_overlay ? 1.0f : 0.0f;
+    cb.flags[2] = material.receive_ground_shadow ? 1.0f : 0.0f;
     if (SUCCEEDED(context->Map(cb_draw, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped))) {
         std::memcpy(mapped.pData, &cb, sizeof(cb));
         context->Unmap(cb_draw, 0);
@@ -2195,6 +2285,7 @@ void Rasterizer::GpuBackend::drawMesh(const Mesh& mesh, const Material& material
         context->OMSetDepthStencilState(material.alpha >= 0.999f ? dss_write : dss_test, 0);
     }
     context->Draw(vertex_count, 0);
+    profiler.draw(vertex_count);
 }
 
 void Rasterizer::GpuBackend::drawInstancedMesh(const Mesh& base_mesh, const std::vector<MeshInstance>& instances) {
@@ -2253,6 +2344,7 @@ void Rasterizer::GpuBackend::drawInstancedMesh(const Mesh& base_mesh, const std:
     context->PSSetSamplers(2, 1, &samp_cmp_point);
     context->OMSetDepthStencilState(dss_write, 0);
     context->DrawInstanced(vertex_count, instance_count, 0, 0);
+    profiler.draw(vertex_count, instance_count);
 }
 
 void Rasterizer::GpuBackend::drawLine(const Vec3& a, const Vec3& b, const Vec3& color, float alpha,
@@ -2296,12 +2388,14 @@ void Rasterizer::GpuBackend::flushLines() {
     context->PSSetShader(line_ps, nullptr, 0);
     context->OMSetDepthStencilState(pending_line_depth_ ? dss_test : dss_none, 0);
     context->Draw(count, 0);
+    profiler.draw(0);
     pending_lines_.clear();
     pending_line_depth_set_ = false;
 }
 
 void Rasterizer::GpuBackend::end(std::vector<unsigned char>* out, int* out_w, int* out_h) {
     flushLines();
+    profiler.mark(context, RenderPass::Scene);
     if (!out || !out_w || !out_h || !staging) return;
     if (sample_count > 1 && resolve_target) {
         context->ResolveSubresource(resolve_target, 0, color_target, 0, DXGI_FORMAT_B8G8R8A8_UNORM);
@@ -2309,9 +2403,11 @@ void Rasterizer::GpuBackend::end(std::vector<unsigned char>* out, int* out_w, in
     } else {
         context->CopyResource(staging, color_target);
     }
+    profiler.mark(context, RenderPass::Resolve);
     D3D11_MAPPED_SUBRESOURCE mapped = {};
     if (FAILED(context->Map(staging, 0, D3D11_MAP_READ, 0, &mapped))) return;
     const size_t row = static_cast<size_t>(width) * 4;
+    profiler.readback(row * height);
     out->resize(row * static_cast<size_t>(height));
     for (int y = 0; y < height; ++y) {
         std::memcpy(out->data() + static_cast<size_t>(y) * row,
@@ -2455,6 +2551,24 @@ bool Rasterizer::copyGpuCanvasTo(unsigned char* surface, int surface_w, int surf
     }
     return true;
 }
+
+void Rasterizer::beginProfile(bool enabled) {
+    if (!gpu_) return;
+    if (enabled && !gpu_->init_attempted) {
+        gpu_->init_attempted = true;
+        gpu_->ready = gpu_->init();
+    }
+    gpu_->profiler.begin(gpu_->ready ? gpu_->device : nullptr, gpu_->context, enabled);
+}
+
+void Rasterizer::markPass(RenderPass pass) {
+    if (gpu_) gpu_->profiler.mark(gpu_->context, pass);
+}
+
+RenderProfile Rasterizer::finishProfile(const RenderProfile& info) {
+    return gpu_ ? gpu_->profiler.finish(gpu_->context, info) : info;
+}
+
 bool Rasterizer::gpuBegin(int width, int height, const ShadeEnv& env, const Mat4& view, const Mat4& projection) {
     if (!gpu_) return false;
     if (!gpu_->init_attempted) {

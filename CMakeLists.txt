@@ -75,6 +75,17 @@ set_target_properties(cec_core PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}"
 )
 
+# GPU 回归使用编辑器相机与共用渲染入口，不随编辑器发布。
+include(CTest)
+if(BUILD_TESTING)
+    add_executable(stg_render_check tests/RenderCheck.cpp src/editor/EditorCamera.cpp)
+    target_include_directories(stg_render_check PRIVATE src)
+    target_link_libraries(stg_render_check PRIVATE cec::core)
+    set_target_properties(stg_render_check PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
+    add_test(NAME render_d3d11 COMMAND stg_render_check)
+    set_tests_properties(render_d3d11 PROPERTIES LABELS "gpu" TIMEOUT 180)
+endif()
+
 # 默认主题配置随程序一起输出；主题以配置文件为插件，运行时可继续向 themes/ 目录增删。
 set(STG_DEFAULT_THEME_FILES
     "${CMAKE_CURRENT_SOURCE_DIR}/themes/dark.theme"

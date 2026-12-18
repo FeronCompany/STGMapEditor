@@ -198,6 +198,8 @@ core::Rgba EditorApp::screenLogColor(core::LogLevel level) const {
 }
 
 void EditorApp::resetDebugSettings() {
+    render_mode_ = 0;
+    show_render_stats_ = false;
     screen_log_lifetime_ = 3.0f;
     screen_log_colors_[0] = core::Vec3(146.0f / 255.0f, 166.0f / 255.0f, 190.0f / 255.0f);
     screen_log_colors_[1] = core::Vec3(112.0f / 255.0f, 214.0f / 255.0f, 255.0f / 255.0f);
