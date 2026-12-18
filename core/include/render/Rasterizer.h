@@ -196,6 +196,8 @@ public:
     bool beginShadow(const ShadeEnv& env);
     // 近景太阳阴影级联预通道（跟随相机焦点，高分辨率覆盖观察区域，与远景级联平滑融合）。
     bool beginNearShadow(const ShadeEnv& env);
+    // 地面太阳阴影预通道：以地表焦点为中心，extent 为地面覆盖范围的半边长。
+    bool beginGroundShadow(const ShadeEnv& env, const Vec3& center, float extent);
     // 局部光源阴影预通道：light_index 为 env.lights 下标，shadow_slot 为阴影槽位，face 为点光源立方体面（其他类型传 0）。
     bool beginLocalShadow(const ShadeEnv& env, int light_index, int shadow_slot, int face);
     void drawShadowMesh(const Mesh& mesh);

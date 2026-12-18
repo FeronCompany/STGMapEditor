@@ -110,7 +110,7 @@ int World::init(int cells_x, int cells_z, float cell_size) {
 
     primitives_[static_cast<int>(PrimitiveKind::Cube)] = MeshBuilder::cube();
     primitives_[static_cast<int>(PrimitiveKind::Sphere)] = MeshBuilder::sphere(28, 18);
-    primitives_[static_cast<int>(PrimitiveKind::Cylinder)] = MeshBuilder::cylinder(28);
+    primitives_[static_cast<int>(PrimitiveKind::Cylinder)] = MeshBuilder::cylinder(64);
     primitives_[static_cast<int>(PrimitiveKind::Cone)] = MeshBuilder::cone(28);
     primitives_[static_cast<int>(PrimitiveKind::Pyramid)] = MeshBuilder::pyramid();
     primitives_[static_cast<int>(PrimitiveKind::Torus)] = MeshBuilder::torus(32, 14);

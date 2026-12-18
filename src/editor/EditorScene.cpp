@@ -202,13 +202,6 @@ void EditorApp::renderScene() {
         frame_.drawSkyClouds(env, cam_fwd, cam_right, cam_up, tan_half, aspect);
     }
 
-    // UE 风格两级级联太阳阴影：远景级联固定覆盖整张地形，近景级联跟随相机焦点、按纹素对齐稳定
-    // 并随观察距离收紧范围，兼顾近距离精度与全图覆盖。
-    const float cam_target_dist = core::length(camera_.position() - camera_.target);
-    env.shadow_near_center = camera_.target;
-    env.shadow_near_extent =
-        core::clampf(cam_target_dist * 0.55f + 30.0f, 50.0f, 200.0f);
-
     // 行政区着色：拉近时只在边界带内着色（越靠边界越浓），拉远时过渡为整块实色。
     // 带宽度按相机距离缩放，屏幕上看到的宽度大致恒定。
     if (show_regions_) {
@@ -267,8 +260,7 @@ void EditorApp::renderScene() {
         if (kind >= 0 && kind < kind_count) batches[static_cast<size_t>(kind)].push_back(inst);
     }
 
-    // 太阳阴影预通道：先渲染地形与物体的投影深度，主通道着色时采样。
-    if (rasterizer_.beginShadow(env)) {
+    auto drawShadowCasters = [&]() {
         rasterizer_.drawShadowMesh(world_.terrain().renderMesh());
         for (int kind = 0; kind < kind_count; ++kind) {
             const auto& list = batches[static_cast<size_t>(kind)];
@@ -276,16 +268,19 @@ void EditorApp::renderScene() {
             rasterizer_.drawShadowInstancedMesh(world_.primitive(static_cast<core::PrimitiveKind>(kind)), list);
         }
         rasterizer_.endShadow();
-    }
-    // 近景太阳阴影级联预通道
-    if (rasterizer_.beginNearShadow(env)) {
-        rasterizer_.drawShadowMesh(world_.terrain().renderMesh());
-        for (int kind = 0; kind < kind_count; ++kind) {
-            const auto& list = batches[static_cast<size_t>(kind)];
-            if (list.empty()) continue;
-            rasterizer_.drawShadowInstancedMesh(world_.primitive(static_cast<core::PrimitiveKind>(kind)), list);
-        }
-        rasterizer_.endShadow();
+    };
+    if (env.sun.intensity > 1e-4f) {
+        const core::Vec3 center = camera_.terrainFocus(world_.terrain());
+        const float view_distance = std::max(camera_.near_plane, core::length(center - cam_eye));
+        const float focus_extent = view_distance * tan_half * std::max(1.0f, aspect);
+        env.shadow_near_center = center;
+        env.shadow_near_extent = core::clampf(std::min(view_distance * 0.55f + 30.0f, focus_extent * 1.2f + 4.0f),
+                                             24.0f, 200.0f);
+        // 近距离按可见宽度等比收紧地表级联，使每个纹素覆盖的屏幕像素数保持稳定。
+        const float ground_extent = core::clampf(focus_extent * 1.4f, 1.0f, env.shadow_near_extent);
+        if (rasterizer_.beginShadow(env)) drawShadowCasters();
+        if (rasterizer_.beginNearShadow(env)) drawShadowCasters();
+        if (rasterizer_.beginGroundShadow(env, center, ground_extent)) drawShadowCasters();
     }
 
     // 局部光源阴影预通道：前 kLocalShadowSlots 个点/圆锥/定向光源各自渲染阴影图。
@@ -294,14 +289,7 @@ void EditorApp::renderScene() {
         const core::Light& light = env.lights[static_cast<size_t>(slot)];
         const int face_count = light.type == core::LightType::Point ? 6 : 1;
         for (int face = 0; face < face_count; ++face) {
-            if (!rasterizer_.beginLocalShadow(env, slot, slot, face)) continue;
-            rasterizer_.drawShadowMesh(world_.terrain().renderMesh());
-            for (int kind = 0; kind < kind_count; ++kind) {
-                const auto& list = batches[static_cast<size_t>(kind)];
-                if (list.empty()) continue;
-                rasterizer_.drawShadowInstancedMesh(world_.primitive(static_cast<core::PrimitiveKind>(kind)), list);
-            }
-            rasterizer_.endShadow();
+            if (rasterizer_.beginLocalShadow(env, slot, slot, face)) drawShadowCasters();
         }
     }
 
