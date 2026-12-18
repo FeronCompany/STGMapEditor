@@ -71,6 +71,8 @@ Ninja/NMake 构建会导出 `build\compile_commands.json`；日常经 `STGMapEdi
 面向 PDCreator 的胶水脚本（`.pdscript`），语法以 `script/test_grammar.pdscript` 为准：
 
 - 支持 `#` 行注释、`package` 声明、`import 包名;`、全局 `var` 变量、`var`/`void` 函数、`class`（字段与方法）、`local` 局部变量、`new Class`、成员访问、方法调用、`return`、`+ - * / %`、比较与 `&& ||` 运算符。
+- 支持作用域解析语法 `::`：`::fetchObject(...)` 调用系统/宿主原生函数，`pkg::func(...)` 调用指定包内函数，`new pkg::Class` 实例化指定包内的类；`pkg::name` 也可读取该包声明的全局变量。
+- `local` 变量是函数调用帧内的局部变量：每次函数调用创建独立的局部作用域，函数返回或异常退出时局部变量随之销毁；若返回值/成员变量持有脚本对象引用，对象本身可继续存活。
 - 没有主入口：`loadFile`/`loadSource` 执行顶层声明与顶层语句，宿主通过 `runFunction` 调用脚本函数；`import` 在脚本目录及搜索路径中按文件内 `package 名称;` 匹配解析，容忍循环引用。
 - 内置 `LOG_SCREEN_DEBUG/INFO/WARN/ERROR`、`LOG_FILE_DEBUG/INFO/WARN/ERROR`，字符串中的 `{}` 占位符按参数顺序格式化并接入 `Logger`。
 - 宿主通过 `registerNative` 注册原生函数（如 `fetchObject`），参数与返回值使用 `ScriptValue`；原生句柄通过 `ScriptValue::makeNative` 传递，生命周期由宿主管理。

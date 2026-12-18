@@ -100,6 +100,11 @@ struct ScriptInterpreter::Impl {
         bool loading = false;
         bool executed = false;
     };
+    struct PackageSymbols {
+        std::map<std::string, FunctionInfo> functions;
+        std::map<std::string, ClassInfo> classes;
+        std::set<std::string> globals;
+    };
     struct ExecContext {
         Impl* impl = nullptr;
         std::shared_ptr<ScriptObject> this_object;
@@ -114,6 +119,7 @@ struct ScriptInterpreter::Impl {
     ScriptInterpreter* owner = nullptr;
     std::map<std::string, FunctionInfo> functions;
     std::map<std::string, ClassInfo> classes;
+    std::map<std::string, PackageSymbols> packages;
     std::map<std::string, ScriptValue> globals;
     std::set<std::string> declared_globals;
     std::map<std::string, ScriptNativeFunction> natives;
@@ -133,6 +139,7 @@ struct ScriptInterpreter::Impl {
     void resetScriptState() {
         functions.clear();
         classes.clear();
+        packages.clear();
         globals.clear();
         declared_globals.clear();
         modules.clear();
@@ -361,13 +368,13 @@ struct ScriptInterpreter::Impl {
             }
             for (const std::unique_ptr<ModuleItem>& item : ast->items) {
                 if (item->kind == ModuleItem::Kind::Function) {
-                    registerFunction(item->function.get());
+                    registerFunction(item->function.get(), package);
                     registered_functions.push_back(item->function->name);
                 } else if (item->kind == ModuleItem::Kind::Class) {
-                    registerClass(item->klass.get());
+                    registerClass(item->klass.get(), package);
                     registered_classes.push_back(item->klass->name);
                 } else if (item->kind == ModuleItem::Kind::Global) {
-                    declareGlobal(item->global.get());
+                    declareGlobal(item->global.get(), package);
                     registered_globals.push_back(item->global->name);
                 }
             }
@@ -394,6 +401,12 @@ struct ScriptInterpreter::Impl {
             for (const std::string& name : registered_globals) {
                 declared_globals.erase(name);
                 globals.erase(name);
+            }
+            auto package_it = packages.find(package);
+            if (package_it != packages.end()) {
+                for (const std::string& name : registered_functions) package_it->second.functions.erase(name);
+                for (const std::string& name : registered_classes) package_it->second.classes.erase(name);
+                for (const std::string& name : registered_globals) package_it->second.globals.erase(name);
             }
             throw;
         }
@@ -515,15 +528,16 @@ struct ScriptInterpreter::Impl {
         }
     }
 
-    void registerFunction(const FunctionDecl* decl) {
+    void registerFunction(const FunctionDecl* decl, const std::string& package) {
         ensureSymbolAvailable(decl->name, decl->loc);
         FunctionInfo info;
         info.decl = decl;
         info.owner = nullptr;
         functions[decl->name] = info;
+        packages[package].functions[decl->name] = info;
     }
 
-    void registerClass(const ClassDecl* decl) {
+    void registerClass(const ClassDecl* decl, const std::string& package) {
         ensureSymbolAvailable(decl->name, decl->loc);
         ClassInfo info;
         info.decl = decl;
@@ -533,13 +547,15 @@ struct ScriptInterpreter::Impl {
             }
             info.methods[method->name] = method.get();
         }
+        packages[package].classes[decl->name] = info;
         classes[decl->name] = std::move(info);
     }
 
-    void declareGlobal(const GlobalDecl* decl) {
+    void declareGlobal(const GlobalDecl* decl, const std::string& package) {
         ensureSymbolAvailable(decl->name, decl->loc);
         declared_globals.insert(decl->name);
         globals[decl->name] = ScriptValue();
+        packages[package].globals.insert(decl->name);
     }
 
     ScriptValue evalExpr(const Expr& expr, ExecContext& context) {
@@ -548,6 +564,8 @@ struct ScriptInterpreter::Impl {
                 return expr.literal;
             case ExprKind::Identifier:
                 return evalIdentifier(expr, context);
+            case ExprKind::Qualified:
+                return evalQualified(expr, context);
             case ExprKind::Unary:
                 return evalUnary(expr, context);
             case ExprKind::Binary:
@@ -578,6 +596,22 @@ struct ScriptInterpreter::Impl {
         auto global = globals.find(expr.name);
         if (global != globals.end()) return global->second;
         throw ScriptError(expr.loc, "undefined identifier '" + expr.name + "'");
+    }
+
+    ScriptValue evalQualified(const Expr& expr, ExecContext& context) {
+        (void)context;
+        if (expr.system_qualified) {
+            throw ScriptError(expr.loc, "system name '::" + expr.name + "' must be called as a function");
+        }
+        auto package_it = packages.find(expr.qualifier);
+        if (package_it == packages.end()) {
+            throw ScriptError(expr.loc, "unknown package '" + expr.qualifier + "'");
+        }
+        if (package_it->second.globals.count(expr.name)) {
+            auto global = globals.find(expr.name);
+            if (global != globals.end()) return global->second;
+        }
+        throw ScriptError(expr.loc, "package '" + expr.qualifier + "' has no variable '" + expr.name + "'");
     }
 
     ScriptValue evalUnary(const Expr& expr, ExecContext& context) {
@@ -707,6 +741,27 @@ struct ScriptInterpreter::Impl {
 
     ScriptValue evalCall(const Expr& expr, ExecContext& context) {
         const Expr& callee = *expr.left;
+        if (callee.kind == ExprKind::Qualified) {
+            if (callee.system_qualified) {
+                auto native_it = natives.find(callee.name);
+                if (native_it == natives.end()) {
+                    throw ScriptError(expr.loc, "undefined system function '::" + callee.name + "'");
+                }
+                std::vector<ScriptValue> args = evalArguments(expr.arguments, context);
+                return callNativeFunction(callee.name, native_it->second, std::move(args), expr.loc);
+            }
+            auto package_it = packages.find(callee.qualifier);
+            if (package_it == packages.end()) {
+                throw ScriptError(expr.loc, "unknown package '" + callee.qualifier + "'");
+            }
+            auto function_it = package_it->second.functions.find(callee.name);
+            if (function_it == package_it->second.functions.end()) {
+                throw ScriptError(expr.loc, "package '" + callee.qualifier + "' has no function '" + callee.name +
+                                               "'");
+            }
+            std::vector<ScriptValue> args = evalArguments(expr.arguments, context);
+            return callScriptFunction(function_it->second, nullptr, nullptr, args, expr.loc);
+        }
         if (callee.kind == ExprKind::Member) {
             const ScriptValue target = evalExpr(*callee.left, context);
             if (!target.isObject() || !target.asObject()) {
@@ -759,9 +814,23 @@ struct ScriptInterpreter::Impl {
         if (!expr.arguments.empty()) {
             throw ScriptError(expr.loc, "class '" + expr.name + "' does not accept constructor arguments");
         }
-        auto class_it = classes.find(expr.name);
-        if (class_it == classes.end()) throw ScriptError(expr.loc, "undefined class '" + expr.name + "'");
-        const ClassInfo& class_info = class_it->second;
+        const ClassInfo* class_info_ptr = nullptr;
+        if (!expr.qualifier.empty()) {
+            auto package_it = packages.find(expr.qualifier);
+            if (package_it == packages.end()) {
+                throw ScriptError(expr.loc, "unknown package '" + expr.qualifier + "'");
+            }
+            auto class_it = package_it->second.classes.find(expr.name);
+            if (class_it == package_it->second.classes.end()) {
+                throw ScriptError(expr.loc, "package '" + expr.qualifier + "' has no class '" + expr.name + "'");
+            }
+            class_info_ptr = &class_it->second;
+        } else {
+            auto class_it = classes.find(expr.name);
+            if (class_it == classes.end()) throw ScriptError(expr.loc, "undefined class '" + expr.name + "'");
+            class_info_ptr = &class_it->second;
+        }
+        const ClassInfo& class_info = *class_info_ptr;
         std::shared_ptr<ScriptObject> object = std::make_shared<ScriptObject>();
         object->type_name = expr.name;
         for (const FieldDecl& field : class_info.decl->fields) {

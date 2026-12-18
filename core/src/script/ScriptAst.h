@@ -30,7 +30,7 @@ private:
     std::string message_;
 };
 
-enum class ExprKind { Literal, Identifier, Unary, Binary, Call, Member, New };
+enum class ExprKind { Literal, Identifier, Qualified, Unary, Binary, Call, Member, New };
 
 struct Expr {
     Expr(ExprKind expr_kind, const SourceLoc& expr_loc) : kind(expr_kind), loc(expr_loc) {}
@@ -39,6 +39,8 @@ struct Expr {
     SourceLoc loc;
     ScriptValue literal;
     std::string name;
+    std::string qualifier;
+    bool system_qualified = false;
     std::string op;
     std::unique_ptr<Expr> left;
     std::unique_ptr<Expr> right;

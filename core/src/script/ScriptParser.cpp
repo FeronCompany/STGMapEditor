@@ -42,6 +42,7 @@ enum class TokenKind {
     Comma,
     Semicolon,
     Dot,
+    ColonColon,
     Assign,
     Plus,
     Minus,
@@ -253,6 +254,12 @@ private:
                 return Token{TokenKind::Semicolon, ";", loc};
             case '.':
                 return Token{TokenKind::Dot, ".", loc};
+            case ':':
+                if (peek() == ':') {
+                    advance();
+                    return Token{TokenKind::ColonColon, "::", loc};
+                }
+                break;
             case '+':
                 return Token{TokenKind::Plus, "+", loc};
             case '-':
@@ -703,17 +710,38 @@ private:
             expr->name = "this";
             return expr;
         }
+        if (check(TokenKind::ColonColon)) {
+            const Token& scope = advance();
+            const Token& name = expect(TokenKind::Identifier, "system function name after '::'");
+            std::unique_ptr<Expr> expr = std::make_unique<Expr>(ExprKind::Qualified, scope.loc);
+            expr->system_qualified = true;
+            expr->name = name.text;
+            return expr;
+        }
         if (check(TokenKind::Identifier)) {
             const Token& token = advance();
+            if (match(TokenKind::ColonColon)) {
+                const Token& name = expect(TokenKind::Identifier, "symbol name after '::'");
+                std::unique_ptr<Expr> expr = std::make_unique<Expr>(ExprKind::Qualified, token.loc);
+                expr->qualifier = token.text;
+                expr->name = name.text;
+                return expr;
+            }
             std::unique_ptr<Expr> expr = std::make_unique<Expr>(ExprKind::Identifier, token.loc);
             expr->name = token.text;
             return expr;
         }
         if (check(TokenKind::KwNew)) {
             const Token& keyword = advance();
-            const Token& class_name = expect(TokenKind::Identifier, "class name after 'new'");
+            const Token& first_name = expect(TokenKind::Identifier, "class name after 'new'");
             std::unique_ptr<Expr> expr = std::make_unique<Expr>(ExprKind::New, keyword.loc);
-            expr->name = class_name.text;
+            if (match(TokenKind::ColonColon)) {
+                const Token& class_name = expect(TokenKind::Identifier, "class name after '::'");
+                expr->qualifier = first_name.text;
+                expr->name = class_name.text;
+            } else {
+                expr->name = first_name.text;
+            }
             if (match(TokenKind::LParen)) {
                 parseArgumentList(&expr->arguments);
                 expect(TokenKind::RParen, "')' after constructor arguments");

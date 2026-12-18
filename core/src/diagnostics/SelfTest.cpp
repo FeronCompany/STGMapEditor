@@ -455,6 +455,12 @@ var make_counter() {
   return counter.doubled();
 }
 
+var local_counter_test() {
+  local count = 0;
+  count = count + 1;
+  return count;
+}
+
 var no_return() {
   local x = 1;
 }
@@ -486,6 +492,10 @@ void do_nothing() {
               "script logical operators");
         check(script.runFunction("make_counter", {}, &result) == 0 && result.isInt() && result.asInt() == 42,
               "script class new/method/field");
+        check(script.runFunction("local_counter_test", {}, &result) == 0 && result.isInt() && result.asInt() == 1 &&
+                  script.runFunction("local_counter_test", {}, &result) == 0 && result.isInt() &&
+                  result.asInt() == 1 && !script.hasGlobal("count"),
+              "script locals are fresh per call and not global");
         ScriptValue initialized_value;
         check(script.getGlobal("initialized", &initialized_value) == 0 && initialized_value.asInt() == 42,
               "script global initializer executed");
@@ -544,7 +554,11 @@ void do_nothing() {
         const std::string package_source =
             "package test_package;\n"
             "var imported_value = 7;\n"
-            "var multiply(a, b) { return a * b; }\n";
+            "var multiply(a, b) { return a * b; }\n"
+            "class Bar {\n"
+            "  void call() { LOG_SCREEN_INFO(\"Call call call.\"); }\n"
+            "}\n"
+            "void run() { LOG_SCREEN_INFO(\"Run run run.\"); }\n";
         const std::string entry_source =
             "import test_package;\n"
             "var use_import() { return multiply(imported_value, 6); }\n";
@@ -576,7 +590,12 @@ void do_nothing() {
             "  object.testFunc();\n"
             "  LOG_FILE_INFO(\"Happy result {}\", fooBar(1, happy_global));\n"
             "  # PD内核函数调用\n"
-            "  local object_core = fetchObject(\"test_object_name\");\n"
+            "  local object_core = ::fetchObject(\"test_object_name\");\n"
+            "}\n\n"
+            "void TestPackage() {\n"
+            "  test_package::run();\n"
+            "  local bar_object = new test_package::Bar;\n"
+            "  bar_object.call();\n"
             "}\n";
         check(writeScript(script_dir / "test_pkg.pdscript", package_source), "script package file written");
         check(writeScript(script_dir / "entry.pdscript", entry_source), "script entry file written");
@@ -592,6 +611,10 @@ void do_nothing() {
 
         Logger::instance().setLogFile("selftest_script.log");
         ScriptInterpreter grammar;
+        std::vector<std::string> grammar_screen_logs;
+        grammar.setScreenLogCallback([&](LogLevel, const std::string& message) {
+            grammar_screen_logs.push_back(message);
+        });
         int grammar_fetch_calls = 0;
         std::string grammar_fetch_name;
         grammar.registerNative("fetchObject", [&](ScriptCallContext& ctx) -> int {
@@ -610,7 +633,14 @@ void do_nothing() {
               "script grammar fooBar callable");
         check(grammar.runFunction("testFunc", {}, &result) == 0, "script grammar testFunc executes");
         check(grammar_fetch_calls == 1 && grammar_fetch_name == "test_object_name",
-              "script grammar fetchObject invoked");
+              "script grammar system call ::fetchObject invoked");
+        check(grammar.hasFunction("TestPackage") && grammar.runFunction("TestPackage", {}, &result) == 0,
+              "script grammar TestPackage executes");
+        check(grammar_screen_logs.size() >= 2 && grammar_screen_logs[grammar_screen_logs.size() - 2] == "Run run run." &&
+                  grammar_screen_logs.back() == "Call call call.",
+              "script package call and qualified new execute");
+        check(grammar.runFunction("::fetchObject", {}, &result) != 0,
+              "script system call cannot be invoked through host function name");
         Logger::instance().setLogFile("");
         std::ifstream log_in("selftest_script.log", std::ios::binary);
         std::ostringstream log_buffer;
