@@ -23,13 +23,35 @@ ConfirmDialogPanel::ConfirmDialogPanel(EditorApp* app) : app_(app) {
     title_label_ = static_cast<core::UiLabel*>(addChild(std::make_unique<core::UiLabel>("", 15, true)));
     message_label_ = static_cast<core::UiLabel*>(addChild(std::make_unique<core::UiLabel>("", 13)));
     hint_label_ = static_cast<core::UiLabel*>(addChild(std::make_unique<core::UiLabel>("", 12)));
+    recurse_subclasses_check_ =
+        static_cast<core::UiCheckbox*>(addChild(std::make_unique<core::UiCheckbox>("", false)));
+    recurse_subclasses_check_->visible = false;
+    recurse_subclasses_check_->setOnChange([this](bool value) { app_->pending_delete_recursive_ = value; });
     cancel_btn_ = static_cast<core::UiButton*>(addChild(std::make_unique<core::UiButton>("")));
     cancel_btn_->setOnClick([this]() { app_->cancelPendingDelete(); });
+    core::Ui::ButtonColors cancel_colors;
+    cancel_colors.background = core::rgba(150, 200, 240, 255);
+    cancel_colors.hover = core::rgba(176, 216, 248, 255);
+    cancel_colors.pressed = core::rgba(124, 176, 220, 255);
+    cancel_colors.border = core::rgba(203, 229, 255, 255);
+    cancel_colors.text = core::rgba(18, 38, 58, 255);
+    cancel_btn_->setButtonColors(cancel_colors);
     delete_btn_ = static_cast<core::UiButton*>(addChild(std::make_unique<core::UiButton>("")));
     delete_btn_->setOnClick([this]() { app_->confirmPendingDelete(); });
+    core::Ui::ButtonColors delete_colors;
+    delete_colors.background = core::rgba(198, 58, 58, 255);
+    delete_colors.hover = core::rgba(224, 78, 78, 255);
+    delete_colors.pressed = core::rgba(162, 42, 42, 255);
+    delete_colors.border = core::rgba(240, 132, 132, 255);
+    delete_colors.text = core::rgba(255, 246, 246, 255);
+    delete_btn_->setButtonColors(delete_colors);
 }
 
 void ConfirmDialogPanel::drawSelf(core::Ui& ui) {
+    const bool has_class_subclasses =
+        app_->confirm_action_ == EditorApp::ConfirmAction::DeleteClass &&
+        !app_->pending_delete_class_subclasses_.empty();
+    setDialogSize(460, has_class_subclasses ? 224 : 190);
     beginModalFrame(ui);
     const int box_w = frameWidth();
     const int box_h = frameHeight();
@@ -43,6 +65,14 @@ void ConfirmDialogPanel::drawSelf(core::Ui& ui) {
     hint_label_->setBounds(bx + 20, by + 84, box_w - 40, 0);
     hint_label_->setText(tr(Str::ConfirmNoUndoHint));
     hint_label_->setColorOverride(true, theme::palette().text_dim);
+
+    recurse_subclasses_check_->visible = has_class_subclasses;
+    if (has_class_subclasses) {
+        recurse_subclasses_check_->setValue(app_->pending_delete_recursive_);
+        recurse_subclasses_check_->setLabel(trf(
+            Str::ConfirmDeleteClassRecursive, static_cast<int>(app_->pending_delete_class_subclasses_.size())));
+        recurse_subclasses_check_->setBounds(bx + 20, by + 112, box_w - 40, 22);
+    }
 
     const int btn_w = 112;
     const int btn_h = 28;
@@ -62,11 +92,14 @@ ErrorDialogPanel::ErrorDialogPanel(EditorApp* app) : app_(app) {
     title_label_ = static_cast<core::UiLabel*>(addChild(std::make_unique<core::UiLabel>("", 15, true)));
     path_label_ = static_cast<core::UiLabel*>(addChild(std::make_unique<core::UiLabel>("", 13)));
     hint_label_ = static_cast<core::UiLabel*>(addChild(std::make_unique<core::UiLabel>("", 12)));
+    reason_label_ = static_cast<core::UiLabel*>(addChild(std::make_unique<core::UiLabel>("", 12)));
     ok_btn_ = static_cast<core::UiButton*>(addChild(std::make_unique<core::UiButton>("")));
     ok_btn_->setOnClick([this]() { app_->error_dialog_open_ = false; });
 }
 
 void ErrorDialogPanel::drawSelf(core::Ui& ui) {
+    const bool has_reason = !app_->error_dialog_reason_.empty();
+    setDialogSize(560, has_reason ? 236 : 204);
     beginModalFrame(ui);
     const int box_w = frameWidth();
     const int box_h = frameHeight();
@@ -80,6 +113,12 @@ void ErrorDialogPanel::drawSelf(core::Ui& ui) {
     hint_label_->setBounds(bx + 20, by + 84, box_w - 40, 0);
     hint_label_->setText(tr(Str::DialogLoadFailedHint));
     hint_label_->setColorOverride(true, theme::palette().text_dim);
+    reason_label_->visible = has_reason;
+    if (has_reason) {
+        reason_label_->setBounds(bx + 20, by + 112, box_w - 40, 0);
+        reason_label_->setText(trf(Str::DialogLoadFailedReason, app_->error_dialog_reason_.c_str()));
+        reason_label_->setColorOverride(true, theme::palette().warning);
+    }
 
     const int btn_w = 108;
     const int btn_h = 28;
@@ -147,7 +186,7 @@ SettingsDialogPanel::SettingsDialogPanel(EditorApp* app) : app_(app) {
     setDialogSize(760, 560);
     title_label_ = static_cast<core::UiLabel*>(addChild(std::make_unique<core::UiLabel>("", 16, true)));
     sep_ = static_cast<core::UiSeparator*>(addChild(std::make_unique<core::UiSeparator>()));
-    for (int i = 0; i < 4; ++i) {
+    for (int i = 0; i < 5; ++i) {
         core::UiButton* button = static_cast<core::UiButton*>(addChild(std::make_unique<core::UiButton>("")));
         nav_btns_[i] = button;
         button->setOnClick([this, i]() {
@@ -157,6 +196,14 @@ SettingsDialogPanel::SettingsDialogPanel(EditorApp* app) : app_(app) {
     }
     antialias_check_ = static_cast<core::UiCheckbox*>(addChild(std::make_unique<core::UiCheckbox>("", false)));
     antialias_check_->setOnChange([this](bool value) { app_->setAntialiasEnabled(value); });
+    axis_mode_label_ = static_cast<core::UiLabel*>(addChild(std::make_unique<core::UiLabel>("", 12)));
+    axis_mode_dropdown_ =
+        static_cast<core::UiDropdown*>(addChild(std::make_unique<core::UiDropdown>(&app_->axis_mode_index_)));
+    axis_mode_dropdown_->setOnChange([this](int index) { app_->setAxisModeIndex(index); });
+    default_scene_label_ = static_cast<core::UiLabel*>(addChild(std::make_unique<core::UiLabel>("", 12)));
+    default_scene_dropdown_ =
+        static_cast<core::UiDropdown*>(addChild(std::make_unique<core::UiDropdown>(&app_->default_map_index_)));
+    default_scene_dropdown_->setOnChange([this](int index) { app_->setDefaultMapIndex(index); });
     for (int i = 0; i < GraphicsRows; ++i) {
         graphics_labels_[i] = static_cast<core::UiLabel*>(addChild(std::make_unique<core::UiLabel>("", 12)));
         graphics_lists_[i] = static_cast<core::UiDropdown*>(addChild(std::make_unique<core::UiDropdown>(&graphics_indices_[i])));
@@ -214,8 +261,11 @@ SettingsDialogPanel::SettingsDialogPanel(EditorApp* app) : app_(app) {
             app_->options_.antialias = -1;
             app_->graphics_.aa = core::GraphicsSettings{}.aa;
         } else if (app_->settings_page_ == 1) {
-            app_->shortcuts_.resetDefaults();
+            app_->setAxisModeIndex(static_cast<int>(core::AxisMode::ZUp));
+            if (!app_->project_.maps().empty()) app_->setDefaultMapIndex(0);
         } else if (app_->settings_page_ == 2) {
+            app_->shortcuts_.resetDefaults();
+        } else if (app_->settings_page_ == 3) {
             app_->resetDebugSettings();
         } else {
             app_->options_.antialias = -1;
@@ -386,8 +436,9 @@ void SettingsDialogPanel::drawSelf(core::Ui& ui) {
     ui.fill(nav_x, nav_y, nav_w, nav_h, theme::palette().panel_bg);
     ui.stroke(nav_x, nav_y, nav_w, nav_h, theme::palette().panel_border);
 
-    const Str page_labels[] = {Str::SettingsGeneral, Str::SettingsShortcuts, Str::SettingsDebug, Str::GraphicsTitle};
-    const int page_count = 4;
+    const Str page_labels[] = {Str::SettingsGeneral, Str::SettingsProject, Str::SettingsShortcuts, Str::SettingsDebug,
+                               Str::GraphicsTitle};
+    const int page_count = 5;
     const int nav_row_h = 34;
     const int nav_inner_h = nav_h - 8;
     const core::MouseState& mouse = app_->input_.mouse;
@@ -411,9 +462,14 @@ void SettingsDialogPanel::drawSelf(core::Ui& ui) {
     const int content_h = box_h - 64 - 68;
 
     const bool show_general = app_->settings_page_ == 0;
-    const bool show_shortcuts = app_->settings_page_ == 1;
-    const bool show_debug = app_->settings_page_ == 2;
+    const bool show_project = app_->settings_page_ == 1;
+    const bool show_shortcuts = app_->settings_page_ == 2;
+    const bool show_debug = app_->settings_page_ == 3;
     antialias_check_->visible = show_general;
+    axis_mode_label_->visible = show_project;
+    axis_mode_dropdown_->visible = show_project;
+    default_scene_label_->visible = show_project;
+    default_scene_dropdown_->visible = show_project;
     render_mode_label_->visible = show_debug;
     render_mode_->visible = show_debug;
     render_stats_->visible = show_debug;
@@ -448,7 +504,7 @@ void SettingsDialogPanel::drawSelf(core::Ui& ui) {
             cancel_btn_[i]->visible = false;
         }
     }
-    const bool show_graphics = app_->settings_page_ == 3;
+    const bool show_graphics = app_->settings_page_ == 4;
     for (auto* label : graphics_labels_) label->visible = show_graphics;
     for (auto* list : graphics_lists_) list->visible = show_graphics;
     for (auto* check : graphics_checks_) check->visible = show_graphics;
@@ -460,6 +516,41 @@ void SettingsDialogPanel::drawSelf(core::Ui& ui) {
         antialias_check_->setBounds(content_x + 4, content_y + 10, cb_w, 18);
         antialias_check_->setLabel(tr(Str::SettingsAntialias));
         antialias_check_->setValue(app_->effectiveGraphics().aa != core::AntiAliasing::Off);
+    } else if (show_project) {
+        // 轴模式与默认场景属于项目设置，变更后写入项目文件。
+        if (app_->axis_mode_index_ != static_cast<int>(app_->axisMode())) {
+            app_->setAxisModeIndex(app_->axis_mode_index_);
+        }
+        const std::string item_y = tr(Str::AxisModeYUp);
+        const std::string item_z = tr(Str::AxisModeZUp);
+        if (item_y != axis_item_y_ || item_z != axis_item_z_) {
+            axis_item_y_ = item_y;
+            axis_item_z_ = item_z;
+            axis_mode_dropdown_->setItems({axis_item_y_, axis_item_z_});
+        }
+        axis_mode_label_->setBounds(content_x + 4, content_y + 10, content_w - 8, 0);
+        axis_mode_label_->setText(tr(Str::SettingsAxisMode));
+        axis_mode_label_->setColorOverride(true, theme::palette().text);
+        axis_mode_dropdown_->setBounds(content_x + 4, content_y + 32, 200, 22);
+
+        std::vector<std::string> map_names;
+        for (const core::ProjectMap& map : app_->project_.maps()) map_names.push_back(map.name);
+        if (map_names != default_scene_items_) {
+            default_scene_items_ = map_names;
+            default_scene_dropdown_->setItems(default_scene_items_);
+        }
+        const int map_count = static_cast<int>(map_names.size());
+        if (map_count > 0) {
+            app_->default_map_index_ = std::clamp(app_->default_map_index_, 0, map_count - 1);
+            if (app_->default_map_index_ != app_->project_.defaultMapIndex()) {
+                app_->setDefaultMapIndex(app_->default_map_index_);
+            }
+        }
+        default_scene_label_->setBounds(content_x + 4, content_y + 72, content_w - 8, 0);
+        default_scene_label_->setText(tr(Str::SettingsDefaultScene));
+        default_scene_label_->setColorOverride(true, theme::palette().text);
+        default_scene_dropdown_->setBounds(content_x + 4, content_y + 94, std::max(120, std::min(280, content_w - 8)),
+                                          22);
     } else if (show_debug) {
         const int lifetime_row_y = content_y + 10;
         screen_log_lifetime_label_->setBounds(content_x + 4, lifetime_row_y + 1, content_w - 150, 0);

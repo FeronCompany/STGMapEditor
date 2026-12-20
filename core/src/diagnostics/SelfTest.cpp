@@ -12,6 +12,9 @@
 
 #include "concurrency/Timer.h"
 #include "diagnostics/Log.h"
+#include "physics/ColliderBuilder.h"
+#include "physics/PhysicsWorld.h"
+#include "scene/ColliderComponent.h"
 #include "scene/Project.h"
 #include "scene/World.h"
 #include "script/MapScript.h"
@@ -125,8 +128,11 @@ int runCoreSelfTest() {
         TestActor* typed_copy = dynamic_cast<TestActor*>(derived_copy.get());
         check(typed_copy != nullptr && typed_copy->tag == 9, "derived actor clone keeps derived data");
 
-        // 组件父子关系与设置参数继承
-        Actor& hierarchy_actor = world.spawnPrimitive(PrimitiveKind::Sphere, Vec3(-30.0f, 8.0f, 20.0f));
+        // 组件父子关系与设置参数继承（手工 Actor，不带自动碰撞体组件，保持组件数量断言简单）
+        std::shared_ptr<Actor> hierarchy_ptr = std::make_shared<Actor>();
+        hierarchy_ptr->setPosition(Vec3(-30.0f, 8.0f, 20.0f));
+        hierarchy_ptr->addComponent(std::make_shared<StaticMeshComponent>(PrimitiveKind::Sphere));
+        Actor& hierarchy_actor = world.addActor(hierarchy_ptr);
         Component* parent_component = hierarchy_actor.getComponent<StaticMeshComponent>();
         Component* child_component =
             hierarchy_actor.addChildComponent(parent_component, std::make_shared<StaticMeshComponent>());
@@ -243,13 +249,21 @@ int runCoreSelfTest() {
         }
         check(diff < 0.01f, "heights restored within tolerance");
 
-        // v12 灯光记录在带引号的名称后结束，没有投影属性。
-        std::string legacy = world.saveSceneToString();
-        legacy.replace(0, legacy.find('\n'), "cec_scene 12");
-        legacy.resize(legacy.rfind("\nlights ") + 1);
-        legacy += "lights 1\nspot 0 9 2 0 -1 0 1 1 1 2 40 30 2 \"Old lamp\"\n";
+        // v12 灯光记录在带引号的名称后结束，没有投影属性；v12 场景用旧版同行组件格式，这里构造无物体场景。
+        std::ostringstream legacy;
+        legacy << "cec_scene 12\n";
+        legacy << "grid " << world.terrain().cellsX() << ' ' << world.terrain().cellsZ() << ' '
+               << world.terrain().cellSize() << "\n";
+        const std::vector<float>& heights = world.terrain().heights();
+        legacy << "heights " << heights.size() << "\n";
+        for (float h : heights) legacy << h << ' ';
+        legacy << "\nregiondefs 1\n0 1 0 0 0 None\ncells " << world.regions().cells().size() << "\n";
+        for (int cell : world.regions().cells()) legacy << cell << ' ';
+        legacy << "\nactors 0\n";
+        legacy << "sun 1 -0.55 -0.72 -0.42 1 0.94 0.82 1.45 0.35 0.25 0.3 0.5\n";
+        legacy << "lights 1\nspot 0 9 2 0 -1 0 1 1 1 2 40 30 2 \"Old lamp\"\n";
         const auto generation = loaded.sceneGeneration();
-        check(loaded.loadSceneFromString(legacy) == 0 && loaded.lights().size() == 1 &&
+        check(loaded.loadSceneFromString(legacy.str()) == 0 && loaded.lights().size() == 1 &&
               loaded.lights().front().name == "Old lamp" && loaded.lights().front().cast_shadows &&
               loaded.lights().front().shadow_priority == 1.0f && loaded.sceneGeneration() != generation,
               "v12 light defaults and new scene generation");
@@ -292,7 +306,7 @@ int runCoreSelfTest() {
         project.setActiveMap(1);
         const std::string path = "selftest_project.stgproj";
         check(project.saveToFile(path) == 0, "project saved");
-        check(std::filesystem::exists(std::filesystem::u8path("selftest_project_data/maps/map_a.stgmap")),
+        check(std::filesystem::exists(std::filesystem::u8path("data/maps/map_a.stgmap")),
               "project map resource file written");
         Project loaded;
         check(loaded.loadFromFile(path) == 0, "project loaded");
@@ -301,7 +315,7 @@ int runCoreSelfTest() {
         check(loaded.maps().size() == 2 && loaded.maps()[0].name == "Map A" && loaded.maps()[1].name == "Map B",
               "project map names restored");
         check(loaded.activeMap() == 1, "project active map restored");
-        check(loaded.resourceDirectory() == "selftest_project_data", "project resource directory restored");
+        check(loaded.resourceDirectory() == "data", "project resource directory restored");
         check(loaded.maps().size() == 2 && !loaded.maps()[0].resource_path.empty(), "project map resource path stored");
         World reloaded;
         reloaded.init(8, 8, 1.0f);
@@ -309,31 +323,31 @@ int runCoreSelfTest() {
               "project map scene loads");
         project.maps()[0].name = "Map A Renamed";
         check(project.saveToFile(path) == 0, "renamed project saved");
-        check(std::filesystem::exists(std::filesystem::u8path("selftest_project_data/maps/map_a_renamed.stgmap")),
+        check(std::filesystem::exists(std::filesystem::u8path("data/maps/map_a_renamed.stgmap")),
               "renamed map resource file written");
-        check(!std::filesystem::exists(std::filesystem::u8path("selftest_project_data/maps/map_a.stgmap")),
+        check(!std::filesystem::exists(std::filesystem::u8path("data/maps/map_a.stgmap")),
               "stale map resource removed after rename");
         Project renamed;
         check(renamed.loadFromFile(path) == 0 && renamed.maps()[0].name == "Map A Renamed",
               "renamed project loaded");
         project.maps()[0].name = "  Boss  Room (2)!! ";
         check(project.saveToFile(path) == 0, "normalized project saved");
-        check(std::filesystem::exists(std::filesystem::u8path("selftest_project_data/maps/boss_room_2.stgmap")),
+        check(std::filesystem::exists(std::filesystem::u8path("data/maps/boss_room_2.stgmap")),
               "map file name normalized to snake case");
-        check(!std::filesystem::exists(std::filesystem::u8path("selftest_project_data/maps/map_a_renamed.stgmap")),
+        check(!std::filesystem::exists(std::filesystem::u8path("data/maps/map_a_renamed.stgmap")),
               "old normalized file removed after rename");
         project.removeMap(0);
         check(project.saveToFile(path) == 0, "project saved after map removal");
-        check(!std::filesystem::exists(std::filesystem::u8path("selftest_project_data/maps/boss_room_2.stgmap")),
+        check(!std::filesystem::exists(std::filesystem::u8path("data/maps/boss_room_2.stgmap")),
               "removed map resource deleted");
-        check(std::filesystem::exists(std::filesystem::u8path("selftest_project_data/maps/map_b.stgmap")),
+        check(std::filesystem::exists(std::filesystem::u8path("data/maps/map_b.stgmap")),
               "remaining map resource kept");
         Project after_remove;
         check(after_remove.loadFromFile(path) == 0 && after_remove.maps().size() == 1,
               "project loaded after map removal");
         std::remove(path.c_str());
         std::error_code cleanup_ec;
-        std::filesystem::remove_all(std::filesystem::u8path("selftest_project_data"), cleanup_ec);
+        std::filesystem::remove_all(std::filesystem::u8path("data"), cleanup_ec);
     }
 
     // --- ui node tree lifecycle --------------------------------------------
@@ -393,7 +407,7 @@ int runCoreSelfTest() {
         };
 
         ScriptInterpreter script;
-        check(script.hasFunction("LOG_SCREEN_INFO") && script.hasFunction("LOG_FILE_INFO"),
+        check(script.hasFunction("logScreenInfo") && script.hasFunction("logFileInfo"),
               "script builtin log functions registered");
 
         int fetch_calls = 0;
@@ -480,12 +494,12 @@ var no_return() {
 }
 
 var use_native() {
-  local handle = fetchObject("handle_name");
+  local handle = ::fetchObject("handle_name");
   return handle;
 }
 
 void do_nothing() {
-  LOG_SCREEN_DEBUG("joined {}", joined);
+  ::logScreenDebug("joined {}", joined);
 }
 )PDS";
         check(script.loadSource("basic.pdscript", basic_source) == 0, "script basic source loaded");
@@ -574,30 +588,32 @@ void do_nothing() {
             "var imported_value = 7;\n"
             "var multiply(a, b) { return a * b; }\n"
             "class Bar {\n"
-            "  void call() { LOG_SCREEN_INFO(\"Call call call.\"); }\n"
+            "  void call() { ::logScreenInfo(\"Call call call.\"); }\n"
             "}\n"
-            "void run() { LOG_SCREEN_INFO(\"Run run run.\"); }\n";
+            "void run() { ::logScreenInfo(\"Run run run.\"); }\n";
         const std::string entry_source =
+            "package entry;\n"
             "import test_package;\n"
             "var use_import() { return multiply(imported_value, 6); }\n";
         const std::string grammar_source =
             "\n\n"
             "# PD Script 语法介绍示例\n"
             "# 号注释\n\n"
+            "package test_grammar;\n\n"
             "import test_package; # 引入其它文件\n\n"
             "# 没有主入口，不追求图灵完备，只作为本编辑器的胶水语言\n\n"
             "# 函数定义\n"
             "# 带返回参数\n"
             "var fooBar(test_var_1, test_var_2) {\n"
-            "  LOG_SCREEN_INFO(\"{} and {}.\", test_var_1, test_var_2);\n"
-            "  LOG_FILE_INFO(\"{} and {}.\", test_var_1, test_var_2);\n"
+            "  ::logScreenInfo(\"{} and {}.\", test_var_1, test_var_2);\n"
+            "  ::logFileInfo(\"{} and {}.\", test_var_1, test_var_2);\n"
             "  return test_var_1 + test_var_2;\n"
             "}\n\n"
             "class FooClass {\n"
             "  void testFunc() {\n"
-            "    LOG_SCREEN_INFO(\"Hello.\");\n"
+            "    ::logScreenInfo(\"Hello.\");\n"
             "    local test_var = fooBar(1, 2);\n"
-            "    LOG_SCREEN_INFO(\"{}.\", test_var);\n"
+            "    ::logScreenInfo(\"{}\", test_var);\n"
             "    test_param_ = test_var;\n"
             "  }\n\n"
             "  var test_param_; # 弱类型\n"
@@ -606,11 +622,11 @@ void do_nothing() {
             "void testFunc() {\n"
             "  local object = new FooClass;\n"
             "  object.testFunc();\n"
-            "  LOG_FILE_INFO(\"Happy result {}\", fooBar(1, happy_global));\n"
+            "  ::logFileInfo(\"Happy result {}\", fooBar(1, happy_global));\n"
             "  # PD内核函数调用\n"
             "  local object_core = ::fetchObject(\"test_object_name\");\n"
             "}\n\n"
-            "void TestPackage() {\n"
+            "void testPackage() {\n"
             "  test_package::run();\n"
             "  local bar_object = new test_package::Bar;\n"
             "  bar_object.call();\n"
@@ -652,8 +668,8 @@ void do_nothing() {
         check(grammar.runFunction("testFunc", {}, &result) == 0, "script grammar testFunc executes");
         check(grammar_fetch_calls == 1 && grammar_fetch_name == "test_object_name",
               "script grammar system call ::fetchObject invoked");
-        check(grammar.hasFunction("TestPackage") && grammar.runFunction("TestPackage", {}, &result) == 0,
-              "script grammar TestPackage executes");
+        check(grammar.hasFunction("testPackage") && grammar.runFunction("testPackage", {}, &result) == 0,
+              "script grammar testPackage executes");
         check(grammar_screen_logs.size() >= 2 && grammar_screen_logs[grammar_screen_logs.size() - 2] == "Run run run." &&
                   grammar_screen_logs.back() == "Call call call.",
               "script package call and qualified new execute");
@@ -750,19 +766,19 @@ void on_tick() { ticks = ticks + 1; }
 void on_later() { later = later + 1; }
 void on_post() { posted = posted + 1; }
 void start_timers() {
-  periodic_id = SetTimer("on_tick", 0.01);
-  SetTimeout("on_later", 0.03);
-  PostAsync("on_post");
+  periodic_id = ::setTimer("on_tick", 0.01);
+  ::setTimeout("on_later", 0.03);
+  ::postAsync("on_post");
 }
-void stop_timers() { CancelTimer(periodic_id); }
+void stop_timers() { ::cancelTimer(periodic_id); }
 void start_lambda_timers() {
-  lambda_periodic_id = SetTimer(lambda() { lambda_ticks = lambda_ticks + 1; }, 0.01);
-  SetTimeout(lambda() { lambda_delay = lambda_delay + 1; }, 0.03);
-  PostAsync(lambda() { lambda_post = lambda_post + 1; });
+  lambda_periodic_id = ::setTimer(lambda() { lambda_ticks = lambda_ticks + 1; }, 0.01);
+  ::setTimeout(lambda() { lambda_delay = lambda_delay + 1; }, 0.03);
+  ::postAsync(lambda() { lambda_post = lambda_post + 1; });
   local offset = 100;
-  SetTimeout(lambda() { lambda_captured = lambda_captured + offset; }, 0.01);
+  ::setTimeout(lambda() { lambda_captured = lambda_captured + offset; }, 0.01);
 }
-void stop_lambda_timers() { CancelTimer(lambda_periodic_id); }
+void stop_lambda_timers() { ::cancelTimer(lambda_periodic_id); }
 )PDS";
         check(timer_script.loadSource("timer_test.pdscript", timer_source) == 0, "script timer source loaded");
         ScriptValue timer_result;
@@ -871,18 +887,18 @@ void stop_lambda_timers() { CancelTimer(lambda_periodic_id); }
         std::filesystem::remove_all(map_script_dir, map_script_ec);
         std::filesystem::create_directories(map_script_dir, map_script_ec);
         const std::string level_one_source =
-            "package map_level_one;\n"
+            "package level_one;\n"
             "var trace = \"\";\n"
             "void initMap() { trace = trace + \"init;\"; }\n"
             "void gameStart() { trace = trace + \"start;\"; }\n"
-            "void destroy() { trace = trace + \"destroy;\"; local h = host_value(); }\n"
-            "var read_host() { return host_value(); }\n";
+            "void destroy() { trace = trace + \"destroy;\"; local h = ::host_value(); }\n"
+            "var read_host() { return ::host_value(); }\n";
         const std::string only_init_source =
-            "package map_only_init;\n"
+            "package only_init;\n"
             "var inited = false;\n"
             "void initMap() { inited = true; }\n";
         const std::string broken_hook_source =
-            "package map_broken_hook;\n"
+            "package broken_hook;\n"
             "void initMap() { local x = missing_thing; }\n";
         check(writeScript(map_script_dir / "map_level_one.pdscript", level_one_source),
               "map script level one file written");
@@ -964,6 +980,494 @@ void stop_lambda_timers() { CancelTimer(lambda_periodic_id); }
               "map script requires script directory");
 
         std::filesystem::remove_all(map_script_dir, map_script_ec);
+    }
+
+    // --- script class inheritance -------------------------------------------------
+    {
+        ScriptInterpreter inherit_script;
+        inherit_script.init();
+        const std::string inherit_source =
+            "class BaseClass {\n"
+            "  var value = 3;\n"
+            "  var getValue() { return value; }\n"
+            "}\n"
+            "class ChildClass : BaseClass {\n"
+            "  var getValue() { return super.getValue() + 4; }\n"
+            "}\n"
+            "var checkInheritance() { local item = new ChildClass; return item.getValue(); }\n";
+        check(inherit_script.loadSource("inherit_test.pdscript", inherit_source) == 0,
+              "script class inheritance loads");
+        ScriptValue inherit_result;
+        check(inherit_script.runFunction("checkInheritance", {}, &inherit_result) == 0 && inherit_result.isInt() &&
+                  inherit_result.asInt() == 7,
+              "script class super method call works");
+        bool found_child = false;
+        for (const ScriptClassDesc& desc : inherit_script.listClasses()) {
+            if (desc.name == "ChildClass" && desc.base_name == "BaseClass") found_child = true;
+        }
+        check(found_child, "script class base metadata recorded");
+        check(inherit_script.loadSource("bad_inherit.pdscript", "class BadClass : BaseClass, OtherClass {}") != 0,
+              "multiple script class inheritance rejected");
+    }
+
+    // --- pdclass new syntax: typed component fields, $:: parent/native calls, lifecycle builtins ---
+    {
+        ScriptInterpreter pd_script;
+        pd_script.init();
+        const std::string pd_source =
+            "package selftest_pdclasses;\n"
+            "class BasePd : Actor {\n"
+            "  StaticMeshComponent m1;\n"
+            "  StaticMeshComponent m2;\n"
+            "  void init() {\n"
+            "    $::addComponent(m1);\n"
+            "    $::addChildComponent(m1, m2);\n"
+            "  }\n"
+            "  void onGameStart() { ::logScreenInfo(\"base start\"); }\n"
+            "}\n"
+            "class ChildPd : BasePd {\n"
+            "  void init() { $::init(); }\n"
+            "  void onGameStart() { $::onGameStart(); }\n"
+            "}\n"
+            "class PlainPd : Actor {\n"
+            "}\n";
+        check(pd_script.loadSource("pdclass_new_syntax.pdscript", pd_source) == 0,
+              "pdclass new syntax with typed fields and $:: calls loads");
+        check(pd_script.hasClassMethod("PlainPd", "init") && pd_script.hasClassMethod("PlainPd", "destroy") &&
+                  pd_script.hasClassMethod("PlainPd", "onGameStart"),
+              "lifecycle builtins available on every pdclass");
+        {
+            Actor actor;
+            ScriptValue instance;
+            check(pd_script.createClassInstance("BasePd", &actor, "Actor", &instance) == 0,
+                  "pdclass instance binds native Actor");
+            check(pd_script.callClassMethod(instance, "init") == 0 && actor.components().size() == 2,
+                  "pdclass init calls native addComponent/addChildComponent");
+            Component* first = actor.components().size() > 0 ? actor.components()[0].get() : nullptr;
+            Component* second = actor.components().size() > 1 ? actor.components()[1].get() : nullptr;
+            check(first && second && dynamic_cast<StaticMeshComponent*>(first) != nullptr &&
+                      second->parent() == first,
+                  "pdclass native addChildComponent builds component hierarchy");
+            check(pd_script.callClassMethod(instance, "onGameStart") == 0 &&
+                      pd_script.callClassMethod(instance, "destroy") == 0,
+                  "pdclass lifecycle methods dispatch");
+            ScriptValue plain_instance;
+            Actor plain_actor;
+            check(pd_script.createClassInstance("PlainPd", &plain_actor, "Actor", &plain_instance) == 0 &&
+                      pd_script.callClassMethod(plain_instance, "init") == 0 &&
+                      pd_script.callClassMethod(plain_instance, "destroy") == 0,
+                  "default pdclass lifecycle builtins are no-ops");
+        }
+        {
+            Actor actor;
+            ScriptValue instance;
+            check(pd_script.createClassInstance("ChildPd", &actor, "Actor", &instance) == 0 &&
+                      pd_script.callClassMethod(instance, "init") == 0 && actor.components().size() == 2,
+                  "derived pdclass $::init calls base pdclass override");
+            check(pd_script.callClassMethod(instance, "onGameStart") == 0,
+                  "derived pdclass $::onGameStart calls base pdclass override");
+        }
+        {
+            check(pd_script.loadSource("pdclass_member_init.pdscript",
+                                       "class ListInitPd : Actor {\n"
+                                       "  values = { 1, 2, 3, 4 };\n"
+                                       "  default_scale = { 2, 2, 2 };\n"
+                                       "  StaticMeshComponent m;\n"
+                                       "}\n") == 0,
+                  "class member list initializer syntax loads");
+            Actor list_actor;
+            ScriptValue list_instance;
+            check(pd_script.createClassInstance("ListInitPd", &list_actor, "Actor", &list_instance) == 0,
+                  "class member list initializer instance creates");
+            ScriptValue values;
+            check(pd_script.getInstanceField(list_instance, "values", &values) && values.isArray() &&
+                      values.asArray().size() == 4 && values.asArray()[0].asInt() == 1 &&
+                      values.asArray()[3].asInt() == 4,
+                  "class member list initializer initializes array field");
+            ScriptValue scale_value;
+            check(pd_script.getInstanceField(list_instance, "default_scale", &scale_value) &&
+                      scale_value.isArray() && scale_value.asArray().size() == 3 &&
+                      scale_value.asArray()[0].asInt() == 2,
+                  "class member vector initializer stores parameters");
+        }
+    }
+
+    // --- physics: collider components and automatic generation -------------------
+    {
+        World pw;
+        check(pw.init(8, 8, 4.0f) == 0, "physics world init");
+        Actor& cube = pw.spawnPrimitive(PrimitiveKind::Cube, Vec3(0.0f, 5.0f, 0.0f));
+        const StaticMeshComponent* cube_mesh = cube.getComponent<StaticMeshComponent>();
+        ColliderComponent* cube_col = cube.getComponent<ColliderComponent>();
+        check(cube_col != nullptr && cube_col->parent() == cube_mesh && cube.physics().enabled &&
+                  cube.physics().motion == ActorMotionType::Static,
+              "spawn primitive creates collider child component with static physics enabled");
+        const ColliderShape& cube_shape = cube_col->ensureShape(cube.scale());
+        check(cube_shape.kind == ColliderShapeKind::Box && cube_shape.parts.size() == 1 &&
+                  std::fabs(cube_shape.parts[0].half.x - 0.5f) < 1e-4f,
+              "cube collider is analytic box");
+
+        Actor& sphere = pw.spawnPrimitive(PrimitiveKind::Sphere, Vec3(-20.0f, 5.0f, 0.0f));
+        ColliderComponent* sphere_col = sphere.getComponent<ColliderComponent>();
+        sphere_col->ensureShape(sphere.scale());
+        check(sphere_col->shape().kind == ColliderShapeKind::Sphere &&
+                  std::fabs(sphere_col->shape().parts[0].radius - 0.5f) < 1e-4f,
+              "sphere collider is analytic sphere");
+        sphere.setScale(Vec3(2.0f));
+        sphere_col->ensureShape(sphere.scale());
+        check(std::fabs(sphere_col->shape().parts[0].radius - 1.0f) < 1e-4f,
+              "collider shape rebuilds for actor scale change");
+
+        Actor& cylinder = pw.spawnPrimitive(PrimitiveKind::Cylinder, Vec3(20.0f, 5.0f, 0.0f));
+        cylinder.getComponent<ColliderComponent>()->ensureShape(cylinder.scale());
+        check(cylinder.getComponent<ColliderComponent>()->shape().kind == ColliderShapeKind::Cylinder,
+              "cylinder collider is analytic cylinder");
+
+        Actor& cone = pw.spawnPrimitive(PrimitiveKind::Cone, Vec3(0.0f, 5.0f, 20.0f));
+        ColliderComponent* cone_col = cone.getComponent<ColliderComponent>();
+        cone_col->ensureShape(cone.scale());
+        check(cone_col->shape().kind == ColliderShapeKind::ConvexHull && cone_col->shape().parts.size() == 1 &&
+                  cone_col->shape().parts[0].verts.size() >= 4 && cone_col->shape().parts[0].verts.size() <= 16,
+              "cone collider abstracted to low-vertex convex hull");
+
+        Actor& pyramid = pw.spawnPrimitive(PrimitiveKind::Pyramid, Vec3(0.0f, 5.0f, -20.0f));
+        ColliderComponent* pyramid_col = pyramid.getComponent<ColliderComponent>();
+        pyramid_col->ensureShape(pyramid.scale());
+        check(pyramid_col->shape().kind == ColliderShapeKind::ConvexHull &&
+                  pyramid_col->shape().parts[0].verts.size() == 5,
+              "pyramid collider is 5-vertex convex hull");
+
+        Actor& torus = pw.spawnPrimitive(PrimitiveKind::Torus, Vec3(20.0f, 5.0f, 20.0f));
+        ColliderComponent* torus_col = torus.getComponent<ColliderComponent>();
+        torus_col->ensureShape(torus.scale());
+        check(torus_col->shape().kind == ColliderShapeKind::Compound && torus_col->shape().parts.size() >= 8,
+              "torus collider is a compound ring (non-convex topology)");
+
+        Actor& stretched = pw.spawnPrimitive(PrimitiveKind::Cube, Vec3(-40.0f, 5.0f, 0.0f));
+        stretched.setScale(Vec3(10.0f, 1.0f, 1.0f));
+        ColliderComponent* stretched_col = stretched.getComponent<ColliderComponent>();
+        stretched_col->ensureShape(stretched.scale());
+        check(std::fabs(stretched_col->shape().parts[0].half.x - 5.0f) < 1e-3f &&
+                  std::fabs(stretched_col->shape().parts[0].half.y - 0.5f) < 1e-3f,
+              "non-uniform scale is baked into collider shape");
+
+        // 独立挂载（无父组件、无网格体 Actor）的碰撞体
+        Actor independent;
+        auto independent_owner = std::make_shared<ColliderComponent>();
+        independent_owner->setSourcePrimitive(PrimitiveKind::Sphere);
+        ColliderComponent* independent_col =
+            dynamic_cast<ColliderComponent*>(independent.addComponent(independent_owner));
+        check(independent_col != nullptr && independent_col->parent() == nullptr &&
+                  independent_col->owner() == &independent,
+              "collider can be attached independently without a mesh parent");
+        independent_col->ensureShape(independent.scale());
+        check(independent_col->shape().kind == ColliderShapeKind::Sphere,
+              "standalone collider resolves explicit source primitive");
+
+        // 参数修改与克隆独立性
+        const int rev_before = cube_col->revision();
+        cube_col->setFrictionDynamic(0.25f);
+        cube_col->setTrigger(true);
+        check(cube_col->revision() > rev_before && std::fabs(cube_col->frictionDynamic() - 0.25f) < 1e-6f &&
+                  cube_col->trigger(),
+              "collider parameter changes bump revision");
+        std::vector<std::shared_ptr<Actor>> snapshot = pw.cloneActors();
+        ColliderComponent* cloned_col = nullptr;
+        for (const std::shared_ptr<Actor>& actor : snapshot) {
+            if (actor && actor->id() == cube.id()) cloned_col = actor->getComponent<ColliderComponent>();
+        }
+        check(cloned_col != nullptr && cloned_col != cube_col && cloned_col->trigger() &&
+                  std::fabs(cloned_col->frictionDynamic() - 0.25f) < 1e-6f,
+              "actor clone copies collider component parameters");
+        cloned_col->setFrictionDynamic(0.9f);
+        check(std::fabs(cube_col->frictionDynamic() - 0.25f) < 1e-6f,
+              "cloned collider is independent of original");
+
+        // 存档往返（v16）
+        cube.physics().motion = ActorMotionType::Dynamic;
+        cube.physics().manual_mass = true;
+        cube.physics().mass = 123.0f;
+        cube.physics().linear_damping = 0.1f;
+        cube.physics().lock_rotation = true;
+        if (StaticMeshComponent* cube_mesh = cube.getComponent<StaticMeshComponent>()) {
+            cube_mesh->setLocalOffset(Vec3(1.0f, 2.0f, 3.0f));
+            cube_mesh->setLocalRotation(Vec3(0.1f, 0.2f, 0.3f));
+            cube_mesh->setLocalScale(Vec3(2.0f, 3.0f, 4.0f));
+        }
+        const std::string saved = pw.saveSceneToString();
+        check(saved.rfind("cec_scene 16", 0) == 0, "scene saved in v16 format");
+        World reloaded;
+        reloaded.init(8, 8, 4.0f);
+        check(reloaded.loadSceneFromString(saved) == 0, "v16 scene with colliders loaded");
+        Actor* reloaded_cube = reloaded.findActor(cube.id());
+        ColliderComponent* reloaded_col =
+            reloaded_cube ? reloaded_cube->getComponent<ColliderComponent>() : nullptr;
+        StaticMeshComponent* reloaded_mesh =
+            reloaded_cube ? reloaded_cube->getComponent<StaticMeshComponent>() : nullptr;
+        check(reloaded_cube != nullptr && reloaded_col != nullptr &&
+                  reloaded_cube->physics().enabled && reloaded_cube->physics().motion == ActorMotionType::Dynamic &&
+                  reloaded_cube->physics().manual_mass && std::fabs(reloaded_cube->physics().mass - 123.0f) < 1e-3f &&
+                  reloaded_cube->physics().lock_rotation && std::fabs(reloaded_cube->physics().linear_damping - 0.1f) < 1e-3f,
+              "actor physics parameters restored from v16 scene");
+        check(reloaded_col != nullptr && reloaded_col->trigger() &&
+                  std::fabs(reloaded_col->frictionDynamic() - 0.25f) < 1e-6f &&
+                  reloaded_col->parent() != nullptr &&
+                  reloaded_col->parent()->typeKey() == std::string("static_mesh"),
+              "collider component and its mesh parent restored from v16 scene");
+        check(reloaded_mesh != nullptr && std::fabs(reloaded_mesh->localOffset().x - 1.0f) < 1e-5f &&
+                  std::fabs(reloaded_mesh->localOffset().y - 2.0f) < 1e-5f &&
+                  std::fabs(reloaded_mesh->localRotation().z - 0.3f) < 1e-5f &&
+                  std::fabs(reloaded_mesh->localScale().y - 3.0f) < 1e-5f,
+              "static mesh component local transform restored from v16 scene");
+
+        // 旧版场景（v12）加载时为网格体 Actor 补建碰撞体并启用静态物理
+        World legacy_physics;
+        legacy_physics.init(8, 8, 4.0f);
+        std::ostringstream old_scene;
+        old_scene << "cec_scene 12\n";
+        old_scene << "grid 8 8 4\n";
+        old_scene << "heights 81\n";
+        for (int i = 0; i < 81; ++i) old_scene << "0 ";
+        old_scene << "\nregiondefs 1\n0 1 0 0 0 None\ncells 64\n";
+        for (int i = 0; i < 64; ++i) old_scene << "0 ";
+        old_scene << "\nactors 1\n";
+        old_scene << "1 10 2 20 0 0 0 1 1 1 0.5 0.5 0.5 \"OldCube\" actor 1 static_mesh -1 cube\n";
+        old_scene << "sun 1 -0.55 -0.72 -0.42 1 0.94 0.82 1.45 0.35 0.25 0.3 0.5\n";
+        old_scene << "lights 0\n";
+        check(legacy_physics.loadSceneFromString(old_scene.str()) == 0, "legacy v12 scene loaded");
+        const Actor* old_actor = legacy_physics.findActor(1);
+        const ColliderComponent* old_col =
+            old_actor ? old_actor->getComponent<ColliderComponent>() : nullptr;
+        check(old_actor != nullptr && old_col != nullptr && old_actor->physics().enabled &&
+                  old_actor->physics().motion == ActorMotionType::Static,
+              "legacy scene backfills collider component and enables static physics");
+
+        // 碰撞体积（空气墙）：无可见网格体、独立碰撞体、静态阻挡动态物体、可序列化
+        World cv;
+        check(cv.init(16, 16, 4.0f) == 0, "collision volume world init");
+        cv.physics().setGravity(Vec3(0.0f));
+        std::shared_ptr<Actor> wall_actor = std::make_shared<Actor>();
+        wall_actor->setPosition(Vec3(5.0f, 10.0f, 0.0f));
+        wall_actor->setColor(Vec3(0.25f, 0.80f, 0.90f));
+        wall_actor->physics().enabled = true;
+        wall_actor->physics().motion = ActorMotionType::Static;
+        auto wall_collider = std::make_shared<ColliderComponent>();
+        wall_collider->setSourcePrimitive(PrimitiveKind::Cube);
+        wall_actor->addComponent(wall_collider);
+        Actor& wall = cv.addActor(wall_actor);
+        wall.setScale(Vec3(1.0f, 6.0f, 10.0f));
+        check(wall.getComponent<StaticMeshComponent>() == nullptr &&
+                  wall.getComponent<ColliderComponent>() != nullptr && wall.physics().enabled &&
+                  wall.physics().motion == ActorMotionType::Static,
+              "collision volume has collider without visible mesh");
+        check(wall.rootComponent() == wall.getComponent<ColliderComponent>() &&
+                  wall.rootComponent() != nullptr && wall.rootComponent()->parent() == nullptr,
+              "collision volume actor root component is its collider");
+        const ColliderShape& wall_shape = wall.getComponent<ColliderComponent>()->ensureShape(wall.scale());
+        check(wall_shape.kind == ColliderShapeKind::Box &&
+                  std::fabs(wall_shape.local_bounds.min.x + 0.5f) < 1e-3f &&
+                  std::fabs(wall_shape.local_bounds.max.x - 0.5f) < 1e-3f,
+              "collision volume uses box collider scaled by actor scale");
+        Actor& puck = cv.spawnPrimitive(PrimitiveKind::Sphere, Vec3(0.0f, 10.0f, 0.0f));
+        puck.physics().motion = ActorMotionType::Dynamic;
+        puck.physics().angular_damping = 0.0f;
+        puck.getComponent<ColliderComponent>()->setRestitution(0.0f);
+        puck.getComponent<ColliderComponent>()->setFrictionStatic(0.0f);
+        puck.getComponent<ColliderComponent>()->setFrictionDynamic(0.0f);
+        const int puck_id = puck.id();
+        cv.update(1e-5f);
+        if (RigidBody* body = cv.physics().findBody(puck_id)) body->velocity = Vec3(8.0f, 0.0f, 0.0f);
+        const float cv_frame = 1.0f / 60.0f + 1e-5f;
+        for (int i = 0; i < 120; ++i) cv.update(cv_frame);
+        const Actor* puck_final = cv.findActor(puck_id);
+        check(puck_final != nullptr && puck_final->position().x <= 4.02f && puck_final->position().x > 2.0f,
+              "air wall blocks dynamic sphere");
+        const std::string cv_saved = cv.saveSceneToString();
+        World cv_loaded;
+        cv_loaded.init(16, 16, 4.0f);
+        check(cv_loaded.loadSceneFromString(cv_saved) == 0, "scene with collision volume loads");
+        const Actor* loaded_wall = cv_loaded.findActor(wall.id());
+        check(loaded_wall != nullptr && loaded_wall->getComponent<StaticMeshComponent>() == nullptr &&
+                  loaded_wall->getComponent<ColliderComponent>() != nullptr && loaded_wall->physics().enabled,
+              "collision volume round-trips through scene serialization");
+    }
+
+    // --- physics: free fall, resting, momentum conservation, friction, stacking -----
+    {
+        World dyn;
+        check(dyn.init(32, 32, 4.0f) == 0, "dynamics world init");
+        Actor& ball = dyn.spawnPrimitive(PrimitiveKind::Sphere, Vec3(0.0f, 100.0f, 0.0f));
+        ball.physics().motion = ActorMotionType::Dynamic;
+        ball.physics().angular_damping = 0.0f;
+        const int ball_id = ball.id();
+        const float frame = 1.0f / 60.0f + 1e-5f;
+        for (int i = 0; i < 60; ++i) dyn.update(frame);
+        const float expected_y = 100.0f - 0.5f * 9.81f;
+        check(std::fabs(ball.position().y - expected_y) < 0.01f, "dynamic body free fall matches 0.5 g t^2");
+        const RigidBody* ball_body = dyn.physics().findBody(ball_id);
+        check(ball_body != nullptr && std::fabs(ball_body->velocity.y + 9.81f) < 0.05f,
+              "dynamic body velocity equals g t");
+
+        // 落地静止：球落到平地上不穿地、不弹飞
+        Actor& drop = dyn.spawnPrimitive(PrimitiveKind::Sphere, Vec3(4.0f, 10.0f, 0.0f));
+        drop.physics().motion = ActorMotionType::Dynamic;
+        drop.physics().angular_damping = 0.0f;
+        for (int i = 0; i < 240; ++i) dyn.update(frame);
+        const float ground_height = dyn.terrain().worldHeight(4.0f, 0.0f);
+        check(std::fabs(drop.position().y - (ground_height + 0.5f)) < 0.03f,
+              "dynamic sphere rests on terrain without sinking");
+
+        // 暂停冻结
+        const float frozen_y = ball.position().y;
+        dyn.setPaused(true);
+        for (int i = 0; i < 30; ++i) dyn.update(frame);
+        check(std::fabs(ball.position().y - frozen_y) < 1e-5f, "physics freezes while world is paused");
+        dyn.setPaused(false);
+    }
+    {
+        // 动量守恒：等质量对心弹性碰撞（e = 1）交换速度
+        World elastic;
+        elastic.init(8, 8, 4.0f);
+        elastic.physics().setGravity(Vec3(0.0f));
+        Actor& a1 = elastic.spawnPrimitive(PrimitiveKind::Sphere, Vec3(-5.0f, 50.0f, 0.0f));
+        Actor& a2 = elastic.spawnPrimitive(PrimitiveKind::Sphere, Vec3(5.0f, 50.0f, 0.0f));
+        a1.physics().motion = ActorMotionType::Dynamic;
+        a2.physics().motion = ActorMotionType::Dynamic;
+        a1.physics().angular_damping = 0.0f;
+        a2.physics().angular_damping = 0.0f;
+        a1.getComponent<ColliderComponent>()->setRestitution(1.0f);
+        a2.getComponent<ColliderComponent>()->setRestitution(1.0f);
+        a1.getComponent<ColliderComponent>()->setFrictionStatic(0.0f);
+        a1.getComponent<ColliderComponent>()->setFrictionDynamic(0.0f);
+        a2.getComponent<ColliderComponent>()->setFrictionStatic(0.0f);
+        a2.getComponent<ColliderComponent>()->setFrictionDynamic(0.0f);
+        const int id1 = a1.id();
+        const int id2 = a2.id();
+        const float frame = 1.0f / 60.0f + 1e-5f;
+        elastic.update(1e-5f);
+        RigidBody* b1 = elastic.physics().findBody(id1);
+        RigidBody* b2 = elastic.physics().findBody(id2);
+        check(b1 != nullptr && b2 != nullptr && std::fabs(b1->mass - b2->mass) < 1e-2f && b1->mass > 1.0f,
+              "rigid bodies built with density-derived equal masses");
+        if (b1 && b2) {
+            b1->velocity = Vec3(4.0f, 0.0f, 0.0f);
+            b2->velocity = Vec3(-4.0f, 0.0f, 0.0f);
+            const float momentum_before = b1->mass * b1->velocity.x + b2->mass * b2->velocity.x;
+            const float energy_before =
+                0.5f * b1->mass * dot(b1->velocity, b1->velocity) + 0.5f * b2->mass * dot(b2->velocity, b2->velocity);
+            for (int i = 0; i < 200; ++i) elastic.update(frame);
+            b1 = elastic.physics().findBody(id1);
+            b2 = elastic.physics().findBody(id2);
+            const float momentum_after = b1->mass * b1->velocity.x + b2->mass * b2->velocity.x;
+            const float energy_after =
+                0.5f * b1->mass * dot(b1->velocity, b1->velocity) + 0.5f * b2->mass * dot(b2->velocity, b2->velocity);
+            check(std::fabs(b1->velocity.x + 4.0f) < 0.2f && std::fabs(b2->velocity.x - 4.0f) < 0.2f,
+                  "elastic equal-mass collision swaps velocities");
+            check(std::fabs(momentum_after - momentum_before) < 1e-2f * std::max(1.0f, std::fabs(momentum_before)) &&
+                      std::fabs(energy_after - energy_before) < 0.05f * energy_before,
+                  "elastic collision conserves linear momentum and kinetic energy");
+        }
+
+        // 非弹性碰撞（e = 0）：等质量共速、动量守恒
+        World inelastic;
+        inelastic.init(8, 8, 4.0f);
+        inelastic.physics().setGravity(Vec3(0.0f));
+        Actor& c1 = inelastic.spawnPrimitive(PrimitiveKind::Sphere, Vec3(-5.0f, 50.0f, 0.0f));
+        Actor& c2 = inelastic.spawnPrimitive(PrimitiveKind::Sphere, Vec3(5.0f, 50.0f, 0.0f));
+        c1.physics().motion = ActorMotionType::Dynamic;
+        c2.physics().motion = ActorMotionType::Dynamic;
+        c1.physics().angular_damping = 0.0f;
+        c2.physics().angular_damping = 0.0f;
+        c1.getComponent<ColliderComponent>()->setRestitution(0.0f);
+        c2.getComponent<ColliderComponent>()->setRestitution(0.0f);
+        c1.getComponent<ColliderComponent>()->setFrictionStatic(0.0f);
+        c1.getComponent<ColliderComponent>()->setFrictionDynamic(0.0f);
+        c2.getComponent<ColliderComponent>()->setFrictionStatic(0.0f);
+        c2.getComponent<ColliderComponent>()->setFrictionDynamic(0.0f);
+        const int cid1 = c1.id();
+        const int cid2 = c2.id();
+        inelastic.update(1e-5f);
+        RigidBody* ib1 = inelastic.physics().findBody(cid1);
+        RigidBody* ib2 = inelastic.physics().findBody(cid2);
+        if (ib1 && ib2) {
+            ib1->velocity = Vec3(4.0f, 0.0f, 0.0f);
+            ib2->velocity = Vec3(-4.0f, 0.0f, 0.0f);
+            for (int i = 0; i < 200; ++i) inelastic.update(frame);
+            ib1 = inelastic.physics().findBody(cid1);
+            ib2 = inelastic.physics().findBody(cid2);
+            check(std::fabs(ib1->velocity.x) < 0.1f && std::fabs(ib2->velocity.x) < 0.1f,
+                  "inelastic equal-mass collision merges to common velocity");
+            const float momentum_after = ib1->mass * ib1->velocity.x + ib2->mass * ib2->velocity.x;
+            check(std::fabs(momentum_after) < 0.05f, "inelastic collision conserves linear momentum");
+        }
+    }
+    {
+        // 摩擦：斜面静止判据 tan(theta) <= mu_s
+        auto runSlope = [](float angle_deg, float* out_travel, float* out_speed) {
+            World world;
+            world.init(8, 8, 4.0f);
+            const float angle = angle_deg * kDegToRad;
+            Actor& ramp = world.spawnPrimitive(PrimitiveKind::Cube, Vec3(0.0f, 20.0f, 0.0f));
+            ramp.setScale(Vec3(20.0f, 1.0f, 20.0f));
+            ramp.setRotation(Vec3(0.0f, 0.0f, angle));
+            ramp.getComponent<ColliderComponent>()->setFrictionStatic(0.6f);
+            ramp.getComponent<ColliderComponent>()->setFrictionDynamic(0.5f);
+            const Vec3 normal = Mat4::rotationZ(angle).transformVector(Vec3(0.0f, 1.0f, 0.0f));
+            const Vec3 start = Vec3(0.0f, 20.0f, 0.0f) + normal * 1.0f;
+            Actor& box = world.spawnPrimitive(PrimitiveKind::Cube, start);
+            box.setRotation(Vec3(0.0f, 0.0f, angle));
+            box.physics().motion = ActorMotionType::Dynamic;
+            box.physics().angular_damping = 0.0f;
+            box.getComponent<ColliderComponent>()->setFrictionStatic(0.6f);
+            box.getComponent<ColliderComponent>()->setFrictionDynamic(0.5f);
+            const int box_id = box.id();
+            const float frame = 1.0f / 60.0f + 1e-5f;
+            for (int i = 0; i < 150; ++i) world.update(frame);
+            const Actor* final_actor = world.findActor(box_id);
+            const Vec3 delta = final_actor ? (final_actor->position() - start) : Vec3(0.0f);
+            *out_travel = std::sqrt(delta.x * delta.x + delta.y * delta.y + delta.z * delta.z);
+            const RigidBody* body = world.physics().findBody(box_id);
+            *out_speed = body ? length(body->velocity) : 0.0f;
+        };
+        float low_travel = 0.0f, low_speed = 0.0f;
+        float high_travel = 0.0f, high_speed = 0.0f;
+        runSlope(20.0f, &low_travel, &low_speed);
+        runSlope(50.0f, &high_travel, &high_speed);
+        check(low_travel < 0.05f, "box stays at rest on slope below static friction angle");
+        check(high_travel > 1.0f && high_speed > 0.5f, "box slides on slope above static friction angle");
+    }
+    {
+        // 堆叠稳定与休眠
+        World stack;
+        stack.init(16, 16, 4.0f);
+        const int layers = 4;
+        std::vector<int> ids;
+        for (int i = 0; i < layers; ++i) {
+            Actor& box = stack.spawnPrimitive(PrimitiveKind::Cube, Vec3(0.0f, 1.0f + 2.0f * static_cast<float>(i), 0.0f));
+            box.setScale(Vec3(2.0f, 2.0f, 2.0f));
+            box.physics().motion = ActorMotionType::Dynamic;
+            ids.push_back(box.id());
+        }
+        const float frame = 1.0f / 60.0f + 1e-5f;
+        for (int i = 0; i < 360; ++i) stack.update(frame);
+        bool stable = true;
+        bool all_asleep = true;
+        for (int i = 0; i < layers; ++i) {
+            const Actor* actor = stack.findActor(ids[static_cast<size_t>(i)]);
+            if (!actor) {
+                stable = false;
+                break;
+            }
+            const float expected_y = 1.0f + 2.0f * static_cast<float>(i);
+            if (std::fabs(actor->position().y - expected_y) > 0.1f ||
+                std::fabs(actor->position().x) > 0.1f || std::fabs(actor->position().z) > 0.1f) {
+                stable = false;
+            }
+            const RigidBody* body = stack.physics().findBody(ids[static_cast<size_t>(i)]);
+            if (!body || body->awake) all_asleep = false;
+        }
+        check(stable, "stacked boxes stay stable");
+        check(all_asleep, "stacked boxes fall asleep after settling");
     }
 
     std::printf("---- core self test: %d failure(s) ----\n", g_failures);

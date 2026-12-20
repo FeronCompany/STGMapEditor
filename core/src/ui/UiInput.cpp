@@ -9,6 +9,28 @@
 namespace cec {
 namespace core {
 
+int Ui::caretIndexForX(const char* text, int len, int origin_x, int click_x, int font_size) {
+    if (!text || len <= 0) return 0;
+    int best_index = 0;
+    int best_dist = std::abs(click_x - origin_x);
+    int index = 0;
+    while (index < len) {
+        const unsigned char lead = static_cast<unsigned char>(text[index]);
+        int seq = 1;
+        if ((lead & 0xE0) == 0xC0) seq = 2;
+        else if ((lead & 0xF0) == 0xE0) seq = 3;
+        else if ((lead & 0xF8) == 0xF0) seq = 4;
+        index = std::min(len, index + seq);
+        std::string prefix(text, static_cast<size_t>(index));
+        const int dist = std::abs(click_x - (origin_x + textWidth(prefix.c_str(), font_size)));
+        if (dist <= best_dist) {
+            best_index = index;
+            best_dist = dist;
+        }
+    }
+    return best_index;
+}
+
 bool Ui::numberField(int id, int x, int y, int w, float* value, float lo, float hi, const char* suffix) {
     const bool inside = mouse_.x >= x && mouse_.y >= y && mouse_.x < x + w && mouse_.y < y + 18;
     blockRect(x, y, w, 18);
@@ -25,21 +47,31 @@ bool Ui::numberField(int id, int x, int y, int w, float* value, float lo, float 
         }
         edit_id_ = 0;
     };
+    // 数值框文字右对齐（含后缀），按点击位置计算可编辑文本中的字符边界索引。
+    auto cursorForNumber = [&](const char* editable, int editable_len) {
+        char full[64];
+        std::snprintf(full, sizeof(full), "%s%s", editable, suffix ? suffix : "");
+        const int text_x = x + w - textWidth(full, 12) - 6;
+        return caretIndexForX(editable, editable_len, text_x, mouse_.x, 12);
+    };
 
     if (inside && press_) {
         if (edit_id_ == id) {
-            edit_cursor_ = edit_len_;
-            edit_fresh_ = true;
+            edit_cursor_ = cursorForNumber(edit_text_, edit_len_);
+            // 已聚焦时再次点击只移动光标，不重新进入覆盖输入状态。
+            edit_fresh_ = false;
         } else if (edit_id_ == 0) {
             edit_id_ = id;
-            edit_fresh_ = true;
             std::snprintf(edit_text_, sizeof(edit_text_), "%.2f", static_cast<double>(*value));
             edit_len_ = static_cast<int>(std::strlen(edit_text_));
-            edit_cursor_ = edit_len_;
+            edit_cursor_ = cursorForNumber(edit_text_, edit_len_);
+            edit_fresh_ = (edit_cursor_ == edit_len_);
         } else {
             pending_focus_id_ = id;
             std::snprintf(pending_text_, sizeof(pending_text_), "%.2f", static_cast<double>(*value));
             pending_len_ = static_cast<int>(std::strlen(pending_text_));
+            pending_cursor_ = cursorForNumber(pending_text_, pending_len_);
+            pending_fresh_ = (pending_cursor_ == pending_len_);
         }
     } else if (press_ && edit_id_ == id && !inside) {
         commit();
@@ -132,40 +164,20 @@ bool Ui::textField(int id, int x, int y, int w, int h, std::string* out_text) {
     blockRect(x, y, w, h);
 
     bool changed = false;
-    auto commit = [&]() {
-        if (out_text && text_edit_len_ > 0) {
-            std::string next(text_edit_, static_cast<size_t>(text_edit_len_));
-            if (next != *out_text) {
-                *out_text = next;
-                changed = true;
-            }
+    auto syncOutText = [&]() {
+        if (!out_text) return;
+        std::string next(text_edit_, static_cast<size_t>(text_edit_len_));
+        if (next != *out_text) {
+            *out_text = next;
+            changed = true;
         }
+    };
+    auto commit = [&]() {
+        syncOutText();
         text_id_ = 0;
     };
     auto cursorForX = [&](const char* text, int len, int click_x) {
-        // 将鼠标点击位置映射到最近的 UTF-8 字符边界作为光标位置。
-        const int origin_x = x + 6;
-        if (click_x <= origin_x) return 0;
-        int best_index = 0;
-        int best_dist = click_x - origin_x;
-        int index = 0;
-        while (index < len) {
-            const unsigned char lead = static_cast<unsigned char>(text[index]);
-            int seq = 1;
-            if ((lead & 0xE0) == 0xC0) seq = 2;
-            else if ((lead & 0xF0) == 0xE0) seq = 3;
-            else if ((lead & 0xF8) == 0xF0) seq = 4;
-            index = std::min(len, index + seq);
-            char prefix[64] = {};
-            std::memcpy(prefix, text, static_cast<size_t>(index));
-            prefix[index] = 0;
-            const int dist = std::abs(click_x - (origin_x + textWidth(prefix, 12)));
-            if (dist <= best_dist) {
-                best_index = index;
-                best_dist = dist;
-            }
-        }
-        return best_index;
+        return caretIndexForX(text, len, x + 6, click_x, 12);
     };
 
     if (inside && press_) {
@@ -237,8 +249,14 @@ bool Ui::textField(int id, int x, int y, int w, int h, std::string* out_text) {
                          static_cast<size_t>(text_edit_len_ - next) + 1);
             text_edit_len_ -= count;
         }
-        if (key_return_) commit();
-        if (key_escape_) text_id_ = 0;
+        if (key_return_) {
+            commit();
+        } else if (key_escape_) {
+            text_id_ = 0;
+        } else {
+            // 实时同步到外部字符串：输入框内容一变化即可查询/生效，无需按回车或失焦。
+            syncOutText();
+        }
     }
 
     const bool focused = (text_id_ == id);

@@ -27,6 +27,9 @@ ScriptValue::ScriptValue(std::string&& value) : type_(Type::String), string_(std
 ScriptValue::ScriptValue(const char* value)
     : type_(Type::String), string_(value ? value : "") {}
 
+ScriptValue::ScriptValue(std::vector<ScriptValue> items)
+    : type_(Type::Array), array_(std::move(items)) {}
+
 bool ScriptValue::asBool() const {
     switch (type_) {
         case Type::Null:
@@ -39,6 +42,8 @@ bool ScriptValue::asBool() const {
             return double_ != 0.0;
         case Type::String:
             return !string_.empty();
+        case Type::Array:
+            return !array_.empty();
         case Type::Object:
             return object_ != nullptr;
         case Type::Function:
@@ -95,6 +100,15 @@ std::string ScriptValue::toString() const {
         }
         case Type::String:
             return string_;
+        case Type::Array: {
+            std::string out = "{";
+            for (size_t i = 0; i < array_.size(); ++i) {
+                if (i != 0) out += ", ";
+                out += array_[i].toString();
+            }
+            out += "}";
+            return out;
+        }
         case Type::Object:
             return object_ ? object_->type_name : std::string("null");
         case Type::Function:
@@ -122,6 +136,12 @@ bool ScriptValue::equals(const ScriptValue& other) const {
             return double_ == other.double_;
         case Type::String:
             return string_ == other.string_;
+        case Type::Array:
+            if (array_.size() != other.array_.size()) return false;
+            for (size_t i = 0; i < array_.size(); ++i) {
+                if (!array_[i].equals(other.array_[i])) return false;
+            }
+            return true;
         case Type::Object:
             return object_ == other.object_;
         case Type::Function:
@@ -146,11 +166,21 @@ ScriptValue ScriptValue::makeFunction(std::shared_ptr<ScriptClosure> closure) {
     return value;
 }
 
+ScriptValue ScriptValue::makeArray(std::vector<ScriptValue> items) {
+    return ScriptValue(std::move(items));
+}
+
 ScriptValue ScriptValue::makeNative(void* pointer, const std::string& type_name) {
+    return makeNative(pointer, type_name, std::shared_ptr<void>());
+}
+
+ScriptValue ScriptValue::makeNative(void* pointer, const std::string& type_name,
+                                    std::shared_ptr<void> owner) {
     ScriptValue value;
     value.type_ = Type::Native;
     value.native_pointer_ = pointer;
     value.native_type_ = type_name;
+    value.native_owner_ = std::move(owner);
     return value;
 }
 

@@ -195,10 +195,10 @@ void Ui::endFrame() {
     if (!mouse_down_) active_id_ = 0;
     if (pending_focus_id_ != 0) {
         edit_id_ = pending_focus_id_;
-        edit_fresh_ = true;
+        edit_fresh_ = pending_fresh_;
         std::memcpy(edit_text_, pending_text_, sizeof(edit_text_));
         edit_len_ = pending_len_;
-        edit_cursor_ = edit_len_;
+        edit_cursor_ = std::clamp(pending_cursor_, 0, edit_len_);
         pending_focus_id_ = 0;
     }
 }

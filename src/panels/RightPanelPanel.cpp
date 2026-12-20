@@ -8,6 +8,7 @@
 
 #include "app/EditorApp.h"
 #include "app/EditorFormat.h"
+#include "scene/ColliderComponent.h"
 #include "ui/Theme.h"
 
 namespace cec {
@@ -124,7 +125,9 @@ RightPanelPanel::RightPanelPanel(EditorApp* app) : app_(app) {
                 app_->sun_direction_active_ = false;
                 app_->sun_drag_ring_ = -1;
                 app_->sun_hover_ring_ = -1;
-                app_->openDockPanel(ToolMode::Object);
+                app_->tool_ = ToolMode::Object;
+                app_->dock_open_[static_cast<int>(ToolMode::Object)] = true;
+                app_->openParamPanel();
                 app_->object_category_ = ObjectCategory::Basic;
                 app_->setStatus(trf(Str::StatusObjectSelected, actor_id));
             } else if (entity_kind_[i] == 2) {
@@ -137,7 +140,9 @@ RightPanelPanel::RightPanelPanel(EditorApp* app) : app_(app) {
                 app_->sun_direction_active_ = false;
                 app_->sun_drag_ring_ = -1;
                 app_->sun_hover_ring_ = -1;
-                app_->openDockPanel(ToolMode::Object);
+                app_->tool_ = ToolMode::Object;
+                app_->dock_open_[static_cast<int>(ToolMode::Object)] = true;
+                app_->openParamPanel();
                 app_->object_category_ = ObjectCategory::Light;
                 if (app_->transform_mode_ == TransformMode::Scale) app_->transform_mode_ = TransformMode::Move;
                 app_->setStatus(trf(Str::StatusLightSelected, light_index + 1));
@@ -326,8 +331,13 @@ void RightPanelPanel::drawSelf(core::Ui& ui) {
             if (total_slots >= kMaxEntityRows) break;
             const core::Actor& obj = *actor_ptr;
             const core::StaticMeshComponent* mesh_component = obj.getComponent<core::StaticMeshComponent>();
+            const core::ColliderComponent* root_collider =
+                dynamic_cast<const core::ColliderComponent*>(obj.rootComponent());
             const int mesh_kind = mesh_component ? static_cast<int>(mesh_component->mesh()) : 0;
-            const std::string name = obj.name().empty() ? primitiveLabel(mesh_kind) : obj.name();
+            const std::string fallback_name =
+                (!mesh_component && root_collider != nullptr) ? tr(Str::PrimitiveCollisionVolume)
+                                                              : primitiveLabel(mesh_kind);
+            const std::string name = obj.name().empty() ? fallback_name : obj.name();
             const int slot = total_slots++;
             entity_kind_[slot] = 1;
             entity_actor_id_[slot] = obj.id();

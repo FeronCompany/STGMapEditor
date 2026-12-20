@@ -18,7 +18,7 @@ protected:
 
 private:
     EditorApp* app_ = nullptr;
-    core::UiDockTab* tabs_[3] = {};
+    core::UiDockTab* tabs_[4] = {};
     core::UiSeparator* separator_ = nullptr;
     core::UiLabel* empty_label_ = nullptr;
     bool has_section_ = false;

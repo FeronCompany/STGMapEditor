@@ -480,6 +480,10 @@ void Ui::drawPalettePopup() {
             over_ui_ = true;
             setCursorHand(true);
             if (mouse_pressed_ && !popup_just_opened_) {
+                auto cursorForPaletteField = [&](const char* editable, int len) {
+                    const int text_x = field_x + field_w - textWidth(editable, 10) - 3;
+                    return caretIndexForX(editable, len, text_x, mouse_.x, 10);
+                };
                 if (palette_edit_channel_ >= 0 && palette_edit_channel_ != ch) commitPaletteEdit();
                 if (palette_edit_channel_ != ch) {
                     palette_edit_channel_ = ch;
@@ -487,11 +491,11 @@ void Ui::drawPalettePopup() {
                     std::snprintf(palette_edit_text_, sizeof(palette_edit_text_), "%d",
                                   static_cast<int>(std::lround(v * 255.0f)));
                     palette_edit_len_ = static_cast<int>(std::strlen(palette_edit_text_));
-                    palette_edit_cursor_ = palette_edit_len_;
-                    palette_edit_fresh_ = true;
+                    palette_edit_cursor_ = cursorForPaletteField(palette_edit_text_, palette_edit_len_);
+                    palette_edit_fresh_ = (palette_edit_cursor_ == palette_edit_len_);
                 } else {
-                    palette_edit_cursor_ = palette_edit_len_;
-                    palette_edit_fresh_ = true;
+                    palette_edit_cursor_ = cursorForPaletteField(palette_edit_text_, palette_edit_len_);
+                    palette_edit_fresh_ = false;
                 }
             }
         }

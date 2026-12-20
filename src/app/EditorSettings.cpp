@@ -138,6 +138,10 @@ void EditorApp::loadSettings() {
             s.tool = std::atoi(val.c_str());
         } else if (key == "object_category") {
             s.object_category = std::atoi(val.c_str());
+        } else if (key == "primitives_geometry_expanded") {
+            s.primitives_geometry_expanded = (val == "1");
+        } else if (key == "primitives_physics_expanded") {
+            s.primitives_physics_expanded = (val == "1");
         } else if (key == "lang") {
             s.has_lang = true;
             if (val == "0") s.lang = "zh";
@@ -149,6 +153,12 @@ void EditorApp::loadSettings() {
             s.show_contours = (val == "1");
         } else if (key == "show_light_gizmos") {
             s.show_light_gizmos = (val == "1");
+        } else if (key == "show_colliders") {
+            s.show_colliders = (val == "1");
+        } else if (key == "show_object_outlines") {
+            s.show_object_outlines = (val == "1");
+        } else if (key == "param_panel_open") {
+            s.param_panel_open = (val == "1");
         } else if (key == "overview_expanded") {
             s.overview_expanded = (val == "1");
         } else if (key == "dock_terrain") {
@@ -187,6 +197,8 @@ void EditorApp::loadSettings() {
             s.has_camera = true;
         } else if (key == "camera_speed") {
             s.camera_speed = std::strtof(val.c_str(), nullptr);
+        } else if (key == "class_editor_camera_speed") {
+            s.class_editor_camera_speed = std::strtof(val.c_str(), nullptr);
         } else if (key == "screen_log_lifetime") {
             s.screen_log_lifetime = std::strtof(val.c_str(), nullptr);
         } else if (key == "screen_log_color_debug") {
@@ -224,10 +236,15 @@ void EditorApp::saveSettings() const {
     out << "window_height " << window_normal_height_ << "\n";
     out << "tool " << static_cast<int>(tool_) << "\n";
     out << "object_category " << static_cast<int>(object_category_) << "\n";
+    out << "primitives_geometry_expanded " << (basic_geometry_expanded_ ? 1 : 0) << "\n";
+    out << "primitives_physics_expanded " << (basic_physics_expanded_ ? 1 : 0) << "\n";
     out << "lang " << std::quoted(languageCode(language())) << "\n";
     out << "show_regions " << (show_regions_ ? 1 : 0) << "\n";
     out << "show_contours " << (show_contours_ ? 1 : 0) << "\n";
     out << "show_light_gizmos " << (show_light_gizmos_ ? 1 : 0) << "\n";
+    out << "show_colliders " << (show_colliders_ ? 1 : 0) << "\n";
+    out << "show_object_outlines " << (show_object_outlines_ ? 1 : 0) << "\n";
+    out << "param_panel_open " << (dock_open_[3] ? 1 : 0) << "\n";
     out << "overview_expanded " << (scene_overview_expanded_ ? 1 : 0) << "\n";
     out << "dock_terrain " << (dock_open_[static_cast<int>(ToolMode::Terrain)] ? 1 : 0) << "\n";
     out << "dock_region " << (dock_open_[static_cast<int>(ToolMode::Region)] ? 1 : 0) << "\n";
@@ -252,6 +269,7 @@ void EditorApp::saveSettings() const {
     out << "camera_yaw " << camera_.yaw << "\n";
     out << "camera_pitch " << camera_.pitch << "\n";
     out << "camera_speed " << camera_move_speed_ << "\n";
+    out << "class_editor_camera_speed " << class_editor_camera_speed_ << "\n";
     out << "screen_log_lifetime " << screen_log_lifetime_ << "\n";
     const char* color_keys[4] = {"screen_log_color_debug", "screen_log_color_info", "screen_log_color_warn",
                                  "screen_log_color_error"};

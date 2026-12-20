@@ -177,17 +177,26 @@ void ShadowManager::dirty(const Aabb& bounds) {
 }
 
 void ShadowManager::track(const Mesh& mesh, const std::vector<MeshInstance>& instances) {
-    using detail_shadow::same;
     Aabb local;
     bool have_bounds = false;
+    auto sameMatrix = [](const Mat4& a, const Mat4& b) {
+        return std::memcmp(a.m, b.m, sizeof(a.m)) == 0;
+    };
     for (const auto& inst : instances) {
         if (inst.unlit) continue;
         const size_t i = count_++;
+        const Mat4 model =
+            inst.use_model_matrix
+                ? inst.model_matrix
+                : (Mat4::translation(inst.position) * Mat4::rotationEuler(inst.rotation) *
+                   Mat4::scaling(inst.scale));
         if (i < casters_.size()) {
             const auto& old = casters_[i];
-            if (old.mesh == &mesh && old.revision == mesh.revision && same(old.position, inst.position) &&
-                same(old.rotation, inst.rotation) && same(old.scale, inst.scale) && old.cutoff == inst.surface.cutoff &&
-                (old.cutoff <= 0 || old.mask == inst.surface.color_map)) continue;
+            if (old.mesh == &mesh && old.revision == mesh.revision && sameMatrix(old.model, model) &&
+                old.cutoff == inst.surface.cutoff &&
+                (old.cutoff <= 0 || old.mask == inst.surface.color_map)) {
+                continue;
+            }
             dirty(old.bounds);
         } else {
             casters_.emplace_back();
@@ -196,15 +205,13 @@ void ShadowManager::track(const Mesh& mesh, const std::vector<MeshInstance>& ins
             local = mesh.bounds();
             have_bounds = true;
         }
-        const Mat4 model = Mat4::translation(inst.position) * Mat4::rotationEuler(inst.rotation) * Mat4::scaling(inst.scale);
         const Vec3 first = model.transformPoint(local.min);
         Aabb box{first, first};
         for (int k = 1; k < 8; ++k) {
             box.grow(model.transformPoint(Vec3(k & 1 ? local.max.x : local.min.x, k & 2 ? local.max.y : local.min.y,
                                               k & 4 ? local.max.z : local.min.z)));
         }
-        casters_[i] = {&mesh, mesh.revision, inst.position, inst.rotation, inst.scale, box,
-                       inst.surface.cutoff, inst.surface.color_map};
+        casters_[i] = {&mesh, mesh.revision, model, box, inst.surface.cutoff, inst.surface.color_map};
         dirty(box);
     }
 }

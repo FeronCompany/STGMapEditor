@@ -23,8 +23,10 @@ private:
     core::UiLabel* cursor_label_ = nullptr;
     core::UiLabel* warning_label_ = nullptr;
     core::UiPaint* gizmo_paint_ = nullptr;
-    core::UiPaint* speed_badge_ = nullptr;
-    core::UiSlider* camera_speed_slider_ = nullptr;
+    core::UiMenu* viewport_menu_ = nullptr;
+    std::string viewport_menu_items_[3];
+    const char* viewport_menu_ptrs_[3] = {nullptr, nullptr, nullptr};
+    bool viewport_menu_checked_[3] = {false, false, false};
 
     int badge_x_ = 0;
     int badge_y_ = 0;

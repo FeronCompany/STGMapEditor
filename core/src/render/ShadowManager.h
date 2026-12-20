@@ -37,7 +37,7 @@ private:
     struct Caster {
         const Mesh* mesh;
         int revision;
-        Vec3 position, rotation, scale;
+        Mat4 model;
         Aabb bounds;
         float cutoff;
         std::string mask;

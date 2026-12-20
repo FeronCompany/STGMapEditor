@@ -1,0 +1,86 @@
+#pragma once
+
+#include <filesystem>
+#include <string>
+#include <vector>
+
+#include "math/AxisMode.h"
+#include "scene/ActorClasses.h"
+#include "script/ScriptInterpreter.h"
+
+namespace cec {
+namespace core {
+class Project;
+class World;
+}
+namespace editor {
+
+// 项目 C++ 运行动态库加载器：加载 <project>_runtime.dll，调用 C ABI 注册入口。
+class ProjectModule {
+public:
+    ProjectModule() = default;
+    ~ProjectModule();
+    ProjectModule(const ProjectModule&) = delete;
+    ProjectModule& operator=(const ProjectModule&) = delete;
+
+    // 按项目文件与项目配置加载项目运行库；失败时写入 error。
+    bool load(const std::filesystem::path& project_dir, const core::Project& project, std::string* out_error);
+    // 卸载模块并清理其登记到内核的 ProjectCpp 类。
+    void unload();
+    bool loaded() const { return handle_ != nullptr; }
+    const std::string& loadedPath() const { return loaded_path_; }
+    const std::string& moduleName() const { return module_name_; }
+
+private:
+    void* handle_ = nullptr;
+    std::string loaded_path_;
+    std::string module_name_;
+};
+
+// 脚本类记录（供类视图/创建窗口展示使用）。
+struct ScriptClassRecord {
+    std::string name;
+    std::string package;
+    std::string base_name;
+    std::string base_qualifier;
+    std::string source_path;
+    bool cpp_derived = false;
+    bool placeable = false;
+    bool read_only = false;
+    std::string root_actor_type_key;
+    std::string display_parent_key;
+    std::vector<std::string> references;  // 脚本代码中实际使用到的其它类（依赖关系）
+};
+
+// 扫描项目 script/ 下的 .pdscript 类并登记为 PdScript 来源的 Actor 类。
+// 仅重新加载脚本类与脚本定义（不卸载项目 DLL）。
+bool loadProjectScriptClasses(const std::filesystem::path& project_dir, const core::Project& project,
+                              std::string* out_error);
+// 清理已登记的 PdScript 类与脚本类记录。
+void clearProjectScriptClasses();
+// 当前已加载的脚本类列表。
+const std::vector<ScriptClassRecord>& projectScriptClasses();
+// 编辑器侧常驻脚本解释器：已加载项目脚本类，用于创建脚本类 Actor 时执行字段/init 初始化。
+core::ScriptInterpreter* projectScriptInterpreter();
+// 保留重载钩子；pdclass 数据现已内嵌在 .pdscript 的 class 中，随脚本类重新加载。
+void reloadProjectClassOverrides(const std::filesystem::path& project_dir, const core::Project& project);
+
+// 在类注册表中按类型键或显示名（大小写不敏感）查找 Actor 类。
+const core::ActorClassInfo* findActorClassByName(const std::string& name);
+// 判断名字是否属于 Component 家族基类（脚本类继承时为非 Actor 脚本类）。
+bool isComponentBaseClassName(const std::string& name);
+
+// 供编辑器游玩会话与独立运行时共用的脚本原生函数：
+// applyImpulse：
+// - applyImpulse(actor, x, y, z)：施加指定方向的冲量（项目坐标轴，单位 N·s）；
+// - applyImpulse(actor, x, y, z, strength)：沿指定方向施加大小为 strength 的冲量；
+// - applyImpulse(actor, target_actor, strength)：朝目标 Actor 方向施加冲量。
+int scriptApplyImpulse(core::World& world, core::AxisMode axis_mode, core::ScriptCallContext& context);
+// applyImpulseWithDirection：
+// - applyImpulseWithDirection(actor, { x, y, z }, strength)：朝三维向量方向施加冲量；
+// - applyImpulseWithDirection(actor, { x, y, z })：直接把该向量作为冲量施加。
+int scriptApplyImpulseWithDirection(core::World& world, core::AxisMode axis_mode,
+                                    core::ScriptCallContext& context);
+
+}  // namespace editor
+}  // namespace cec

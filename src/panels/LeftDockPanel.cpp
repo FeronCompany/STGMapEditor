@@ -5,18 +5,23 @@
 
 #include "app/EditorApp.h"
 #include "ui/Theme.h"
+#include "workbench/MainWorkbench.h"
 
 namespace cec {
 namespace editor {
 
 LeftDockPanel::LeftDockPanel(EditorApp* app) : app_(app) {
-    const ToolMode tab_order[3] = {ToolMode::Object, ToolMode::Terrain, ToolMode::Region};
-    for (int i = 0; i < 3; ++i) {
-        const ToolMode mode = tab_order[i];
+    const int tab_order[4] = {static_cast<int>(ToolMode::Object), static_cast<int>(ToolMode::Terrain),
+                              static_cast<int>(ToolMode::Region), 3};
+    for (int i = 0; i < 4; ++i) {
+        const int mode = tab_order[i];
         core::UiDockTab* tab = static_cast<core::UiDockTab*>(addChild(std::make_unique<core::UiDockTab>("")));
         tabs_[i] = tab;
-        tab->setOnClick([this, mode]() { app_->tool_ = mode; });
-        tab->setOnClose([this, mode]() { app_->closeDockPanel(mode); });
+        tab->setOnClick([this, mode]() {
+            if (mode == 3) app_->openParamPanel();
+            else app_->openDockPanel(static_cast<ToolMode>(mode));
+        });
+        tab->setOnClose([this, mode]() { app_->closeDockPanelAt(mode); });
     }
     separator_ = static_cast<core::UiSeparator*>(addChild(std::make_unique<core::UiSeparator>()));
     empty_label_ = static_cast<core::UiLabel*>(addChild(std::make_unique<core::UiLabel>("", 12)));
@@ -41,14 +46,14 @@ void LeftDockPanel::drawSelf(core::Ui& ui) {
     const int row_y = y + 8;
 
     int open_count = 0;
-    for (int i = 0; i < 3; ++i) {
+    for (int i = 0; i < 4; ++i) {
         if (app_->dock_open_[i]) ++open_count;
     }
 
     has_section_ = false;
     if (open_count == 0) {
         app_->docker_content_y_ = y + 16;
-        for (int i = 0; i < 3; ++i) tabs_[i]->visible = false;
+        for (int i = 0; i < 4; ++i) tabs_[i]->visible = false;
         separator_->visible = false;
         empty_label_->visible = true;
         empty_label_->setBounds(cx, app_->docker_content_y_, cw, 0);
@@ -60,20 +65,20 @@ void LeftDockPanel::drawSelf(core::Ui& ui) {
     empty_label_->visible = false;
     separator_->visible = true;
 
-    const ToolMode tab_order[3] = {ToolMode::Object, ToolMode::Terrain, ToolMode::Region};
+    const int tab_order[4] = {static_cast<int>(ToolMode::Object), static_cast<int>(ToolMode::Terrain),
+                              static_cast<int>(ToolMode::Region), 3};
     const int tab_w = std::max(48, (cw - gap * (open_count - 1)) / open_count);
     int tx = cx;
-    for (int i = 0; i < 3; ++i) {
-        const ToolMode mode = tab_order[i];
-        const int index = static_cast<int>(mode);
+    for (int i = 0; i < 4; ++i) {
+        const int index = tab_order[i];
         if (!app_->dock_open_[index]) {
             tabs_[i]->visible = false;
             continue;
         }
         tabs_[i]->visible = true;
         tabs_[i]->setBounds(tx, row_y, tab_w, tab_h);
-        tabs_[i]->setLabel(EditorApp::toolLabel(mode));
-        tabs_[i]->setActive(app_->tool_ == mode);
+        tabs_[i]->setLabel(index == 3 ? tr(Str::ParamPanelTitle) : EditorApp::toolLabel(static_cast<ToolMode>(index)));
+        tabs_[i]->setActive(app_->active_dock_panel_ == index);
         tx += tab_w + gap;
     }
 
@@ -84,17 +89,8 @@ void LeftDockPanel::drawSelf(core::Ui& ui) {
 
 void LeftDockPanel::postDraw() {
     if (!has_section_) return;
-    switch (app_->tool_) {
-        case ToolMode::Terrain:
-            if (app_->terrain_panel_) app_->terrain_panel_->draw(app_->ui_);
-            break;
-        case ToolMode::Region:
-            if (app_->region_panel_) app_->region_panel_->draw(app_->ui_);
-            break;
-        case ToolMode::Object:
-            if (app_->object_panel_) app_->object_panel_->draw(app_->ui_);
-            break;
-    }
+    // 内容子面板由主工作台统一持有，这里只按当前激活页签请求绘制。
+    if (app_->main_workbench_) app_->main_workbench_->drawDockedPanel(app_->ui_, app_->active_dock_panel_);
 }
 
 }  // namespace editor

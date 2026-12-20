@@ -62,11 +62,18 @@ float4 PS_Sky(SkyOut i) : SV_Target
             depth = g_shadowGroundTex.Load(int3(uv * g_shadowGroundParams.z, 0));
         if (mode == 15 && g_fogParams.z >= 0.0)
         {
-            float2 grid = g_fogParams.w > 0.5 ? float2(3, 2) : float2(1, 1);
-            float2 cell = floor(uv * grid);
-            int face = g_fogParams.w > 0.5 ? (int)(cell.y * 3 + cell.x) : 6;
-            int layer = (int)g_fogParams.z * 7 + face;
-            depth = g_localShadowTex.Load(int4(frac(uv * grid) * 1024.0, layer, 0));
+            if (g_fogParams.w > 0.5)
+            {
+                float2 grid = float2(3, 2);
+                float2 cell = floor(uv * grid);
+                int face = (int)(cell.y * 3 + cell.x);
+                int layer = (int)g_fogParams.z * 7 + face;
+                depth = g_localShadowTex.Load(int4(frac(uv * grid) * 1024.0, layer, 0));
+            }
+            else
+            {
+                depth = g_localFaceTex.Load(int4(uv * 4096.0, int(g_fogParams.z), 0));
+            }
         }
         return float4(depth.xxx, 1.0);
     }

@@ -51,10 +51,6 @@ private:
     core::UiHeader* header_cloud_tint_ = nullptr;
     core::UiColorSwatch* cloud_swatches_[4] = {};
     core::UiColorPicker* cloud_picker_ = nullptr;
-    core::UiSeparator* separator_ = nullptr;
-    core::UiHeader* header_lights_ = nullptr;
-    core::UiListRow* type_rows_[3] = {};
-    core::UiPaint* type_icons_[3] = {};
     core::UiHeader* header_light_type_ = nullptr;
     core::UiLabel* light_type_label_ = nullptr;
     core::UiHeader* header_light_name_ = nullptr;
@@ -100,9 +96,7 @@ private:
     core::Vec3 light_swatch_colors_[4];
     core::Vec3 cloud_swatch_colors_[4];
     float dir_[3] = {0.0f, 0.0f, 0.0f};
-    int type_icon_x_[3] = {0, 0, 0};
-    int type_icon_y_[3] = {0, 0, 0};
-    core::Rgba type_icon_color_[3] = {};
+    float light_pos_value_[3] = {0.0f, 0.0f, 0.0f};
 };
 
 }  // namespace editor

@@ -51,7 +51,16 @@ public:
     int textWidth(const char* utf8, int size = 14, bool bold = false);
     void header(int x, int y, int w, const char* utf8);
 
+    // 自定义按钮配色（用于删除确认等需要区分语义颜色的按钮）。
+    struct ButtonColors {
+        Rgba background{};
+        Rgba hover{};
+        Rgba pressed{};
+        Rgba border{};
+        Rgba text{};
+    };
     bool button(int id, int x, int y, int w, int h, const char* label, bool active = false);
+    bool button(int id, int x, int y, int w, int h, const char* label, bool active, const ButtonColors* colors);
     // 带实心三角箭头的图标按钮；point_left 为 true 时箭头朝左。
     bool arrowButton(int id, int x, int y, int w, int h, bool point_left);
     // 标签页按钮；active 表示当前激活页签。
@@ -111,6 +120,8 @@ private:
     void releaseFonts();
     // 记录当前文本编辑光标位置，写入 InputState 用于输入法候选窗口定位。
     void setImeAnchor(int caret_x, int caret_y, int caret_height);
+    // 按文本绘制起点与鼠标 x 坐标，计算最近的 UTF-8 字符边界光标索引（所有输入框共用）。
+    int caretIndexForX(const char* text, int len, int origin_x, int click_x, int font_size);
 
     InputState* input_state_ = nullptr;
 
@@ -174,6 +185,8 @@ private:
     int pending_focus_id_ = 0;  // 点击另一个数值框时延迟到帧尾切换，先让旧框提交本帧值
     char pending_text_[32] = {};
     int pending_len_ = 0;
+    int pending_cursor_ = 0;
+    bool pending_fresh_ = false;
     int text_id_ = 0;
     char text_edit_[64] = {};
     int text_edit_len_ = 0;

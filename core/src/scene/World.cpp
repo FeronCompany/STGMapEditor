@@ -10,7 +10,9 @@
 #include <sstream>
 
 #include "diagnostics/Log.h"
+#include "physics/ColliderShape.h"
 #include "render/Sun.h"
+#include "scene/ColliderComponent.h"
 
 namespace cec {
 namespace core {
@@ -113,7 +115,7 @@ int World::init(int cells_x, int cells_z, float cell_size) {
     primitives_[static_cast<int>(PrimitiveKind::Cube)] = MeshBuilder::cube();
     primitives_[static_cast<int>(PrimitiveKind::Sphere)] = MeshBuilder::sphere(28, 18);
     primitives_[static_cast<int>(PrimitiveKind::Cylinder)] = MeshBuilder::cylinder(64);
-    primitives_[static_cast<int>(PrimitiveKind::Cone)] = MeshBuilder::cone(28);
+    primitives_[static_cast<int>(PrimitiveKind::Cone)] = MeshBuilder::cone(64);
     primitives_[static_cast<int>(PrimitiveKind::Pyramid)] = MeshBuilder::pyramid();
     primitives_[static_cast<int>(PrimitiveKind::Torus)] = MeshBuilder::torus(32, 14);
 
@@ -134,6 +136,11 @@ int World::init(int cells_x, int cells_z, float cell_size) {
     movers_.clear();
     next_actor_id_ = 1;
     paused_ = false;
+    physics_.clear();
+    physics_.resetAccumulator();
+    physics_.setTerrain([this](float wx, float wz) { return terrain_.worldHeight(wx, wz); },
+                        [this](float wx, float wz) { return terrain_.normalAtWorld(wx, wz); });
+    physics_signature_.clear();
     LOG_FILE_INFO("world created {}x{} cells", cells_x, cells_z);
     return 0;
 }
@@ -160,49 +167,67 @@ int World::moveActorSimple(int actor_id, const Vec3& target, float speed, bool s
     return 0;
 }
 
+int World::applyImpulseToActor(int actor_id, const Vec3& impulse) {
+    Actor* actor = findActor(actor_id);
+    if (!actor) return -1;
+    if (!std::isfinite(impulse.x) || !std::isfinite(impulse.y) || !std::isfinite(impulse.z)) return -4;
+    // 首次在游戏开始脚本中调用时物理刚体可能尚未构建，先按当前场景同步。
+    syncPhysicsFromScene();
+    RigidBody* body = physics_.findBody(actor_id);
+    if (!body) return -2;
+    if (body->motion != ActorMotionType::Dynamic) return -3;
+    if (!physics_.applyImpulseToActor(actor_id, impulse)) return -3;
+    return 0;
+}
+
 void World::update(float dt) {
-    if (paused_ || dt <= 0.0f || movers_.empty()) return;
-    for (size_t i = 0; i < movers_.size();) {
-        const ActorMoveState move = movers_[i];
-        Actor* actor = findActor(move.actor_id);
-        if (!actor) {
-            movers_.erase(movers_.begin() + static_cast<long>(i));
-            continue;
-        }
-        Vec3 current = actor->position();
-        const Vec3 to_target = move.target - current;
-        float remaining = length(to_target);
-        if (remaining <= 1e-4f) {
-            movers_.erase(movers_.begin() + static_cast<long>(i));
-            continue;
-        }
-        const Vec3 direction = to_target * (1.0f / remaining);
-        float travel = std::min(move.speed * dt, remaining);
-        bool blocked = false;
-        bool reached = false;
-        const float max_substep = 0.5f;
-        while (travel > 1e-5f) {
-            const float step = std::min(std::min(travel, max_substep), remaining);
-            const Vec3 next = current + direction * step;
-            if (move.stop_on_obstacle && collidesWithOtherActor(*actor, next)) {
-                blocked = true;
-                break;
+    if (paused_ || dt <= 0.0f) return;
+    if (!movers_.empty()) {
+        for (size_t i = 0; i < movers_.size();) {
+            const ActorMoveState move = movers_[i];
+            Actor* actor = findActor(move.actor_id);
+            if (!actor) {
+                movers_.erase(movers_.begin() + static_cast<long>(i));
+                continue;
             }
-            current = next;
-            remaining -= step;
-            travel -= step;
+            Vec3 current = actor->position();
+            const Vec3 to_target = move.target - current;
+            float remaining = length(to_target);
             if (remaining <= 1e-4f) {
-                reached = true;
-                break;
+                movers_.erase(movers_.begin() + static_cast<long>(i));
+                continue;
             }
+            const Vec3 direction = to_target * (1.0f / remaining);
+            float travel = std::min(move.speed * dt, remaining);
+            bool blocked = false;
+            bool reached = false;
+            const float max_substep = 0.5f;
+            while (travel > 1e-5f) {
+                const float step = std::min(std::min(travel, max_substep), remaining);
+                const Vec3 next = current + direction * step;
+                if (move.stop_on_obstacle && collidesWithOtherActor(*actor, next)) {
+                    blocked = true;
+                    break;
+                }
+                current = next;
+                remaining -= step;
+                travel -= step;
+                if (remaining <= 1e-4f) {
+                    reached = true;
+                    break;
+                }
+            }
+            actor->setPosition(current);
+            if (blocked || reached) {
+                movers_.erase(movers_.begin() + static_cast<long>(i));
+                continue;
+            }
+            ++i;
         }
-        actor->setPosition(current);
-        if (blocked || reached) {
-            movers_.erase(movers_.begin() + static_cast<long>(i));
-            continue;
-        }
-        ++i;
     }
+    syncPhysicsFromScene();
+    physics_.step(dt);
+    writeBackPhysicsToActors();
 }
 
 bool World::isActorMoving(int actor_id) const {
@@ -219,6 +244,8 @@ int World::destroy() {
     movers_.clear();
     lights_.clear();
     paused_ = false;
+    physics_.clear();
+    physics_signature_.clear();
     for (auto& mesh : primitives_) mesh.clear();
     return 0;
 }
@@ -301,13 +328,18 @@ int World::buildDemoScene(int seed) {
     return 0;
 }
 
+std::shared_ptr<Actor> World::createActorByType(const std::string& type_key) const {
+    if (actor_factory_) {
+        if (std::shared_ptr<Actor> created = actor_factory_(type_key)) return created;
+    }
+    return std::make_shared<Actor>();
+}
+
 Actor& World::addActor(std::shared_ptr<Actor> actor) {
     if (!actor) actor = std::make_shared<Actor>();
     if (actor->id() == 0) actor->setId(next_actor_id_++);
     if (actor->name().empty()) {
-        const StaticMeshComponent* mesh_component = actor->getComponent<StaticMeshComponent>();
-        const std::string base = mesh_component ? primitiveKindName(mesh_component->mesh()) : "Actor";
-        actor->setName(makeUniqueName(base + " " + std::to_string(actor->id())));
+        actor->setName(makeUniqueName(std::string(actor->defaultNamePrefix()) + " " + std::to_string(actor->id())));
     }
     actor->setPaused(paused_);
     actors_.push_back(std::move(actor));
@@ -318,7 +350,10 @@ Actor& World::spawnPrimitive(PrimitiveKind kind, const Vec3& position) {
     std::shared_ptr<Actor> actor = std::make_shared<Actor>();
     actor->setPosition(position);
     actor->setColor(Vec3(0.80f, 0.80f, 0.84f));
-    actor->addComponent(std::make_shared<StaticMeshComponent>(kind));
+    actor->physics().enabled = true;
+    actor->physics().motion = ActorMotionType::Static;
+    Component* mesh_component = actor->addComponent(std::make_shared<StaticMeshComponent>(kind));
+    actor->addChildComponent(mesh_component, std::make_shared<ColliderComponent>(kind));
     return addActor(std::move(actor));
 }
 
@@ -397,31 +432,79 @@ const Mesh& World::primitive(PrimitiveKind kind) const {
 }
 
 Mesh World::objectMesh(const Actor& actor) const {
-    const StaticMeshComponent* mesh_component = actor.getComponent<StaticMeshComponent>();
-    if (!mesh_component) return Mesh();
-    return primitive(mesh_component->mesh())
-        .transformed(actor.position(), actor.rotation(), actor.scale());
+    Mesh combined;
+    bool any = false;
+    for (const std::shared_ptr<Component>& component_ptr : actor.components()) {
+        const StaticMeshComponent* mesh_component =
+            component_ptr ? dynamic_cast<const StaticMeshComponent*>(component_ptr.get()) : nullptr;
+        if (!mesh_component) continue;
+        const Mesh& base = primitive(mesh_component->mesh());
+        if (base.empty()) continue;
+        const Mat4 model = mesh_component->worldTransformMatrix(actor);
+        const unsigned int base_index = static_cast<unsigned int>(combined.vertices.size());
+        combined.vertices.reserve(combined.vertices.size() + base.vertices.size());
+        for (const Vertex& source : base.vertices) {
+            Vertex vertex = source;
+            vertex.position = model.transformPoint(source.position);
+            vertex.normal = normalize(model.transformVector(source.normal));
+            combined.vertices.push_back(vertex);
+        }
+        combined.indices.reserve(combined.indices.size() + base.indices.size());
+        for (unsigned int index : base.indices) combined.indices.push_back(base_index + index);
+        any = true;
+    }
+    if (any) combined.markModified();
+    return combined;
 }
+
+namespace detail_world {
+
+// 根组件为碰撞体的 Actor（如碰撞体积/空气墙）的世界包围盒：用碰撞体形状局部包围盒按旋转/位置变换。
+Aabb actorColliderBounds(const Actor& actor, const Vec3& position) {
+    Aabb box;
+    box.min = Vec3(1e30f);
+    box.max = Vec3(-1e30f);
+    bool found = false;
+    const Mat4 rot = Mat4::rotationEuler(actor.rotation());
+    const ColliderComponent* root_collider = dynamic_cast<const ColliderComponent*>(actor.rootComponent());
+    for (const std::shared_ptr<Component>& component : actor.components()) {
+        const ColliderComponent* collider = component ? dynamic_cast<const ColliderComponent*>(component.get()) : nullptr;
+        if (!collider) continue;
+        if (root_collider && collider != root_collider) continue;
+        const ColliderShape& shape = const_cast<ColliderComponent*>(collider)->ensureShape(actor.scale());
+        const Aabb& local = shape.local_bounds;
+        for (int i = 0; i < 8; ++i) {
+            const Vec3 corner(((i & 1) ? local.max.x : local.min.x), ((i & 2) ? local.max.y : local.min.y),
+                              ((i & 4) ? local.max.z : local.min.z));
+            box.grow(rot.transformVector(corner) + position);
+        }
+        found = true;
+    }
+    if (!found) box.grow(position);
+    return box;
+}
+
+}  // namespace detail_world
 
 Aabb World::objectBounds(const Actor& actor) const {
     Aabb box;
     box.min = Vec3(1e30f);
     box.max = Vec3(-1e30f);
-    const StaticMeshComponent* mesh_component = actor.getComponent<StaticMeshComponent>();
-    if (!mesh_component) {
-        box.grow(actor.position());
-        return box;
+    bool any_mesh = false;
+    for (const std::shared_ptr<Component>& component_ptr : actor.components()) {
+        const StaticMeshComponent* mesh_component =
+            component_ptr ? dynamic_cast<const StaticMeshComponent*>(component_ptr.get()) : nullptr;
+        if (!mesh_component) continue;
+        const Aabb local = primitive(mesh_component->mesh()).bounds();
+        const Mat4 model = mesh_component->worldTransformMatrix(actor);
+        for (int i = 0; i < 8; ++i) {
+            Vec3 corner(((i & 1) ? local.max.x : local.min.x), ((i & 2) ? local.max.y : local.min.y),
+                        ((i & 4) ? local.max.z : local.min.z));
+            box.grow(model.transformPoint(corner));
+        }
+        any_mesh = true;
     }
-    const Aabb local = primitive(mesh_component->mesh()).bounds();
-    const Mat4 rot = Mat4::rotationEuler(actor.rotation());
-    const Vec3 scale = actor.scale();
-    const Vec3 position = actor.position();
-    for (int i = 0; i < 8; ++i) {
-        Vec3 corner(((i & 1) ? local.max.x : local.min.x), ((i & 2) ? local.max.y : local.min.y),
-                    ((i & 4) ? local.max.z : local.min.z));
-        Vec3 world = rot.transformVector(corner * scale) + position;
-        box.grow(world);
-    }
+    if (!any_mesh) return actorColliderBounds(actor, actor.position());
     return box;
 }
 
@@ -555,7 +638,7 @@ int World::saveScene(const std::string& path) const {
 
 std::string World::saveSceneToString() const {
     std::ostringstream out;
-    out << std::setprecision(9) << "cec_scene 14\n";
+    out << std::setprecision(9) << "cec_scene 16\n";
     out << "grid " << terrain_.cellsX() << ' ' << terrain_.cellsZ() << ' ' << terrain_.cellSize() << "\n";
 
     const std::vector<float>& heights = terrain_.heights();
@@ -595,7 +678,15 @@ std::string World::saveSceneToString() const {
             << ' ' << actor.rotation().x << ' ' << actor.rotation().y << ' ' << actor.rotation().z << ' '
             << actor.scale().x << ' ' << actor.scale().y << ' ' << actor.scale().z << ' ' << actor.color().x << ' '
             << actor.color().y << ' ' << actor.color().z << ' ' << std::quoted(actor.name()) << ' '
-            << actor.typeKey() << ' ' << component_count;
+            << actor.effectiveTypeKey() << ' ' << component_count;
+        // v15：Actor 级物理参数集合追加在头部行末尾。
+        const ActorPhysics& actor_physics = actor.physics();
+        out << ' ' << (actor_physics.enabled ? 1 : 0) << ' ' << actorMotionTypeKey(actor_physics.motion) << ' '
+            << (actor_physics.manual_mass ? 1 : 0) << ' ' << actor_physics.mass << ' ' << actor_physics.linear_damping
+            << ' ' << actor_physics.angular_damping << ' ' << (actor_physics.lock_rotation ? 1 : 0) << ' '
+            << actor_physics.initial_velocity.x << ' ' << actor_physics.initial_velocity.y << ' '
+            << actor_physics.initial_velocity.z << ' ' << actor_physics.initial_angular_velocity.x << ' '
+            << actor_physics.initial_angular_velocity.y << ' ' << actor_physics.initial_angular_velocity.z << "\n";
         const std::vector<std::shared_ptr<Component>>& components = actor.components();
         for (const std::shared_ptr<Component>& component : components) {
             if (!component) continue;
@@ -607,14 +698,38 @@ std::string World::saveSceneToString() const {
                 }
             }
             const StaticMeshComponent* mesh_component = dynamic_cast<const StaticMeshComponent*>(component.get());
+            const ColliderComponent* collider = dynamic_cast<const ColliderComponent*>(component.get());
             if (mesh_component) {
-                out << ' ' << mesh_component->typeKey() << ' ' << parent_index << ' '
+                out << mesh_component->typeKey() << ' ' << parent_index << ' '
                     << primitiveKindKey(mesh_component->mesh());
+                // v16：网格体组件的局部变换（偏移 / 旋转 / 缩放）一并序列化。
+                out << ' ' << mesh_component->localOffset().x << ' ' << mesh_component->localOffset().y << ' '
+                    << mesh_component->localOffset().z << ' ' << mesh_component->localRotation().x << ' '
+                    << mesh_component->localRotation().y << ' ' << mesh_component->localRotation().z << ' '
+                    << mesh_component->localScale().x << ' ' << mesh_component->localScale().y << ' '
+                    << mesh_component->localScale().z << "\n";
+            } else if (collider) {
+                out << collider->typeKey() << ' ' << parent_index << ' '
+                    << colliderShapeKey(collider->shapeKind()) << ' ' << collider->lodLevel() << ' '
+                    << colliderGenerationModeKey(collider->generationMode()) << ' ' << (collider->trigger() ? 1 : 0)
+                    << ' ' << collider->hullVertexBudget() << ' ' << collider->maxParts() << ' '
+                    << (collider->hasSourcePrimitive() ? 1 : 0) << ' '
+                    << primitiveKindKey(collider->sourcePrimitive()) << ' ' << collider->localOffset().x << ' '
+                    << collider->localOffset().y << ' ' << collider->localOffset().z << ' '
+                    << collider->localRotation().x << ' ' << collider->localRotation().y << ' '
+                    << collider->localRotation().z << ' ' << collider->localScale().x << ' '
+                    << collider->localScale().y << ' ' << collider->localScale().z << ' ' << collider->density() << ' '
+                    << collider->frictionStatic() << ' ' << collider->frictionDynamic() << ' '
+                    << collider->restitution() << ' ' << collider->layer() << ' ' << collider->mask() << ' '
+                    << collider->overrideVertices().size();
+                for (const Vec3& v : collider->overrideVertices()) {
+                    out << ' ' << v.x << ' ' << v.y << ' ' << v.z;
+                }
+                out << "\n";
             } else {
-                out << ' ' << component->typeKey() << ' ' << parent_index;
+                out << component->typeKey() << ' ' << parent_index << "\n";
             }
         }
-        out << "\n";
     }
 
     out << "sun " << (sun_.enabled ? 1 : 0) << ' ' << sun_.direction.x << ' ' << sun_.direction.y << ' '
@@ -704,7 +819,164 @@ int World::loadSceneFromString(const std::string& text) {
     in >> token >> actor_count;
     actors_.clear();
     next_actor_id_ = 1;
-    if (version >= 6) {
+    physics_.clear();
+    physics_.resetAccumulator();
+    physics_.setTerrain([this](float wx, float wz) { return terrain_.worldHeight(wx, wz); },
+                        [this](float wx, float wz) { return terrain_.normalAtWorld(wx, wz); });
+    physics_signature_.clear();
+    if (version >= 15) {
+        if (token != "actors") return -1;
+        std::string line;
+        std::getline(in, line);  // 吃掉 actors 行尾
+        for (size_t i = 0; i < actor_count; ++i) {
+            if (!std::getline(in, line)) return -1;
+            std::istringstream row(line);
+            int id = 0;
+            Vec3 position(0.0f);
+            Vec3 rotation(0.0f);
+            Vec3 scale(1.0f);
+            Vec3 color(0.85f, 0.85f, 0.88f);
+            std::string name;
+            std::string type_key;
+            size_t component_count = 0;
+            row >> id >> position.x >> position.y >> position.z >> rotation.x >> rotation.y >> rotation.z >>
+                scale.x >> scale.y >> scale.z >> color.x >> color.y >> color.z >> std::quoted(name) >> type_key >>
+                component_count;
+            int physics_enabled = 0;
+            std::string motion_key;
+            int manual_mass = 0;
+            float mass = 0.0f;
+            float linear_damping = 0.0f;
+            float angular_damping = 0.05f;
+            int lock_rotation = 0;
+            Vec3 initial_velocity(0.0f);
+            Vec3 initial_angular_velocity(0.0f);
+            row >> physics_enabled >> motion_key >> manual_mass >> mass >> linear_damping >> angular_damping >>
+                lock_rotation >> initial_velocity.x >> initial_velocity.y >> initial_velocity.z >>
+                initial_angular_velocity.x >> initial_angular_velocity.y >> initial_angular_velocity.z;
+            if (!row) return -1;
+            std::shared_ptr<Actor> actor = createActorByType(type_key);
+            actor->setId(id);
+            actor->setName(name);
+            actor->setPosition(position);
+            actor->setRotation(rotation);
+            actor->setScale(scale);
+            actor->setColor(color);
+            ActorPhysics& actor_physics = actor->physics();
+            actor_physics.enabled = physics_enabled != 0;
+            actor_physics.motion = actorMotionTypeFromKey(motion_key);
+            actor_physics.manual_mass = manual_mass != 0;
+            actor_physics.mass = mass;
+            actor_physics.linear_damping = linear_damping;
+            actor_physics.angular_damping = angular_damping;
+            actor_physics.lock_rotation = lock_rotation != 0;
+            actor_physics.initial_velocity = initial_velocity;
+            actor_physics.initial_angular_velocity = initial_angular_velocity;
+            // 场景中已序列化的组件列表是实例的权威数据；清掉工厂/类模板可能预置的组件，避免重复或与 surface 行数错位。
+            actor->clearComponents();
+            std::vector<std::shared_ptr<Component>> loaded_components;
+            std::vector<int> parent_indices;
+            loaded_components.reserve(component_count);
+            parent_indices.reserve(component_count);
+            for (size_t c = 0; c < component_count; ++c) {
+                std::string component_line;
+                if (!std::getline(in, component_line)) return -1;
+                std::istringstream crow(component_line);
+                std::string component_key;
+                int parent_index = -1;
+                crow >> component_key >> parent_index;
+                if (!crow) return -1;
+                std::shared_ptr<Component> component;
+                if (component_key == "static_mesh") {
+                    std::string mesh_key;
+                    crow >> mesh_key;
+                    if (!crow) return -1;
+                    auto mesh = std::make_shared<StaticMeshComponent>(primitiveKindFromKey(mesh_key));
+                    if (version >= 16) {
+                        Vec3 offset(0.0f);
+                        Vec3 local_rotation(0.0f);
+                        Vec3 local_scale(1.0f);
+                        crow >> offset.x >> offset.y >> offset.z >> local_rotation.x >> local_rotation.y >>
+                            local_rotation.z >> local_scale.x >> local_scale.y >> local_scale.z;
+                        if (!crow) return -1;
+                        mesh->setLocalOffset(offset);
+                        mesh->setLocalRotation(local_rotation);
+                        mesh->setLocalScale(local_scale);
+                    }
+                    component = mesh;
+                } else if (component_key == "collider") {
+                    std::string shape_key;
+                    int lod = -1;
+                    std::string mode_key;
+                    int trigger = 0;
+                    int hull_budget = 64;
+                    int max_parts = 16;
+                    int has_source = 0;
+                    std::string source_key;
+                    Vec3 offset(0.0f);
+                    Vec3 local_rotation(0.0f);
+                    Vec3 local_scale(1.0f);
+                    float density = 1000.0f;
+                    float friction_static = 0.6f;
+                    float friction_dynamic = 0.5f;
+                    float restitution = 0.1f;
+                    unsigned int layer = 1u;
+                    unsigned int mask = 0xffffffffu;
+                    size_t override_count = 0;
+                    crow >> shape_key >> lod >> mode_key >> trigger >> hull_budget >> max_parts >> has_source >>
+                        source_key >> offset.x >> offset.y >> offset.z >> local_rotation.x >> local_rotation.y >>
+                        local_rotation.z >> local_scale.x >> local_scale.y >> local_scale.z >> density >>
+                        friction_static >> friction_dynamic >> restitution >> layer >> mask >> override_count;
+                    if (!crow) return -1;
+                    auto collider = std::make_shared<ColliderComponent>();
+                    collider->setLodLevel(lod);
+                    collider->setGenerationMode(colliderGenerationModeFromKey(mode_key));
+                    collider->setTrigger(trigger != 0);
+                    collider->setHullVertexBudget(hull_budget);
+                    collider->setMaxParts(max_parts);
+                    if (has_source != 0) collider->setSourcePrimitive(primitiveKindFromKey(source_key));
+                    collider->setLocalOffset(offset);
+                    collider->setLocalRotation(local_rotation);
+                    collider->setLocalScale(local_scale);
+                    collider->setDensity(density);
+                    collider->setFrictionStatic(friction_static);
+                    collider->setFrictionDynamic(friction_dynamic);
+                    collider->setRestitution(restitution);
+                    collider->setLayer(layer);
+                    collider->setMask(mask);
+                    if (override_count > 0) {
+                        std::vector<Vec3> override_verts;
+                        override_verts.reserve(override_count);
+                        for (size_t v = 0; v < override_count; ++v) {
+                            Vec3 point(0.0f);
+                            crow >> point.x >> point.y >> point.z;
+                            override_verts.push_back(point);
+                        }
+                        collider->setOverrideVertices(override_verts);
+                    }
+                    component = collider;
+                } else {
+                    LOG_FILE_WARN("unknown component key in scene, skipped: {}", component_key);
+                    continue;
+                }
+                actor->addComponent(component);
+                loaded_components.push_back(component);
+                parent_indices.push_back(parent_index);
+            }
+            for (size_t c = 0; c < loaded_components.size(); ++c) {
+                const int parent_index = parent_indices[c];
+                if (parent_index < 0 || parent_index >= static_cast<int>(loaded_components.size())) continue;
+                if (parent_index == static_cast<int>(c)) continue;
+                actor->attachComponent(loaded_components[c].get(),
+                                       loaded_components[static_cast<size_t>(parent_index)].get(), false);
+            }
+            if (actor->name().empty()) {
+                actor->setName(std::string(actor->defaultNamePrefix()) + " " + std::to_string(actor->id()));
+            }
+            next_actor_id_ = std::max(next_actor_id_, actor->id() + 1);
+            actors_.push_back(actor);
+        }
+    } else if (version >= 6) {
         if (token != "actors") return -1;
         std::string line;
         std::getline(in, line);  // 吃掉 actors 行尾
@@ -723,13 +995,15 @@ int World::loadSceneFromString(const std::string& text) {
                 scale.x >> scale.y >> scale.z >> color.x >> color.y >> color.z >> std::quoted(name) >> type_key >>
                 component_count;
             if (!row) return -1;
-            std::shared_ptr<Actor> actor = std::make_shared<Actor>();
+            std::shared_ptr<Actor> actor = createActorByType(type_key);
             actor->setId(id);
             actor->setName(name);
             actor->setPosition(position);
             actor->setRotation(rotation);
             actor->setScale(scale);
             actor->setColor(color);
+            // 场景中已序列化的组件列表是实例的权威数据；清掉工厂可能预置的默认组件。
+            actor->clearComponents();
             std::vector<std::shared_ptr<Component>> loaded_components;
             std::vector<int> parent_indices;
             loaded_components.reserve(component_count);
@@ -762,9 +1036,7 @@ int World::loadSceneFromString(const std::string& text) {
                                        loaded_components[static_cast<size_t>(parent_index)].get(), false);
             }
             if (actor->name().empty()) {
-                const StaticMeshComponent* mesh_component = actor->getComponent<StaticMeshComponent>();
-                const std::string base = mesh_component ? primitiveKindName(mesh_component->mesh()) : "Actor";
-                actor->setName(base + " " + std::to_string(actor->id()));
+                actor->setName(std::string(actor->defaultNamePrefix()) + " " + std::to_string(actor->id()));
             }
             next_actor_id_ = std::max(next_actor_id_, actor->id() + 1);
             actors_.push_back(actor);
@@ -801,6 +1073,19 @@ int World::loadSceneFromString(const std::string& text) {
             actor->addComponent(std::make_shared<StaticMeshComponent>(kind));
             next_actor_id_ = std::max(next_actor_id_, id + 1);
             actors_.push_back(actor);
+        }
+    }
+
+    // 旧图（v<15）补建碰撞体组件：带静态网格体但没有碰撞体的 Actor 按 Auto 模式补建并启用物理（默认 Static）。
+    if (version < 15) {
+        for (const std::shared_ptr<Actor>& actor : actors_) {
+            if (!actor) continue;
+            if (actor->getComponent<ColliderComponent>() != nullptr) continue;
+            Component* mesh_component = actor->getComponent<StaticMeshComponent>();
+            if (!mesh_component) continue;
+            actor->addChildComponent(mesh_component, std::make_shared<ColliderComponent>());
+            actor->physics().enabled = true;
+            actor->physics().motion = ActorMotionType::Static;
         }
     }
 
@@ -908,14 +1193,11 @@ int World::loadSceneFromString(const std::string& text) {
 }
 
 Aabb World::boundsAtPosition(const Actor& actor, const Vec3& position) const {
+    const StaticMeshComponent* mesh_component = actor.getComponent<StaticMeshComponent>();
+    if (!mesh_component) return actorColliderBounds(actor, position);
     Aabb box;
     box.min = Vec3(1e30f);
     box.max = Vec3(-1e30f);
-    const StaticMeshComponent* mesh_component = actor.getComponent<StaticMeshComponent>();
-    if (!mesh_component) {
-        box.grow(position);
-        return box;
-    }
     const Aabb local = primitive(mesh_component->mesh()).bounds();
     const Mat4 rot = Mat4::rotationEuler(actor.rotation());
     const Vec3 scale = actor.scale();
@@ -935,6 +1217,200 @@ bool World::collidesWithOtherActor(const Actor& actor, const Vec3& position) con
         if (aabbOverlap(moved_box, objectBounds(*other))) return true;
     }
     return false;
+}
+
+namespace detail_world_physics {
+
+Vec3 partCenterApprox(const ConvexPart& part) {
+    const Aabb box = part.localBounds();
+    return (box.min + box.max) * 0.5f;
+}
+
+}  // namespace detail_world_physics
+using namespace detail_world_physics;
+
+std::string World::computePhysicsSignature() const {
+    std::ostringstream out;
+    out << std::setprecision(6);
+    for (const std::shared_ptr<Actor>& actor_ptr : actors_) {
+        if (!actor_ptr) continue;
+        const Actor& actor = *actor_ptr;
+        const ActorPhysics& actor_physics = actor.physics();
+        out << actor.id() << ',' << (actor_physics.enabled ? 1 : 0) << ','
+            << actorMotionTypeKey(actor_physics.motion) << ',' << (actor_physics.manual_mass ? 1 : 0) << ','
+            << actor_physics.mass << ',' << actor_physics.linear_damping << ',' << actor_physics.angular_damping << ','
+            << (actor_physics.lock_rotation ? 1 : 0) << ',' << actor_physics.initial_velocity.x << ','
+            << actor_physics.initial_velocity.y << ',' << actor_physics.initial_velocity.z << ','
+            << actor_physics.initial_angular_velocity.x << ',' << actor_physics.initial_angular_velocity.y << ','
+            << actor_physics.initial_angular_velocity.z << ','
+            << actor.scale().x << ',' << actor.scale().y << ',' << actor.scale().z << ';';
+        for (const std::shared_ptr<Component>& component : actor.components()) {
+            if (!component) continue;
+            out << component->typeKey() << ',';
+            const StaticMeshComponent* mesh_component = dynamic_cast<const StaticMeshComponent*>(component.get());
+            if (mesh_component) out << primitiveKindKey(mesh_component->mesh()) << ',';
+            const ColliderComponent* collider = dynamic_cast<const ColliderComponent*>(component.get());
+            if (collider) {
+                out << collider->revision() << ',' << colliderGenerationModeKey(collider->generationMode()) << ','
+                    << collider->lodLevel() << ',' << collider->hullVertexBudget() << ',' << collider->maxParts() << ','
+                    << collider->localOffset().x << ',' << collider->localOffset().y << ',' << collider->localOffset().z << ','
+                    << collider->localRotation().x << ',' << collider->localRotation().y << ',' << collider->localRotation().z << ','
+                    << collider->localScale().x << ',' << collider->localScale().y << ',' << collider->localScale().z << ','
+                    << (collider->trigger() ? 1 : 0) << ',' << collider->density() << ',' << collider->frictionStatic()
+                    << ',' << collider->frictionDynamic() << ',' << collider->restitution() << ',' << collider->layer() << ','
+                    << collider->mask() << ',' << (collider->hasSourcePrimitive() ? 1 : 0) << ','
+                    << primitiveKindKey(collider->sourcePrimitive()) << ',';
+            }
+            out << ';';
+        }
+        out << '|';
+    }
+    return out.str();
+}
+
+int World::rebuildPhysicsFromScene() {
+    physics_.clear();
+    physics_.resetAccumulator();
+    physics_signature_ = computePhysicsSignature();
+    for (const std::shared_ptr<Actor>& actor_ptr : actors_) {
+        if (!actor_ptr) continue;
+        Actor& actor = *actor_ptr;
+        if (!actor.physics().enabled) continue;
+        std::vector<ColliderComponent*> colliders;
+        for (const std::shared_ptr<Component>& component : actor.components()) {
+            if (!component) continue;
+            ColliderComponent* collider = dynamic_cast<ColliderComponent*>(component.get());
+            if (collider) colliders.push_back(collider);
+        }
+        if (colliders.empty()) continue;
+        RigidBody body;
+        const ActorPhysics& actor_physics = actor.physics();
+        body.actor_id = actor.id();
+        body.motion = actor_physics.motion;
+        body.position = actor.position();
+        body.rotation = quatFromEuler(actor.rotation());
+        body.velocity = actor_physics.initial_velocity;
+        body.angular_velocity = actor_physics.initial_angular_velocity;
+        body.lock_rotation = actor_physics.lock_rotation;
+        body.linear_damping = actor_physics.linear_damping;
+        body.angular_damping = actor_physics.angular_damping;
+        body.last_actor_position = actor.position();
+        body.last_actor_rotation = actor.rotation();
+        for (ColliderComponent* collider : colliders) {
+            const ColliderShape& shape = collider->ensureShape(actor.scale());
+            for (const ConvexPart& source_part : shape.parts) {
+                ConvexPart part = source_part;
+                part.trigger = collider->trigger();
+                part.density = collider->density();
+                part.friction_static = collider->frictionStatic();
+                part.friction_dynamic = collider->frictionDynamic();
+                part.restitution = collider->restitution();
+                part.layer = collider->layer();
+                part.mask = collider->mask();
+                body.parts.push_back(part);
+            }
+        }
+        if (body.parts.empty()) continue;
+
+        float total_mass = 0.0f;
+        Vec3 inertia(0.0f);
+        for (const ConvexPart& part : body.parts) {
+            if (part.trigger) continue;
+            const float part_mass = part.volume() * std::max(0.0f, part.density);
+            if (part_mass <= 0.0f) continue;
+            const Vec3 center = partCenterApprox(part);
+            const Vec3 unit = part.unitInertia();
+            inertia.x += part_mass * (unit.x + center.y * center.y + center.z * center.z);
+            inertia.y += part_mass * (unit.y + center.x * center.x + center.z * center.z);
+            inertia.z += part_mass * (unit.z + center.x * center.x + center.y * center.y);
+            total_mass += part_mass;
+        }
+        if (total_mass <= 1e-6f) {
+            Aabb local_bounds;
+            local_bounds.min = Vec3(1e30f);
+            local_bounds.max = Vec3(-1e30f);
+            for (const ConvexPart& part : body.parts) {
+                const Aabb box = part.localBounds();
+                local_bounds.min.x = std::min(local_bounds.min.x, box.min.x);
+                local_bounds.min.y = std::min(local_bounds.min.y, box.min.y);
+                local_bounds.min.z = std::min(local_bounds.min.z, box.min.z);
+                local_bounds.max.x = std::max(local_bounds.max.x, box.max.x);
+                local_bounds.max.y = std::max(local_bounds.max.y, box.max.y);
+                local_bounds.max.z = std::max(local_bounds.max.z, box.max.z);
+            }
+            const Vec3 size = local_bounds.max - local_bounds.min;
+            total_mass = std::max(1e-3f, size.x * size.y * size.z * 1000.0f);
+            const float cx = std::max(0.0f, (local_bounds.min.x + local_bounds.max.x) * 0.5f);
+            const float cy = std::max(0.0f, (local_bounds.min.y + local_bounds.max.y) * 0.5f);
+            const float cz = std::max(0.0f, (local_bounds.min.z + local_bounds.max.z) * 0.5f);
+            inertia = Vec3(total_mass * ((size.y * size.y + size.z * size.z) / 12.0f + cy * cy + cz * cz),
+                           total_mass * ((size.x * size.x + size.z * size.z) / 12.0f + cx * cx + cz * cz),
+                           total_mass * ((size.x * size.x + size.y * size.y) / 12.0f + cx * cx + cy * cy));
+        }
+        if (actor_physics.manual_mass && actor_physics.mass > 0.0f) {
+            const float scale = actor_physics.mass / total_mass;
+            total_mass = actor_physics.mass;
+            inertia = inertia * scale;
+        }
+        body.mass = total_mass;
+        if (body.motion == ActorMotionType::Dynamic) {
+            body.inv_mass = total_mass > 1e-6f ? (1.0f / total_mass) : 0.0f;
+            if (!body.lock_rotation) {
+                body.inv_inertia_local = Vec3(inertia.x > 1e-6f ? (1.0f / inertia.x) : 0.0f,
+                                              inertia.y > 1e-6f ? (1.0f / inertia.y) : 0.0f,
+                                              inertia.z > 1e-6f ? (1.0f / inertia.z) : 0.0f);
+            }
+            body.awake = true;
+            body.sleep_time = 0.0f;
+        } else {
+            body.inv_mass = 0.0f;
+            body.inv_inertia_local = Vec3(0.0f);
+            body.awake = false;
+        }
+        physics_.addBody(body);
+    }
+    return static_cast<int>(physics_.bodyCount());
+}
+
+void World::syncPhysicsFromScene() {
+    const std::string signature = computePhysicsSignature();
+    if (signature != physics_signature_) {
+        rebuildPhysicsFromScene();
+        return;
+    }
+    for (const std::shared_ptr<Actor>& actor_ptr : actors_) {
+        if (!actor_ptr) continue;
+        Actor& actor = *actor_ptr;
+        RigidBody* body = physics_.findBody(actor.id());
+        if (!body) continue;
+        const bool moved = length(actor.position() - body->last_actor_position) > 1e-4f ||
+                           length(actor.rotation() - body->last_actor_rotation) > 1e-4f;
+        if (!moved) continue;
+        body->position = actor.position();
+        body->rotation = quatFromEuler(actor.rotation());
+        body->last_actor_position = actor.position();
+        body->last_actor_rotation = actor.rotation();
+        if (body->motion == ActorMotionType::Dynamic) {
+            body->velocity = Vec3(0.0f);
+            body->angular_velocity = Vec3(0.0f);
+            body->awake = true;
+            body->sleep_time = 0.0f;
+        }
+    }
+}
+
+void World::writeBackPhysicsToActors() {
+    const int count = physics_.bodyCount();
+    for (int i = 0; i < count; ++i) {
+        RigidBody& body = physics_.body(i);
+        if (body.motion != ActorMotionType::Dynamic) continue;
+        Actor* actor = findActor(body.actor_id);
+        if (!actor) continue;
+        actor->setPosition(body.position);
+        actor->setRotation(eulerFromQuat(body.rotation));
+        body.last_actor_position = actor->position();
+        body.last_actor_rotation = actor->rotation();
+    }
 }
 
 }  // namespace core

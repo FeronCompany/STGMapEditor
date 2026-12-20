@@ -7,6 +7,10 @@ namespace cec {
 namespace core {
 
 bool Ui::button(int id, int x, int y, int w, int h, const char* label, bool active) {
+    return button(id, x, y, w, h, label, active, nullptr);
+}
+
+bool Ui::button(int id, int x, int y, int w, int h, const char* label, bool active, const ButtonColors* colors) {
     bool inside = mouse_.x >= x && mouse_.y >= y && mouse_.x < x + w && mouse_.y < y + h;
     if (inside) {
         hot_id_ = id;
@@ -19,18 +23,31 @@ bool Ui::button(int id, int x, int y, int w, int h, const char* label, bool acti
         active_id_ = 0;
     }
 
-    Rgba background = style().button;
-    if (active) background = style().button_active;
-    if (inside && active_id_ != id) background = active ? style().accent_hover : style().button_hover;
-    if (active_id_ == id && inside) background = active ? style().accent_pressed : style().button_pressed;
+    Rgba background;
+    Rgba border;
+    Rgba text_color;
+    if (colors) {
+        background = colors->background;
+        if (inside && active_id_ != id) background = colors->hover;
+        if (active_id_ == id && inside) background = colors->pressed;
+        border = colors->border;
+        text_color = colors->text;
+    } else {
+        background = style().button;
+        if (active) background = style().button_active;
+        if (inside && active_id_ != id) background = active ? style().accent_hover : style().button_hover;
+        if (active_id_ == id && inside) background = active ? style().accent_pressed : style().button_pressed;
+        border = active ? style().button_active_border : style().button_border;
+        text_color = active ? style().text_on_active : style().text;
+    }
 
     fill(x, y, w, h, background);
-    stroke(x, y, w, h, active ? style().button_active_border : style().button_border);
+    stroke(x, y, w, h, border);
 
     int label_w = textWidth(label, 13);
     int tx = x + (w - label_w) / 2;
     int ty = y + (h - 17) / 2;
-    text(tx, ty, label, active ? style().text_on_active : style().text, 13);
+    text(tx, ty, label, text_color, 13);
     if (inside) setCursorHand(true);
     return clicked;
 }

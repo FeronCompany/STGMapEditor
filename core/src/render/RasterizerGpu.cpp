@@ -83,8 +83,10 @@ constexpr int kShadowMapSize = 2048;  // 远景全局级联（覆盖整张地形
 constexpr int kShadowMapFallbackSize = 1024;
 constexpr int kNearShadowSize = 4096;
 constexpr int kLocalShadowSize = 1024;
+constexpr int kLocalFaceSize = 4096;
 constexpr int kLocalShadowLayersPerSlot = ShadowManager::kLayersPerLight;
 constexpr int kLocalShadowLayerCount = kLocalShadowSlots * kLocalShadowLayersPerSlot;
+constexpr int kLocalFaceLayerCount = kLocalShadowSlots;
 
 struct ShadowCB {
     float vp[16];
@@ -203,7 +205,7 @@ float nearShadowDepthHalf(const ShadeEnv& env) {
 }
 
 // 计算局部光源（圆锥/定向）的阴影投影矩阵与正交深度偏移。
-bool computeLocalShadowVP(const Light& light, Mat4* out, float* out_bias) {
+bool computeLocalShadowVP(const Light& light, const ShadeEnv* env, Mat4* out, float* out_bias) {
     const float dir_len = length(light.direction);
     const Vec3 dir =
         dir_len > 1e-5f ? light.direction * (1.0f / dir_len) : Vec3(0.0f, -1.0f, 0.0f);
@@ -221,15 +223,38 @@ bool computeLocalShadowVP(const Light& light, Mat4* out, float* out_bias) {
         const float radius = light.radius > 1.0f ? light.radius : 1.0f;
         const float cap_radius = directionalLightCapRadius(radius);
         const float axis_len = radius > cap_radius ? radius - cap_radius : 0.0f;
-        const Vec3 center = light.position + dir * (axis_len * 0.5f);
+        const Vec3 axis_center = light.position + dir * (axis_len * 0.5f);
         // 正交光沿胶囊轴观察：XY 只需覆盖端盖半径，胶囊长度交给深度范围，
         // 避免用巨大 XY 范围浪费分辨率导致物体脚下出现渗漏阴影。
         float xy_extent = cap_radius * 1.05f;
         if (xy_extent < 2.0f) xy_extent = 2.0f;
+        Vec3 center = axis_center;
+        // 范围内缩到相机焦点附近，大半径定向光也能获得与太阳近景级联相当的纹素密度。
+        if (env && env->shadow_near_extent > 0.0f && env->shadow_near_extent < xy_extent) {
+            xy_extent = std::max(4.0f, env->shadow_near_extent);
+            const Vec3 rel = env->shadow_near_center - axis_center;
+            Vec3 lateral = rel - dir * dot(rel, dir);
+            const float max_shift = std::max(0.0f, cap_radius * 1.05f - xy_extent);
+            const float lateral_len = length(lateral);
+            if (lateral_len > max_shift && lateral_len > 1e-5f) lateral = lateral * (max_shift / lateral_len);
+            center = axis_center + lateral;
+        }
         float depth_half = axis_len * 0.5f + cap_radius;
         if (depth_half < 2.0f) depth_half = 2.0f;
-        const Vec3 eye = center - dir * (depth_half * 2.0f);
-        const Mat4 view = Mat4::lookAt(eye, center, Vec3(0.0f, 1.0f, 0.0f));
+        Vec3 up(0.0f, 1.0f, 0.0f);
+        const Vec3 up_n = normalize(up);
+        if (std::fabs(dot(dir, up_n)) > 0.9995f) {
+            up = (std::fabs(dir.y) > 0.9f) ? Vec3(0.0f, 0.0f, 1.0f) : Vec3(0.0f, 1.0f, 0.0f);
+        }
+        const Vec3 s = normalize(cross(dir, up));
+        const Vec3 u = cross(s, dir);
+        // 按纹素网格对齐中心，相机平移时阴影边缘不爬行。
+        const float texel = (2.0f * xy_extent) / static_cast<float>(kLocalFaceSize);
+        const float cs = std::round(dot(center, s) / texel) * texel;
+        const float cu = std::round(dot(center, u) / texel) * texel;
+        const Vec3 snapped = s * cs + u * cu + dir * dot(center, dir);
+        const Vec3 eye = snapped - dir * (depth_half * 2.0f);
+        const Mat4 view = Mat4::lookAt(eye, snapped, up);
         const Mat4 proj = makeD3DOrthoEx(xy_extent, xy_extent, depth_half, depth_half * 3.0f);
         *out = proj * view;
         if (out_bias) *out_bias = 0.4f / (2.0f * xy_extent);
@@ -241,12 +266,45 @@ bool computeLocalShadowVP(const Light& light, Mat4* out, float* out_bias) {
 }
 
 InstanceVertex makeInstanceVertex(const MeshInstance& inst) {
-    const Mat4 rot = Mat4::rotationEuler(inst.rotation);
-    const Mat4 model = Mat4::translation(inst.position) * rot * Mat4::scaling(inst.scale);
-    const Vec3 inv_scale(std::fabs(inst.scale.x) > 1e-6f ? 1.0f / inst.scale.x : 1e6f,
-                         std::fabs(inst.scale.y) > 1e-6f ? 1.0f / inst.scale.y : 1e6f,
-                         std::fabs(inst.scale.z) > 1e-6f ? 1.0f / inst.scale.z : 1e6f);
-    const Mat4 normal_mat = rot * Mat4::scaling(inv_scale);
+    Mat4 model;
+    Mat4 normal_mat;
+    if (inst.use_model_matrix) {
+        model = inst.model_matrix;
+        const float a = model.m[0][0], b = model.m[0][1], c = model.m[0][2];
+        const float d = model.m[1][0], e = model.m[1][1], f = model.m[1][2];
+        const float g = model.m[2][0], h = model.m[2][1], i = model.m[2][2];
+        const float det = a * (e * i - f * h) - b * (d * i - f * g) + c * (d * h - e * g);
+        normal_mat = Mat4();
+        if (std::fabs(det) > 1e-8f) {
+            const float inv = 1.0f / det;
+            const float inv00 = (e * i - f * h) * inv;
+            const float inv01 = (c * h - b * i) * inv;
+            const float inv02 = (b * f - c * e) * inv;
+            const float inv10 = (f * g - d * i) * inv;
+            const float inv11 = (a * i - c * g) * inv;
+            const float inv12 = (c * d - a * f) * inv;
+            const float inv20 = (d * h - e * g) * inv;
+            const float inv21 = (b * g - a * h) * inv;
+            const float inv22 = (a * e - b * d) * inv;
+            // 法线矩阵 = 模型线性部分逆矩阵的转置。
+            normal_mat.m[0][0] = inv00;
+            normal_mat.m[0][1] = inv10;
+            normal_mat.m[0][2] = inv20;
+            normal_mat.m[1][0] = inv01;
+            normal_mat.m[1][1] = inv11;
+            normal_mat.m[1][2] = inv21;
+            normal_mat.m[2][0] = inv02;
+            normal_mat.m[2][1] = inv12;
+            normal_mat.m[2][2] = inv22;
+        }
+    } else {
+        const Mat4 rot = Mat4::rotationEuler(inst.rotation);
+        model = Mat4::translation(inst.position) * rot * Mat4::scaling(inst.scale);
+        const Vec3 inv_scale(std::fabs(inst.scale.x) > 1e-6f ? 1.0f / inst.scale.x : 1e6f,
+                             std::fabs(inst.scale.y) > 1e-6f ? 1.0f / inst.scale.y : 1e6f,
+                             std::fabs(inst.scale.z) > 1e-6f ? 1.0f / inst.scale.z : 1e6f);
+        normal_mat = rot * Mat4::scaling(inv_scale);
+    }
     InstanceVertex dst = {};
     for (int r = 0; r < 4; ++r) {
         for (int c = 0; c < 4; ++c) dst.model[r * 4 + c] = model.m[r][c];
@@ -327,6 +385,9 @@ struct Rasterizer::GpuBackend {
     ID3D11Texture2D* local_shadow_tex = nullptr;
     ID3D11ShaderResourceView* local_shadow_srv = nullptr;
     ID3D11DepthStencilView* local_shadow_dsv[kLocalShadowLayerCount] = {};
+    ID3D11Texture2D* local_face_tex = nullptr;
+    ID3D11ShaderResourceView* local_face_srv = nullptr;
+    ID3D11DepthStencilView* local_face_dsv[kLocalFaceLayerCount] = {};
     ID3D11VertexShader* shadow_mesh_vs = nullptr;
     ID3D11VertexShader* shadow_inst_vs = nullptr;
     ID3D11InputLayout* shadow_mesh_layout = nullptr;
@@ -639,6 +700,34 @@ bool Rasterizer::GpuBackend::createResources(D3D_FEATURE_LEVEL level) {
     lsrv.Texture2DArray.FirstArraySlice = 0;
     lsrv.Texture2DArray.ArraySize = static_cast<UINT>(kLocalShadowLayerCount);
     if (FAILED(device->CreateShaderResourceView(local_shadow_tex, &lsrv, &local_shadow_srv))) return false;
+
+    D3D11_TEXTURE2D_DESC fstd = {};
+    fstd.Width = static_cast<UINT>(kLocalFaceSize);
+    fstd.Height = static_cast<UINT>(kLocalFaceSize);
+    fstd.MipLevels = 1;
+    fstd.ArraySize = static_cast<UINT>(kLocalFaceLayerCount);
+    fstd.Format = DXGI_FORMAT_R32_TYPELESS;
+    fstd.SampleDesc.Count = 1;
+    fstd.Usage = D3D11_USAGE_DEFAULT;
+    fstd.BindFlags = D3D11_BIND_DEPTH_STENCIL | D3D11_BIND_SHADER_RESOURCE;
+    if (FAILED(device->CreateTexture2D(&fstd, nullptr, &local_face_tex))) return false;
+    for (int layer = 0; layer < kLocalFaceLayerCount; ++layer) {
+        D3D11_DEPTH_STENCIL_VIEW_DESC fdsv = {};
+        fdsv.Format = DXGI_FORMAT_D32_FLOAT;
+        fdsv.ViewDimension = D3D11_DSV_DIMENSION_TEXTURE2DARRAY;
+        fdsv.Texture2DArray.MipSlice = 0;
+        fdsv.Texture2DArray.FirstArraySlice = static_cast<UINT>(layer);
+        fdsv.Texture2DArray.ArraySize = 1;
+        if (FAILED(device->CreateDepthStencilView(local_face_tex, &fdsv, &local_face_dsv[layer]))) return false;
+    }
+    D3D11_SHADER_RESOURCE_VIEW_DESC fsrv = {};
+    fsrv.Format = DXGI_FORMAT_R32_FLOAT;
+    fsrv.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2DARRAY;
+    fsrv.Texture2DArray.MostDetailedMip = 0;
+    fsrv.Texture2DArray.MipLevels = 1;
+    fsrv.Texture2DArray.FirstArraySlice = 0;
+    fsrv.Texture2DArray.ArraySize = static_cast<UINT>(kLocalFaceLayerCount);
+    if (FAILED(device->CreateShaderResourceView(local_face_tex, &fsrv, &local_face_srv))) return false;
 
     D3D11_BUFFER_DESC bd = {};
     bd.Usage = D3D11_USAGE_DYNAMIC;
@@ -1122,7 +1211,7 @@ void Rasterizer::GpuBackend::begin(const ShadeEnv& env, const Mat4& view, const 
         const int index = env.shadow_lights[slot];
         if (index < 0 || index >= static_cast<int>(env.lights.size())) continue;
         const Light& light = env.lights[index];
-        computeLocalShadowVP(light, &local_vp, &local_bias);
+        computeLocalShadowVP(light, &env, &local_vp, &local_bias);
         std::memcpy(cb.local_shadow_vp[slot], local_vp.m, sizeof(local_vp.m));
         cb.local_shadow_bias[slot] = local_bias;
         if (light.type == LightType::Directional) {
@@ -1199,6 +1288,7 @@ void Rasterizer::GpuBackend::begin(const ShadeEnv& env, const Mat4& view, const 
     if (env.mode >= RenderMode::GlobalMap) {
         ID3D11ShaderResourceView* maps[] = {shadow_srv, local_shadow_srv, near_shadow_srv, ground_shadow_srv};
         context->PSSetShaderResources(6, 4, maps);
+        context->PSSetShaderResources(15, 1, &local_face_srv);
     }
     // 天空和深度图诊断共用全屏三角形。
     context->IASetInputLayout(nullptr);
@@ -1350,7 +1440,8 @@ bool Rasterizer::GpuBackend::groundShadowBegin(const ShadeEnv& env, const Vec3& 
 }
 
 bool Rasterizer::GpuBackend::localShadowBegin(const ShadeEnv& env, int light_index, int shadow_slot, int face) {
-    if (!local_shadow_srv || light_index < 0 || light_index >= static_cast<int>(env.lights.size())) return false;
+    if (!local_shadow_srv || !local_face_srv || light_index < 0 ||
+        light_index >= static_cast<int>(env.lights.size())) return false;
     if (shadow_slot < 0 || shadow_slot >= kLocalShadowSlots) return false;
     const Light& light = env.lights[static_cast<size_t>(light_index)];
     Mat4 vp;
@@ -1365,12 +1456,13 @@ bool Rasterizer::GpuBackend::localShadowBegin(const ShadeEnv& env, int light_ind
         const Mat4 view = Mat4::lookAt(light.position, light.position + forward, up);
         vp = proj * view;
         layer = shadow_slot * kLocalShadowLayersPerSlot + face;
-    } else {
-        float bias = 0.0f;
-        if (!computeLocalShadowVP(light, &vp, &bias)) return false;
+        if (layer < 0 || layer >= kLocalShadowLayerCount || !local_shadow_dsv[layer]) return false;
+        return beginShadowTarget(vp, local_shadow_dsv[layer], kLocalShadowSize, 7, layer);
     }
-    if (layer < 0 || layer >= kLocalShadowLayerCount || !local_shadow_dsv[layer]) return false;
-    return beginShadowTarget(vp, local_shadow_dsv[layer], kLocalShadowSize, 7, layer);
+    float bias = 0.0f;
+    if (!computeLocalShadowVP(light, &env, &vp, &bias)) return false;
+    if (!local_face_dsv[shadow_slot]) return false;
+    return beginShadowTarget(vp, local_face_dsv[shadow_slot], kLocalFaceSize, 15, layer);
 }
 
 void Rasterizer::GpuBackend::shadowDrawMesh(const Mesh& mesh) {
@@ -1520,6 +1612,7 @@ void Rasterizer::GpuBackend::drawMesh(const Mesh& mesh, const Material& material
     ID3D11ShaderResourceView* srvs[10] = {ov_srv, dist_srv, hi_srv, light_srv, tile_header_srv, tile_index_srv,
                                           shadow_srv, local_shadow_srv, near_shadow_srv, ground_shadow_srv};
     context->PSSetShaderResources(0, 10, srvs);
+    context->PSSetShaderResources(15, 1, &local_face_srv);
     context->PSSetSamplers(0, 1, &samp);
     context->PSSetSamplers(1, 1, &samp_cmp);
     context->PSSetSamplers(2, 1, &samp_cmp_point);
@@ -1585,6 +1678,7 @@ void Rasterizer::GpuBackend::drawInstancedMesh(const Mesh& base_mesh, const std:
                                          light_srv,       tile_header_srv,    tile_index_srv,
                                          shadow_srv,      local_shadow_srv,   near_shadow_srv};
     context->PSSetShaderResources(0, 9, srvs);
+    context->PSSetShaderResources(15, 1, &local_face_srv);
     context->PSSetSamplers(0, 1, &samp);
     context->PSSetSamplers(1, 1, &samp_cmp);
     context->PSSetSamplers(2, 1, &samp_cmp_point);
@@ -1695,6 +1789,9 @@ void Rasterizer::GpuBackend::shutdown() {
     release(local_shadow_srv);
     for (int layer = 0; layer < kLocalShadowLayerCount; ++layer) release(local_shadow_dsv[layer]);
     release(local_shadow_tex);
+    release(local_face_srv);
+    for (int layer = 0; layer < kLocalFaceLayerCount; ++layer) release(local_face_dsv[layer]);
+    release(local_face_tex);
     release(shadow_mesh_layout); release(shadow_inst_layout);
     release(shadow_mesh_vs); release(shadow_inst_vs);
     release(mesh_layout); release(instance_layout); release(line_layout);

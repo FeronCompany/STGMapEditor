@@ -6,9 +6,14 @@
 #include "app/EditorApp.h"
 #include "app/EditorFormat.h"
 #include "ui/Theme.h"
+#include "ui/ViewportWidgets.h"
 
 namespace cec {
 namespace editor {
+
+namespace detail_canvasoverlay {
+constexpr int kCameraSpeedSliderId = 1500001;
+}  // namespace detail_canvasoverlay
 
 CanvasOverlayPanel::CanvasOverlayPanel(EditorApp* app) : app_(app) {
     hint_badge_ = static_cast<core::UiPaint*>(addChild(std::make_unique<core::UiPaint>([this](core::Ui& ui) {
@@ -29,25 +34,14 @@ CanvasOverlayPanel::CanvasOverlayPanel(EditorApp* app) : app_(app) {
             log_y += 24;
         }
     })));
-    speed_badge_ = static_cast<core::UiPaint*>(addChild(std::make_unique<core::UiPaint>([this](core::Ui& ui) {
-        const EditorApp::Rect& r = app_->camera_speed_rect_;
-        ui.fill(r.x, r.y, r.w, r.h, theme::palette().canvas_badge_bg);
-        ui.stroke(r.x, r.y, r.w, r.h, theme::palette().panel_border);
-        // 摄像机图标：机身 + 右侧梯形镜头，位于滑条左侧。
-        const Rgba icon_color = theme::palette().text_dim;
-        const int ix = r.x + 10;
-        const int iy = r.y + (r.h - 12) / 2;
-        ui.roundedRect(ix, iy, 13, 12, 2, icon_color);
-        for (int c = 0; c < 7; ++c) {
-            const int h = 12 - c;
-            ui.fill(ix + 13 + c, iy + (c + 1) / 2, 1, h, icon_color);
-        }
-    })));
-    camera_speed_slider_ = static_cast<core::UiSlider*>(
-        addChild(std::make_unique<core::UiSlider>(&app_->camera_move_speed_, 0.1f, 50.0f)));
-    camera_speed_slider_->setLabel(tr(Str::SliderCameraSpeed));
-    camera_speed_slider_->setSuffix("x");
-    camera_speed_slider_->setLogScale(true);
+    // 视口显示内容多选下拉菜单：碰撞体 / 物体轮廓线。
+    viewport_menu_ = static_cast<core::UiMenu*>(addChild(std::make_unique<core::UiMenu>("")));
+    viewport_menu_->setOnSelect([this](int index) {
+        if (index == 0) app_->show_colliders_ = !app_->show_colliders_;
+        else if (index == 1) app_->show_object_outlines_ = !app_->show_object_outlines_;
+        else if (index == 2) app_->show_contours_ = !app_->show_contours_;
+        app_->saveSettings();
+    });
     gizmo_paint_ = static_cast<core::UiPaint*>(addChild(std::make_unique<core::UiPaint>([this](core::Ui& ui) {
         if (app_->tool_ == ToolMode::Object && app_->show_light_gizmos_) {
             float cx = 0.0f, cy = 0.0f, hx = 0.0f, hy = 0.0f, ppm = 1.0f;
@@ -186,19 +180,32 @@ void CanvasOverlayPanel::drawSelf(core::Ui& ui) {
         }
     }
 
-    // 视口上方的编辑器相机移动速度滑条（左侧留出摄像机图标位置）。
+    // 视口上方的编辑器相机移动速度滑条（共用 HUD 控件实现）。
     const EditorApp::Rect& speed_rect = app_->camera_speed_rect_;
-    camera_speed_slider_->setBounds(speed_rect.x + 34, speed_rect.y + 3, speed_rect.w - 42, 28);
-    camera_speed_slider_->setLabel(tr(Str::SliderCameraSpeed));
-    camera_speed_slider_->setSuffix("x");
-    camera_speed_slider_->setRange(0.1f, 50.0f);
+    drawCameraSpeedControl(ui, detail_canvasoverlay::kCameraSpeedSliderId, speed_rect.x, speed_rect.y, speed_rect.w,
+                           speed_rect.h, &app_->camera_move_speed_, tr(Str::SliderCameraSpeed));
+
+    // 相机速度滑条右侧的视口显示内容下拉框（多选：碰撞体 / 物体轮廓线）。
+    const EditorApp::Rect& menu_rect = app_->viewport_menu_rect_;
+    viewport_menu_items_[0] = tr(Str::ViewportShowColliders);
+    viewport_menu_items_[1] = tr(Str::ViewportShowOutlines);
+    viewport_menu_items_[2] = tr(Str::ViewportShowMapGrid);
+    viewport_menu_ptrs_[0] = viewport_menu_items_[0].c_str();
+    viewport_menu_ptrs_[1] = viewport_menu_items_[1].c_str();
+    viewport_menu_ptrs_[2] = viewport_menu_items_[2].c_str();
+    viewport_menu_checked_[0] = app_->show_colliders_;
+    viewport_menu_checked_[1] = app_->show_object_outlines_;
+    viewport_menu_checked_[2] = app_->show_contours_;
+    viewport_menu_->setItems(viewport_menu_ptrs_, viewport_menu_checked_, 3);
+    viewport_menu_->setLabel(tr(Str::ViewportShowMenu));
+    viewport_menu_->setBounds(menu_rect.x, menu_rect.y + 4, menu_rect.w, 26);
 
     cursor_label_->visible = app_->hover_valid_;
     if (app_->hover_valid_) {
+        const core::Vec3 user_hover = core::axisVectorFromInternal(app_->axisMode(), app_->hover_point_);
         cursor_label_->setBounds(app_->canvas_.x + 12, app_->canvas_.y + app_->canvas_.h - 26, app_->canvas_.w, 0);
-        cursor_label_->setText(trf(Str::CursorPos, static_cast<double>(app_->hover_point_.x),
-                                   static_cast<double>(app_->hover_point_.y),
-                                   static_cast<double>(app_->hover_point_.z)));
+        cursor_label_->setText(trf(Str::CursorPos, static_cast<double>(user_hover.x),
+                                   static_cast<double>(user_hover.y), static_cast<double>(user_hover.z)));
         cursor_label_->setColorOverride(true, theme::palette().canvas_text);
     }
 

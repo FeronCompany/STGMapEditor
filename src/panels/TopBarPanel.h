@@ -22,7 +22,9 @@ private:
     core::UiLabel* title_label_ = nullptr;
     core::UiLabel* subtitle_label_ = nullptr;
     core::UiMenu* file_menu_ = nullptr;
+    core::UiMenu* edit_menu_ = nullptr;
     core::UiMenu* window_menu_ = nullptr;
+    core::UiMenu* package_menu_ = nullptr;
     core::UiDropdown* lang_dropdown_ = nullptr;
     core::UiDropdown* theme_dropdown_ = nullptr;
     core::UiIconButton* gear_btn_ = nullptr;

@@ -165,7 +165,11 @@ void UiPanel::drawSelf(Ui& ui) {
 UiButton::UiButton(std::string label) : label_(std::move(label)), widget_id_(nextWidgetId()) {}
 
 void UiButton::drawSelf(Ui& ui) {
-    if (ui.button(widget_id_, x(), y(), width(), height(), label_.c_str(), active_)) {
+    const bool clicked =
+        has_button_colors_
+            ? ui.button(widget_id_, x(), y(), width(), height(), label_.c_str(), active_, &button_colors_)
+            : ui.button(widget_id_, x(), y(), width(), height(), label_.c_str(), active_);
+    if (clicked) {
         if (toggle_) active_ = !active_;
         if (on_click_) on_click_();
     }

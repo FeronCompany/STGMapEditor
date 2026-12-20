@@ -9,6 +9,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <string>
 #include <vector>
 
@@ -31,6 +33,10 @@ void printUsage() {
     std::printf("  --aa <0|1>          画面抗锯齿（FXAA）开关，默认开启\n");
     std::printf("  --fps <n>           帧率上限，默认 120（软件光栅上限，够快时可跑满）\n");
     std::printf("  --bench <seconds>   取消帧率限制跑指定秒数，输出帧耗时统计（软光栅性能基准）\n");
+    std::printf("  --class-editor      启动后直接进入类编辑器工作台（QA/截图用）\n");
+    std::printf("  --create-class-dialog 启动后打开“创建自定义类”窗口（QA/截图用）\n");
+    std::printf("  --project <path>    启动后打开指定 .stgproj 项目\n");
+    std::printf("  --object-category <0-2> 启动时激活的对象分类（0 基础 1 光源 2 自定义）\n");
     std::printf("  --selftest          运行无界面核心自检（地形/行政区/物体/存读档）\n");
 }
 
@@ -55,6 +61,35 @@ LONG WINAPI crashHandler(EXCEPTION_POINTERS* info) {
         std::fclose(file);
     }
     return EXCEPTION_EXECUTE_HANDLER;
+}
+
+// 打包后的可执行文件同目录会带有 packed_project.txt，指向随包项目文件。
+bool loadPackagedProject(const std::string& explicit_project, std::string* out_project) {
+    if (!explicit_project.empty() || !out_project) return false;
+    wchar_t module_path[MAX_PATH] = {};
+    const DWORD length = GetModuleFileNameW(nullptr, module_path, MAX_PATH);
+    if (length == 0 || length >= MAX_PATH) return false;
+    const std::filesystem::path exe_dir = std::filesystem::path(module_path).parent_path();
+    const std::filesystem::path config_path = exe_dir / L"packed_project.txt";
+    std::ifstream in(config_path, std::ios::binary);
+    if (!in.is_open()) return false;
+    std::string line;
+    if (!std::getline(in, line)) return false;
+    if (line.size() >= 3 && static_cast<unsigned char>(line[0]) == 0xEF &&
+        static_cast<unsigned char>(line[1]) == 0xBB && static_cast<unsigned char>(line[2]) == 0xBF) {
+        line.erase(0, 3);
+    }
+    const size_t first = line.find_first_not_of(" \t\r\n");
+    if (first == std::string::npos) return false;
+    const size_t last = line.find_last_not_of(" \t\r\n");
+    line = line.substr(first, last - first + 1);
+    if (line.empty()) return false;
+    std::filesystem::path project_path = std::filesystem::u8path(line);
+    if (project_path.is_relative()) project_path = exe_dir / project_path;
+    std::error_code ec;
+    if (!std::filesystem::is_regular_file(project_path, ec)) return false;
+    *out_project = project_path.u8string();
+    return true;
 }
 
 // stdout 已被重定向（管道/文件）时保持不动；否则尝试挂到父进程控制台。
@@ -112,6 +147,14 @@ int runEditor(const std::vector<std::string>& args) {
         } else if (arg == "--bench" && i + 1 < args.size()) {
             options.bench_seconds = static_cast<float>(std::atof(args[++i].c_str()));
             wants_console = true;
+        } else if (arg == "--class-editor") {
+            options.class_editor = true;
+        } else if (arg == "--create-class-dialog") {
+            options.create_class_dialog = true;
+        } else if (arg == "--project" && i + 1 < args.size()) {
+            options.project_path = args[++i];
+        } else if (arg == "--object-category" && i + 1 < args.size()) {
+            options.object_category = std::atoi(args[++i].c_str());
         } else if (arg == "--help" || arg == "-h") {
             prepareConsole();
             printUsage();
@@ -125,6 +168,9 @@ int runEditor(const std::vector<std::string>& args) {
     }
 
     if (wants_console) prepareConsole();
+    if (loadPackagedProject(options.project_path, &options.project_path)) {
+        options.packaged = true;
+    }
 
     SetUnhandledExceptionFilter(crashHandler);
 

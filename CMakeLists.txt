@@ -23,6 +23,22 @@ endif()
 # 引擎核心随仓库以 core/ 子目录提供，由 add_subdirectory 直接引入。
 add_subdirectory(core "${CMAKE_BINARY_DIR}/core")
 
+# 内核 SDK 统一输出：头文件 + 导入库 + 运行时 DLL，供项目侧只依赖该目录。
+set(CEC_SDK_OUTPUT_DIR "E:/WorldCreator/pdcreator_lib" CACHE PATH "Directory where the core SDK is exported")
+add_custom_target(cec_sdk ALL
+    COMMAND ${CMAKE_COMMAND} -E make_directory "${CEC_SDK_OUTPUT_DIR}/include"
+    COMMAND ${CMAKE_COMMAND} -E make_directory "${CEC_SDK_OUTPUT_DIR}/lib"
+    COMMAND ${CMAKE_COMMAND} -E make_directory "${CEC_SDK_OUTPUT_DIR}/bin"
+    COMMAND ${CMAKE_COMMAND} -E copy_directory
+            "${CMAKE_CURRENT_SOURCE_DIR}/core/include" "${CEC_SDK_OUTPUT_DIR}/include"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "$<TARGET_LINKER_FILE:cec_core>" "${CEC_SDK_OUTPUT_DIR}/lib/cec_core.lib"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "$<TARGET_FILE:cec_core>" "${CEC_SDK_OUTPUT_DIR}/bin/cec_core.dll"
+    DEPENDS cec_core
+    COMMENT "Exporting core SDK to ${CEC_SDK_OUTPUT_DIR}"
+)
+
 # WIN32 ⇒ /SUBSYSTEM:WINDOWS + wWinMain：双击启动不弹控制台窗口，
 # 命令行模式（--shot/--bench/--selftest）在 main.cpp 里按需挂接控制台。
 add_executable(STGMapEditor WIN32
@@ -31,17 +47,24 @@ add_executable(STGMapEditor WIN32
     src/app/EditorFormat.cpp
     src/app/EditorSettings.cpp
     src/app/KeyBindings.cpp
+    src/editor/EditorActors.cpp
+    src/editor/ProjectModule.cpp
+    src/editor/ProjectScaffold.cpp
+    src/editor/PdClassStore.cpp
     src/editor/EditorCamera.cpp
     src/editor/EditorAppTools.cpp
     src/editor/EditorGizmo.cpp
+    src/editor/TransformGizmo.cpp
     src/editor/EditorPlaySession.cpp
     src/editor/EditorProject.cpp
     src/editor/EditorScene.cpp
+    src/editor/ViewportGrid.cpp
     src/panels/EditorOverlays.cpp
     src/panels/EditorSectionShared.cpp
     src/panels/TerrainSectionPanel.cpp
     src/panels/RegionSectionPanel.cpp
     src/panels/ObjectSectionPanel.cpp
+    src/panels/ParamPanel.cpp
     src/panels/LightSectionPanel.cpp
     src/panels/RightPanelPanel.cpp
     src/panels/TopBarPanel.cpp
@@ -49,14 +72,20 @@ add_executable(STGMapEditor WIN32
     src/panels/CanvasOverlayPanel.cpp
     src/panels/LeftDockPanel.cpp
     src/panels/DialogPanels.cpp
+    src/panels/CreateClassPanel.cpp
+    src/workbench/MainWorkbench.cpp
+    src/workbench/ClassEditorWorkbench.cpp
+    src/workbench/ViewportCameraController.cpp
     src/ui/Theme.cpp
     src/ui/Logo.cpp
+    src/ui/ViewportWidgets.cpp
     src/i18n/I18n.cpp
     assets/app.rc
 )
 
 target_include_directories(STGMapEditor PRIVATE src assets)
 target_link_libraries(STGMapEditor PRIVATE cec::core comdlg32 shell32 ole32 uuid)
+add_dependencies(STGMapEditor cec_sdk)
 
 if(MSVC)
     target_compile_options(STGMapEditor PRIVATE /utf-8 /W3 /MP /EHsc)
@@ -75,6 +104,22 @@ set_target_properties(cec_core PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}"
 )
 
+# 独立项目运行时：不包含编辑器界面，启动后读取随包配置并自动进入默认场景游玩。
+add_executable(StgRuntime WIN32
+    src/runtime/GameRuntime.cpp
+    src/editor/ProjectModule.cpp
+)
+target_include_directories(StgRuntime PRIVATE src)
+target_link_libraries(StgRuntime PRIVATE cec::core)
+add_dependencies(StgRuntime cec_sdk)
+if(MSVC)
+    target_compile_options(StgRuntime PRIVATE /utf-8 /W3 /MP /EHsc)
+    target_compile_definitions(StgRuntime PRIVATE _CRT_SECURE_NO_WARNINGS)
+endif()
+set_target_properties(StgRuntime PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}"
+)
+
 # GPU 回归使用编辑器相机与共用渲染入口，不随编辑器发布。
 include(CTest)
 if(BUILD_TESTING)
@@ -83,6 +128,10 @@ if(BUILD_TESTING)
     target_link_libraries(stg_render_check PRIVATE cec::core)
     set_target_properties(stg_render_check PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
     add_test(NAME render_d3d11 COMMAND stg_render_check)
+    # 无窗口物理场景验证：加载地图并推进物理，打印动态物体轨迹。
+    add_executable(stg_physics_check tests/PhysicsCheck.cpp)
+    target_link_libraries(stg_physics_check PRIVATE cec::core)
+    set_target_properties(stg_physics_check PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
     set(bad_shader_dir "${CMAKE_CURRENT_BINARY_DIR}/tests/invalid_shaders")
     configure_file(core/shaders/Output.hlsl "${bad_shader_dir}/Output.hlsl" COPYONLY)
     file(GENERATE OUTPUT "${bad_shader_dir}/Mesh.hlsl" CONTENT "#error expected_shader_reload_failure\n")

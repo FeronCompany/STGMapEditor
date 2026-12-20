@@ -1,4 +1,5 @@
 #include "app/EditorApp.h"
+#include "scene/ActorClasses.h"
 
 #include <algorithm>
 #include <chrono>
@@ -6,6 +7,7 @@
 
 #include "diagnostics/Log.h"
 #include "render/SceneRenderer.h"
+#include "scene/ColliderComponent.h"
 
 namespace cec {
 namespace editor {
@@ -135,18 +137,29 @@ void drawLightScopeWire(core::Rasterizer& rasterizer, const core::Light& light, 
 // 绘制随物体一起旋转的定向包围盒（局部 AABB 经旋转/缩放/平移后的 12 条棱边）。
 void drawObjectWireBox(core::Rasterizer& rasterizer, const core::World& world, const core::Actor& obj,
                        const core::Vec3& color, float alpha, int width_px) {
-    const core::StaticMeshComponent* mesh_component = obj.getComponent<core::StaticMeshComponent>();
-    if (!mesh_component) return;
-    const core::Aabb local = world.primitive(mesh_component->mesh()).bounds();
+    const core::Component* root = obj.rootComponent();
+    const core::StaticMeshComponent* mesh_component = dynamic_cast<const core::StaticMeshComponent*>(root);
+    if (!mesh_component) mesh_component = obj.getComponent<core::StaticMeshComponent>();
+    core::Aabb local;
+    core::Vec3 corner_scale = obj.scale();
+    if (mesh_component) {
+        local = world.primitive(mesh_component->mesh()).bounds();
+    } else {
+        const core::ColliderComponent* collider = dynamic_cast<const core::ColliderComponent*>(root);
+        if (!collider) collider = obj.getComponent<core::ColliderComponent>();
+        if (!collider) return;
+        const core::ColliderShape& shape = const_cast<core::ColliderComponent*>(collider)->ensureShape(obj.scale());
+        local = shape.local_bounds;
+        corner_scale = core::Vec3(1.0f);
+    }
     const core::Vec3 position = obj.position();
     const core::Vec3 rotation = obj.rotation();
-    const core::Vec3 scale = obj.scale();
     const core::Mat4 rot = core::Mat4::rotationEuler(rotation);
     core::Vec3 c[8];
     for (int i = 0; i < 8; ++i) {
         const core::Vec3 p(((i & 1) ? local.max.x : local.min.x), ((i & 2) ? local.max.y : local.min.y),
                            ((i & 4) ? local.max.z : local.min.z));
-        const core::Vec3 scaled(p.x * scale.x, p.y * scale.y, p.z * scale.z);
+        const core::Vec3 scaled(p.x * corner_scale.x, p.y * corner_scale.y, p.z * corner_scale.z);
         c[i] = rot.transformVector(scaled) + position;
     }
     // 顶点按 (x,y,z) 位序排列：只连接仅有一位不同的顶点，组成完整长方体。
@@ -155,6 +168,32 @@ void drawObjectWireBox(core::Rasterizer& rasterizer, const core::World& world, c
                                      {0, 4}, {1, 5}, {2, 6}, {3, 7}};
     for (int i = 0; i < 12; ++i) {
         rasterizer.drawLine(c[edges[i][0]], c[edges[i][1]], color, alpha, true, 0.0f, 0.0f, 0.0f, width_px);
+    }
+}
+
+// 绘制 Actor 上所有碰撞体组件的局部包围盒线框（世界坐标）。
+void drawColliderWireBox(core::Rasterizer& rasterizer, const core::Actor& obj, const core::Vec3& color,
+                         float alpha, int width_px) {
+    const core::Mat4 rot = core::Mat4::rotationEuler(obj.rotation());
+    const core::Vec3 position = obj.position();
+    static const int edges[12][2] = {{0, 1}, {2, 3}, {4, 5}, {6, 7},
+                                     {0, 2}, {1, 3}, {4, 6}, {5, 7},
+                                     {0, 4}, {1, 5}, {2, 6}, {3, 7}};
+    for (const std::shared_ptr<core::Component>& component : obj.components()) {
+        const core::ColliderComponent* collider =
+            component ? dynamic_cast<const core::ColliderComponent*>(component.get()) : nullptr;
+        if (!collider) continue;
+        const core::ColliderShape& shape = const_cast<core::ColliderComponent*>(collider)->ensureShape(obj.scale());
+        const core::Aabb& local = shape.local_bounds;
+        core::Vec3 c[8];
+        for (int i = 0; i < 8; ++i) {
+            const core::Vec3 p(((i & 1) ? local.max.x : local.min.x), ((i & 2) ? local.max.y : local.min.y),
+                               ((i & 4) ? local.max.z : local.min.z));
+            c[i] = rot.transformVector(p) + position;
+        }
+        for (int i = 0; i < 12; ++i) {
+            rasterizer.drawLine(c[edges[i][0]], c[edges[i][1]], color, alpha, true, 0.0f, 0.0f, 0.0f, width_px);
+        }
     }
 }
 
@@ -257,6 +296,27 @@ void EditorApp::drawSceneOverlay() {
         }
     }
 
+    // 碰撞体积（空气墙）编辑态始终以青色线框显示（不论是否选中）；"碰撞体"选项开启时
+    // 额外显示其它 Actor 的碰撞体线框（绿色）。
+    for (const std::shared_ptr<core::Actor>& actor : world_.actors()) {
+        if (!actor) continue;
+        const core::Component* root = actor->rootComponent();
+        const bool root_is_collider = dynamic_cast<const core::ColliderComponent*>(root) != nullptr &&
+                                      dynamic_cast<const core::StaticMeshComponent*>(root) == nullptr;
+        if (root_is_collider) {
+            drawObjectWireBox(rasterizer_, world_, *actor, core::Vec3(0.25f, 0.85f, 0.95f), 0.72f, 2);
+        } else if (show_colliders_ && actor->getComponent<core::ColliderComponent>() != nullptr) {
+            drawColliderWireBox(rasterizer_, *actor, core::Vec3(0.35f, 0.95f, 0.55f), 0.65f, 2);
+        }
+    }
+    // 物体轮廓线：显示所有网格体 Actor 的包围框。
+    if (show_object_outlines_) {
+        for (const std::shared_ptr<core::Actor>& actor : world_.actors()) {
+            if (!actor || actor->getComponent<core::StaticMeshComponent>() == nullptr) continue;
+            drawObjectWireBox(rasterizer_, world_, *actor, core::Vec3(0.78f, 0.88f, 1.0f), 0.50f, 1);
+        }
+    }
+
     drawPlacementGhost();
     drawSelectionGizmo();
     if (show_light_gizmos_) drawLightGizmos();
@@ -344,6 +404,51 @@ void EditorApp::drawPlacementGhost() {
     if (!canvas_.contains(input_.mouse.x, input_.mouse.y)) return;
     if (dragging_object_ || dragging_light_ || gizmo_drag_axis_ >= 0) return;
 
+    if (!place_custom_class_key_.empty()) {
+        std::shared_ptr<core::Actor> ghost_actor = createActorForClass(place_custom_class_key_);
+        if (!ghost_actor) ghost_actor = std::make_shared<core::Actor>();
+        ghost_actor->setRotation(core::Vec3(0.0f, place_rotation_y_, 0.0f));
+        const core::Aabb local = world_.objectBounds(*ghost_actor);
+        ghost_actor->setPosition(hover_point_ + core::Vec3(0.0f, -local.min.y * ghost_actor->scale().y, 0.0f));
+        core::Mesh ghost_mesh = world_.objectMesh(*ghost_actor);
+        core::Material mat;
+        mat.albedo = core::Vec3(0.45f, 0.82f, 1.0f);
+        mat.alpha = 0.42f;
+        mat.unlit = true;
+        mat.specular = 0.0f;
+        mat.double_sided = true;
+        if (!ghost_mesh.empty()) {
+            rasterizer_.drawMesh(ghost_mesh, mat);
+        } else {
+            const core::Vec3 extent(std::max(0.5f, local.max.x - local.min.x),
+                                    std::max(0.5f, local.max.y - local.min.y),
+                                    std::max(0.5f, local.max.z - local.min.z));
+            const core::Mesh box = world_.primitive(core::PrimitiveKind::Cube)
+                                       .transformed(ghost_actor->position(), ghost_actor->rotation(), extent);
+            rasterizer_.drawMesh(box, mat);
+        }
+        const core::Vec3 forward = core::Mat4::rotationEuler(core::Vec3(0.0f, place_rotation_y_, 0.0f))
+                                       .transformVector(core::Vec3(0.0f, 0.0f, 1.0f));
+        const core::Terrain& terrain = world_.terrain();
+        const float arrow_len = std::max(2.0f, local.max.z - local.min.z);
+        const core::Vec3 base(hover_point_.x, terrain.worldHeight(hover_point_.x, hover_point_.z) + 0.45f,
+                              hover_point_.z);
+        const core::Vec3 tip_flat = base + forward * arrow_len;
+        const core::Vec3 tip(tip_flat.x, terrain.worldHeight(tip_flat.x, tip_flat.z) + 0.45f, tip_flat.z);
+        const core::Vec3 side = core::Vec3(-forward.z, 0.0f, forward.x);
+        const core::Vec3 arrow_color(0.55f, 0.88f, 1.0f);
+        rasterizer_.drawLine(base, tip, arrow_color, 0.95f, true, 0.0f, 0.0f, 0.0f, 3);
+        const core::Vec3 head_a = tip - forward * (arrow_len * 0.25f) + side * (arrow_len * 0.15f);
+        const core::Vec3 head_b = tip - forward * (arrow_len * 0.25f) - side * (arrow_len * 0.15f);
+        rasterizer_.drawLine(tip,
+                             core::Vec3(head_a.x, terrain.worldHeight(head_a.x, head_a.z) + 0.45f, head_a.z),
+                             arrow_color, 0.95f, true, 0.0f, 0.0f, 0.0f, 2);
+        rasterizer_.drawLine(tip,
+                             core::Vec3(head_b.x, terrain.worldHeight(head_b.x, head_b.z) + 0.45f, head_b.z),
+                             arrow_color, 0.95f, true, 0.0f, 0.0f, 0.0f, 2);
+        return;
+    }
+
     if (object_category_ == ObjectCategory::Light) {
         const core::Vec3 pos = lightPlacementPosition();
         const float dist = core::length(camera_.position() - pos);
@@ -373,15 +478,24 @@ void EditorApp::drawPlacementGhost() {
         return;
     }
 
-    core::Actor ghost;
-    ghost.setPosition(hover_point_ + core::Vec3(0.0f, place_size_ * 0.5f, 0.0f));
-    ghost.setRotation(core::Vec3(0.0f, place_rotation_y_, 0.0f));
-    ghost.setScale(core::Vec3(place_size_));
-    ghost.addComponent(std::make_shared<core::StaticMeshComponent>(place_kind_));
-
-    core::Mesh mesh = world_.objectMesh(ghost);
+    const core::Vec3 ghost_pos = hover_point_ + core::Vec3(0.0f, place_size_ * 0.5f, 0.0f);
+    const core::Vec3 ghost_rot(0.0f, place_rotation_y_, 0.0f);
+    core::Mesh mesh;
+    core::Vec3 ghost_color(0.45f, 0.82f, 1.0f);
+    if (place_collision_volume_) {
+        // 碰撞体积虚影：半透明青色盒，提示不可见碰撞区域。
+        mesh = world_.primitive(core::PrimitiveKind::Cube).transformed(ghost_pos, ghost_rot, core::Vec3(place_size_));
+        ghost_color = core::Vec3(0.25f, 0.85f, 0.95f);
+    } else {
+        core::Actor ghost;
+        ghost.setPosition(ghost_pos);
+        ghost.setRotation(ghost_rot);
+        ghost.setScale(core::Vec3(place_size_));
+        ghost.addComponent(std::make_shared<core::StaticMeshComponent>(place_kind_));
+        mesh = world_.objectMesh(ghost);
+    }
     core::Material mat;
-    mat.albedo = core::Vec3(0.45f, 0.82f, 1.0f);
+    mat.albedo = ghost_color;
     mat.alpha = 0.42f;
     mat.unlit = true;
     mat.specular = 0.0f;

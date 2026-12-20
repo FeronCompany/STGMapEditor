@@ -1,10 +1,12 @@
 #pragma once
 
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
 
 #include "Export.h"
+#include "physics/PhysicsWorld.h"
 #include "scene/Actor.h"
 #include "scene/StaticMeshComponent.h"
 #include "scene/RegionMap.h"
@@ -37,17 +39,31 @@ public:
     bool isPaused() const { return paused_; }
     // 简单移动 Actor：speed 单位 m/s，0 表示瞬移；stop_on_obstacle 为 true 时遇到其它 Actor 停下。
     int moveActorSimple(int actor_id, const Vec3& target, float speed, bool stop_on_obstacle);
-    // 推进移动中的 Actor；World 暂停时不推进。
+    // 推进移动中的 Actor 与物理世界；World 暂停时不推进。
     void update(float dt);
     bool isActorMoving(int actor_id) const;
+    // 对指定 Actor 施加冲量（内部规范坐标，N·s），使其产生运动并唤醒物理刚体。
+    // 返回 0 成功；-1 Actor 不存在；-2 没有物理刚体；-3 非动态刚体或质量无效；-4 冲量参数无效。
+    int applyImpulseToActor(int actor_id, const Vec3& impulse);
+
+    // 物理世界：编辑态不步进；Play/Test 会话中随 update() 步进。
+    PhysicsWorld& physics() { return physics_; }
+    const PhysicsWorld& physics() const { return physics_; }
+    // 依据当前场景重建全部物理刚体（场景参数变化、读档、撤销后使用）。
+    int rebuildPhysicsFromScene();
+    // 把动态刚体变换回写到 Actor。
+    void writeBackPhysicsToActors();
     RegionMap& regions() { return region_map_; }
     const RegionMap& regions() const { return region_map_; }
 
     std::vector<std::shared_ptr<Actor>>& actors() { return actors_; }
     const std::vector<std::shared_ptr<Actor>>& actors() const { return actors_; }
-    // 加入 Actor；id 为空时自动分配，名称为空时按网格体生成唯一名。
+    // 按类型键创建 Actor 的工厂：编辑器注册并按场景类型键构造派生 Actor（如 BaseGeometry / CollisionVolume）。
+    using ActorFactory = std::function<std::shared_ptr<Actor>(const std::string& type_key)>;
+    void setActorFactory(ActorFactory factory) { actor_factory_ = std::move(factory); }
+    // 加入 Actor；id 为空时自动分配，名称为空时使用 Actor 自身的默认名称前缀生成唯一名。
     Actor& addActor(std::shared_ptr<Actor> actor);
-    // 放置基础物体：自动创建 Actor 并添加静态网格体组件，组件网格体为该基础物体。
+    // 底层便捷入口：创建基础图元 Actor（核心演示场景与测试使用；编辑器放置走编辑器域 Actor 子类）。
     Actor& spawnPrimitive(PrimitiveKind kind, const Vec3& position);
     void removeActor(int actor_id);
     Actor* findActor(int actor_id);
@@ -98,6 +114,11 @@ private:
 
     Aabb boundsAtPosition(const Actor& actor, const Vec3& position) const;
     bool collidesWithOtherActor(const Actor& actor, const Vec3& position) const;
+    // 场景物理参数签名：变化时重建物理刚体（不含被物理回写的位置与朝向）。
+    std::string computePhysicsSignature() const;
+    // 通过已注册的工厂按类型键构造 Actor，未注册时回退为普通 Actor。
+    std::shared_ptr<Actor> createActorByType(const std::string& type_key) const;
+    void syncPhysicsFromScene();
 
     unsigned long long scene_generation_ = nextRenderId();
     Terrain terrain_;
@@ -110,6 +131,9 @@ private:
     std::vector<Light> lights_;
     Mesh primitives_[static_cast<int>(PrimitiveKind::Count)];
     int next_actor_id_ = 1;
+    PhysicsWorld physics_;
+    std::string physics_signature_;
+    ActorFactory actor_factory_;
 };
 
 }  // namespace core

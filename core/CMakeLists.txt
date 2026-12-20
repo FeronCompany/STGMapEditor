@@ -32,6 +32,7 @@ add_library(cec_core SHARED
     src/script/ScriptInterpreter.cpp
     src/script/ScriptParser.cpp
     src/script/ScriptValue.cpp
+    src/project/ProjectModuleApi.cpp
     src/platform/Window.cpp
     src/render/Camera.cpp
     src/render/GraphicsSettings.cpp
@@ -51,12 +52,17 @@ add_library(cec_core SHARED
     src/render/SceneRenderer.cpp
     src/render/Sun.cpp
     src/scene/Actor.cpp
+    src/scene/ActorClasses.cpp
+    src/scene/ColliderComponent.cpp
     src/scene/Component.cpp
     src/scene/Project.cpp
     src/scene/RegionMap.cpp
     src/scene/StaticMeshComponent.cpp
     src/scene/Terrain.cpp
     src/scene/World.cpp
+    src/physics/ColliderBuilder.cpp
+    src/physics/ColliderShape.cpp
+    src/physics/PhysicsWorld.cpp
     src/ui/Ui.cpp
     src/ui/UiNode.cpp
     src/ui/UiScroll.cpp

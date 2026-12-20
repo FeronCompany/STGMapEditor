@@ -1,6 +1,7 @@
 #pragma once
 
 #include <string>
+#include <vector>
 
 #include "ui/UiNode.h"
 
@@ -22,6 +23,7 @@ private:
     core::UiLabel* title_label_ = nullptr;
     core::UiLabel* message_label_ = nullptr;
     core::UiLabel* hint_label_ = nullptr;
+    core::UiCheckbox* recurse_subclasses_check_ = nullptr;
     core::UiButton* cancel_btn_ = nullptr;
     core::UiButton* delete_btn_ = nullptr;
 };
@@ -39,6 +41,7 @@ private:
     core::UiLabel* title_label_ = nullptr;
     core::UiLabel* path_label_ = nullptr;
     core::UiLabel* hint_label_ = nullptr;
+    core::UiLabel* reason_label_ = nullptr;
     core::UiButton* ok_btn_ = nullptr;
 };
 
@@ -72,12 +75,12 @@ protected:
     void drawSelf(core::Ui& ui) override;
 
 private:
-    static constexpr int kMaxActions = 16;
+    static constexpr int kMaxActions = 20;
 
     EditorApp* app_ = nullptr;
     core::UiLabel* title_label_ = nullptr;
     core::UiSeparator* sep_ = nullptr;
-    core::UiButton* nav_btns_[4] = {};
+    core::UiButton* nav_btns_[5] = {};
     enum GraphicsRow { Preset, Scale, AA, Sun, Local, Exposure, Fps, EffectView, Hdr, Bloom, Ao, Soft, Contact,
                        Indirect, Reflections, WhiteBalance, AoRadius, ContactRange, GraphicsRows };
     int graphics_indices_[GraphicsRows] = {};
@@ -89,6 +92,13 @@ private:
     void changeGraphics(int row, int index);
     void layoutGraphics(core::Ui& ui, int x, int y, int w, int h);
     core::UiCheckbox* antialias_check_ = nullptr;
+    core::UiLabel* axis_mode_label_ = nullptr;
+    core::UiDropdown* axis_mode_dropdown_ = nullptr;
+    std::string axis_item_y_;
+    std::string axis_item_z_;
+    core::UiLabel* default_scene_label_ = nullptr;
+    core::UiDropdown* default_scene_dropdown_ = nullptr;
+    std::vector<std::string> default_scene_items_;
     core::UiLabel* render_mode_label_ = nullptr;
     core::UiDropdown* render_mode_ = nullptr;
     core::UiCheckbox* render_stats_ = nullptr;

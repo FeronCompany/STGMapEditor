@@ -207,6 +207,11 @@ public:
     void setToggle(bool toggle) { toggle_ = toggle; }
     void setActive(bool active) { active_ = active; }
     bool active() const { return active_; }
+    void setButtonColors(const Ui::ButtonColors& colors) {
+        button_colors_ = colors;
+        has_button_colors_ = true;
+    }
+    void clearButtonColors() { has_button_colors_ = false; }
 
 protected:
     void drawSelf(Ui& ui) override;
@@ -217,6 +222,8 @@ private:
     int widget_id_ = 0;
     bool toggle_ = false;
     bool active_ = false;
+    bool has_button_colors_ = false;
+    Ui::ButtonColors button_colors_{};
 };
 
 // 图标按钮：在标准按钮上叠加自定义图标绘制，适合齿轮 / 图形按钮等基础组件。

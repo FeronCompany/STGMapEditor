@@ -187,75 +187,95 @@ float ReceiverSunShadow(float3 wpos, float3 normal, out float4 coverage)
     return ground;
 }
 
-float SampleLocalShadowPCF(float2 suv, float layer, float compare, float radius)
+// 点光源立方体面映射：返回 xy 为阴影图 UV，z 为到光源的轴向距离。
+float3 PointFaceUV(float3 rel, int face)
 {
-    float sum = 0.0;
-    [unroll]
-    for (int k = 0; k < 16; ++k)
-    {
-        sum += g_localShadowTex.SampleCmpLevelZero(g_shadowSamp, float3(suv + kPcfDisk[k] * radius, layer), compare);
-    }
-    return sum / 16.0;
+    float ax = abs(rel.x), ay = abs(rel.y), az = abs(rel.z);
+    float vx, vy, distAxis;
+    if (face == 0) { distAxis = ax; vx = rel.z / ax; vy = rel.y / ax; }
+    else if (face == 1) { distAxis = ax; vx = -rel.z / ax; vy = rel.y / ax; }
+    else if (face == 2) { distAxis = ay; vx = rel.x / ay; vy = rel.z / ay; }
+    else if (face == 3) { distAxis = ay; vx = -rel.x / ay; vy = rel.z / ay; }
+    else if (face == 4) { distAxis = az; vx = -rel.x / az; vy = rel.y / az; }
+    else { distAxis = az; vx = rel.x / az; vy = rel.y / az; }
+    return float3(vx * 0.5 + 0.5, 0.5 - vy * 0.5, distAxis);
 }
 
-// 点/聚光等透视局部阴影：确定性 tent 加权采样，滤波支撑严格控制在 1 纹素，
-// 避免大核在物体迎光一侧脚下产生多出的接触阴影渗漏。
-float SampleLocalPerspectiveShadowPCF(float2 suv, float layer, float compare, float filter_width)
+// 点光源立方体面：将世界法线变换到该面的光空间坐标系。
+float3 PointFaceViewNormal(float3 n, int face)
 {
-    const float texel_size = 1.0 / 1024.0;
-    float2 p = suv * 1024.0;
-    float2 start = floor(p - filter_width - 0.5);
-    float sum = 0.0;
-    float weight_sum = 0.0;
-    [unroll]
-    for (int oy = 0; oy < 4; ++oy)
-    {
-        [unroll]
-        for (int ox = 0; ox < 4; ++ox)
-        {
-            float2 center = start + float2(ox, oy) + 0.5;
-            float2 dd = abs(center - p);
-            if (dd.x >= filter_width || dd.y >= filter_width) continue;
-            float w = (1.0 - dd.x / filter_width) * (1.0 - dd.y / filter_width);
-            float2 texel_uv = center * texel_size;
-            sum += g_localShadowTex.SampleCmpLevelZero(g_shadowSampPoint, float3(texel_uv, layer), compare) * w;
-            weight_sum += w;
-        }
-    }
-    return sum / max(weight_sum, 1e-4);
+    if (face == 0) return float3(n.z, n.y, -n.x);
+    if (face == 1) return float3(-n.z, n.y, n.x);
+    if (face == 2) return float3(n.x, n.z, -n.y);
+    if (face == 3) return float3(-n.x, n.z, n.y);
+    if (face == 4) return float3(-n.x, n.y, -n.z);
+    return n;
 }
 
-// 局部定向光源阴影：与太阳阴影一致做逐纹素接收面深度梯度补偿的确定性加权滤波。
-float SampleLocalDirectionalShadowPCF(float2 suv, float layer, float depth, float3 normal, int slot,
-                                      float filter_width, float base_bias)
+// 由光空间法线、透视投影参数和当前 NDC 坐标解析接收面深度梯度，结果为每纹素深度变化。
+float2 LocalPerspectiveDepthGrad(float3 nv, float2 ndc_xy, float ndc_z, float tan_half, float near_z, float far_z,
+                                 float size)
+{
+    float nx = nv.x * tan_half;
+    float ny = nv.y * tan_half;
+    float D = nv.z - nx * ndc_xy.x - ny * ndc_xy.y;
+    float denom = abs(D) > 1e-4 ? D : (D < 0.0 ? -1e-4 : 1e-4);
+    float b_over_w = far_z / max(far_z - near_z, 1e-4) - ndc_z;
+    float2 grad = float2(nx, ny) * (b_over_w / denom);
+    float glen = length(grad);
+    if (glen > 512.0) grad *= 512.0 / glen;
+    return grad * (2.0 / size) * float2(1.0, -1.0);
+}
+
+// 局部定向光接收面深度梯度：用逆投影矩阵把几何法线变换到裁剪空间后求每纹素深度变化。
+float2 LocalDirectionalDepthGrad(float3 normal, int slot, float size)
 {
     float3 q = float3(dot(g_localShadowGrad[slot][0].xyz, normal), dot(g_localShadowGrad[slot][1].xyz, normal),
                       dot(g_localShadowGrad[slot][2].xyz, normal));
     float qz = (abs(q.z) > 1e-6) ? q.z : (q.z < 0.0 ? -1e-6 : 1e-6);
     float2 grad = float2(-q.x / qz, -q.y / qz);
     float glen = length(grad);
-    if (glen > 18.0) grad *= 18.0 / glen;
-    const float texel_size = 1.0 / 1024.0;
-    float2 p = suv * 1024.0;
-    float2 start = floor(p - filter_width - 0.5);
+    if (glen > 512.0) grad *= 512.0 / glen;
+    return grad * (2.0 / size) * float2(1.0, -1.0);
+}
+
+float4 GatherLocalShadow(float2 uv, float layer, bool face)
+{
+    if (face) return g_localFaceTex.GatherRed(g_samp, float3(uv, layer));
+    return g_localShadowTex.GatherRed(g_samp, float3(uv, layer));
+}
+
+// 局部阴影采样：16 点圆盘硬件双线性比较 PCF，逐纹素补偿接收面深度。
+// 模糊半径同时保底屏幕像素宽度和阴影纹素宽度：拉远看仍保持柔和边缘，拉近看足以掩盖锯齿。
+float SampleLocalShadowPCF(float2 suv, float layer, float depth, float2 texel_grad, float bias, float compression,
+                           float2 pixel_x, float2 pixel_y, float size, bool face)
+{
+    const float inv_size = 1.0 / size;
+    float glen = length(texel_grad);
+    float2 gdir = glen > 1e-8 ? texel_grad / glen : float2(0.0, 1.0);
+    float squash = 1.0 - rsqrt(1.0 + compression);
+    float span = max(length(pixel_x), length(pixel_y));
+    // 半径按屏幕像素计算：至少 2 像素，同时保证阴影图内不少于约 4 纹素。
+    float radius_px = max(2.0, 4.0 / max(span, 1e-4));
     float sum = 0.0;
-    float weight_sum = 0.0;
     [unroll]
-    for (int oy = 0; oy < 4; ++oy)
+    for (int k = 0; k < 16; ++k)
     {
-        [unroll]
-        for (int ox = 0; ox < 4; ++ox)
-        {
-            float2 center = start + float2(ox, oy) + 0.5;
-            float2 dd = abs(center - p);
-            if (dd.x >= filter_width || dd.y >= filter_width) continue;
-            float w = (1.0 - dd.x / filter_width) * (1.0 - dd.y / filter_width);
-            float2 texel_uv = center * texel_size;
-            float2 dclip = float2((texel_uv.x - suv.x) * 2.0, -(texel_uv.y - suv.y) * 2.0);
-            float compare = depth + dot(grad, dclip) - base_bias;
-            sum += g_localShadowTex.SampleCmpLevelZero(g_shadowSampPoint, float3(texel_uv, layer), compare) * w;
-            weight_sum += w;
-        }
+        float2 offset = pixel_x * (kPcfDisk[k].x * radius_px) + pixel_y * (kPcfDisk[k].y * radius_px);
+        offset -= gdir * dot(offset, gdir) * squash;
+        float2 tap_uv = suv + offset * inv_size;
+        float compare = depth - bias + offset.x * texel_grad.x + offset.y * texel_grad.y;
+        if (face)
+            sum += g_localFaceTex.SampleCmpLevelZero(g_shadowSamp, float3(tap_uv, layer), compare);
+        else
+            sum += g_localShadowTex.SampleCmpLevelZero(g_shadowSamp, float3(tap_uv, layer), compare);
     }
-    return sum / max(weight_sum, 1e-4);
+    return sum / 16.0;
+}
+
+// 局部阴影统一入口。
+float SampleLocalShadowFiltered(float2 suv, float layer, float depth, float2 texel_grad, float bias,
+                                float2 pixel_x, float2 pixel_y, float compression, float size, bool face)
+{
+    return SampleLocalShadowPCF(suv, layer, depth, texel_grad, bias, compression, pixel_x, pixel_y, size, face);
 }

@@ -18,19 +18,25 @@ struct RenderScene {
     void collect(const World& world, const RenderSettings& settings, SceneRenderResult& result) {
         for (const auto& actor : world.actors()) {
             if (!actor) continue;
-            const auto* component = actor->getComponent<StaticMeshComponent>();
-            if (!component) continue;
-            const size_t kind = static_cast<size_t>(component->mesh());
-            if (kind >= batches.size()) continue;
-            MeshInstance& instance = batches[kind].emplace_back();
-            instance.position = actor->position();
-            instance.rotation = actor->rotation();
-            instance.scale = actor->scale();
-            instance.albedo = decodeColor(actor->color());
-            instance.actor_id = actor->id();
-            instance.surface = component->surface;
-            if (settings.style_instance) settings.style_instance(*actor, instance);
-            ++result.instances;
+            // 一个 Actor 可挂多个网格体组件（脚本类/类编辑器添加的组件），全部按其层级局部变换绘制。
+            for (const std::shared_ptr<Component>& component_ptr : actor->components()) {
+                const auto* component = component_ptr ? dynamic_cast<const StaticMeshComponent*>(component_ptr.get())
+                                                      : nullptr;
+                if (!component) continue;
+                const size_t kind = static_cast<size_t>(component->mesh());
+                if (kind >= batches.size()) continue;
+                MeshInstance& instance = batches[kind].emplace_back();
+                instance.position = actor->position();
+                instance.rotation = actor->rotation();
+                instance.scale = actor->scale();
+                instance.model_matrix = component->worldTransformMatrix(*actor);
+                instance.use_model_matrix = true;
+                instance.albedo = decodeColor(actor->color());
+                instance.actor_id = actor->id();
+                instance.surface = component->surface;
+                if (settings.style_instance) settings.style_instance(*actor, instance);
+                ++result.instances;
+            }
         }
     }
 
@@ -156,11 +162,13 @@ SceneRenderResult SceneRenderer::render(World& world, const RenderView& view, co
         rasterizer.endShadow();
     };
     rasterizer.beginProfile(settings.profile);
+    const float focus_distance = std::max(camera.near_plane, length(view.terrain_focus - eye));
+    const float focus_visible = focus_distance * tan_half * std::max(1.0f, aspect);
+    env.shadow_near_center = view.terrain_focus;
+    env.shadow_near_extent = clampf(std::min(focus_distance * 0.55f + 30.0f, focus_visible * 1.2f + 4.0f), 24.0f, 200.0f);
     if (env.sun.intensity > 1e-4f && env.graphics.sun != SunShadows::Off) {
-        const float distance = std::max(camera.near_plane, length(view.terrain_focus - eye));
-        const float visible = distance * tan_half * std::max(1.0f, aspect);
-        env.shadow_near_center = view.terrain_focus;
-        env.shadow_near_extent = clampf(std::min(distance * 0.55f + 30.0f, visible * 1.2f + 4.0f), 24.0f, 200.0f);
+        const float distance = focus_distance;
+        const float visible = focus_visible;
         result.near_extent = env.shadow_near_extent;
         result.ground_extent = clampf(visible * 1.4f, 1.0f, result.near_extent);
         result.global_shadow = rasterizer.beginShadow(env);

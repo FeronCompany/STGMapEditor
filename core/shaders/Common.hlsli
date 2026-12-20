@@ -69,6 +69,7 @@ Texture2D<float> g_shadowTex : register(t6);
 Texture2DArray<float> g_localShadowTex : register(t7);
 Texture2D<float> g_shadowNearTex : register(t8);
 Texture2D<float> g_shadowGroundTex : register(t9);
+Texture2DArray<float> g_localFaceTex : register(t15);
 SamplerState g_samp : register(s0);
 SamplerComparisonState g_shadowSamp : register(s1);
 SamplerComparisonState g_shadowSampPoint : register(s2);

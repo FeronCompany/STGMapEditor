@@ -160,7 +160,9 @@ float4 PS_Mesh(VSOut i, out float4 motion : SV_Target1, out float4 indirect : SV
         float terminator = lerp(1.0, smoothstep(0.0, 0.35, rawNdl), curved);
         float ndl = saturate((rawNdl + 0.25) / 1.25) * terminator;
         // 接收面梯度只取决于实际三角面，平滑法线只参与光照。
-        float3 shadow_plane = cross(ddy(i.wpos), ddx(i.wpos));
+        float3 wpos_dx = ddx(i.wpos);
+        float3 wpos_dy = ddy(i.wpos);
+        float3 shadow_plane = cross(wpos_dy, wpos_dx);
         float shadow_plane_len = length(shadow_plane);
         float3 shadow_n = (shadow_plane_len > 1e-8) ? shadow_plane / shadow_plane_len : n;
         float4 coverage;
@@ -242,47 +244,42 @@ float4 PS_Mesh(VSOut i, out float4 motion : SV_Target1, out float4 indirect : SV
             }
             float localShadow = 1.0;
             float rawLocalNdl = dot(n, lDir);
-            float localNdl = saturate((rawLocalNdl + 0.25) / 1.25);
+            // 曲面直射在切线前平滑归零，避免圆柱等物体侧面出现生硬明暗分界。
+            float localTerminator = lerp(1.0, smoothstep(0.0, 0.35, rawLocalNdl), curved);
+            float localNdl = saturate((rawLocalNdl + 0.25) / 1.25) * localTerminator;
             float localSlope = 1.0 + 3.0 * (1.0 - saturate(rawLocalNdl));
             float3 shadowWpos = i.wpos + n * 0.02;
             float shadowSlotVal = lt.params.w;
             if (shadowSlotVal > 0.5)
             {
                 int sslot = (int)(shadowSlotVal - 0.5);
+                float incidence = max(abs(dot(shadow_n, lDir)), 0.001);
+                float compression = 3.0 * (1.0 - smoothstep(0.08, 0.4, incidence));
                 if (kind < 0.5)
                 {
                     float3 rel = shadowWpos - lp;
                     float ax = abs(rel.x), ay = abs(rel.y), az = abs(rel.z);
-                    float vx, vy, distAxis;
                     int face;
-                    if (ax >= ay && ax >= az)
-                    {
-                        distAxis = ax;
-                        if (rel.x >= 0.0) { face = 0; vx = rel.z / ax; }
-                        else { face = 1; vx = -rel.z / ax; }
-                        vy = rel.y / ax;
-                    }
-                    else if (ay >= az)
-                    {
-                        distAxis = ay;
-                        if (rel.y >= 0.0) { face = 2; vx = rel.x / ay; vy = rel.z / ay; }
-                        else { face = 3; vx = -rel.x / ay; vy = rel.z / ay; }
-                    }
-                    else
-                    {
-                        distAxis = az;
-                        if (rel.z >= 0.0) { face = 4; vx = -rel.x / az; vy = rel.y / az; }
-                        else { face = 5; vx = rel.x / az; vy = rel.y / az; }
-                    }
+                    if (ax >= ay && ax >= az) face = rel.x >= 0.0 ? 0 : 1;
+                    else if (ay >= az) face = rel.y >= 0.0 ? 2 : 3;
+                    else face = rel.z >= 0.0 ? 4 : 5;
+                    float3 uvAxis = PointFaceUV(rel, face);
+                    float2 suv = uvAxis.xy;
+                    float distAxis = uvAxis.z;
+                    float2 pixel_x = (PointFaceUV(rel + wpos_dx, face).xy - suv) * 1024.0;
+                    float2 pixel_y = (PointFaceUV(rel + wpos_dy, face).xy - suv) * 1024.0;
                     float farZ = max(radius, 1.0);
                     float nearZ = 0.5;
                     float projZ = (farZ / (farZ - nearZ)) * (1.0 - nearZ / max(distAxis, nearZ));
                     float linD = nearZ / max(1.0 - projZ * (farZ - nearZ) / farZ, 1e-4);
                     float localBias =
                         (farZ / (farZ - nearZ)) * nearZ * 0.02 * localSlope / max(linD * linD, 1e-4);
-                    float2 suv = float2(vx * 0.5 + 0.5, 0.5 - vy * 0.5);
                     float layer = (float)(sslot * 7 + face);
-                    localShadow = SampleLocalPerspectiveShadowPCF(suv, layer, projZ - localBias, 1.0);
+                    float2 ndc_xy = float2(suv.x * 2.0 - 1.0, 1.0 - suv.y * 2.0);
+                    float2 grad = LocalPerspectiveDepthGrad(PointFaceViewNormal(shadow_n, face), ndc_xy,
+                                                            projZ, 1.0, nearZ, farZ, 1024.0);
+                    localShadow = SampleLocalShadowFiltered(suv, layer, projZ, grad, localBias, pixel_x, pixel_y,
+                                                            compression, 1024.0, false);
                 }
                 else
                 {
@@ -294,14 +291,18 @@ float4 PS_Mesh(VSOut i, out float4 motion : SV_Target1, out float4 indirect : SV
                             lndc.z > 0.0 && lndc.z < 1.0)
                         {
                             float2 suv = float2(lndc.x * 0.5 + 0.5, 0.5 - lndc.y * 0.5);
-                            float layer = (float)(sslot * 7 + 6);
+                            float layer = (float)sslot;
+                            float4 dclip_dx = mul(g_localShadowVP[sslot], float4(wpos_dx, 0.0));
+                            float4 dclip_dy = mul(g_localShadowVP[sslot], float4(wpos_dy, 0.0));
                             if (kind > 1.5)
                             {
                                 float ndl_clamped = saturate(rawLocalNdl);
-                                float filter_width = 1.0;
                                 float local_bias = (0.35 / 1024.0) + (0.15 / 1024.0) * (1.0 - ndl_clamped);
-                                localShadow = SampleLocalDirectionalShadowPCF(suv, layer, lndc.z, shadow_n, sslot,
-                                                                              filter_width, local_bias);
+                                float2 grad = LocalDirectionalDepthGrad(shadow_n, sslot, 4096.0);
+                                float2 pixel_x = float2(dclip_dx.x, -dclip_dx.y) * (0.5 * 4096.0);
+                                float2 pixel_y = float2(dclip_dy.x, -dclip_dy.y) * (0.5 * 4096.0);
+                                localShadow = SampleLocalShadowFiltered(suv, layer, lndc.z, grad, local_bias,
+                                                                        pixel_x, pixel_y, compression, 4096.0, true);
                             }
                             else
                             {
@@ -310,12 +311,26 @@ float4 PS_Mesh(VSOut i, out float4 motion : SV_Target1, out float4 indirect : SV
                                 float linD = nearZ / max(1.0 - lndc.z * (farZ - nearZ) / farZ, 1e-4);
                                 float localBias = (farZ / (farZ - nearZ)) * nearZ * 0.02 * localSlope /
                                                   max(linD * linD, 1e-4);
-                                localShadow =
-                                    SampleLocalPerspectiveShadowPCF(suv, layer, lndc.z - localBias, 1.0);
+                                float tan_half = tan(clamp(lt.params.x, 0.0174532925, 1.047197551));
+                                float4 nclip = mul(g_localShadowVP[sslot], float4(shadow_n, 0.0));
+                                float3 nv = float3(nclip.x * tan_half, nclip.y * tan_half, -nclip.w);
+                                float2 grad = LocalPerspectiveDepthGrad(nv, lndc.xy, lndc.z, tan_half, nearZ, farZ,
+                                                                        4096.0);
+                                float2 dndc_x = (dclip_dx.xy - lndc.xy * dclip_dx.w) / lclip.w;
+                                float2 dndc_y = (dclip_dy.xy - lndc.xy * dclip_dy.w) / lclip.w;
+                                float2 pixel_x = float2(dndc_x.x, -dndc_x.y) * (0.5 * 4096.0);
+                                float2 pixel_y = float2(dndc_y.x, -dndc_y.y) * (0.5 * 4096.0);
+                                localShadow = SampleLocalShadowFiltered(suv, layer, lndc.z, grad, localBias,
+                                                                        pixel_x, pixel_y, compression, 4096.0, true);
                             }
                         }
                     }
                 }
+            }
+            // 地面局部阴影边缘减淡：只提亮半影过渡区，全遮挡阴影核心保持原有的深度。
+            if (!inst && g_flags.z > 0.5 && shadowSlotVal > 0.5)
+            {
+                localShadow = pow(saturate(localShadow), 0.6);
             }
             if (mode == 10 && shadowSlotVal > 0.5 && (int)shadowSlotVal - 1 == (int)g_fogParams.z && falloff * factor > 0.0)
                 return float4(localShadow.xxx, 1.0);
@@ -325,7 +340,7 @@ float4 PS_Mesh(VSOut i, out float4 motion : SV_Target1, out float4 indirect : SV
             else if (specularStrength > 0.0)
             {
                 float3 h = normalize(lDir + eyeDelta / dist);
-                spec += pow(saturate(dot(n, h)), shininess) * specularStrength * weight;
+                spec += pow(saturate(dot(n, h)), shininess) * specularStrength * weight * localTerminator;
             }
         }
         if (mode == 2) return float4(toneMap(lighting * 0.5), 1.0);

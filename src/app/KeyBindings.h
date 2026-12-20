@@ -27,6 +27,8 @@ enum class ShortcutAction {
     Focus,
     Screenshot,
     ToggleLanguage,
+    BackToMainWorkbench,
+    PreviousWorkbench,
     Count
 };
 

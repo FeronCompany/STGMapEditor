@@ -187,6 +187,9 @@ struct CEC_CORE_API MeshInstance {
     Vec3 position = Vec3(0.0f);
     Vec3 rotation = Vec3(0.0f);
     Vec3 scale = Vec3(1.0f);
+    // 组件层级完整模型矩阵；use_model_matrix 为 true 时优先于 position/rotation/scale。
+    Mat4 model_matrix = Mat4();
+    bool use_model_matrix = false;
     Vec3 albedo = Vec3(0.8f, 0.8f, 0.8f);
     float specular = 0.35f;
     float shininess = 42.0f;

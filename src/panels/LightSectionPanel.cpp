@@ -114,33 +114,6 @@ LightSectionPanel::LightSectionPanel(EditorApp* app) : app_(app) {
     }
     cloud_picker_ = static_cast<core::UiColorPicker*>(addChild(std::make_unique<core::UiColorPicker>(nullptr)));
 
-    separator_ = static_cast<core::UiSeparator*>(addChild(std::make_unique<core::UiSeparator>()));
-    header_lights_ = static_cast<core::UiHeader*>(addChild(std::make_unique<core::UiHeader>("")));
-
-    for (int i = 0; i < 3; ++i) {
-        core::UiListRow* row = static_cast<core::UiListRow*>(addChild(std::make_unique<core::UiListRow>("")));
-        type_rows_[i] = row;
-        row->setOnClick([this, i]() {
-            const core::LightType type = static_cast<core::LightType>(i);
-            const bool add_placing = app_->place_enabled_ && app_->object_category_ == ObjectCategory::Light;
-            if (add_placing && app_->place_light_type_ == type) {
-                app_->place_enabled_ = false;
-                app_->setStatus(tr(Str::StatusReady));
-            } else {
-                app_->place_enabled_ = true;
-                app_->object_category_ = ObjectCategory::Light;
-                app_->place_light_type_ = type;
-                app_->setStatus(tr(Str::HintPlaceLight));
-            }
-        });
-        core::UiPaint* icon = static_cast<core::UiPaint*>(
-            addChild(std::make_unique<core::UiPaint>([this, i](core::Ui& ui) {
-                drawLightTypeIcon(ui, static_cast<core::LightType>(i), type_icon_x_[i], type_icon_y_[i],
-                                  type_icon_color_[i]);
-            })));
-        type_icons_[i] = icon;
-    }
-
     header_light_type_ = static_cast<core::UiHeader*>(addChild(std::make_unique<core::UiHeader>("")));
     light_type_label_ = static_cast<core::UiLabel*>(addChild(std::make_unique<core::UiLabel>("", 12)));
     header_light_name_ = static_cast<core::UiHeader*>(addChild(std::make_unique<core::UiHeader>("")));
@@ -149,8 +122,16 @@ LightSectionPanel::LightSectionPanel(EditorApp* app) : app_(app) {
 
     header_position_ = static_cast<core::UiHeader*>(addChild(std::make_unique<core::UiHeader>("")));
     for (int i = 0; i < 3; ++i) {
-        light_pos_fields_[i] = static_cast<core::UiNumberField*>(
-            addChild(std::make_unique<core::UiNumberField>(nullptr, -2048.0f, 2048.0f)));
+        core::UiNumberField* field = static_cast<core::UiNumberField*>(
+            addChild(std::make_unique<core::UiNumberField>(&light_pos_value_[i], -2048.0f, 2048.0f)));
+        light_pos_fields_[i] = field;
+        field->setOnChange([this](float) {
+            if (core::Light* light = selectedLight()) {
+                light->position = core::axisVectorToInternal(
+                    app_->axisMode(),
+                    core::Vec3(light_pos_value_[0], light_pos_value_[1], light_pos_value_[2]));
+            }
+        });
     }
 
     light_intensity_slider_ =
@@ -252,13 +233,15 @@ void LightSectionPanel::applyLightName(const std::string& value) {
 void LightSectionPanel::applyDirection() {
     core::Light* light = selectedLight();
     if (!light) return;
-    light->direction = safeLightDirection(core::Vec3(dir_[0], dir_[1], dir_[2]));
+    const core::Vec3 user_dir =
+        core::axisVectorToInternal(app_->axisMode(), core::Vec3(dir_[0], dir_[1], dir_[2]));
+    light->direction = safeLightDirection(user_dir);
 }
 
 void LightSectionPanel::drawSelf(core::Ui& ui) {
     const int cx = app_->left_panel_.x + 14;
     const int cw = app_->left_panel_.w - 28;
-    int cy = app_->docker_content_y_ + 32;
+    int cy = app_->docker_content_y_;
 
     const bool has_sun = app_->world_.sun().enabled;
     const bool sun_selected = has_sun && app_->sun_selected_;
@@ -287,30 +270,6 @@ void LightSectionPanel::drawSelf(core::Ui& ui) {
         place_sun_button_->setBounds(cx, cy, cw, 24);
         place_sun_button_->setLabel(tr(Str::ButtonPlaceSun));
         cy += 34;
-    }
-
-    separator_->visible = !has_sun;
-    if (!has_sun) {
-        separator_->setBounds(cx, cy, cw, 1);
-        cy += 8;
-    }
-
-    const int light_count = static_cast<int>(app_->world_.lights().size());
-    header_lights_->setBounds(cx, cy, cw, 0);
-    header_lights_->setText(trf(Str::HeaderPointLights, light_count));
-    cy += 18;
-
-    const bool add_placing = app_->place_enabled_ && app_->object_category_ == ObjectCategory::Light;
-    for (int i = 0; i < 3; ++i) {
-        const core::LightType type = static_cast<core::LightType>(i);
-        const bool active = add_placing && app_->place_light_type_ == type;
-        type_rows_[i]->setBounds(cx, cy, cw, 20);
-        type_rows_[i]->setLabel(tr(kLightTypeLabels[i]));
-        type_rows_[i]->setActive(active);
-        type_icon_x_[i] = cx + 12;
-        type_icon_y_[i] = cy + 3;
-        type_icon_color_[i] = active ? theme::palette().text_on_active : theme::palette().text_dim;
-        cy += 22;
     }
 
     core::Light* light = selectedLight();
@@ -465,15 +424,19 @@ void LightSectionPanel::drawSelf(core::Ui& ui) {
         header_position_->setBounds(cx, cy, cw, 0);
         header_position_->setText(tr(Str::HeaderPosition));
         cy += 16;
+        const core::Vec3 user_light_pos = core::axisVectorFromInternal(app_->axisMode(), light->position);
+        light_pos_value_[0] = user_light_pos.x;
+        light_pos_value_[1] = user_light_pos.y;
+        light_pos_value_[2] = user_light_pos.z;
         light_pos_fields_[0]->setBounds(cx, cy, fw, 18);
         light_pos_fields_[0]->setRange(-2048.0f, 2048.0f);
-        light_pos_fields_[0]->setValue(&light->position.x);
+        light_pos_fields_[0]->setValue(&light_pos_value_[0]);
         light_pos_fields_[1]->setBounds(cx + fw + 6, cy, fw, 18);
-        light_pos_fields_[1]->setRange(-512.0f, 1024.0f);
-        light_pos_fields_[1]->setValue(&light->position.y);
+        light_pos_fields_[1]->setRange(-2048.0f, 2048.0f);
+        light_pos_fields_[1]->setValue(&light_pos_value_[1]);
         light_pos_fields_[2]->setBounds(cx + (fw + 6) * 2, cy, fw, 18);
         light_pos_fields_[2]->setRange(-2048.0f, 2048.0f);
-        light_pos_fields_[2]->setValue(&light->position.z);
+        light_pos_fields_[2]->setValue(&light_pos_value_[2]);
         cy += 24;
 
         light_intensity_slider_->setBounds(cx, cy, cw, 30);
@@ -538,9 +501,10 @@ void LightSectionPanel::drawSelf(core::Ui& ui) {
             header_light_direction_->setBounds(cx, cy, cw, 0);
             header_light_direction_->setText(tr(Str::HeaderLightDirection));
             cy += 16;
-            dir_[0] = light->direction.x;
-            dir_[1] = light->direction.y;
-            dir_[2] = light->direction.z;
+            const core::Vec3 user_dir = core::axisVectorFromInternal(app_->axisMode(), light->direction);
+            dir_[0] = user_dir.x;
+            dir_[1] = user_dir.y;
+            dir_[2] = user_dir.z;
             for (int i = 0; i < 3; ++i) light_dir_fields_[i]->setBounds(cx + i * (fw + 6), cy, fw, 18);
             cy += 24;
         }

@@ -22,6 +22,7 @@
 #include "diagnostics/Log.h"
 #include "ui/Logo.h"
 #include "app/EditorFormat.h"
+#include "editor/EditorActors.h"
 #include "panels/TerrainSectionPanel.h"
 #include "panels/RegionSectionPanel.h"
 #include "panels/ObjectSectionPanel.h"
@@ -30,7 +31,12 @@
 #include "panels/BottomBarPanel.h"
 #include "panels/CanvasOverlayPanel.h"
 #include "panels/LeftDockPanel.h"
+#include "panels/ParamPanel.h"
 #include "panels/DialogPanels.h"
+#include "panels/CreateClassPanel.h"
+#include "editor/PdClassStore.h"
+#include "workbench/MainWorkbench.h"
+#include "workbench/ClassEditorWorkbench.h"
 
 #ifndef STG_VERSION
 #define STG_VERSION "0.1.0"
@@ -65,13 +71,21 @@ int EditorApp::init(const AppOptions& options) {
             screen_logs_.erase(screen_logs_.begin());
         }
     });
-    session_script_.interpreter().registerNative("MoveActorSimple",
+    session_script_.interpreter().registerNative("moveActorSimple",
                                                 [this](core::ScriptCallContext& context) -> int {
                                                     return nativeMoveActorSimple(context);
                                                 });
+    session_script_.interpreter().registerNative("applyImpulse",
+                                                [this](core::ScriptCallContext& context) -> int {
+                                                    return nativeApplyImpulse(context);
+                                                });
+    session_script_.interpreter().registerNative("applyImpulseWithDirection",
+                                                [this](core::ScriptCallContext& context) -> int {
+                                                    return nativeApplyImpulseWithDirection(context);
+                                                });
 
     interactive_mode_ = options_.screenshot_path.empty() && !options_.hidden && options_.bench_seconds <= 0.0f;
-    if (interactive_mode_) loadSettings();
+    if (interactive_mode_ && !options_.packaged) loadSettings();
     if (interactive_mode_ && settings_.loaded) {
         if (!options_.width_explicit && settings_.window_width >= 640) options_.width = settings_.window_width;
         if (!options_.height_explicit && settings_.window_height >= 480) options_.height = settings_.window_height;
@@ -127,6 +141,7 @@ int EditorApp::init(const AppOptions& options) {
     }
 
     if (world_.init(128, 128, 4.0f) != 0) return -1;
+    world_.setActorFactory([this](const std::string& type_key) { return createActorForClass(type_key); });
     world_.buildDemoScene(options.seed);
     initDefaultProject();
     if (interactive_mode_ && settings_.loaded && !settings_.last_project.empty()) {
@@ -136,6 +151,15 @@ int EditorApp::init(const AppOptions& options) {
             LOG_FILE_WARN("failed to auto-load last project {}", settings_.last_project);
         }
     }
+    if (!options_.project_path.empty()) {
+        if (loadProjectFromFile(options_.project_path)) {
+            LOG_FILE_INFO("loaded project from command line: {}", options_.project_path);
+        } else {
+            LOG_FILE_WARN("failed to load project from command line: {}", options_.project_path);
+        }
+    }
+    axis_mode_index_ = static_cast<int>(project_.axisMode());
+    default_map_index_ = project_.defaultMapIndex();
 
     camera_.focus(core::Vec3(0.0f, 20.0f, 0.0f), 305.0f);
     camera_.yaw = -2.35f;
@@ -156,6 +180,9 @@ int EditorApp::init(const AppOptions& options) {
     if (interactive_mode_ && settings_.loaded && std::isfinite(settings_.camera_speed)) {
         camera_move_speed_ = std::clamp(settings_.camera_speed, 0.1f, 50.0f);
     }
+    if (interactive_mode_ && settings_.loaded && std::isfinite(settings_.class_editor_camera_speed)) {
+        class_editor_camera_speed_ = std::clamp(settings_.class_editor_camera_speed, 0.1f, 50.0f);
+    }
 
     syncSunAngles();
     sun_last_state_ = world_.sun();
@@ -171,15 +198,21 @@ int EditorApp::init(const AppOptions& options) {
     }
     initial_tool = initial_tool < 0 ? 0 : (initial_tool > 2 ? 2 : initial_tool);
     tool_ = static_cast<ToolMode>(initial_tool);
+    active_dock_panel_ = static_cast<int>(tool_);
     if (interactive_mode_ && settings_.loaded) {
         object_category_ = static_cast<ObjectCategory>(std::clamp(settings_.object_category, 0, 2));
+        basic_geometry_expanded_ = settings_.primitives_geometry_expanded;
+        basic_physics_expanded_ = settings_.primitives_physics_expanded;
         show_regions_ = settings_.show_regions;
         show_contours_ = settings_.show_contours;
         show_light_gizmos_ = settings_.show_light_gizmos;
+        show_colliders_ = settings_.show_colliders;
+        show_object_outlines_ = settings_.show_object_outlines;
         scene_overview_expanded_ = settings_.overview_expanded;
         dock_open_[static_cast<int>(ToolMode::Terrain)] = settings_.dock_terrain;
         dock_open_[static_cast<int>(ToolMode::Region)] = settings_.dock_region;
         dock_open_[static_cast<int>(ToolMode::Object)] = settings_.dock_object;
+        dock_open_[3] = settings_.param_panel_open;
         left_panel_width_ = std::max(272, settings_.left_panel_width);
         right_panel_collapsed_ = settings_.right_panel_collapsed;
     }
@@ -188,17 +221,31 @@ int EditorApp::init(const AppOptions& options) {
     } else {
         normalizeDockPanels();
     }
+    if (options_.object_category >= 0) {
+        object_category_ = static_cast<ObjectCategory>(std::clamp(options_.object_category, 0, 2));
+    }
 
     layout();
     frame_.resize(std::max(1, canvas_.w), std::max(1, canvas_.h));
     camera_.setViewport(std::max(1, canvas_.w), std::max(1, canvas_.h));
+    if (options_.class_editor) {
+        const std::vector<std::shared_ptr<core::Actor>>& actors = world_.actors();
+        if (!actors.empty() && actors[0]) {
+            selected_object_id_ = actors[0]->id();
+            openClassEditorForActor(*actors[0]);
+        }
+    }
+    if (options_.create_class_dialog) openCreateClassDialog();
 
     LOG_FILE_INFO("editor ready ({}x{})", options_.width, options_.height);
     return 0;
 }
 
 int EditorApp::destroy() {
-    if (interactive_mode_) saveSettings();
+    if (active_workbench_ == WorkbenchKind::ClassEditor && class_editor_workbench_) {
+        class_editor_workbench_->persistClassData();
+    }
+    if (interactive_mode_ && !options_.packaged) saveSettings();
     cancelStatusTimer();
     endRunSession();
     clearScreenLogs();
@@ -283,17 +330,26 @@ int EditorApp::run() {
         }
 
         layout();
-        int cw = std::max(1, canvas_.w);
-        int ch = std::max(1, canvas_.h);
-        if (frame_.width != cw || frame_.height != ch) frame_.resize(cw, ch);
-        camera_.setViewport(cw, ch);
+        if (active_workbench_ == WorkbenchKind::Main) {
+            int cw = std::max(1, canvas_.w);
+            int ch = std::max(1, canvas_.h);
+            if (frame_.width != cw || frame_.height != ch) frame_.resize(cw, ch);
+            camera_.setViewport(cw, ch);
+        }
 
         auto t_stage = std::chrono::steady_clock::now();
         handleInput();
         // 拖拽左侧面板右边界时切换为水平双向箭头，提示可以左右调整宽度。
-        const bool resize_cursor = resizing_left_panel_ || left_panel_resize_hover_;
+        const bool resize_cursor = active_workbench_ == WorkbenchKind::Main &&
+                                   (resizing_left_panel_ || left_panel_resize_hover_);
         window_.setCursorKind(resize_cursor ? core::CursorKind::SizeWE : core::CursorKind::Arrow);
-        renderScene();
+        if (active_workbench_ == WorkbenchKind::ClassEditor && class_editor_workbench_) {
+            class_editor_workbench_->renderViewport();
+        } else {
+            renderScene();
+        }
+        // 记录本帧实际的渲染上屏路径（供帧末上屏使用，避免绘制期间切换工作台干扰上屏方式）。
+        const bool rendered_direct = active_workbench_ == WorkbenchKind::Main && render_result_.direct;
         if (bench_mode) bench_ms_render_.push_back(static_cast<float>(elapsedMs(t_stage)));
 
         t_stage = std::chrono::steady_clock::now();
@@ -305,7 +361,8 @@ int EditorApp::run() {
 
         t_stage = std::chrono::steady_clock::now();
         render_ms_ = static_cast<float>(elapsedMs(frame_start));
-        const bool presented = window_.present(render_result_.direct, !pending_screenshot_.empty());
+        // 类编辑器把独立视口写入 CPU 表面，必须走离屏上屏路径；主工作台在 GPU 直出时保持 direct 上屏。
+        const bool presented = window_.present(rendered_direct, !pending_screenshot_.empty());
         if (!pending_screenshot_.empty()) {
             if (presented) exportScreenshot(pending_screenshot_);
             else LOG_FILE_ERROR("Screenshot capture failed");
@@ -409,9 +466,67 @@ void EditorApp::layout() {
     right_panel_ = Rect{w - right_w, top_h, right_w, h - top_h - bottom_h};
     int cw = w - left_w - right_w;
     canvas_ = Rect{left_w, top_h, cw > 40 ? cw : 40, h - top_h - bottom_h};
-    const int speed_w = 230;
+    // 相机速度滑条缩短为原来的一半（230 → 115），右侧并排放置视口显示下拉框。
+    const int speed_w = 115;
+    const int menu_w = 118;
+    const int gap = 8;
     const int speed_h = 34;
-    camera_speed_rect_ = Rect{canvas_.x + (canvas_.w - speed_w) / 2, canvas_.y + 10, speed_w, speed_h};
+    const int group_w = speed_w + gap + menu_w;
+    const int group_x = canvas_.x + (canvas_.w - group_w) / 2;
+    camera_speed_rect_ = Rect{group_x, canvas_.y + 10, speed_w, speed_h};
+    viewport_menu_rect_ = Rect{group_x + speed_w + gap, canvas_.y + 10, menu_w, speed_h};
+    const int workbench_h = bottom_bar_.y;
+    if (main_workbench_) main_workbench_->layoutWorkbench(w, workbench_h);
+    if (class_editor_workbench_) class_editor_workbench_->layoutWorkbench(w, workbench_h);
+}
+
+void EditorApp::openClassEditorForSelectedActor() {
+    core::Actor* actor = world_.findActor(selected_object_id_);
+    if (!actor) return;
+    openClassEditorForActor(*actor);
+}
+
+void EditorApp::openClassEditorForActor(const core::Actor& actor) {
+    if (!class_editor_workbench_) return;
+    if (class_editor_workbench_->openForActor(actor) != 0) return;
+    switchWorkbench(WorkbenchKind::ClassEditor);
+}
+
+void EditorApp::openClassEditorForClass(const std::string& type_key) {
+    if (!class_editor_workbench_ || type_key.empty()) return;
+    core::ensureBuiltinActorClasses();
+    if (!core::findActorClass(type_key)) return;
+    // 仅用类型键构造占位 Actor；openForActor 会按类来源重新创建真实类模板。
+    core::Actor probe;
+    probe.setRuntimeTypeKey(type_key);
+    openClassEditorForActor(probe);
+}
+
+void EditorApp::returnToMainWorkbench() {
+    if (active_workbench_ == WorkbenchKind::Main) return;
+    switchWorkbench(WorkbenchKind::Main);
+}
+
+void EditorApp::switchToPreviousWorkbench() {
+    if (!has_previous_workbench_ || previous_workbench_ == active_workbench_) return;
+    switchWorkbench(previous_workbench_);
+}
+
+void EditorApp::switchWorkbench(WorkbenchKind kind) {
+    if (active_workbench_ == WorkbenchKind::ClassEditor && kind != WorkbenchKind::ClassEditor &&
+        class_editor_workbench_) {
+        class_editor_workbench_->persistClassData();
+    }
+    if (kind != active_workbench_) {
+        previous_workbench_ = active_workbench_;
+        has_previous_workbench_ = true;
+    }
+    active_workbench_ = kind;
+    ui_.closePopup();
+    ui_.cancelEditing();
+    if (main_workbench_) main_workbench_->visible = (kind == WorkbenchKind::Main);
+    if (class_editor_workbench_) class_editor_workbench_->visible = (kind == WorkbenchKind::ClassEditor);
+    layout();
 }
 
 void EditorApp::openDockPanel(ToolMode mode) {
@@ -419,30 +534,69 @@ void EditorApp::openDockPanel(ToolMode mode) {
     if (index < 0 || index >= 3) return;
     dock_open_[index] = true;
     tool_ = mode;
+    active_dock_panel_ = index;
 }
 
-void EditorApp::closeDockPanel(ToolMode mode) {
-    const int index = static_cast<int>(mode);
-    if (index < 0 || index >= 3 || !dock_open_[index]) return;
-    dock_open_[index] = false;
-    if (tool_ != mode) return;
-    for (int step = 1; step <= 3; ++step) {
-        const int candidate = (index + step) % 3;
-        if (dock_open_[candidate]) {
-            tool_ = static_cast<ToolMode>(candidate);
-            return;
-        }
+void EditorApp::openParamPanel() {
+    dock_open_[3] = true;
+    active_dock_panel_ = 3;  // 仅切换面板页签，不改变当前画布工具
+}
+
+void EditorApp::setAxisModeIndex(int index) {
+    index = std::clamp(index, 0, 1);
+    const core::AxisMode mode = static_cast<core::AxisMode>(index);
+    axis_mode_index_ = index;
+    project_.setAxisMode(mode);
+    if (!project_path_.empty()) saveProjectToFile(project_path_);
+    const char* mode_name = tr(mode == core::AxisMode::ZUp ? Str::AxisModeZUp : Str::AxisModeYUp);
+    setStatus(trf(Str::StatusAxisModeChanged, mode_name));
+}
+
+void EditorApp::setDefaultMapIndex(int index) {
+    if (project_.maps().empty()) {
+        default_map_index_ = 0;
+        return;
     }
+    index = std::clamp(index, 0, static_cast<int>(project_.maps().size()) - 1);
+    default_map_index_ = index;
+    const std::string& map_name = project_.maps()[static_cast<size_t>(index)].name;
+    project_.setDefaultMap(map_name);
+    if (!project_path_.empty()) saveProjectToFile(project_path_);
+    setStatus(trf(Str::StatusDefaultSceneChanged, map_name.c_str()));
+}
+
+void EditorApp::closeDockPanel(ToolMode mode) { closeDockPanelAt(static_cast<int>(mode)); }
+
+void EditorApp::closeDockPanelAt(int index) {
+    if (index < 0 || index >= 4 || !dock_open_[index]) return;
+    dock_open_[index] = false;
+    if (active_dock_panel_ != index) return;
+    if (dock_open_[static_cast<int>(tool_)]) {
+        active_dock_panel_ = static_cast<int>(tool_);
+        return;
+    }
+    for (int i = 0; i < 4; ++i) {
+        if (!dock_open_[i]) continue;
+        active_dock_panel_ = i;
+        if (i < 3) tool_ = static_cast<ToolMode>(i);
+        return;
+    }
+    active_dock_panel_ = static_cast<int>(tool_);
 }
 
 void EditorApp::normalizeDockPanels() {
-    if (dock_open_[static_cast<int>(tool_)]) return;
-    for (int i = 0; i < 3; ++i) {
-        if (dock_open_[i]) {
-            tool_ = static_cast<ToolMode>(i);
-            return;
-        }
+    if (active_dock_panel_ >= 0 && active_dock_panel_ < 4 && dock_open_[active_dock_panel_]) return;
+    if (dock_open_[static_cast<int>(tool_)]) {
+        active_dock_panel_ = static_cast<int>(tool_);
+        return;
     }
+    for (int i = 0; i < 4; ++i) {
+        if (!dock_open_[i]) continue;
+        active_dock_panel_ = i;
+        if (i < 3) tool_ = static_cast<ToolMode>(i);
+        return;
+    }
+    active_dock_panel_ = static_cast<int>(tool_);
 }
 
 void EditorApp::deleteSelectedObject() {
@@ -495,7 +649,28 @@ void EditorApp::requestDeleteMap() {
         active = static_cast<int>(project_.maps().size()) - 1;
     }
     confirm_action_ = ConfirmAction::DeleteMap;
+    pending_delete_class_key_.clear();
+    pending_delete_class_subclasses_.clear();
+    pending_delete_recursive_ = false;
     confirm_message_ = trf(Str::ConfirmDeleteMap, project_.maps()[static_cast<size_t>(active)].name.c_str());
+    ui_.closePopup();
+    ui_.cancelEditing();
+}
+
+void EditorApp::requestDeleteClass(const std::string& type_key) {
+    core::ensureBuiltinActorClasses();
+    const core::ActorClassInfo* info = core::findActorClass(type_key);
+    if (!info) return;
+    if (info->source == core::ActorClassSource::EngineCpp || info->source == core::ActorClassSource::EditorCpp) {
+        setStatus(trf(Str::StatusClassDeleteFailed, tr(Str::ClassEditorReadOnlyTag)));
+        return;
+    }
+    const std::string display_name = info->display_name.empty() ? info->type_key : info->display_name;
+    confirm_action_ = ConfirmAction::DeleteClass;
+    pending_delete_class_key_ = type_key;
+    pending_delete_class_subclasses_ = collectClassSubclasses(type_key);
+    pending_delete_recursive_ = false;
+    confirm_message_ = trf(Str::ConfirmDeleteClass, display_name.c_str());
     ui_.closePopup();
     ui_.cancelEditing();
 }
@@ -504,16 +679,37 @@ void EditorApp::confirmPendingDelete() {
     const ConfirmAction action = confirm_action_;
     confirm_action_ = ConfirmAction::None;
     confirm_message_.clear();
-    if (action == ConfirmAction::DeleteMap) deleteActiveMap();
+    if (action == ConfirmAction::DeleteMap) {
+        pending_delete_class_key_.clear();
+        pending_delete_class_subclasses_.clear();
+        pending_delete_recursive_ = false;
+        deleteActiveMap();
+    } else if (action == ConfirmAction::DeleteClass) {
+        const std::string type_key = pending_delete_class_key_;
+        std::vector<std::string> type_keys;
+        if (!type_key.empty()) type_keys.push_back(type_key);
+        if (pending_delete_recursive_) {
+            type_keys.insert(type_keys.end(), pending_delete_class_subclasses_.begin(),
+                             pending_delete_class_subclasses_.end());
+        }
+        pending_delete_class_key_.clear();
+        pending_delete_class_subclasses_.clear();
+        pending_delete_recursive_ = false;
+        if (!type_keys.empty()) deleteClassesByTypeKeys(type_keys);
+    }
 }
 
 void EditorApp::cancelPendingDelete() {
     confirm_action_ = ConfirmAction::None;
     confirm_message_.clear();
+    pending_delete_class_key_.clear();
+    pending_delete_class_subclasses_.clear();
+    pending_delete_recursive_ = false;
 }
 
-void EditorApp::showErrorDialog(const std::string& path) {
+void EditorApp::showErrorDialog(const std::string& path, const std::string& reason) {
     error_dialog_path_ = path;
+    error_dialog_reason_ = reason;
     error_dialog_open_ = true;
     ui_.closePopup();
     ui_.cancelEditing();
@@ -527,7 +723,20 @@ void EditorApp::openAboutDialog() {
 
 void EditorApp::openSettings() {
     settings_open_ = true;
+    // 每次打开设置都固定回到“常规”页。
+    settings_page_ = 0;
+    settings_nav_scroll_ = 0.0f;
     capture_action_ = -1;
+    axis_mode_index_ = static_cast<int>(axisMode());
+    default_map_index_ = project_.defaultMapIndex();
+    ui_.closePopup();
+    ui_.cancelEditing();
+}
+
+void EditorApp::openCreateClassDialog() {
+    if (create_class_open_) return;
+    create_class_open_ = true;
+    if (auto* panel = static_cast<CreateClassDialogPanel*>(modal_create_class_)) panel->prepareOpen();
     ui_.closePopup();
     ui_.cancelEditing();
 }
@@ -603,6 +812,16 @@ void EditorApp::confirmProjectDialog() {
     }
 }
 
+namespace detail_placement {
+
+// 单次滚轮对放置预览的影响：方向 5°/格、尺寸 5%/格，避免调整过快。
+constexpr float kWheelRotateStep = 5.0f * core::kDegToRad;
+constexpr float kWheelSizeFactor = 1.05f;
+constexpr float kMinPlaceSize = 1.0f;
+constexpr float kMaxPlaceSize = 24.0f;
+
+}  // namespace detail_placement
+
 namespace detail_input {
 bool isModifierKey(int vk) {
     switch (vk) {
@@ -629,6 +848,7 @@ bool isModifierKey(int vk) {
 
 void EditorApp::handleInput() {
     left_panel_resize_hover_ = false;
+    if (input_.mouse.left_pressed) ++class_undo_gesture_;
     if (error_dialog_open_) {
         if (input_.key_pressed[VK_ESCAPE] || input_.key_pressed[VK_RETURN]) error_dialog_open_ = false;
         return;
@@ -673,6 +893,45 @@ void EditorApp::handleInput() {
         if (input_.key_pressed[VK_ESCAPE] && !ui_.isEditingText()) project_dialog_mode_ = ProjectDialogMode::None;
         return;
     }
+    if (create_class_open_) {
+        if (input_.key_pressed[VK_ESCAPE] && !ui_.isEditingText()) {
+            auto* panel = static_cast<CreateClassDialogPanel*>(modal_create_class_);
+            if (!panel || !panel->isBusy()) {
+                create_class_open_ = false;
+                ui_.cancelEditing();
+            }
+        }
+        return;
+    }
+    // 保存快捷键在所有工作台下生效；带 Ctrl/Alt 的保存快捷键在文本编辑中也生效。
+    if (shortcuts_.pressed(ShortcutAction::Save, input_)) {
+        const KeyChord save_chord = shortcuts_.get(ShortcutAction::Save);
+        if (save_chord.ctrl || save_chord.alt || save_chord.shift || !ui_.isEditingText()) {
+            saveProject();
+            return;
+        }
+    }
+    // 上一个工作台切换快捷键在主工作台与类编辑器工作台都生效。
+    if (!ui_.isEditingText() && shortcuts_.pressed(ShortcutAction::PreviousWorkbench, input_)) {
+        if (ui_.popupOpen()) {
+            ui_.closePopup();
+            ui_.cancelEditing();
+        } else {
+            switchToPreviousWorkbench();
+            return;
+        }
+        return;
+    }
+    // 撤销快捷键在所有工作台下生效，并共享同一份操作记忆栈。
+    if (!ui_.isEditingText() && shortcuts_.pressed(ShortcutAction::Undo, input_)) {
+        undo();
+        return;
+    }
+    // 类编辑器工作台独立处理输入（返回主工作台、预览视口相机），不执行主工作台的画布与工具逻辑。
+    if (active_workbench_ == WorkbenchKind::ClassEditor) {
+        if (class_editor_workbench_) class_editor_workbench_->handleInput();
+        return;
+    }
     const core::MouseState& m = input_.mouse;
 
     // 左侧面板右边缘拖动：调整宽度（最小 272，最大窗口宽度的一半）。
@@ -691,8 +950,9 @@ void EditorApp::handleInput() {
     // 下拉浮层展开时，浮层区域内的点击不能被画布工具吃掉；面板右边缘拖拽区、相机速度滑条同理。
     const bool over_popup = ui_.popupOpen() && ui_.popupContains(m.x, m.y);
     const bool over_speed_slider = camera_speed_rect_.contains(m.x, m.y);
-    const bool over_canvas =
-        canvas_.contains(m.x, m.y) && !over_popup && !over_resize_handle && !over_speed_slider;
+    const bool over_viewport_menu = viewport_menu_rect_.contains(m.x, m.y);
+    const bool over_canvas = canvas_.contains(m.x, m.y) && !over_popup && !over_resize_handle &&
+                             !over_speed_slider && !over_viewport_menu;
 
     // ---- camera navigation -------------------------------------------------
     // 鼠标消息频率（~125Hz）与渲染帧率不一致，直接用 delta 会在画面上出现一帧大、一帧小的台阶。
@@ -729,10 +989,14 @@ void EditorApp::handleInput() {
     drainSmoothed(dt, &orbit_pending_x_, &orbit_pending_y_, &orbit_x, &orbit_y);
     if (orbit_x != 0.0f || orbit_y != 0.0f) camera_.orbitAroundEye(orbit_x, orbit_y);
 
-    // 放置模式 + Shift：鼠标中键滑动/滚轮用于水平旋转待放置物体，不触发相机平移/缩放。
-    const bool place_rotate_mode =
-        tool_ == ToolMode::Object && place_enabled_ && input_.shift && over_canvas && !ui_.isEditingText();
+    // 放置普通物体（基础图元/碰撞体积）时：滚轮旋转朝向，Alt+滚轮缩放尺寸，均不触发相机缩放；
+    // Shift+中键拖动仍保留用于快速水平旋转。
+    const bool placing_object = tool_ == ToolMode::Object && place_enabled_ &&
+                                object_category_ != ObjectCategory::Light && over_canvas && !ui_.isEditingText();
+    const bool place_rotate_mode = placing_object && input_.shift;
     const bool middle_rotate = place_rotate_mode && m.middle;
+    const bool wheel_rotate = placing_object && !input_.alt && m.wheel != 0;
+    const bool wheel_resize = placing_object && input_.alt && m.wheel != 0;
 
     if ((m.middle && !middle_rotate) || (m.left && input_.alt)) {
         pan_pending_x_ += static_cast<float>(m.delta_x);
@@ -747,14 +1011,13 @@ void EditorApp::handleInput() {
         camera_.pan(pan_x * camera_move_speed_, pan_y * camera_move_speed_);
     }
 
-    const bool wheel_rotate = place_rotate_mode && m.wheel != 0;
-    if (over_canvas && m.wheel != 0 && !wheel_rotate) {
+    if (over_canvas && m.wheel != 0 && !wheel_rotate && !wheel_resize) {
         camera_.advance(static_cast<float>(m.wheel) * camera_move_speed_);
     }
-    if (place_rotate_mode && (middle_rotate || wheel_rotate)) {
+    if (middle_rotate || wheel_rotate) {
         float delta_angle = 0.0f;
         if (middle_rotate) delta_angle += static_cast<float>(m.delta_x) * 0.012f;
-        if (wheel_rotate) delta_angle += static_cast<float>(m.wheel) * (15.0f * core::kDegToRad);
+        if (wheel_rotate) delta_angle += static_cast<float>(m.wheel) * detail_placement::kWheelRotateStep;
         if (delta_angle != 0.0f) {
             place_rotation_y_ += delta_angle;
             while (place_rotation_y_ > core::kPi) place_rotation_y_ -= 2.0f * core::kPi;
@@ -763,6 +1026,13 @@ void EditorApp::handleInput() {
             if (deg < 0.0f) deg += 360.0f;
             setStatus(trf(Str::StatusPlaceRotate, static_cast<double>(deg)));
         }
+    }
+    if (wheel_resize) {
+        const float factor =
+            std::pow(detail_placement::kWheelSizeFactor, static_cast<float>(m.wheel));
+        place_size_ = std::clamp(place_size_ * factor, detail_placement::kMinPlaceSize,
+                                 detail_placement::kMaxPlaceSize);
+        setStatus(trf(Str::StatusPlaceSize, static_cast<double>(place_size_)));
     }
 
     // 按住 Ctrl 时（如 Ctrl+S 保存）暂时屏蔽 WASD/QE 的相机移动，避免组合键顺带把视角推走。
@@ -830,8 +1100,6 @@ void EditorApp::handleInput() {
         }
     }
 
-    if (!typing && shortcuts_.pressed(ShortcutAction::Undo, input_)) undo();
-    if (!typing && shortcuts_.pressed(ShortcutAction::Save, input_)) saveProject();
     if (!typing && shortcuts_.pressed(ShortcutAction::Load, input_)) loadProjectWithDialog();
 
     if (!typing && shortcuts_.pressed(ShortcutAction::Delete, input_)) {
@@ -857,12 +1125,14 @@ void EditorApp::handleInput() {
 }
 
 void EditorApp::buildUiTree() {
-    // 背景区节点顺序与原绘制顺序一致：画布浮标 → 顶栏 → 左面板 → 右面板 → 底部状态栏。
+    // 顶栏与底部状态栏固定在窗口上下方；中间是按工作台整体切换的内容区。
     ui_background_ = std::make_unique<core::UiGroupNode>();
-    ui_background_->addChild(std::make_unique<CanvasOverlayPanel>(this));
     ui_background_->addChild(std::make_unique<TopBarPanel>(this));
-    ui_background_->addChild(std::make_unique<LeftDockPanel>(this));
-    ui_background_->addChild(std::make_unique<RightPanelPanel>(this));
+    main_workbench_ = static_cast<MainWorkbench*>(ui_background_->addChild(std::make_unique<MainWorkbench>(this)));
+    class_editor_workbench_ =
+        static_cast<ClassEditorWorkbench*>(ui_background_->addChild(std::make_unique<ClassEditorWorkbench>(this)));
+    class_editor_workbench_->visible = false;
+    // 底部状态栏独立于工作台存在，切换工作台时始终显示。
     ui_background_->addChild(std::make_unique<BottomBarPanel>(this));
 
     // 浮层（下拉 / 菜单 / 调色盘）压在背景之上。
@@ -876,11 +1146,7 @@ void EditorApp::buildUiTree() {
     modal_project_ = ui_modal_->addChild(std::make_unique<ProjectDialogPanel>(this));
     modal_settings_ = ui_modal_->addChild(std::make_unique<SettingsDialogPanel>(this));
     modal_about_ = ui_modal_->addChild(std::make_unique<AboutDialogPanel>(this));
-
-    // 对象化的面板节点（由核心 UiNode/UiPanel/UiControl 组合而成）。
-    terrain_panel_ = std::make_unique<TerrainSectionPanel>(this);
-    region_panel_ = std::make_unique<RegionSectionPanel>(this);
-    object_panel_ = std::make_unique<ObjectSectionPanel>(this);
+    modal_create_class_ = ui_modal_->addChild(std::make_unique<CreateClassDialogPanel>(this));
 }
 
 void EditorApp::drawUi() {
@@ -902,13 +1168,18 @@ void EditorApp::drawUi() {
     }
     if (tool_ != ToolMode::Object) sky_icon_hover_ = false;
 
+    // 只显示当前激活的工作台；顶栏始终可见。
+    if (main_workbench_) main_workbench_->visible = (active_workbench_ == WorkbenchKind::Main);
+    if (class_editor_workbench_) class_editor_workbench_->visible = (active_workbench_ == WorkbenchKind::ClassEditor);
+
     const bool modal_open = confirm_action_ != ConfirmAction::None || about_open_ || settings_open_ ||
-                            error_dialog_open_ || project_dialog_mode_ != ProjectDialogMode::None;
+                            error_dialog_open_ || project_dialog_mode_ != ProjectDialogMode::None || create_class_open_;
     if (modal_confirm_) modal_confirm_->visible = (confirm_action_ != ConfirmAction::None);
     if (modal_error_) modal_error_->visible = error_dialog_open_;
     if (modal_project_) modal_project_->visible = (project_dialog_mode_ != ProjectDialogMode::None);
     if (modal_settings_) modal_settings_->visible = settings_open_;
     if (modal_about_) modal_about_->visible = about_open_;
+    if (modal_create_class_) modal_create_class_->visible = create_class_open_;
 
     if (modal_open) {
         ui_.suppressInputForBackground();

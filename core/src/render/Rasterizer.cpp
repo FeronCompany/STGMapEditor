@@ -773,7 +773,20 @@ void Rasterizer::drawInstancedMesh(const Mesh& base_mesh, const std::vector<Mesh
     }
     // CPU 回退路径：逐实例烘焙顶点后按常规网格绘制。
     for (const MeshInstance& inst : instances) {
-        Mesh transformed = base_mesh.transformed(inst.position, inst.rotation, inst.scale);
+        Mesh transformed;
+        if (inst.use_model_matrix) {
+            transformed.vertices.resize(base_mesh.vertices.size());
+            transformed.indices = base_mesh.indices;
+            transformed.revision = base_mesh.revision;
+            for (size_t v = 0; v < base_mesh.vertices.size(); ++v) {
+                Vertex vertex = base_mesh.vertices[v];
+                vertex.position = inst.model_matrix.transformPoint(base_mesh.vertices[v].position);
+                vertex.normal = core::normalize(inst.model_matrix.transformVector(base_mesh.vertices[v].normal));
+                transformed.vertices[v] = vertex;
+            }
+        } else {
+            transformed = base_mesh.transformed(inst.position, inst.rotation, inst.scale);
+        }
         Material mat;
         mat.albedo = inst.albedo;
         mat.specular = inst.specular;

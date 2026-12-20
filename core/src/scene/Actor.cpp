@@ -26,6 +26,11 @@ Actor::~Actor() { clearComponents(); }
 
 const char* Actor::typeKey() const { return "actor"; }
 
+const char* Actor::effectiveTypeKey() const {
+    if (!runtime_type_key_.empty()) return runtime_type_key_.c_str();
+    return typeKey();
+}
+
 std::shared_ptr<Actor> Actor::clone() const {
     std::shared_ptr<Actor> copy = std::make_shared<Actor>();
     copyBaseInto(*copy);
@@ -35,11 +40,14 @@ std::shared_ptr<Actor> Actor::clone() const {
 void Actor::copyBaseInto(Actor& target) const {
     target.id_ = id_;
     target.name_ = name_;
+    target.runtime_type_key_ = runtime_type_key_;
+    target.script_class_name_ = script_class_name_;
     target.paused_ = paused_;
     target.position_ = position_;
     target.rotation_ = rotation_;
     target.scale_ = scale_;
     target.color_ = color_;
+    target.physics_ = physics_;
     target.clearComponents();
     std::vector<std::shared_ptr<Component>> cloned;
     cloned.reserve(components_.size());
@@ -133,6 +141,20 @@ bool Actor::removeComponent(Component* component) {
                                      }),
                       components_.end());
     return true;
+}
+
+Component* Actor::rootComponent() {
+    for (const std::shared_ptr<Component>& component : components_) {
+        if (component && component->parent() == nullptr) return component.get();
+    }
+    return nullptr;
+}
+
+const Component* Actor::rootComponent() const {
+    for (const std::shared_ptr<Component>& component : components_) {
+        if (component && component->parent() == nullptr) return component.get();
+    }
+    return nullptr;
 }
 
 void Actor::clearComponents() {

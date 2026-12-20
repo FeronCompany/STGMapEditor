@@ -40,6 +40,7 @@ const char* StaticMeshComponent::typeKey() const { return "static_mesh"; }
 
 std::shared_ptr<Component> StaticMeshComponent::clone() const {
     auto copy = std::make_shared<StaticMeshComponent>(mesh_);
+    copyBaseInto(*copy);
     copy->surface = surface;
     return copy;
 }

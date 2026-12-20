@@ -77,6 +77,22 @@ void appendTextChar(InputState& io, unsigned int ch) {
     }
 }
 
+// 把 UTF-16 宽字符串（IME 组合结果）按 Unicode 码点追加为 UTF-8 文本输入。
+void appendTextWide(InputState& io, const wchar_t* text, size_t count) {
+    if (!text) return;
+    for (size_t i = 0; i < count; ++i) {
+        unsigned int ch = static_cast<unsigned int>(text[i]);
+        if (ch >= 0xD800 && ch <= 0xDBFF && i + 1 < count) {
+            const unsigned int low = static_cast<unsigned int>(text[i + 1]);
+            if (low >= 0xDC00 && low <= 0xDFFF) {
+                ch = 0x10000u + ((ch - 0xD800u) << 10) + (low - 0xDC00u);
+                ++i;
+            }
+        }
+        appendTextChar(io, ch);
+    }
+}
+
 // 按当前文本光标位置设置输入法组合窗口与候选窗口，避免候选面板跑到屏幕左上角。
 void applyImeAnchor(HWND hwnd, const InputState& io) {
     if (!hwnd || !io.ime_active) return;
@@ -179,9 +195,31 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
                 appendTextChar(io, static_cast<unsigned int>(wparam & 0xFFFF));
                 return 0;
             }
-            case WM_IME_STARTCOMPOSITION:
+            case WM_IME_STARTCOMPOSITION: {
+                applyImeAnchor(hwnd, io);
+                break;
+            }
             case WM_IME_COMPOSITION: {
                 applyImeAnchor(hwnd, io);
+                // 中文/日文等输入法在候选确认后通过 GCS_RESULTSTR 给出 Unicode 结果字符串；
+                // 主动取出并转成 UTF-8，避免只依赖 WM_IME_CHAR 导致中文无法输入或乱码。
+                if (lparam & GCS_RESULTSTR) {
+                    HIMC himc = ImmGetContext(hwnd);
+                    if (himc) {
+                        const LONG bytes = ImmGetCompositionStringW(himc, GCS_RESULTSTR, nullptr, 0);
+                        if (bytes > 0) {
+                            std::wstring result(static_cast<size_t>(bytes / static_cast<LONG>(sizeof(wchar_t))), L'\0');
+                            const LONG copied =
+                                ImmGetCompositionStringW(himc, GCS_RESULTSTR, &result[0], bytes);
+                            if (copied > 0) {
+                                appendTextWide(io, result.data(),
+                                               static_cast<size_t>(copied) / sizeof(wchar_t));
+                            }
+                        }
+                        ImmReleaseContext(hwnd, himc);
+                    }
+                    return 0;
+                }
                 break;
             }
             case WM_IME_REQUEST: {

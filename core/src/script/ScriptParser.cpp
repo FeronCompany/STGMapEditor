@@ -32,10 +32,12 @@ enum class TokenKind {
     KwNew,
     KwReturn,
     KwThis,
+    KwSuper,
     KwLambda,
     KwTrue,
     KwFalse,
     KwNull,
+    Dollar,
     LBrace,
     RBrace,
     LParen,
@@ -43,6 +45,7 @@ enum class TokenKind {
     Comma,
     Semicolon,
     Dot,
+    Colon,
     ColonColon,
     Assign,
     Plus,
@@ -91,6 +94,7 @@ TokenKind keywordKind(const std::string& text) {
     if (text == "new") return TokenKind::KwNew;
     if (text == "return") return TokenKind::KwReturn;
     if (text == "this") return TokenKind::KwThis;
+    if (text == "super") return TokenKind::KwSuper;
     if (text == "lambda") return TokenKind::KwLambda;
     if (text == "true") return TokenKind::KwTrue;
     if (text == "false") return TokenKind::KwFalse;
@@ -254,6 +258,8 @@ private:
                 return Token{TokenKind::Comma, ",", loc};
             case ';':
                 return Token{TokenKind::Semicolon, ";", loc};
+            case '$':
+                return Token{TokenKind::Dollar, "$", loc};
             case '.':
                 return Token{TokenKind::Dot, ".", loc};
             case ':':
@@ -261,7 +267,7 @@ private:
                     advance();
                     return Token{TokenKind::ColonColon, "::", loc};
                 }
-                break;
+                return Token{TokenKind::Colon, ":", loc};
             case '+':
                 return Token{TokenKind::Plus, "+", loc};
             case '-':
@@ -479,9 +485,39 @@ private:
         std::unique_ptr<ClassDecl> klass = std::make_unique<ClassDecl>();
         klass->name = name.text;
         klass->loc = name.loc;
+        // 单继承：class A : Base 或 class A : package::Base。
+        if (match(TokenKind::Colon)) {
+            const Token& base_first = expect(TokenKind::Identifier, "base class name after ':'");
+            if (match(TokenKind::ColonColon)) {
+                const Token& base_second = expect(TokenKind::Identifier, "base class name after '::'");
+                klass->base_qualifier = base_first.text;
+                klass->base_name = base_second.text;
+            } else {
+                klass->base_name = base_first.text;
+            }
+            if (check(TokenKind::Comma)) {
+                throw ScriptError(peek().loc, "multiple inheritance is not supported");
+            }
+        }
         expect(TokenKind::LBrace, "'{' after class name");
         while (!check(TokenKind::RBrace)) {
             if (check(TokenKind::End)) throw ScriptError(peek().loc, "unterminated class body");
+            // 编辑器类数据块：pdclass { ... } 直接写在 class 内；运行时忽略，由编辑器解析。
+            if (check(TokenKind::Identifier) && peek().text == "pdclass" && peek(1).kind == TokenKind::LBrace) {
+                advance();
+                advance();
+                int depth = 1;
+                while (depth > 0) {
+                    if (check(TokenKind::End)) throw ScriptError(peek().loc, "unterminated pdclass block");
+                    if (check(TokenKind::LBrace)) {
+                        ++depth;
+                    } else if (check(TokenKind::RBrace)) {
+                        --depth;
+                    }
+                    advance();
+                }
+                continue;
+            }
             if (check(TokenKind::KwVar) && peek(1).kind == TokenKind::Identifier &&
                 peek(2).kind == TokenKind::LParen) {
                 std::unique_ptr<FunctionDecl> method = parseFunction(true);
@@ -501,9 +537,86 @@ private:
                         throw ScriptError(field_name.loc, "duplicate field '" + field_name.text + "'");
                     }
                 }
+                for (const std::unique_ptr<FunctionDecl>& existing_method : klass->methods) {
+                    if (existing_method && existing_method->name == field_name.text) {
+                        throw ScriptError(field_name.loc, "member '" + field_name.text + "' conflicts with method");
+                    }
+                }
                 FieldDecl field;
                 field.name = field_name.text;
                 field.loc = keyword.loc;
+                if (match(TokenKind::Assign)) field.initializer = parseExpression();
+                expect(TokenKind::Semicolon, "';' after field declaration");
+                klass->fields.push_back(std::move(field));
+                continue;
+            }
+            // 类成员参数初始化（嵌套属性）：owner.member = value; 例如 static_mesh_1.offset = { 0, 0, 0 };
+            if (check(TokenKind::Identifier) && peek(1).kind == TokenKind::Dot &&
+                peek(2).kind == TokenKind::Identifier && peek(3).kind == TokenKind::Assign) {
+                const Token& owner = advance();
+                advance();  // '.'
+                const Token& member = expect(TokenKind::Identifier, "member property name");
+                const std::string field_name = owner.text + "." + member.text;
+                advance();  // '='
+                for (const FieldDecl& existing : klass->fields) {
+                    if (existing.name == field_name) {
+                        throw ScriptError(owner.loc, "duplicate field '" + field_name + "'");
+                    }
+                }
+                for (const std::unique_ptr<FunctionDecl>& existing_method : klass->methods) {
+                    if (existing_method && existing_method->name == field_name) {
+                        throw ScriptError(owner.loc, "member '" + field_name + "' conflicts with method");
+                    }
+                }
+                FieldDecl field;
+                field.name = field_name;
+                field.loc = owner.loc;
+                field.initializer = parseExpression();
+                expect(TokenKind::Semicolon, "';' after member initializer");
+                klass->fields.push_back(std::move(field));
+                continue;
+            }
+            // 类成员参数初始化：name = value; / name = { a, b, c, d };
+            if (check(TokenKind::Identifier) && peek(1).kind == TokenKind::Assign) {
+                const Token& field_name = advance();
+                advance();  // '='
+                for (const FieldDecl& existing : klass->fields) {
+                    if (existing.name == field_name.text) {
+                        throw ScriptError(field_name.loc, "duplicate field '" + field_name.text + "'");
+                    }
+                }
+                for (const std::unique_ptr<FunctionDecl>& existing_method : klass->methods) {
+                    if (existing_method && existing_method->name == field_name.text) {
+                        throw ScriptError(field_name.loc, "member '" + field_name.text + "' conflicts with method");
+                    }
+                }
+                FieldDecl field;
+                field.name = field_name.text;
+                field.loc = field_name.loc;
+                field.initializer = parseExpression();
+                expect(TokenKind::Semicolon, "';' after member initializer");
+                klass->fields.push_back(std::move(field));
+                continue;
+            }
+            // pdclass 强类型字段声明：TypeName fieldName;（如 StaticMeshComponent static_mesh_1;）
+            if (check(TokenKind::Identifier) && peek(1).kind == TokenKind::Identifier &&
+                (peek(2).kind == TokenKind::Semicolon || peek(2).kind == TokenKind::Assign)) {
+                const Token& type_token = advance();
+                const Token& field_name = expect(TokenKind::Identifier, "field name");
+                for (const FieldDecl& existing : klass->fields) {
+                    if (existing.name == field_name.text) {
+                        throw ScriptError(field_name.loc, "duplicate field '" + field_name.text + "'");
+                    }
+                }
+                for (const std::unique_ptr<FunctionDecl>& existing_method : klass->methods) {
+                    if (existing_method && existing_method->name == field_name.text) {
+                        throw ScriptError(field_name.loc, "member '" + field_name.text + "' conflicts with method");
+                    }
+                }
+                FieldDecl field;
+                field.name = field_name.text;
+                field.declared_type = type_token.text;
+                field.loc = type_token.loc;
                 if (match(TokenKind::Assign)) field.initializer = parseExpression();
                 expect(TokenKind::Semicolon, "';' after field declaration");
                 klass->fields.push_back(std::move(field));
@@ -712,6 +825,12 @@ private:
             expr->name = "this";
             return expr;
         }
+        if (check(TokenKind::KwSuper)) {
+            const Token& token = advance();
+            std::unique_ptr<Expr> expr = std::make_unique<Expr>(ExprKind::Identifier, token.loc);
+            expr->name = "super";
+            return expr;
+        }
         if (check(TokenKind::KwLambda)) {
             const Token& keyword = advance();
             std::shared_ptr<LambdaDecl> lambda = std::make_shared<LambdaDecl>();
@@ -730,6 +849,16 @@ private:
             const Token& name = expect(TokenKind::Identifier, "system function name after '::'");
             std::unique_ptr<Expr> expr = std::make_unique<Expr>(ExprKind::Qualified, scope.loc);
             expr->system_qualified = true;
+            expr->name = name.text;
+            return expr;
+        }
+        if (check(TokenKind::Dollar)) {
+            // 父类作用域调用：$::method(...)（父脚本类方法或父 C++ 类原生方法）。
+            const Token& dollar = advance();
+            expect(TokenKind::ColonColon, "'::' after '$'");
+            const Token& name = expect(TokenKind::Identifier, "parent function name after '$::'");
+            std::unique_ptr<Expr> expr = std::make_unique<Expr>(ExprKind::Qualified, dollar.loc);
+            expr->qualifier = "$";
             expr->name = name.text;
             return expr;
         }
@@ -761,6 +890,23 @@ private:
                 parseArgumentList(&expr->arguments);
                 expect(TokenKind::RParen, "')' after constructor arguments");
             }
+            return expr;
+        }
+        if (check(TokenKind::LBrace)) {
+            // 类成员初始化用列表字面量：{ xxx, yyy, zzz, ooo }。
+            const Token& brace = advance();
+            std::unique_ptr<Expr> expr = std::make_unique<Expr>(ExprKind::ArrayLiteral, brace.loc);
+            if (!check(TokenKind::RBrace)) {
+                while (true) {
+                    expr->arguments.push_back(parseExpression());
+                    if (match(TokenKind::Comma)) {
+                        if (check(TokenKind::RBrace)) break;
+                        continue;
+                    }
+                    break;
+                }
+            }
+            expect(TokenKind::RBrace, "'}' after list initializer");
             return expr;
         }
         if (check(TokenKind::LParen)) {

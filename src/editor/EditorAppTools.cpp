@@ -1,4 +1,7 @@
 #include "app/EditorApp.h"
+#include "scene/ActorClasses.h"
+#include "editor/ProjectModule.h"
+#include "workbench/ClassEditorWorkbench.h"
 
 #include <algorithm>
 #include <cmath>
@@ -6,11 +9,13 @@
 #include <chrono>
 #include <fstream>
 #include <locale>
+#include <memory>
 #include <string>
 
 #include "render/Image.h"
 #include "diagnostics/Log.h"
 #include "app/EditorFormat.h"
+#include "editor/EditorActors.h"
 
 namespace cec {
 namespace editor {
@@ -97,6 +102,55 @@ void EditorApp::handleObjectTool() {
                     light.radius = radius;
                     setStatus(trf(Str::StatusLightRadius, selected_light_ + 1, static_cast<double>(radius)));
                 }
+            }
+        }
+        return;
+    }
+
+    // 正在直接拖动方向手柄：按鼠标位移在相机平面内旋转方向，拖动时阴影立即更新。
+    if (light_direction_drag_) {
+        if (!m.left) {
+            light_direction_drag_ = false;
+            if (!light_direction_drag_moved_) {
+                // 单击不拖动：沿用原行为，切到方向轴模式。
+                light_axes_hidden_ = true;
+            }
+            light_direction_drag_moved_ = false;
+            light_direction_drag_undo_ = false;
+            return;
+        }
+        const float dx = static_cast<float>(m.x - light_direction_drag_x_);
+        const float dy = static_cast<float>(m.y - light_direction_drag_y_);
+        if (!light_direction_drag_moved_ && std::fabs(dx) + std::fabs(dy) <= 2.0f) return;
+        if (selected_light_ < 0 || selected_light_ >= light_count) return;
+        core::Light& light = world_.lights()[static_cast<size_t>(selected_light_)];
+        if (light.type == core::LightType::Point) return;
+        if (!light_direction_drag_moved_) {
+            if (!light_direction_drag_undo_) {
+                pushUndo(Str::UndoTransformLight);
+                light_direction_drag_undo_ = true;
+            }
+            light_direction_drag_moved_ = true;
+        }
+        const core::Vec3 forward = core::normalize(camera_.target - camera_.position());
+        core::Vec3 right = core::cross(forward, core::Vec3(0.0f, 1.0f, 0.0f));
+        if (core::length(right) < 1e-4f) right = core::Vec3(1.0f, 0.0f, 0.0f);
+        right = core::normalize(right);
+        const core::Vec3 up = core::normalize(core::cross(right, forward));
+        auto rotateAxis = [](const core::Vec3& v, const core::Vec3& axis, float angle) {
+            const float c = std::cos(angle), s = std::sin(angle);
+            return v * c + core::cross(axis, v) * s + axis * (core::dot(axis, v) * (1.0f - c));
+        };
+        const float k = 0.008f;
+        core::Vec3 dir = rotateAxis(light_direction_drag_start_, up, -dx * k);
+        dir = rotateAxis(dir, right, -dy * k);
+        if (core::length(dir) > 1e-5f) {
+            dir = core::normalize(dir);
+            const core::Vec3 old = light.direction;
+            light.direction = dir;
+            if (core::length(dir - old) > 1e-5f) {
+                setStatus(trf(Str::StatusLightDirection, selected_light_ + 1, static_cast<double>(dir.x),
+                              static_cast<double>(dir.y), static_cast<double>(dir.z)));
             }
         }
         return;
@@ -194,6 +248,7 @@ void EditorApp::handleObjectTool() {
             dragging_light_ = false;
             light_drag_active_ = false;
             object_category_ = ObjectCategory::Light;
+            openParamPanel();
             setStatus(tr(Str::StatusSkySelected));
             return;
         }
@@ -222,22 +277,33 @@ void EditorApp::handleObjectTool() {
                 dragging_object_ = false;
                 dragging_light_ = false;
                 light_drag_active_ = false;
-                // 太阳参数面板在光源分类下展示。
+                // 太阳参数面板在光源分类下展示，并自动切到参数面板。
                 object_category_ = ObjectCategory::Light;
-                const core::Vec3 dir = world_.sun().direction;
+                openParamPanel();
+                const core::Vec3 dir = core::axisVectorFromInternal(axisMode(), world_.sun().direction);
                 setStatus(trf(Str::StatusSunDirection, static_cast<double>(dir.x), static_cast<double>(dir.y),
                               static_cast<double>(dir.z)));
                 return;
             }
         }
-        // 方向柄激活前点击方向柄会切换到方向编辑模式；激活后该位置由 XYZ 轴接管交互。
+        // 方向柄：按下后可直接拖动旋转；单击不拖动时再切到 XYZ 轴模式。
         if (!light_axes_hidden_ && selected_light_ >= 0 && selected_light_ < light_count) {
             float hx = 0.0f, hy = 0.0f;
             if (lightDirectionHandleScreen(&hx, &hy)) {
                 const float dx = static_cast<float>(canvas_x) - hx;
                 const float dy = static_cast<float>(canvas_y) - hy;
                 if (dx * dx + dy * dy <= 14.0f * 14.0f) {
-                    light_axes_hidden_ = true;
+                    const core::Light& light = world_.lights()[static_cast<size_t>(selected_light_)];
+                    if (light.type == core::LightType::Point) {
+                        light_axes_hidden_ = true;
+                        return;
+                    }
+                    light_direction_drag_ = true;
+                    light_direction_drag_moved_ = false;
+                    light_direction_drag_undo_ = false;
+                    light_direction_drag_x_ = m.x;
+                    light_direction_drag_y_ = m.y;
+                    light_direction_drag_start_ = light.direction;
                     return;
                 }
             }
@@ -275,6 +341,7 @@ void EditorApp::handleObjectTool() {
             sky_selected_ = false;
             sun_direction_active_ = false;
             object_category_ = ObjectCategory::Light;
+            openParamPanel();
             light_axes_hidden_ = false;
             if (transform_mode_ == TransformMode::Scale) transform_mode_ = TransformMode::Move;
             dragging_light_ = false;
@@ -294,6 +361,7 @@ void EditorApp::handleObjectTool() {
             sun_drag_ring_ = -1;
             sun_hover_ring_ = -1;
             object_category_ = ObjectCategory::Light;
+            openParamPanel();
             light_axes_hidden_ = false;
             if (transform_mode_ == TransformMode::Scale) transform_mode_ = TransformMode::Move;
             dragging_light_ = true;
@@ -319,6 +387,7 @@ void EditorApp::handleObjectTool() {
             sun_hover_ring_ = -1;
             light_axes_hidden_ = false;
             if (object_category_ == ObjectCategory::Light) object_category_ = ObjectCategory::Basic;
+            openParamPanel();
             core::Actor* obj = world_.findActor(picked);
             if (obj && hover_valid_) {
                 dragging_object_ = true;
@@ -327,7 +396,26 @@ void EditorApp::handleObjectTool() {
             }
             setStatus(trf(Str::StatusObjectSelected, picked));
         } else if (hover_valid_ && place_enabled_) {
-            if (object_category_ == ObjectCategory::Light) {
+            if (!place_custom_class_key_.empty()) {
+                pushUndo(Str::UndoPlaceObject);
+                std::shared_ptr<core::Actor> actor = createActorForClass(place_custom_class_key_);
+                if (!actor) actor = std::make_shared<core::Actor>();
+                actor->setRotation(core::Vec3(0.0f, place_rotation_y_, 0.0f));
+                const core::Aabb bounds = world_.objectBounds(*actor);
+                const core::Vec3 position = hover_point_ + core::Vec3(0.0f, -bounds.min.y * actor->scale().y, 0.0f);
+                actor->setPosition(position);
+                core::Actor& placed_actor = world_.addActor(actor);
+                const core::ActorClassInfo* info = core::findActorClass(place_custom_class_key_);
+                const std::string label = info ? info->display_name : place_custom_class_key_;
+                selected_object_id_ = placed_actor.id();
+                selected_light_ = -1;
+                sun_selected_ = false;
+                sky_selected_ = false;
+                sun_direction_active_ = false;
+                dragging_object_ = false;
+                openParamPanel();
+                setStatus(trf(Str::StatusObjectPlaced, label.c_str(), placed_actor.id()));
+            } else if (object_category_ == ObjectCategory::Light) {
                 pushUndo(Str::UndoAddLight);
                 world_.addLight(place_light_type_, lightPlacementPosition());
                 selected_light_ = static_cast<int>(world_.lights().size()) - 1;
@@ -338,21 +426,34 @@ void EditorApp::handleObjectTool() {
                 light_axes_hidden_ = false;
                 dragging_light_ = false;
                 light_drag_active_ = false;
+                openParamPanel();
                 setStatus(trf(Str::StatusLightAdded, selected_light_ + 1));
             } else {
                 pushUndo(Str::UndoPlaceObject);
                 core::Vec3 position = hover_point_ + core::Vec3(0.0f, place_size_ * 0.5f, 0.0f);
-                core::Actor& obj = world_.spawnPrimitive(place_kind_, position);
-                obj.setScale(core::Vec3(place_size_));
-                obj.setRotation(core::Vec3(0.0f, place_rotation_y_, 0.0f));
-                obj.setColor(core::Vec3(0.82f, 0.80f, 0.78f));
-                selected_object_id_ = obj.id();
+                const char* placed_label = primitiveLabel(static_cast<int>(place_kind_));
+                core::Actor* placed_actor = nullptr;
+                if (place_collision_volume_) {
+                    auto volume = std::make_shared<CollisionVolume>(position);
+                    volume->setScale(core::Vec3(place_size_));
+                    volume->setRotation(core::Vec3(0.0f, place_rotation_y_, 0.0f));
+                    placed_actor = &world_.addActor(volume);
+                    placed_label = tr(Str::PrimitiveCollisionVolume);
+                } else {
+                    auto geometry = std::make_shared<BaseGeometry>(place_kind_, position);
+                    geometry->setScale(core::Vec3(place_size_));
+                    geometry->setRotation(core::Vec3(0.0f, place_rotation_y_, 0.0f));
+                    geometry->setColor(core::Vec3(0.82f, 0.80f, 0.78f));
+                    placed_actor = &world_.addActor(geometry);
+                }
+                selected_object_id_ = placed_actor->id();
                 selected_light_ = -1;
                 sun_selected_ = false;
                 sky_selected_ = false;
                 sun_direction_active_ = false;
                 dragging_object_ = false;
-                setStatus(trf(Str::StatusObjectPlaced, primitiveLabel(static_cast<int>(place_kind_)), obj.id()));
+                openParamPanel();
+                setStatus(trf(Str::StatusObjectPlaced, placed_label, placed_actor->id()));
             }
         } else {
             // 左键点空地：取消所有选中（物体/光源/太阳/天空），并退出太阳方向编辑。
@@ -368,6 +469,8 @@ void EditorApp::handleObjectTool() {
             if (place_enabled_) {
                 // 左键取消放置模式（原先由右键触发）。
                 place_enabled_ = false;
+                place_collision_volume_ = false;
+                place_custom_class_key_.clear();
                 setStatus(tr(Str::StatusPlacementCancelled));
             }
         }
@@ -454,7 +557,7 @@ int EditorApp::pickHoverObject(int canvas_x, int canvas_y) const {
     return best_id;
 }
 
-void EditorApp::pushUndo(Str label) {
+EditorApp::Snapshot EditorApp::captureHistorySnapshot(Str label, SnapshotKind kind) const {
     Snapshot snapshot;
     snapshot.heights = world_.terrain().heights();
     snapshot.cells = world_.regions().cells();
@@ -463,34 +566,70 @@ void EditorApp::pushUndo(Str label) {
     snapshot.sun = world_.sun();
     snapshot.sky = world_.sky();
     snapshot.label = label;
+    snapshot.kind = kind;
+    if (kind == SnapshotKind::ClassEditor && class_editor_workbench_ && class_editor_workbench_->template_actor_) {
+        snapshot.has_class_editor = true;
+        ClassEditorWorkbench* wb = class_editor_workbench_;
+        snapshot.class_editor_type_key = wb->class_type_key_;
+        snapshot.class_editor_class_name = wb->class_name_;
+        snapshot.class_editor_source = wb->class_source_;
+        snapshot.class_editor_read_only = wb->editor_read_only_;
+        snapshot.class_editor_base_display = wb->base_class_display_;
+        snapshot.class_editor_template = wb->template_actor_->clone();
+        const std::vector<std::shared_ptr<core::Component>>& components = wb->template_actor_->components();
+        for (size_t i = 0; i < components.size(); ++i) {
+            if (std::find(wb->inherited_components_.begin(), wb->inherited_components_.end(), components[i].get()) !=
+                wb->inherited_components_.end()) {
+                snapshot.class_editor_inherited_indices.push_back(static_cast<int>(i));
+            }
+            if (components[i].get() == wb->selected_component_) {
+                snapshot.class_editor_selected_index = static_cast<int>(i);
+            }
+        }
+    }
+    return snapshot;
+}
+
+void EditorApp::pushUndo(Str label) {
+    Snapshot snapshot = captureHistorySnapshot(label, SnapshotKind::World);
+    redo_stack_.clear();
     undo_stack_.push_back(std::move(snapshot));
-    if (undo_stack_.size() > 24) undo_stack_.erase(undo_stack_.begin());
+    if (undo_stack_.size() > kUndoHistoryLimit) undo_stack_.erase(undo_stack_.begin());
+}
+
+void EditorApp::pushClassEditorUndo(Str label) {
+    if (!class_editor_workbench_ || !class_editor_workbench_->template_actor_) return;
+    const bool pointer_down = input_.mouse.left;
+    const unsigned long long gesture = pointer_down ? class_undo_gesture_ : 0;
+    if (gesture != 0 && !undo_stack_.empty()) {
+        const Snapshot& last = undo_stack_.back();
+        if (last.kind == SnapshotKind::ClassEditor && last.label == label &&
+            last.class_editor_gesture == gesture &&
+            last.class_editor_type_key == class_editor_workbench_->class_type_key_) {
+            return;  // 连续拖动同一属性只记录一步撤销
+        }
+    }
+    Snapshot snapshot = captureHistorySnapshot(label, SnapshotKind::ClassEditor);
+    snapshot.class_editor_gesture = gesture;
+    redo_stack_.clear();
+    undo_stack_.push_back(std::move(snapshot));
+    if (undo_stack_.size() > kUndoHistoryLimit) undo_stack_.erase(undo_stack_.begin());
 }
 
 void EditorApp::pushUndoWithSun(Str label, const core::DirectionalLight& sun) {
-    Snapshot snapshot;
-    snapshot.heights = world_.terrain().heights();
-    snapshot.cells = world_.regions().cells();
-    snapshot.actors = world_.cloneActors();
-    snapshot.lights = world_.lights();
+    Snapshot snapshot = captureHistorySnapshot(label, SnapshotKind::World);
     snapshot.sun = sun;
-    snapshot.sky = world_.sky();
-    snapshot.label = label;
+    redo_stack_.clear();
     undo_stack_.push_back(std::move(snapshot));
-    if (undo_stack_.size() > 24) undo_stack_.erase(undo_stack_.begin());
+    if (undo_stack_.size() > kUndoHistoryLimit) undo_stack_.erase(undo_stack_.begin());
 }
 
 void EditorApp::pushUndoWithSky(Str label, const core::SkyEffect& sky) {
-    Snapshot snapshot;
-    snapshot.heights = world_.terrain().heights();
-    snapshot.cells = world_.regions().cells();
-    snapshot.actors = world_.cloneActors();
-    snapshot.lights = world_.lights();
-    snapshot.sun = world_.sun();
+    Snapshot snapshot = captureHistorySnapshot(label, SnapshotKind::World);
     snapshot.sky = sky;
-    snapshot.label = label;
+    redo_stack_.clear();
     undo_stack_.push_back(std::move(snapshot));
-    if (undo_stack_.size() > 24) undo_stack_.erase(undo_stack_.begin());
+    if (undo_stack_.size() > kUndoHistoryLimit) undo_stack_.erase(undo_stack_.begin());
 }
 
 void EditorApp::pollSunUndo() {
@@ -532,16 +671,10 @@ void EditorApp::pollSkyUndo() {
     sky_last_state_ = world_.sky();
 }
 
-void EditorApp::undo() {
-    if (undo_stack_.empty()) {
-        setStatus(tr(Str::StatusNothingToUndo));
-        return;
-    }
-    Snapshot snapshot = undo_stack_.back();
-    undo_stack_.pop_back();
+bool EditorApp::restoreHistorySnapshot(const Snapshot& snapshot) {
     world_.terrain().setHeights(snapshot.heights);
     world_.regions().setCells(snapshot.cells);
-    world_.actors() = std::move(snapshot.actors);
+    world_.actors() = snapshot.actors;
     world_.lights() = snapshot.lights;
     if (selected_object_id_ != 0 && world_.findActor(selected_object_id_) == nullptr) selected_object_id_ = 0;
     if (selected_light_ >= static_cast<int>(world_.lights().size())) selected_light_ = -1;
@@ -553,8 +686,95 @@ void EditorApp::undo() {
     world_.sky() = snapshot.sky;
     sky_last_state_ = world_.sky();
     sky_change_active_ = false;
+
+    bool restored_class_editor = false;
+    if (snapshot.has_class_editor && snapshot.class_editor_template && class_editor_workbench_) {
+        ClassEditorWorkbench* wb = class_editor_workbench_;
+        wb->template_actor_ = snapshot.class_editor_template->clone();
+        if (wb->template_actor_) {
+            wb->template_actor_->setId(0);
+            wb->template_actor_->setRotation(core::Vec3(0.0f));
+        }
+        wb->class_type_key_ = snapshot.class_editor_type_key;
+        wb->class_name_ = snapshot.class_editor_class_name;
+        wb->class_source_ = snapshot.class_editor_source;
+        wb->editor_read_only_ = snapshot.class_editor_read_only;
+        wb->base_class_display_ = snapshot.class_editor_base_display;
+        wb->inherited_components_.clear();
+        wb->scroll_component_ = nullptr;
+        wb->component_scroll_ = 0.0f;
+        wb->basic_scroll_ = 0.0f;
+        wb->context_menu_open_ = false;
+        wb->context_submenu_open_ = false;
+        wb->context_root_ = false;
+        wb->context_component_ = nullptr;
+        wb->drag_source_ = nullptr;
+        wb->drag_active_ = false;
+        wb->component_drag_active_ = false;
+        wb->component_drag_undo_recorded_ = false;
+        wb->component_drag_handle_ = kGizmoHandleNone;
+        wb->component_gizmo_hover_ = -1;
+        wb->component_gizmo_drag_ = TransformGizmoDragState();
+        const std::vector<std::shared_ptr<core::Component>>& components =
+            wb->template_actor_ ? wb->template_actor_->components() : std::vector<std::shared_ptr<core::Component>>();
+        for (int index : snapshot.class_editor_inherited_indices) {
+            if (index >= 0 && index < static_cast<int>(components.size()) && components[static_cast<size_t>(index)]) {
+                wb->inherited_components_.push_back(components[static_cast<size_t>(index)].get());
+            }
+        }
+        wb->selected_component_ = nullptr;
+        if (snapshot.class_editor_selected_index >= 0 &&
+            snapshot.class_editor_selected_index < static_cast<int>(components.size())) {
+            wb->selected_component_ = components[static_cast<size_t>(snapshot.class_editor_selected_index)].get();
+        }
+        wb->component_drag_parent_inverse_linear_ = core::Mat4();
+        wb->syncComponentEditor();
+        wb->updatePreviewBounds(false);
+        restored_class_editor = true;
+    }
+    return restored_class_editor;
+}
+
+void EditorApp::undo() {
+    if (undo_stack_.empty()) {
+        setStatus(tr(Str::StatusNothingToUndo));
+        return;
+    }
+    Snapshot snapshot = std::move(undo_stack_.back());
+    undo_stack_.pop_back();
+    Snapshot redo_snapshot = captureHistorySnapshot(snapshot.label, snapshot.kind);
+    redo_stack_.push_back(std::move(redo_snapshot));
+    if (redo_stack_.size() > kUndoHistoryLimit) redo_stack_.erase(redo_stack_.begin());
+    const bool restored_class =
+        restoreHistorySnapshot(snapshot);
     setStatus(trf(Str::StatusUndone, tr(snapshot.label)));
     LOG_FILE_INFO("undo {}", tr(snapshot.label));
+
+    // 在其它工作台撤销类编辑器操作时，把恢复后的类模板重新写回脚本并同步到地图实例。
+    if (restored_class && snapshot.kind == SnapshotKind::ClassEditor &&
+        active_workbench_ != WorkbenchKind::ClassEditor && class_editor_workbench_) {
+        class_editor_workbench_->persistClassData();
+    }
+}
+
+void EditorApp::redo() {
+    if (redo_stack_.empty()) {
+        setStatus(tr(Str::StatusNothingToRedo));
+        return;
+    }
+    Snapshot snapshot = std::move(redo_stack_.back());
+    redo_stack_.pop_back();
+    Snapshot undo_snapshot = captureHistorySnapshot(snapshot.label, snapshot.kind);
+    undo_stack_.push_back(std::move(undo_snapshot));
+    if (undo_stack_.size() > kUndoHistoryLimit) undo_stack_.erase(undo_stack_.begin());
+    const bool restored_class = restoreHistorySnapshot(snapshot);
+    setStatus(trf(Str::StatusRedone, tr(snapshot.label)));
+    LOG_FILE_INFO("redo {}", tr(snapshot.label));
+
+    if (restored_class && snapshot.kind == SnapshotKind::ClassEditor &&
+        active_workbench_ != WorkbenchKind::ClassEditor && class_editor_workbench_) {
+        class_editor_workbench_->persistClassData();
+    }
 }
 
 void EditorApp::exportRenderStats() {

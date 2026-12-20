@@ -7,6 +7,7 @@
 #include <string>
 
 #include "diagnostics/Log.h"
+#include "editor/ProjectModule.h"
 
 namespace cec {
 namespace editor {
@@ -94,11 +95,21 @@ int EditorApp::nativeMoveActorSimple(core::ScriptCallContext& context) {
         return context.fail("MoveActorSimple argument count is invalid");
     }
     if (!actor) return context.fail("MoveActorSimple has no actor to move");
+    // 脚本坐标采用项目当前坐标轴约定，进入引擎前转换为内部规范坐标。
+    target = core::axisVectorToInternal(axisMode(), target);
     if (world_.moveActorSimple(actor->id(), target, speed, stop_on_obstacle) != 0) {
         return context.fail("MoveActorSimple failed to start movement");
     }
     context.result = core::ScriptValue(true);
     return 0;
+}
+
+int EditorApp::nativeApplyImpulse(core::ScriptCallContext& context) {
+    return scriptApplyImpulse(world_, axisMode(), context);
+}
+
+int EditorApp::nativeApplyImpulseWithDirection(core::ScriptCallContext& context) {
+    return scriptApplyImpulseWithDirection(world_, axisMode(), context);
 }
 
 int EditorApp::startPlaySession() {
@@ -160,6 +171,14 @@ void EditorApp::endRunSession() {
     if (run_mode_ == RunMode::None) return;
     const RunMode previous_mode = run_mode_;
     session_script_.setPaused(false);
+    // 先调用脚本类 Actor 的 destroy()，再销毁地图脚本解释器与恢复场景快照。
+    for (const SessionScriptActor& entry : session_script_actors_) {
+        if (!entry.instance.isObject()) continue;
+        if (session_script_.interpreter().callClassMethod(entry.instance, "destroy") != 0) {
+            LOG_FILE_ERROR("script actor destroy failed: {}", session_script_.interpreter().lastError());
+        }
+    }
+    session_script_actors_.clear();
     if (session_script_.destroy() != 0) {
         LOG_FILE_ERROR("map script destroy failed: {}", session_script_.lastError());
     }
@@ -221,20 +240,69 @@ void EditorApp::resetDebugSettings() {
     screen_log_colors_[3] = core::Vec3(255.0f / 255.0f, 104.0f / 255.0f, 104.0f / 255.0f);
 }
 
+void EditorApp::bindSessionScriptActors() {
+    session_script_actors_.clear();
+    core::ScriptInterpreter& interpreter = session_script_.interpreter();
+    for (const std::shared_ptr<core::Actor>& actor : world_.actors()) {
+        if (!actor) continue;
+        const std::string class_name = actor->scriptClassName();
+        if (class_name.empty()) continue;
+        if (!interpreter.hasClass(class_name)) {
+            LOG_FILE_WARN("script class '{}' not loaded for actor '{}'", class_name, actor->name());
+            continue;
+        }
+        core::ScriptValue instance;
+        if (interpreter.createClassInstance(class_name, actor.get(), "Actor", &instance) != 0) {
+            LOG_FILE_ERROR("script class '{}' bind failed: {}", class_name, interpreter.lastError());
+            continue;
+        }
+        session_script_actors_.push_back(SessionScriptActor{actor.get(), instance});
+        // 编辑器侧创建/类模板初始化已执行过 init() 并序列化组件；
+        // 场景中已有组件时不再重复 init，否则旧场景（无组件）在运行时补执行 init 生成组件。
+        if (actor->components().empty() && interpreter.callClassMethod(instance, "init") != 0) {
+            LOG_FILE_ERROR("script class '{}' init failed: {}", class_name, interpreter.lastError());
+        }
+    }
+}
+
+void EditorApp::callSessionActorHook(const char* hook_name) {
+    if (!hook_name) return;
+    core::ScriptInterpreter& interpreter = session_script_.interpreter();
+    for (const SessionScriptActor& entry : session_script_actors_) {
+        if (!entry.instance.isObject()) continue;
+        if (interpreter.callClassMethod(entry.instance, hook_name) != 0) {
+            LOG_FILE_ERROR("script actor hook '{}' failed: {}", hook_name, interpreter.lastError());
+        }
+    }
+}
+
 void EditorApp::startSessionMapScript() {
     if (project_path_.empty() || project_.maps().empty()) return;
     const int index = std::max(
         0, std::min(project_.activeMap(), static_cast<int>(project_.maps().size()) - 1));
     const std::string map_file = project_.maps()[static_cast<size_t>(index)].resource_path;
     if (map_file.empty()) return;
-    const std::filesystem::path script_dir = std::filesystem::u8path(project_path_).parent_path() / "script";
+    const std::string script_rel = project_.scriptDirectory().empty() ? std::string("script")
+                                                                      : project_.scriptDirectory();
+    const std::filesystem::path script_dir =
+        std::filesystem::u8path(project_path_).parent_path() / std::filesystem::u8path(script_rel);
     if (session_script_.setScriptDirectory(script_dir.u8string()) != 0) {
         LOG_FILE_ERROR("map script setup failed: {}", session_script_.lastError());
         return;
     }
-    if (session_script_.startMap(map_file) != 0) {
-        LOG_FILE_ERROR("map script failed: {}", session_script_.lastError());
+    if (session_script_.loadForMap(map_file) != 0) {
+        LOG_FILE_ERROR("map script load failed: {}", session_script_.lastError());
+        return;
     }
+    // 1. 绑定脚本类 Actor 并执行 init()（父类 C++ 方法可通过 $:: 调用）。
+    bindSessionScriptActors();
+    // 2. 执行地图脚本 initMap()；3. gameStart()；4. 脚本类 Actor 的 onGameStart()。
+    if (session_script_.initMap() != 0) {
+        LOG_FILE_ERROR("map script initMap failed: {}", session_script_.lastError());
+    } else if (session_script_.gameStart() != 0) {
+        LOG_FILE_ERROR("map script gameStart failed: {}", session_script_.lastError());
+    }
+    callSessionActorHook("onGameStart");
 }
 
 void EditorApp::restoreSessionSnapshot() {

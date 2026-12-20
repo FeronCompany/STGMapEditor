@@ -32,7 +32,7 @@ private:
 
 struct LambdaDecl;
 
-enum class ExprKind { Literal, Identifier, Qualified, Unary, Binary, Call, Member, New, Lambda };
+enum class ExprKind { Literal, Identifier, Qualified, Unary, Binary, Call, Member, New, Lambda, ArrayLiteral };
 
 struct Expr {
     Expr(ExprKind expr_kind, const SourceLoc& expr_loc) : kind(expr_kind), loc(expr_loc) {}
@@ -87,6 +87,9 @@ struct LambdaDecl {
 
 struct FieldDecl {
     std::string name;
+    // 可选的显式类型声明（如 `StaticMeshComponent static_mesh_1;`）；
+    // 传统 `var name` 字段该字段为空。
+    std::string declared_type;
     SourceLoc loc;
     ExprPtr initializer;
 };
@@ -94,6 +97,9 @@ struct FieldDecl {
 struct ClassDecl {
     std::string name;
     SourceLoc loc;
+    // 可选单继承基类：base_name 可为脚本类或 C++ 类；base_qualifier 为包名限定。
+    std::string base_qualifier;
+    std::string base_name;
     std::vector<FieldDecl> fields;
     std::vector<std::unique_ptr<FunctionDecl>> methods;
 };

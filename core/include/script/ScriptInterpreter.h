@@ -12,7 +12,20 @@
 namespace cec {
 namespace core {
 
+// 脚本包名归一化：ASCII 小驼峰拆词、空白/符号转为下划线并转小写，如 TestActor -> test_actor、Ramp Balls -> ramp_balls。
+CEC_CORE_API std::string normalizeScriptPackageName(const std::string& name);
+
 class ScriptInterpreter;
+class ScriptObject;
+
+// 已加载脚本类的结构描述（供编辑器类树/脚本类注册使用）。
+struct CEC_CORE_API ScriptClassDesc {
+    std::string name;
+    std::string package;
+    std::string base_name;
+    std::string base_qualifier;
+    std::string source_name;
+};
 
 // 宿主原生函数调用上下文：arguments 为脚本传入参数，结果写入 result。
 class CEC_CORE_API ScriptCallContext {
@@ -22,6 +35,10 @@ public:
     std::vector<ScriptValue> arguments;
     ScriptValue result;
     std::string error;
+    // 原生方法调用时的脚本实例与绑定的原生对象句柄（例如 Actor*）。
+    std::shared_ptr<ScriptObject> self_object;
+    void* self_native = nullptr;
+    std::string self_native_type;
 
     // 记录当前调用错误并返回非零错误码。
     int fail(const std::string& message);
@@ -55,6 +72,21 @@ public:
     int registerNative(const std::string& name, const ScriptNativeFunction& function);
     // 移除已注册的宿主原生函数。
     int unregisterNative(const std::string& name);
+    // 注册某个原生类型的方法（例如 Actor 的 addComponent / addChildComponent），供脚本内 `$::method(...)` 调用。
+    int registerNativeMethod(const std::string& type_name, const std::string& method_name,
+                             const ScriptNativeFunction& function);
+
+    // 创建脚本类实例并绑定宿主原生对象（native_handle / native_type，如 Actor* / "Actor"）。
+    // 会自动初始化字段（含 StaticMeshComponent / ColliderComponent 组件字段）；不自动调用 init()。
+    int createClassInstance(const std::string& class_name, void* native_handle, const std::string& native_type,
+                            ScriptValue* out_instance);
+    // 调用脚本实例的方法：沿继承链查找覆写；init/destroy/onGameStart 未定义时为默认空实现。
+    int callClassMethod(const ScriptValue& instance, const std::string& method_name,
+                        const std::vector<ScriptValue>& args = {}, ScriptValue* out_result = nullptr);
+    bool hasClassMethod(const std::string& class_name, const std::string& method_name) const;
+    // 读取脚本实例字段的初始化值（类成员参数初始化后可通过字段名访问）。
+    bool getInstanceField(const ScriptValue& instance, const std::string& field_name,
+                          ScriptValue* out_value) const;
 
     // 追加 import 语句的搜索目录。
     int addSearchPath(const std::string& directory);
@@ -70,6 +102,8 @@ public:
 
     bool hasFunction(const std::string& name) const;
     bool hasClass(const std::string& name) const;
+    // 返回当前已加载的全部 PD Script 类描述。
+    std::vector<ScriptClassDesc> listClasses() const;
     bool hasGlobal(const std::string& name) const;
     // 读取全局变量值。
     int getGlobal(const std::string& name, ScriptValue* out_value) const;

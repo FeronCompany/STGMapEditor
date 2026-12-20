@@ -238,5 +238,78 @@ inline bool rayPlaneY(const Ray& r, float plane_y, Vec3* out_hit) {
     return true;
 }
 
+// 四元数：物理刚体姿态与旋转积分使用，避免欧拉角积分时的奇异性与轴扭曲。
+struct Quat {
+    float w = 1.0f;
+    float x = 0.0f;
+    float y = 0.0f;
+    float z = 0.0f;
+
+    Quat() = default;
+    Quat(float w_, float x_, float y_, float z_) : w(w_), x(x_), y(y_), z(z_) {}
+
+    Quat operator*(const Quat& o) const {
+        return Quat(w * o.w - x * o.x - y * o.y - z * o.z, w * o.x + x * o.w + y * o.z - z * o.y,
+                    w * o.y - x * o.z + y * o.w + z * o.x, w * o.z + x * o.y - y * o.x + z * o.w);
+    }
+
+    Quat operator+(const Quat& o) const { return Quat(w + o.w, x + o.x, y + o.y, z + o.z); }
+    Quat operator*(float s) const { return Quat(w * s, x * s, y * s, z * s); }
+
+    // 旋转向量（假设自身为单位四元数）。
+    Vec3 rotate(const Vec3& v) const {
+        const Vec3 u(x, y, z);
+        const Vec3 t = cross(u, v) * 2.0f;
+        return v + t * w + cross(u, t);
+    }
+};
+
+inline Quat normalizeQuat(const Quat& q) {
+    const float len = std::sqrt(q.w * q.w + q.x * q.x + q.y * q.y + q.z * q.z);
+    if (len < 1e-8f) return Quat();
+    const float inv = 1.0f / len;
+    return Quat(q.w * inv, q.x * inv, q.y * inv, q.z * inv);
+}
+
+inline Quat quatConjugate(const Quat& q) { return Quat(q.w, -q.x, -q.y, -q.z); }
+
+inline Quat quatFromAxisAngle(const Vec3& axis, float rad) {
+    const Vec3 a = normalize(axis);
+    const float half = rad * 0.5f;
+    const float s = std::sin(half);
+    return Quat(std::cos(half), a.x * s, a.y * s, a.z * s);
+}
+
+// 与 Mat4::rotationEuler 相同顺序：RY(y) * RX(x) * RZ(z)。
+inline Quat quatFromEuler(const Vec3& euler) {
+    const Quat qx = quatFromAxisAngle(Vec3(1.0f, 0.0f, 0.0f), euler.x);
+    const Quat qy = quatFromAxisAngle(Vec3(0.0f, 1.0f, 0.0f), euler.y);
+    const Quat qz = quatFromAxisAngle(Vec3(0.0f, 0.0f, 1.0f), euler.z);
+    return qy * qx * qz;
+}
+
+// 转为欧拉角，与 quatFromEuler 互逆（俯仰接近 ±90° 时存在万向节退化）。
+inline Vec3 eulerFromQuat(const Quat& q_in) {
+    const Quat q = normalizeQuat(q_in);
+    const float r00 = 1.0f - 2.0f * (q.y * q.y + q.z * q.z);
+    const float r10 = 2.0f * (q.x * q.y + q.w * q.z);
+    const float r11 = 1.0f - 2.0f * (q.x * q.x + q.z * q.z);
+    const float r12 = 2.0f * (q.y * q.z - q.w * q.x);
+    const float r02 = 2.0f * (q.x * q.z + q.w * q.y);
+    const float r20 = 2.0f * (q.x * q.z - q.w * q.y);
+    const float r22 = 1.0f - 2.0f * (q.x * q.x + q.y * q.y);
+    const float px = std::asin(clampf(-r12, -1.0f, 1.0f));
+    const float cx = std::sqrt(std::max(0.0f, 1.0f - r12 * r12));
+    float py = 0.0f;
+    float pz = 0.0f;
+    if (cx > 1e-5f) {
+        py = std::atan2(r02, r22);
+        pz = std::atan2(r10, r11);
+    } else {
+        py = std::atan2(-r20, r00);
+    }
+    return Vec3(px, py, pz);
+}
+
 }  // namespace core
 }  // namespace cec

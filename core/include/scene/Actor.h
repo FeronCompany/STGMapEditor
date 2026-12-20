@@ -6,6 +6,8 @@
 
 #include "Export.h"
 #include "math/Math.h"
+#include "physics/ActorPhysics.h"
+#include "physics/PhysicsTypes.h"
 #include "scene/Component.h"
 
 namespace cec {
@@ -21,6 +23,16 @@ public:
 
     // 类型标识；派生类重写以在场景文件中区分类型。
     virtual const char* typeKey() const;
+    // 实际用于序列化/类视图的类型键：若被脚本类等动态类型覆盖则返回覆盖值，否则返回 typeKey()。
+    const char* effectiveTypeKey() const;
+    // 设置运行时类型键覆盖（PD Script 类继承 C++ Actor 类时使用）。
+    void setRuntimeTypeKey(const std::string& type_key) { runtime_type_key_ = type_key; }
+    const std::string& runtimeTypeKey() const { return runtime_type_key_; }
+    // 脚本类名（PD Script 类实例）；空表示非脚本类。
+    void setScriptClassName(const std::string& name) { script_class_name_ = name; }
+    const std::string& scriptClassName() const { return script_class_name_; }
+    // 默认名称前缀；派生类可重写（如编辑器域的基础几何体/碰撞体积）以决定无名称时如何命名。
+    virtual const char* defaultNamePrefix() const { return "Actor"; }
     // 深拷贝当前对象；派生类重写并调用 copyBaseInto 复制基类数据与组件层级。
     virtual std::shared_ptr<Actor> clone() const;
 
@@ -50,6 +62,10 @@ public:
     const Vec3& color() const { return color_; }
     void setColor(const Vec3& color) { color_ = color; }
 
+    // Actor 级物理参数集合：物理开关、运动类型、质量、阻尼与初速度集中管理。
+    ActorPhysics& physics() { return physics_; }
+    const ActorPhysics& physics() const { return physics_; }
+
     // 挂载独立组件（无父组件）；组件为空或已属于其它 Actor 时返回 nullptr。
     Component* addComponent(std::shared_ptr<Component> component);
     // 新增子组件并挂到父组件下，子组件继承父组件设置参数。
@@ -63,6 +79,10 @@ public:
     void clearComponents();
     const std::vector<std::shared_ptr<Component>>& components() const { return components_; }
     std::vector<std::shared_ptr<Component>>& components() { return components_; }
+    // 根组件：组件表中第一个没有父组件的组件（Actor 变换的作用对象）。
+    // 基础图元 Actor 的根组件为静态网格体组件；碰撞体积（空气墙）Actor 的根组件为碰撞体组件。
+    Component* rootComponent();
+    const Component* rootComponent() const;
 
     // 按组件类型查找首个匹配的组件，没有则返回 nullptr。
     template <typename T>
@@ -92,11 +112,14 @@ protected:
 private:
     int id_ = 0;
     std::string name_;
+    std::string runtime_type_key_;
+    std::string script_class_name_;
     bool paused_ = false;
     Vec3 position_ = Vec3(0.0f);
     Vec3 rotation_ = Vec3(0.0f);
     Vec3 scale_ = Vec3(1.0f);
     Vec3 color_ = Vec3(0.85f, 0.85f, 0.88f);
+    ActorPhysics physics_;
     std::vector<std::shared_ptr<Component>> components_;
 };
 

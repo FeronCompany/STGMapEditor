@@ -1,9 +1,11 @@
 #pragma once
 
 #include <memory>
+#include <string>
 #include <vector>
 
 #include "Export.h"
+#include "math/Math.h"
 
 namespace cec {
 namespace core {
@@ -21,6 +23,21 @@ public:
     // 深拷贝组件自身设置，不复制父子链接（由 Actor 统一重建）。
     virtual std::shared_ptr<Component> clone() const = 0;
 
+    // 组件在类/脚本中的命名（如脚本字段名 static_mesh_1）。
+    const std::string& name() const { return name_; }
+    void setName(const std::string& name) { name_ = name; }
+
+    // 组件局部变换（相对父组件或 Actor 局部空间）；用于类编辑器可视化变换与组合预览。
+    const Vec3& localOffset() const { return local_offset_; }
+    virtual void setLocalOffset(const Vec3& offset);
+    const Vec3& localRotation() const { return local_rotation_; }
+    virtual void setLocalRotation(const Vec3& euler_rad);
+    const Vec3& localScale() const { return local_scale_; }
+    virtual void setLocalScale(const Vec3& scale);
+    // 相对父组件/Actor 的局部变换矩阵与包含父链、Actor 变换的世界矩阵。
+    Mat4 localTransformMatrix() const;
+    Mat4 worldTransformMatrix(const Actor& actor) const;
+
     // 所属 Actor；未挂载或已移除时为 nullptr。
     Actor* owner() const { return owner_; }
     // 父组件；没有父组件时为 nullptr。
@@ -35,10 +52,16 @@ public:
 
 protected:
     friend class Actor;
+    // 复制基类字段（名称与局部变换），供派生类 clone() 调用。
+    void copyBaseInto(Component& target) const;
 
 private:
     void removeChildLink(Component* child);
 
+    std::string name_;
+    Vec3 local_offset_ = Vec3(0.0f);
+    Vec3 local_rotation_ = Vec3(0.0f);
+    Vec3 local_scale_ = Vec3(1.0f);
     Actor* owner_ = nullptr;
     Component* parent_ = nullptr;
     std::vector<Component*> children_;

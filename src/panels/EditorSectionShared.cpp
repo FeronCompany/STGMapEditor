@@ -70,6 +70,18 @@ void drawPrimitiveIcon(Ui& ui, int kind, int x, int y, Rgba color) {
     }
 }
 
+void drawCollisionVolumeIcon(Ui& ui, int x, int y, Rgba color) {
+    // 虚线感线框盒 + 对角线，表示不可见的碰撞体积。
+    ui.stroke(x + 2, y + 3, 12, 11, color);
+    ui.line(x + 2, y + 3, x + 6, y + 1, color);
+    ui.line(x + 6, y + 1, x + 14, y + 1, color);
+    ui.line(x + 14, y + 1, x + 14, y + 12, color);
+    ui.line(x + 14, y + 12, x + 10, y + 14, color);
+    ui.line(x + 2, y + 14, x + 6, y + 14, color);
+    ui.line(x + 4, y + 6, x + 11, y + 9, color);
+    ui.line(x + 11, y + 6, x + 4, y + 9, color);
+}
+
 void drawLightTypeIcon(Ui& ui, core::LightType type, int x, int y, Rgba color) {
     switch (type) {
         case core::LightType::Point:
