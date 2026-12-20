@@ -5,6 +5,7 @@
 #include "app/EditorApp.h"
 #include "panels/CanvasOverlayPanel.h"
 #include "panels/LeftDockPanel.h"
+#include "panels/MaterialBrowserPanel.h"
 #include "panels/ObjectSectionPanel.h"
 #include "panels/ParamPanel.h"
 #include "panels/RegionSectionPanel.h"
@@ -24,6 +25,7 @@ MainWorkbench::MainWorkbench(EditorApp* app) : Workbench(app) {
     region_panel_ = std::make_unique<RegionSectionPanel>(app);
     object_panel_ = std::make_unique<ObjectSectionPanel>(app);
     param_panel_ = std::make_unique<ParamPanel>(app);
+    material_browser_panel_ = std::make_unique<MaterialBrowserPanel>(app);
 }
 
 MainWorkbench::~MainWorkbench() = default;
@@ -41,6 +43,9 @@ void MainWorkbench::drawDockedPanel(core::Ui& ui, int active_dock_panel) {
             break;
         case 3:
             if (param_panel_) param_panel_->draw(ui);
+            break;
+        case 4:
+            if (material_browser_panel_) material_browser_panel_->draw(ui);
             break;
         default:
             break;

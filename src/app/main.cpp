@@ -34,6 +34,7 @@ void printUsage() {
     std::printf("  --fps <n>           帧率上限，默认 120（软件光栅上限，够快时可跑满）\n");
     std::printf("  --bench <seconds>   取消帧率限制跑指定秒数，输出帧耗时统计（软光栅性能基准）\n");
     std::printf("  --class-editor      启动后直接进入类编辑器工作台（QA/截图用）\n");
+    std::printf("  --material-editor   启动后直接进入材质编辑器工作台（QA/截图用）\n");
     std::printf("  --create-class-dialog 启动后打开“创建自定义类”窗口（QA/截图用）\n");
     std::printf("  --project <path>    启动后打开指定 .stgproj 项目\n");
     std::printf("  --object-category <0-2> 启动时激活的对象分类（0 基础 1 光源 2 自定义）\n");
@@ -149,6 +150,8 @@ int runEditor(const std::vector<std::string>& args) {
             wants_console = true;
         } else if (arg == "--class-editor") {
             options.class_editor = true;
+        } else if (arg == "--material-editor") {
+            options.material_editor = true;
         } else if (arg == "--create-class-dialog") {
             options.create_class_dialog = true;
         } else if (arg == "--project" && i + 1 < args.size()) {

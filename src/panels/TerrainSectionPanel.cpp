@@ -49,6 +49,40 @@ TerrainSectionPanel::TerrainSectionPanel(EditorApp* app) : app_(app) {
     separator_ = static_cast<core::UiSeparator*>(addChild(std::make_unique<core::UiSeparator>()));
     cursor_label_ = static_cast<core::UiLabel*>(addChild(std::make_unique<core::UiLabel>("", 12)));
     peak_label_ = static_cast<core::UiLabel*>(addChild(std::make_unique<core::UiLabel>("", 12)));
+    mat_label_ = static_cast<core::UiLabel*>(addChild(std::make_unique<core::UiLabel>("", 11)));
+    mat_dd_ = static_cast<core::UiDropdown*>(addChild(std::make_unique<core::UiDropdown>(&mat_index_)));
+    mat_dd_->setOnChange([this](int index) {
+        if (index < 0 || index >= static_cast<int>(mat_item_ids_.size())) return;
+        app_->world_.terrainMaterial().material_id = mat_item_ids_[static_cast<size_t>(index)];
+        app_->world_.terrainMaterial().clearOverrides();
+    });
+    mat_edit_ = static_cast<core::UiButton*>(addChild(std::make_unique<core::UiButton>("")));
+    mat_edit_->setOnClick([this]() {
+        std::string id = app_->world_.terrainMaterial().material_id;
+        if (id.empty()) id = "builtin:terrain";
+        app_->openMaterialEditor(id);
+    });
+}
+
+void TerrainSectionPanel::rebuildMaterialItems() {
+    if (mat_list_revision_ == app_->materials_.revision() && !mat_item_ids_.empty()) return;
+    mat_list_revision_ = app_->materials_.revision();
+    mat_item_labels_.clear();
+    mat_item_ids_.clear();
+    const std::string builtin_tag = std::string(" [") + pick("内置", "Built-in") + "]";
+    for (const core::MaterialAsset* material : app_->materials_.builtinMaterials()) {
+        if (!material) continue;
+        mat_item_labels_.push_back(material->name + builtin_tag);
+        mat_item_ids_.push_back(material->id);
+    }
+    for (const core::MaterialAsset* material : app_->materials_.projectMaterials()) {
+        if (!material) continue;
+        mat_item_labels_.push_back(material->name);
+        mat_item_ids_.push_back(material->id);
+    }
+    mat_item_ptrs_.clear();
+    for (const std::string& label : mat_item_labels_) mat_item_ptrs_.push_back(label.c_str());
+    mat_dd_->setRawItems(mat_item_ptrs_.data(), static_cast<int>(mat_item_ptrs_.size()));
 }
 
 void TerrainSectionPanel::drawSelf(core::Ui& ui) {
@@ -104,6 +138,28 @@ void TerrainSectionPanel::drawSelf(core::Ui& ui) {
     antialias_box_->setLabel(tr(Str::CheckAntiAlias));
     antialias_box_->setValue(app_->effectiveGraphics().aa != core::AntiAliasing::Off);
     cy += 26;
+
+    rebuildMaterialItems();
+    {
+        std::string current_id = app_->world_.terrainMaterial().material_id;
+        if (current_id.empty()) current_id = "builtin:terrain";
+        mat_index_ = 0;
+        for (int i = 0; i < static_cast<int>(mat_item_ids_.size()); ++i) {
+            if (mat_item_ids_[static_cast<size_t>(i)] == current_id) {
+                mat_index_ = i;
+                break;
+            }
+        }
+        mat_label_->setBounds(cx, cy, cw, 16);
+        mat_label_->setText(pick("地形材质槽", "Terrain material slot"));
+        mat_label_->setColorOverride(true, theme::palette().text_dim);
+        cy += 18;
+        mat_dd_->setBounds(cx, cy, cw, 24);
+        cy += 30;
+        mat_edit_->setBounds(cx, cy, cw, 24);
+        mat_edit_->setLabel(pick("编辑材质", "Edit Material"));
+        cy += 30;
+    }
 
     separator_->setBounds(cx, cy, cw, 1);
     cy += 10;

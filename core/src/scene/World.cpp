@@ -104,6 +104,8 @@ Light defaultLight(LightType type) {
     return light;
 }
 
+World::World() { terrain_material_.material_id = "builtin:terrain"; }
+
 int World::init(int cells_x, int cells_z, float cell_size) {
     scene_generation_ = nextRenderId();
     probes.clear();
@@ -642,7 +644,7 @@ int World::saveScene(const std::string& path) const {
 
 std::string World::saveSceneToString() const {
     std::ostringstream out;
-    out << std::setprecision(9) << "cec_scene 16\n";
+    out << std::setprecision(9) << "cec_scene 17\n";
     out << "grid " << terrain_.cellsX() << ' ' << terrain_.cellsZ() << ' ' << terrain_.cellSize() << "\n";
 
     const std::vector<float>& heights = terrain_.heights();
@@ -1184,7 +1186,9 @@ int World::loadSceneFromString(const std::string& text) {
     sun_.lux = 10000;
     sun_.kelvin = 6500;
     sun_.angular_diameter = 0.53f;
-    if (version >= 14 && !readLighting(in, *this)) return -1;
+    terrain_material_ = MaterialSlot();
+    terrain_material_.material_id = "builtin:terrain";
+    if (version >= 14 && !readLighting(in, *this, version)) return -1;
     paused_ = false;
     movers_.clear();
     for (const std::shared_ptr<Actor>& actor : actors_) {

@@ -16,6 +16,8 @@
 #include <vector>
 
 #include "diagnostics/Log.h"
+#include "render/Material.h"
+#include "render/MaterialLibrary.h"
 #include "GpuProfiler.h"
 #include "GpuOutputPass.h"
 #include "ShadowManager.h"
@@ -476,11 +478,27 @@ struct Rasterizer::GpuBackend {
     GpuMaterials materials;
     GpuEffects effects;
     Microsoft::WRL::ComPtr<ID3D11PixelShader> cutout;
+    const MaterialLibrary* material_library = nullptr;
+    struct MaterialCB {
+        float params[kMaxMaterialParams][4];
+    };
+    struct MaterialPipeline {
+        Microsoft::WRL::ComPtr<ID3D11PixelShader> ps;
+        Microsoft::WRL::ComPtr<ID3D11PixelShader> shadow_ps;
+        bool cutout = false;
+        std::string key;
+    };
+    std::unordered_map<std::string, MaterialPipeline> material_pipelines_;
+    ID3D11Buffer* cb_material = nullptr;
+    const MaterialAsset* resolveMaterialAsset(const MaterialSlot& slot) const;
+    const MaterialPipeline* resolveMaterialPipeline(const MaterialAsset& material, bool need_shadow);
+    void bindMaterial(const MaterialAsset& material, const MaterialSlot& slot);
     struct DrawCB {
         float albedo[4], draw[4], flags[4];
     };
     // Common.hlsli 的 float4 寄存器布局，修改任一侧时必须同步更新。
-    static_assert(sizeof(FrameCB) == 80 * 16 && sizeof(DrawCB) == 3 * 16 && sizeof(ShadowCB) == 4 * 16);
+    static_assert(sizeof(FrameCB) == 80 * 16 && sizeof(DrawCB) == 3 * 16 && sizeof(ShadowCB) == 4 * 16 &&
+                  sizeof(MaterialCB) == 16 * 16);
     static_assert(offsetof(FrameCB, shadow_vp) == 19 * 16 && offsetof(FrameCB, local_shadow_vp) == 24 * 16);
     static_assert(offsetof(FrameCB, shadow_near_vp) == 53 * 16 && offsetof(FrameCB, shadow_ground_vp) == 58 * 16);
     static_assert(offsetof(FrameCB, cam_right) == 63 * 16 && offsetof(FrameCB, cloud_shape) == 71 * 16);
@@ -739,6 +757,8 @@ bool Rasterizer::GpuBackend::createResources(D3D_FEATURE_LEVEL level) {
     if (FAILED(device->CreateBuffer(&bd, nullptr, &cb_draw))) return false;
     bd.ByteWidth = sizeof(ShadowCB);
     if (FAILED(device->CreateBuffer(&bd, nullptr, &cb_shadow))) return false;
+    bd.ByteWidth = sizeof(MaterialCB);
+    if (FAILED(device->CreateBuffer(&bd, nullptr, &cb_material))) return false;
     // 非缓存临时网格（放置虚影等）走 DEFAULT 顶点缓冲，支持局部 UpdateSubresource。
     D3D11_BUFFER_DESC vbd = {};
     vbd.Usage = D3D11_USAGE_DEFAULT;
@@ -1151,6 +1171,7 @@ void Rasterizer::GpuBackend::updateLightsAndTiles(const ShadeEnv& env, const Mat
 }
 
 void Rasterizer::GpuBackend::begin(const ShadeEnv& env, const Mat4& view, const Mat4& projection) {
+    material_library = env.material_library;
     pending_lines_.clear();
     pending_line_depth_set_ = false;
     uploadOverlay(env);
@@ -1353,6 +1374,99 @@ bool Rasterizer::GpuBackend::ensureInstanceBuffer(UINT instance_count) {
     return true;
 }
 
+const MaterialAsset* Rasterizer::GpuBackend::resolveMaterialAsset(const MaterialSlot& slot) const {
+    const MaterialLibrary& lib = material_library ? *material_library : builtinMaterialLibrary();
+    const std::string id = slot.material_id.empty() ? std::string("builtin:default") : slot.material_id;
+    const MaterialAsset* material = lib.find(id);
+    if (!material) material = lib.find("builtin:default");
+    return material;
+}
+
+const Rasterizer::GpuBackend::MaterialPipeline* Rasterizer::GpuBackend::resolveMaterialPipeline(const MaterialAsset& material,
+                                                                                                bool need_shadow) {
+    if (!device) return nullptr;
+    std::string key = material.id + ":" + materialGraphKey(material);
+    auto found = material_pipelines_.find(key);
+    if (found != material_pipelines_.end()) return &found->second;
+    std::string error;
+    const std::string source = generateMaterialPixelShader(material, &error);
+    if (source.empty()) {
+        LOG_FILE_ERROR("Material {} shader generation failed: {}", material.id, error);
+        return nullptr;
+    }
+    Microsoft::WRL::ComPtr<ID3DBlob> blob;
+    Microsoft::WRL::ComPtr<ID3DBlob> errors;
+    const HRESULT hr = D3DCompile(source.data(), source.size(), material.id.c_str(), nullptr, nullptr, "PS_Mesh", "ps_5_0",
+                                  D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &blob, &errors);
+    if (FAILED(hr) || !blob) {
+        LOG_FILE_ERROR("Material {} pixel shader compile failed: {}", material.id,
+                       errors ? static_cast<const char*>(errors->GetBufferPointer()) : "unknown error");
+        return nullptr;
+    }
+    MaterialPipeline pipeline;
+    pipeline.key = key;
+    pipeline.cutout = material.blend == MaterialBlend::Cutout;
+    if (FAILED(device->CreatePixelShader(blob->GetBufferPointer(), blob->GetBufferSize(), nullptr, &pipeline.ps))) {
+        LOG_FILE_ERROR("Material {} pixel shader creation failed", material.id);
+        return nullptr;
+    }
+    if (need_shadow && pipeline.cutout) {
+        const std::string shadow_source = generateMaterialShadowShader(material, "cutoff", &error);
+        if (!shadow_source.empty()) {
+            Microsoft::WRL::ComPtr<ID3DBlob> shadow_blob;
+            Microsoft::WRL::ComPtr<ID3DBlob> shadow_errors;
+            if (SUCCEEDED(D3DCompile(shadow_source.data(), shadow_source.size(), material.id.c_str(), nullptr, nullptr,
+                                     "PS_Cutout", "ps_5_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &shadow_blob,
+                                     &shadow_errors))) {
+                device->CreatePixelShader(shadow_blob->GetBufferPointer(), shadow_blob->GetBufferSize(), nullptr,
+                                          &pipeline.shadow_ps);
+            } else {
+                LOG_FILE_WARN("Material {} shadow shader compile failed: {}", material.id,
+                              shadow_errors ? static_cast<const char*>(shadow_errors->GetBufferPointer()) : "unknown");
+            }
+        }
+    }
+    auto inserted = material_pipelines_.emplace(key, std::move(pipeline));
+    return &inserted.first->second;
+}
+
+void Rasterizer::GpuBackend::bindMaterial(const MaterialAsset& material, const MaterialSlot& slot) {
+    MaterialCB cb = {};
+    const std::vector<MaterialParamInfo> params = enumerateMaterialParams(material);
+    for (int i = 0; i < kMaxMaterialParams && i < static_cast<int>(params.size()); ++i) {
+        Vec4 value = params[static_cast<size_t>(i)].default_value;
+        if (const MaterialParamOverride* override_value = slot.findParam(params[static_cast<size_t>(i)].name)) {
+            value = override_value->value;
+        }
+        if (!params[static_cast<size_t>(i)].is_color) {
+            const float scalar = value.x;
+            value = Vec4(scalar, scalar, scalar, scalar);
+        }
+        cb.params[i][0] = value.x;
+        cb.params[i][1] = value.y;
+        cb.params[i][2] = value.z;
+        cb.params[i][3] = value.w;
+    }
+    D3D11_MAPPED_SUBRESOURCE mapped = {};
+    if (SUCCEEDED(context->Map(cb_material, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped))) {
+        std::memcpy(mapped.pData, &cb, sizeof(cb));
+        context->Unmap(cb_material, 0);
+    }
+    context->PSSetConstantBuffers(4, 1, &cb_material);
+    std::vector<MaterialTextureBinding> bindings;
+    for (const MaterialTextureInfo& info : enumerateMaterialTextures(material)) {
+        MaterialTextureBinding binding;
+        binding.path = info.path;
+        binding.srgb = info.srgb;
+        binding.normal_map = info.normal_map;
+        if (const MaterialTextureOverride* override_value = slot.findTexture(info.name)) {
+            binding.path = override_value->path;
+        }
+        bindings.push_back(std::move(binding));
+    }
+    materials.bindMaterialTextures(device, context, bindings);
+}
+
 bool Rasterizer::GpuBackend::beginShadowTarget(const Mat4& vp, ID3D11DepthStencilView* dsv, int map_size,
                                                int unbind_slot, int local_layer) {
     if (!dsv || !cb_shadow || !shadow_mesh_vs || !shadow_inst_vs) return false;
@@ -1528,12 +1642,24 @@ void Rasterizer::GpuBackend::shadowDrawInstancedMesh(const Mesh& base_mesh,
     const UINT strides[2] = {sizeof(MeshVertex), sizeof(InstanceVertex)};
     const UINT offsets[2] = {0, 0};
     context->IASetVertexBuffers(0, 2, buffers, strides, offsets);
-    const Surface& material = instances.front().surface;
-    const int mask = materials.bind(device, context, material, true);
-    context->IASetInputLayout(shadow_inst_layout);
-    context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-    context->VSSetShader(shadow_inst_vs, nullptr, 0);
-    context->PSSetShader(material.cutoff > 0 && (mask & 1) ? cutout.Get() : nullptr, nullptr, 0);
+    const MaterialSlot effective = effectiveMaterialSlot(instances.front().material, instances.front().surface);
+    const MaterialAsset* material_asset = resolveMaterialAsset(effective);
+    const MaterialPipeline* pipeline = material_asset ? resolveMaterialPipeline(*material_asset, true) : nullptr;
+    if (pipeline) {
+        bindMaterial(*material_asset, effective);
+        context->IASetInputLayout(shadow_inst_layout);
+        context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        context->VSSetShader(shadow_inst_vs, nullptr, 0);
+        ID3D11PixelShader* shadow_ps = pipeline->cutout ? pipeline->shadow_ps.Get() : nullptr;
+        context->PSSetShader(shadow_ps, nullptr, 0);
+    } else {
+        const Surface& material = instances.front().surface;
+        const int mask = materials.bind(device, context, material, true);
+        context->IASetInputLayout(shadow_inst_layout);
+        context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        context->VSSetShader(shadow_inst_vs, nullptr, 0);
+        context->PSSetShader(material.cutoff > 0 && (mask & 1) ? cutout.Get() : nullptr, nullptr, 0);
+    }
     context->DrawInstanced(vertex_count, shadow_count, 0, 0);
     profiler.draw(vertex_count, shadow_count);
 }
@@ -1608,7 +1734,18 @@ void Rasterizer::GpuBackend::drawMesh(const Mesh& mesh, const Material& material
     context->IASetInputLayout(mesh_layout);
     context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     context->VSSetShader(mesh_vs, nullptr, 0);
-    context->PSSetShader(mesh_ps, nullptr, 0);
+    const MaterialAsset* mesh_material = nullptr;
+    const MaterialPipeline* mesh_pipeline = nullptr;
+    if (!material.slot.material_id.empty()) {
+        mesh_material = resolveMaterialAsset(material.slot);
+        if (mesh_material) mesh_pipeline = resolveMaterialPipeline(*mesh_material, false);
+    }
+    if (mesh_pipeline) {
+        bindMaterial(*mesh_material, material.slot);
+        context->PSSetShader(mesh_pipeline->ps.Get(), nullptr, 0);
+    } else {
+        context->PSSetShader(mesh_ps, nullptr, 0);
+    }
     ID3D11ShaderResourceView* srvs[10] = {ov_srv, dist_srv, hi_srv, light_srv, tile_header_srv, tile_index_srv,
                                           shadow_srv, local_shadow_srv, near_shadow_srv, ground_shadow_srv};
     context->PSSetShaderResources(0, 10, srvs);
@@ -1657,6 +1794,10 @@ void Rasterizer::GpuBackend::drawInstancedMesh(const Mesh& base_mesh, const std:
     std::memcpy(mapped.pData, data.data(), static_cast<size_t>(instance_count) * sizeof(InstanceVertex));
     context->Unmap(vb_instance, 0);
 
+    const MaterialSlot effective = effectiveMaterialSlot(instances.front().material, instances.front().surface);
+    const MaterialAsset* material_asset = resolveMaterialAsset(effective);
+    const MaterialPipeline* pipeline = material_asset ? resolveMaterialPipeline(*material_asset, false) : nullptr;
+
     DrawCB cb = {};
     cb.flags[3] = static_cast<float>(materials.bind(device, context, instances.front().surface, false));
     cb.albedo[0] = 1.0f; cb.albedo[1] = 1.0f; cb.albedo[2] = 1.0f; cb.albedo[3] = 1.0f;
@@ -1673,7 +1814,12 @@ void Rasterizer::GpuBackend::drawInstancedMesh(const Mesh& base_mesh, const std:
     context->IASetInputLayout(instance_layout);
     context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     context->VSSetShader(mesh_inst_vs, nullptr, 0);
-    context->PSSetShader(mesh_ps, nullptr, 0);
+    if (pipeline) {
+        bindMaterial(*material_asset, effective);
+        context->PSSetShader(pipeline->ps.Get(), nullptr, 0);
+    } else {
+        context->PSSetShader(mesh_ps, nullptr, 0);
+    }
     ID3D11ShaderResourceView* srvs[9] = {ov_srv,          dist_srv,           hi_srv,
                                          light_srv,       tile_header_srv,    tile_index_srv,
                                          shadow_srv,      local_shadow_srv,   near_shadow_srv};
@@ -1783,7 +1929,8 @@ void Rasterizer::GpuBackend::shutdown() {
     release(samp_cmp_point);
     release(bs); release(dss_write); release(dss_test); release(dss_none); release(rs);
     release(vb_mesh); release(vb_instance); release(vb_line); release(cb_frame); release(cb_draw);
-    release(cb_shadow); release(shadow_srv); release(shadow_dsv); release(shadow_tex);
+    release(cb_shadow); release(cb_material); release(shadow_srv); release(shadow_dsv); release(shadow_tex);
+    material_pipelines_.clear();
     release(near_shadow_srv); release(near_shadow_dsv); release(near_shadow_tex);
     release(ground_shadow_srv); release(ground_shadow_dsv);
     release(local_shadow_srv);

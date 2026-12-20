@@ -35,10 +35,12 @@ TopBarPanel::TopBarPanel(EditorApp* app) : app_(app) {
         else if (index == 1) app_->openDockPanel(ToolMode::Terrain);
         else if (index == 2) app_->openDockPanel(ToolMode::Region);
         else if (index == 3) app_->openParamPanel();
+        else if (index == 4) app_->openMaterialBrowser();
     });
     package_menu_ = static_cast<core::UiMenu*>(addChild(std::make_unique<core::UiMenu>("")));
     package_menu_->setOnSelect([this](int index) {
         if (index == 0) app_->packageProject();
+        else if (index == 1) app_->reloadProjectResources();
     });
 
     lang_dropdown_ =
@@ -152,22 +154,25 @@ void TopBarPanel::drawSelf(core::Ui& ui) {
     app_->window_menu_items_[1] = tr(Str::ToolTerrain);
     app_->window_menu_items_[2] = tr(Str::ToolRegion);
     app_->window_menu_items_[3] = tr(Str::ParamPanelTitle);
+    app_->window_menu_items_[4] = pick("材质浏览器", "Material Browser");
     app_->window_menu_checked_[0] = app_->dock_open_[static_cast<int>(ToolMode::Object)];
     app_->window_menu_checked_[1] = app_->dock_open_[static_cast<int>(ToolMode::Terrain)];
     app_->window_menu_checked_[2] = app_->dock_open_[static_cast<int>(ToolMode::Region)];
     app_->window_menu_checked_[3] = app_->dock_open_[3];
+    app_->window_menu_checked_[4] = app_->dock_open_[4];
     const int menu_w = std::max(52, ui.textWidth(tr(Str::MenuWindow), 12) + 26);
     const int menu_x = edit_menu_x + edit_menu_w + 6;
     window_menu_->setBounds(menu_x, 10, menu_w, 26);
     window_menu_->setLabel(tr(Str::MenuWindow));
-    window_menu_->setItems(app_->window_menu_items_, app_->window_menu_checked_, 4);
+    window_menu_->setItems(app_->window_menu_items_, app_->window_menu_checked_, 5);
 
     app_->package_menu_items_[0] = tr(Str::MenuPackageProject);
+    app_->package_menu_items_[1] = tr(Str::ReloadProjectResources);
     const int package_menu_w = std::max(52, ui.textWidth(tr(Str::MenuPackage), 12) + 26);
     const int package_menu_x = menu_x + menu_w + 6;
     package_menu_->setBounds(package_menu_x, 10, package_menu_w, 26);
     package_menu_->setLabel(tr(Str::MenuPackage));
-    package_menu_->setItems(app_->package_menu_items_, nullptr, 1);
+    package_menu_->setItems(app_->package_menu_items_, nullptr, 2);
 
     const int lang_count = languageCount();
     if (static_cast<int>(app_->lang_items_.size()) != lang_count) {

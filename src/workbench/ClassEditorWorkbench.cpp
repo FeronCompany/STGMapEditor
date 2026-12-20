@@ -1842,22 +1842,8 @@ void ClassEditorWorkbench::drawLockedComponentParams(core::Ui& ui, const Workben
     char buf[192];
     if (auto* mesh = dynamic_cast<core::StaticMeshComponent*>(selected_component_)) {
         read_only_row(tr(Str::ClassEditorMesh), primitiveLabel(static_cast<int>(mesh->mesh())));
-        const core::Surface& surface = mesh->surface;
-        read_only_row(tr(Str::MaterialPBR), surface.pbr ? on_text : off_text);
-        std::snprintf(buf, sizeof(buf), "%.2f", static_cast<double>(surface.metallic));
-        read_only_row(tr(Str::MaterialMetallic), buf);
-        std::snprintf(buf, sizeof(buf), "%.2f", static_cast<double>(surface.roughness));
-        read_only_row(tr(Str::MaterialRoughness), buf);
-        std::snprintf(buf, sizeof(buf), "%.2f", static_cast<double>(surface.occlusion));
-        read_only_row(tr(Str::MaterialOcclusion), buf);
-        std::snprintf(buf, sizeof(buf), "%.2f", static_cast<double>(surface.emission));
-        read_only_row(tr(Str::MaterialEmission), buf);
-        std::snprintf(buf, sizeof(buf), "%.2f", static_cast<double>(surface.cutoff));
-        read_only_row(tr(Str::MaterialCutoff), buf);
-        read_only_row(tr(Str::MaterialBakeStatic), surface.bake_static ? on_text : off_text);
-        if (!surface.color_map.empty()) read_only_row(tr(Str::MaterialColorMap), surface.color_map);
-        if (!surface.normal_map.empty()) read_only_row(tr(Str::MaterialNormalMap), surface.normal_map);
-        if (!surface.orm_map.empty()) read_only_row(tr(Str::MaterialORMMap), surface.orm_map);
+        const core::MaterialSlot slot = core::effectiveMaterialSlot(mesh->material, mesh->surface);
+        read_only_row(tr(Str::MaterialHeader), slot.material_id.empty() ? std::string("builtin:default") : slot.material_id);
     } else if (auto* collider = dynamic_cast<core::ColliderComponent*>(selected_component_)) {
         const core::ColliderShape& shape = collider->ensureShape(template_actor_->scale());
         std::snprintf(buf, sizeof(buf), "%s  LOD%d  parts %d  verts %d", core::colliderShapeName(collider->shapeKind()),
@@ -1879,6 +1865,37 @@ void ClassEditorWorkbench::drawLockedComponentParams(core::Ui& ui, const Workben
     } else {
         read_only_row(tr(Str::ClassEditorClassType),
                       selected_component_->typeKey() ? selected_component_->typeKey() : "");
+    }
+}
+
+void ClassEditorWorkbench::refreshMaterialItems(const std::string& current_id) {
+    if (material_items_revision_ != app_->materials_.revision() || material_items_ids_.empty()) {
+        material_items_revision_ = app_->materials_.revision();
+        material_items_storage_.clear();
+        material_items_ids_.clear();
+        const std::string builtin_tag = std::string(" [") + pick("内置", "Built-in") + "]";
+        for (const core::MaterialAsset* material : app_->materials_.builtinMaterials()) {
+            if (!material) continue;
+            material_items_storage_.push_back(material->name + builtin_tag);
+            material_items_ids_.push_back(material->id);
+        }
+        for (const core::MaterialAsset* material : app_->materials_.projectMaterials()) {
+            if (!material) continue;
+            material_items_storage_.push_back(material->name);
+            material_items_ids_.push_back(material->id);
+        }
+        material_items_ptrs_.clear();
+        for (const std::string& label : material_items_storage_) material_items_ptrs_.push_back(label.c_str());
+    }
+    if (material_synced_id_ != current_id) {
+        material_synced_id_ = current_id;
+        material_dropdown_index_ = 0;
+        for (int i = 0; i < static_cast<int>(material_items_ids_.size()); ++i) {
+            if (material_items_ids_[static_cast<size_t>(i)] == current_id) {
+                material_dropdown_index_ = i;
+                break;
+            }
+        }
     }
 }
 
@@ -1982,62 +1999,33 @@ void ClassEditorWorkbench::drawComponentParams(core::Ui& ui, const WorkbenchRect
         }
         cy += 30;
 
-        ui.header(cx, cy + 2, inner_w, tr(Str::MaterialHeader));
+        ui.header(cx, cy + 2, inner_w, pick("材质槽", "Material Slot"));
         cy += 20;
-        core::Surface& s = mesh->surface;
-        if (visible(cy, 18)) {
-            bool value = s.pbr;
-            if (ui.checkbox(kIdMatPbr, cx, cy, inner_w, tr(Str::MaterialPBR), &value)) {
-                if (value != s.pbr) {
+        const core::MaterialSlot slot = core::effectiveMaterialSlot(mesh->material, mesh->surface);
+        refreshMaterialItems(slot.material_id);
+        if (visible(cy, 24)) {
+            ui.dropdown(2035500, cx, cy, inner_w, 24, material_items_ptrs_.data(),
+                        static_cast<int>(material_items_ptrs_.size()), &material_dropdown_index_);
+            if (material_dropdown_index_ >= 0 &&
+                material_dropdown_index_ < static_cast<int>(material_items_ids_.size())) {
+                const std::string& chosen = material_items_ids_[static_cast<size_t>(material_dropdown_index_)];
+                if (chosen != slot.material_id) {
                     pushUndo(Str::UndoClassComponentParam);
-                    s.pbr = value;
+                    mesh->material.material_id = chosen;
+                    mesh->material.clearOverrides();
+                    mesh->surface = core::Surface();
+                    material_synced_id_ = chosen;
+                    app_->materials_.touch();
                 }
             }
         }
-        cy += 22;
-        auto slider_row = [&](int id, Str label_id, float lo, float hi, float* target) {
-            if (!visible(cy, 26)) {
-                cy += 28;
-                return;
-            }
-            float value = *target;
-            if (ui.slider(id, cx, cy, inner_w, 26, tr(label_id), &value, lo, hi) &&
-                std::fabs(value - *target) > 1e-6f) {
-                pushUndo(Str::UndoClassComponentParam);
-                *target = value;
-            }
-            cy += 28;
-        };
-        slider_row(kIdMatMetallic, Str::MaterialMetallic, 0.0f, 1.0f, &s.metallic);
-        slider_row(kIdMatRoughness, Str::MaterialRoughness, 0.04f, 1.0f, &s.roughness);
-        slider_row(kIdMatOcclusion, Str::MaterialOcclusion, 0.0f, 1.0f, &s.occlusion);
-        slider_row(kIdMatEmission, Str::MaterialEmission, 0.0f, 20.0f, &s.emission);
-        slider_row(kIdMatCutoff, Str::MaterialCutoff, 0.0f, 0.95f, &s.cutoff);
-        if (visible(cy, 18)) {
-            bool value = s.bake_static;
-            if (ui.checkbox(kIdMatBake, cx, cy, inner_w, tr(Str::MaterialBakeStatic), &value)) {
-                if (value != s.bake_static) {
-                    pushUndo(Str::UndoClassComponentParam);
-                    s.bake_static = value;
-                }
+        cy += 30;
+        if (visible(cy, 24)) {
+            if (ui.button(2035501, cx, cy, inner_w, 24, pick("编辑材质", "Edit Material"), false)) {
+                app_->openMaterialEditor(slot.material_id);
             }
         }
-        cy += 22;
-        auto map_row = [&](int id, Str label_id, std::string* target) {
-            label(cy + 2, tr(label_id));
-            cy += 16;
-            if (visible(cy, 20)) {
-                std::string current = *target;
-                if (ui.textField(id, cx, cy, inner_w, 20, &current) && current != *target) {
-                    pushUndo(Str::UndoClassComponentParam);
-                    *target = current;
-                }
-            }
-            cy += 24;
-        };
-        map_row(kIdMatColorMap, Str::MaterialColorMap, &s.color_map);
-        map_row(kIdMatNormalMap, Str::MaterialNormalMap, &s.normal_map);
-        map_row(kIdMatOrmMap, Str::MaterialORMMap, &s.orm_map);
+        cy += 30;
     } else if (auto* collider = dynamic_cast<core::ColliderComponent*>(selected_component_)) {
         const core::ColliderShape& shape = collider->ensureShape(template_actor_->scale());
         char info[224];

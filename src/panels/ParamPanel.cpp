@@ -127,6 +127,26 @@ ParamPanel::ParamPanel(EditorApp* app) : app_(app) {
     mapField(mat_normal_text_, &mat_normal_field_, [](core::Surface& s, const std::string& v) { s.normal_map = v; });
     mapField(mat_orm_text_, &mat_orm_field_, [](core::Surface& s, const std::string& v) { s.orm_map = v; });
 
+    mat_slot_label_ = static_cast<core::UiLabel*>(addChild(std::make_unique<core::UiLabel>("", 11)));
+    mat_slot_dd_ = static_cast<core::UiDropdown*>(addChild(std::make_unique<core::UiDropdown>(&mat_slot_index_)));
+    mat_slot_dd_->setOnChange([this](int index) {
+        if (index < 0 || index >= static_cast<int>(mat_item_ids_.size())) return;
+        core::Actor* obj = app_->world_.findActor(app_->selected_object_id_);
+        core::StaticMeshComponent* mesh = obj ? obj->getComponent<core::StaticMeshComponent>() : nullptr;
+        if (!mesh) return;
+        app_->pushUndo(Str::UndoRenameObject);
+        mesh->material.material_id = mat_item_ids_[static_cast<size_t>(index)];
+        mesh->material.clearOverrides();
+    });
+    mat_edit_btn_ = static_cast<core::UiButton*>(addChild(std::make_unique<core::UiButton>("")));
+    mat_edit_btn_->setOnClick([this]() {
+        core::Actor* obj = app_->world_.findActor(app_->selected_object_id_);
+        core::StaticMeshComponent* mesh = obj ? obj->getComponent<core::StaticMeshComponent>() : nullptr;
+        if (!mesh) return;
+        const core::MaterialSlot slot = core::effectiveMaterialSlot(mesh->material, mesh->surface);
+        app_->openMaterialEditor(slot.material_id);
+    });
+
     delete_btn_ = static_cast<core::UiButton*>(addChild(std::make_unique<core::UiButton>("")));
     delete_btn_->setOnClick([this]() { app_->deleteSelectedObject(); });
 
@@ -406,6 +426,9 @@ void ParamPanel::hideObjectWidgets() {
     mat_color_field_->visible = false;
     mat_normal_field_->visible = false;
     mat_orm_field_->visible = false;
+    if (mat_slot_label_) mat_slot_label_->visible = false;
+    if (mat_slot_dd_) mat_slot_dd_->visible = false;
+    if (mat_edit_btn_) mat_edit_btn_->visible = false;
     header_collider_->visible = false;
     collider_info_->visible = false;
     collider_prev_->visible = false;
@@ -497,6 +520,27 @@ void ParamPanel::postDraw() {
         }
         return;
     }
+}
+
+void ParamPanel::rebuildMaterialItems() {
+    if (mat_list_revision_ == app_->materials_.revision() && !mat_item_ids_.empty()) return;
+    mat_list_revision_ = app_->materials_.revision();
+    mat_item_labels_.clear();
+    mat_item_ids_.clear();
+    const std::string builtin_tag = std::string(" [") + pick("内置", "Built-in") + "]";
+    for (const core::MaterialAsset* material : app_->materials_.builtinMaterials()) {
+        if (!material) continue;
+        mat_item_labels_.push_back(material->name + builtin_tag);
+        mat_item_ids_.push_back(material->id);
+    }
+    for (const core::MaterialAsset* material : app_->materials_.projectMaterials()) {
+        if (!material) continue;
+        mat_item_labels_.push_back(material->name);
+        mat_item_ids_.push_back(material->id);
+    }
+    mat_item_ptrs_.clear();
+    for (const std::string& label : mat_item_labels_) mat_item_ptrs_.push_back(label.c_str());
+    mat_slot_dd_->setRawItems(mat_item_ptrs_.data(), static_cast<int>(mat_item_ptrs_.size()));
 }
 
 void ParamPanel::drawSelf(core::Ui& ui) {
@@ -859,52 +903,45 @@ void ParamPanel::drawSelf(core::Ui& ui) {
         cy += 24;
     }
 
-    // ---- 材质 / PBR ----
+    // ---- 材质槽（旧 Surface 内联控件已由材质资产取代，仅保留隐藏兼容控件） ----
     header_material_->visible = has_surface;
-    mat_pbr_box_->visible = has_surface;
-    mat_bake_box_->visible = has_surface;
-    mat_metallic_->visible = has_surface;
-    mat_roughness_->visible = has_surface;
-    mat_occlusion_->visible = has_surface;
-    mat_emission_->visible = has_surface;
-    mat_cutoff_->visible = has_surface;
-    mat_color_field_->visible = has_surface;
-    mat_normal_field_->visible = has_surface;
-    mat_orm_field_->visible = has_surface;
+    mat_pbr_box_->visible = false;
+    mat_bake_box_->visible = false;
+    mat_metallic_->visible = false;
+    mat_roughness_->visible = false;
+    mat_occlusion_->visible = false;
+    mat_emission_->visible = false;
+    mat_cutoff_->visible = false;
+    mat_color_field_->visible = false;
+    mat_normal_field_->visible = false;
+    mat_orm_field_->visible = false;
     if (mesh_component) {
-        auto& s = const_cast<core::Surface&>(mesh_component->surface);
+        rebuildMaterialItems();
+        const core::MaterialSlot slot = core::effectiveMaterialSlot(mesh_component->material, mesh_component->surface);
+        mat_slot_index_ = -1;
+        for (int i = 0; i < static_cast<int>(mat_item_ids_.size()); ++i) {
+            if (mat_item_ids_[static_cast<size_t>(i)] == slot.material_id) {
+                mat_slot_index_ = i;
+                break;
+            }
+        }
+        if (mat_slot_index_ < 0) mat_slot_index_ = 0;
         header_material_->setBounds(cx, cy, cw, 0);
-        header_material_->setText(tr(Str::MaterialHeader));
+        header_material_->setText(pick("材质", "Material"));
         cy += 18;
-        mat_pbr_box_->setLabel(tr(Str::MaterialPBR));
-        mat_pbr_box_->setValue(s.pbr);
-        mat_pbr_box_->setBounds(cx, cy, cw, 18);
-        cy += 22;
-        auto slider = [&](core::UiSlider* slider_widget, Str label_id, float lo, float hi, float* value) {
-            slider_widget->setBounds(cx, cy, cw, 26);
-            slider_widget->setLabel(tr(label_id));
-            slider_widget->setRange(lo, hi);
-            slider_widget->setValue(value);
-            cy += 28;
-        };
-        slider(mat_metallic_, Str::MaterialMetallic, 0, 1, &s.metallic);
-        slider(mat_roughness_, Str::MaterialRoughness, 0.04f, 1, &s.roughness);
-        slider(mat_occlusion_, Str::MaterialOcclusion, 0, 1, &s.occlusion);
-        slider(mat_emission_, Str::MaterialEmission, 0, 20, &s.emission);
-        slider(mat_cutoff_, Str::MaterialCutoff, 0, 0.95f, &s.cutoff);
-        mat_bake_box_->setLabel(tr(Str::MaterialBakeStatic));
-        mat_bake_box_->setValue(s.bake_static);
-        mat_bake_box_->setBounds(cx, cy, cw, 18);
-        cy += 22;
-        auto mapRow = [&](Str label_id, std::string& text, const std::string& current, core::UiTextField* field) {
-            label(cx, cy + 2, tr(label_id));
-            text = current;
-            field->setBounds(cx + 76, cy, cw - 76, 18);
-            cy += 22;
-        };
-        mapRow(Str::MaterialColorMap, mat_color_text_, s.color_map, mat_color_field_);
-        mapRow(Str::MaterialNormalMap, mat_normal_text_, s.normal_map, mat_normal_field_);
-        mapRow(Str::MaterialORMMap, mat_orm_text_, s.orm_map, mat_orm_field_);
+        mat_slot_label_->visible = true;
+        mat_slot_label_->setBounds(cx, cy, cw, 16);
+        mat_slot_label_->setText(pick("材质槽", "Material slot"));
+        mat_slot_label_->setColorOverride(true, theme::palette().text_dim);
+        cy += 18;
+        mat_slot_dd_->visible = true;
+        mat_slot_dd_->setBounds(cx, cy, cw, 24);
+        mat_slot_dd_->setRawItems(mat_item_ptrs_.data(), static_cast<int>(mat_item_ptrs_.size()));
+        cy += 30;
+        mat_edit_btn_->visible = true;
+        mat_edit_btn_->setBounds(cx, cy, cw, 24);
+        mat_edit_btn_->setLabel(pick("编辑材质", "Edit Material"));
+        cy += 30;
     }
 
     delete_btn_->visible = true;

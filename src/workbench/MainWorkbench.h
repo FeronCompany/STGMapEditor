@@ -12,6 +12,7 @@ namespace editor {
 
 class CanvasOverlayPanel;
 class LeftDockPanel;
+class MaterialBrowserPanel;
 class ObjectSectionPanel;
 class ParamPanel;
 class RegionSectionPanel;
@@ -39,6 +40,7 @@ private:
     std::unique_ptr<RegionSectionPanel> region_panel_;
     std::unique_ptr<ObjectSectionPanel> object_panel_;
     std::unique_ptr<ParamPanel> param_panel_;
+    std::unique_ptr<MaterialBrowserPanel> material_browser_panel_;
 };
 
 }  // namespace editor

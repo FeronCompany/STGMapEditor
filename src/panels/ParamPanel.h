@@ -1,6 +1,7 @@
 #pragma once
 
 #include <string>
+#include <vector>
 
 #include "math/Math.h"
 #include "scene/World.h"
@@ -71,6 +72,16 @@ private:
     core::UiTextField* mat_normal_field_ = nullptr;
     core::UiTextField* mat_orm_field_ = nullptr;
     std::string mat_color_text_, mat_normal_text_, mat_orm_text_;
+    // 新材质系统：材质槽选择与编辑入口。
+    core::UiLabel* mat_slot_label_ = nullptr;
+    core::UiDropdown* mat_slot_dd_ = nullptr;
+    core::UiButton* mat_edit_btn_ = nullptr;
+    std::vector<std::string> mat_item_labels_;
+    std::vector<std::string> mat_item_ids_;
+    std::vector<const char*> mat_item_ptrs_;
+    int mat_slot_index_ = -1;
+    unsigned long long mat_list_revision_ = 0;
+    void rebuildMaterialItems();
 
     core::UiHeader* header_collider_ = nullptr;
     core::UiLabel* collider_info_ = nullptr;

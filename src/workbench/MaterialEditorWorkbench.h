@@ -1,0 +1,104 @@
+#pragma once
+
+#include <string>
+#include <vector>
+
+#include "render/Material.h"
+#include "render/Camera.h"
+#include "render/Mesh.h"
+#include "render/Rasterizer.h"
+#include "workbench/ViewportCameraController.h"
+#include "workbench/Workbench.h"
+
+namespace cec {
+namespace editor {
+
+class EditorApp;
+
+// 材质编辑器工作台：左侧材质属性、右上预览视口（无限灰白网格 + 预览网格体）、
+// 右下节点连线图；项目材质可编辑并落盘，内置材质只读（可复制为项目材质）。
+class MaterialEditorWorkbench : public Workbench {
+    friend class EditorApp;
+public:
+    explicit MaterialEditorWorkbench(EditorApp* app);
+    ~MaterialEditorWorkbench() override;
+
+    WorkbenchKind kind() const override { return WorkbenchKind::MaterialEditor; }
+    const char* id() const override { return "material_editor"; }
+
+    // 打开指定材质 id（builtin:* 只读打开，project:* 可编辑）。
+    int openForMaterial(const std::string& material_id);
+    void resetMaterial();
+    // 将当前编辑内容写回项目材质文件（只读材质忽略）。
+    void persistMaterialData();
+    const std::string& materialId() const { return material_id_; }
+    bool readOnly() const { return read_only_; }
+
+    void layoutWorkbench(int width, int height) override;
+    void handleInput();
+    void renderViewport();
+    // 指针位于左右比例分隔条（或正在拖动）时返回 true，用于切换左右箭头光标。
+    bool splitterHot() const;
+
+protected:
+    void drawSelf(core::Ui& ui) override;
+
+private:
+    struct PinHit {
+        int node_id = 0;
+        int pin = 0;
+        bool output = false;
+        int x = 0;
+        int y = 0;
+    };
+
+    void drawHeader(core::Ui& ui);
+    void drawProperties(core::Ui& ui);
+    void drawNodeGraph(core::Ui& ui);
+    void drawViewportOverlay(core::Ui& ui);
+    void commitMaterial(bool save_file);
+    int nextNodeId() const;
+    void addNodeOfType(const char* type);
+    core::MaterialNode* selectedNode();
+
+    std::string material_id_;
+    core::MaterialAsset material_;
+    bool read_only_ = false;
+    bool dirty_ = false;
+    std::string compile_error_;
+    std::string status_text_;
+
+    core::FrameBuffer preview_frame_;
+    core::Rasterizer preview_rasterizer_;
+    core::OrbitCamera preview_camera_;
+    ViewportCameraController viewport_camera_;
+    core::Mesh preview_meshes_[3];
+    int preview_shape_ = 0;
+
+    WorkbenchRect header_rect_;
+    WorkbenchRect props_rect_;
+    WorkbenchRect viewport_rect_;
+    WorkbenchRect graph_rect_;
+    WorkbenchRect splitter_rect_;
+    WorkbenchRect shape_rects_[3];
+    // 节点图占整行可用宽度的比例：默认 66%，可拖动分隔条调节，限制在 50%~80%。
+    float graph_ratio_ = 0.66f;
+    bool resizing_splitter_ = false;
+
+    int selected_node_ = -1;
+    int drag_node_ = -1;
+    float drag_last_x_ = 0.0f;
+    float drag_last_y_ = 0.0f;
+    bool linking_ = false;
+    int link_from_node_ = 0;
+    int link_from_pin_ = 0;
+    bool show_add_menu_ = false;
+    float pan_x_ = 0.0f;
+    float pan_y_ = 0.0f;
+    float zoom_ = 1.0f;
+    std::string name_edit_;
+    std::string texture_edit_;
+};
+
+}  // namespace editor
+}  // namespace cec

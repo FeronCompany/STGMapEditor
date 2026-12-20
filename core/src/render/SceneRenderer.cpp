@@ -6,6 +6,8 @@
 #include <cmath>
 
 #include "scene/World.h"
+#include "render/MaterialLibrary.h"
+#include "scene/MaterialSlot.h"
 #include "ShadowManager.h"
 
 namespace cec {
@@ -34,6 +36,7 @@ struct RenderScene {
                 instance.albedo = decodeColor(actor->color());
                 instance.actor_id = actor->id();
                 instance.surface = component->surface;
+                instance.material = effectiveMaterialSlot(component->material, component->surface);
                 if (settings.style_instance) settings.style_instance(*actor, instance);
                 ++result.instances;
             }
@@ -50,13 +53,9 @@ struct RenderScene {
                 else rasterizer.drawInstancedMesh(mesh, instances);
             };
             for (size_t first = 0; first < batch.size();) {
-                const auto& a = batch[first].surface;
+                const std::string key = materialSlotKey(batch[first].material);
                 size_t end = first + 1;
-                while (end < batch.size()) {
-                    const auto& b = batch[end].surface;
-                    if (a.color_map != b.color_map || a.normal_map != b.normal_map || a.orm_map != b.orm_map) break;
-                    ++end;
-                }
+                while (end < batch.size() && materialSlotKey(batch[end].material) == key) ++end;
                 if (first == 0 && end == batch.size()) submit(batch);
                 else submit(std::vector<MeshInstance>(batch.begin() + first, batch.begin() + end));
                 first = end;
@@ -116,6 +115,7 @@ SceneRenderResult SceneRenderer::render(World& world, const RenderView& view, co
     world.regions().rebuildIfDirty(world.terrain());
     world.probes.validate(world);
     ShadeEnv env = world.makeShadeEnv(eye);
+    env.material_library = settings.materials;
     env.mode = settings.mode;
     env.graphics = result.effective;
     env.effect_view = settings.mode == RenderMode::Lit ? std::clamp(settings.effect_view, 0, 5) : 0;
@@ -217,6 +217,8 @@ SceneRenderResult SceneRenderer::render(World& world, const RenderView& view, co
     terrain.ground_overlay = settings.regions;
     terrain.receive_ground_shadow = true;
     terrain.double_sided = false;
+    terrain.slot = world.terrainMaterial();
+    if (terrain.slot.material_id.empty()) terrain.slot.material_id = "builtin:terrain";
     rasterizer.drawMesh(world.terrain().renderMesh(), terrain);
     if (settings.draw_terrain_overlay) settings.draw_terrain_overlay();
     scene.drawBatches(world, rasterizer, false);

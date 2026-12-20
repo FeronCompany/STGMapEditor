@@ -159,6 +159,8 @@ void EditorApp::loadSettings() {
             s.show_object_outlines = (val == "1");
         } else if (key == "param_panel_open") {
             s.param_panel_open = (val == "1");
+        } else if (key == "material_editor_graph_ratio") {
+            s.material_editor_graph_ratio = static_cast<float>(std::clamp(std::atof(val.c_str()), 0.50, 0.80));
         } else if (key == "overview_expanded") {
             s.overview_expanded = (val == "1");
         } else if (key == "dock_terrain") {
@@ -167,6 +169,8 @@ void EditorApp::loadSettings() {
             s.dock_region = (val == "1");
         } else if (key == "dock_object") {
             s.dock_object = (val == "1");
+        } else if (key == "dock_material_browser") {
+            s.dock_material_browser = (val == "1");
         } else if (key == "left_panel_width") {
             s.left_panel_width = std::atoi(val.c_str());
         } else if (key == "right_panel_collapsed") {
@@ -245,10 +249,12 @@ void EditorApp::saveSettings() const {
     out << "show_colliders " << (show_colliders_ ? 1 : 0) << "\n";
     out << "show_object_outlines " << (show_object_outlines_ ? 1 : 0) << "\n";
     out << "param_panel_open " << (dock_open_[3] ? 1 : 0) << "\n";
+    out << "material_editor_graph_ratio " << settings_.material_editor_graph_ratio << "\n";
     out << "overview_expanded " << (scene_overview_expanded_ ? 1 : 0) << "\n";
     out << "dock_terrain " << (dock_open_[static_cast<int>(ToolMode::Terrain)] ? 1 : 0) << "\n";
     out << "dock_region " << (dock_open_[static_cast<int>(ToolMode::Region)] ? 1 : 0) << "\n";
     out << "dock_object " << (dock_open_[static_cast<int>(ToolMode::Object)] ? 1 : 0) << "\n";
+    out << "dock_material_browser " << (dock_open_[4] ? 1 : 0) << "\n";
     out << "left_panel_width " << left_panel_width_ << "\n";
     out << "right_panel_collapsed " << (right_panel_collapsed_ ? 1 : 0) << "\n";
     out << "theme " << theme::id(theme::currentIndex()) << "\n";

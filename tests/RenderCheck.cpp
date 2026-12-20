@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <filesystem>
 #include <numeric>
 #include <sstream>
 #include <stdexcept>
@@ -10,8 +11,10 @@
 #include "editor/EditorCamera.h"
 #include "platform/Window.h"
 #include "render/Image.h"
+#include "render/MaterialLibrary.h"
 #include "render/SceneRenderer.h"
 #include "render/Lighting.h"
+#include "scene/MaterialSlot.h"
 #include "scene/World.h"
 #include "ui/UiRenderer.h"
 
@@ -678,6 +681,61 @@ void checkAdvanced() {
     std::puts("Advanced: HDR/PBR, physical lights, independent sky, AO/contact/PCSS/TAA/Bloom, v14 maps and probes passed");
 }
 
+void checkMaterials() {
+    namespace fs = std::filesystem;
+    const fs::path temp_dir = fs::temp_directory_path() / "stg_render_material_check";
+    std::error_code ec;
+    fs::remove_all(temp_dir, ec);
+    MaterialAsset custom = createDefaultMaterial("project:TestMat", "TestMat");
+    MaterialNode* base = findMaterialNode(custom, 1);
+    require(base != nullptr, "material test: missing base color node");
+    base->type = "param_color";
+    base->name = "tint";
+    base->value = Vec4(0.9f, 0.2f, 0.2f, 1.0f);
+    MaterialLibrary library;
+    require(library.saveProjectMaterial(custom, temp_dir.u8string()) == 0, "material test: save failed");
+    MaterialLibrary loaded;
+    loaded.loadProject(temp_dir.u8string());
+    require(loaded.find("project:TestMat") != nullptr, "material test: load failed");
+
+    World world;
+    require(world.init(32, 32, 4.0f) == 0, "material test: world init");
+    world.terrain().reset(0.0f);
+    world.sun().enabled = true;
+    world.sun().direction = normalize(Vec3(-0.4f, -0.8f, -0.5f));
+    world.sun().intensity = 1.5f;
+    Actor& box = world.spawnPrimitive(PrimitiveKind::Cube, Vec3(0.0f, 2.0f, 0.0f));
+    box.scale() = Vec3(6.0f);
+    StaticMeshComponent* component = box.getComponent<StaticMeshComponent>();
+    require(component != nullptr, "material test: missing mesh component");
+    component->material.material_id = "project:TestMat";
+    component->material.clearOverrides();
+    component->material.setParam("tint", Vec4(1.0f, 0.1f, 0.1f, 1.0f));
+
+    Viewport view;
+    view.resize(320, 180);
+    view.camera.focus(Vec3(0.0f, 2.0f, 0.0f), 14.0f);
+    view.settings.regions = false;
+    view.settings.materials = &loaded;
+    view.settings.graphics.aa = AntiAliasing::Off;
+    view.settings.graphics.sun = SunShadows::Off;
+    view.settings.graphics.local_shadow_limit = 0;
+    view.settings.graphics.hdr = false;
+    view.render(world, RenderMode::Lit);
+    const auto red = view.pixels;
+    component->material.setParam("tint", Vec4(0.1f, 0.2f, 1.0f, 1.0f));
+    view.render(world, RenderMode::Lit);
+    require(view.pixels != red, "material test: instance parameter override had no effect");
+
+    component->material.material_id = "project:Missing";
+    view.render(world, RenderMode::Lit);
+    bool visible = false;
+    for (unsigned char value : view.pixels) visible |= value > 0;
+    require(visible, "material test: missing material fallback broke rendering");
+    fs::remove_all(temp_dir, ec);
+    std::puts("Materials: runtime node graph compile, parameter overrides and fallback passed");
+}
+
 }  // namespace render_check
 
 int main(int argc, char** argv) {
@@ -701,6 +759,7 @@ int main(int argc, char** argv) {
         checkSelection(world, view);
         checkGraphics(world, view);
         checkAdvanced();
+        checkMaterials();
         checkSceneSwitch(world, view);
         if (argc == 2 && std::string(argv[1]) == "--present") checkPresentation(world, view);
         if (argc == 2 && std::string(argv[1]) == "--capture") {

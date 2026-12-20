@@ -73,8 +73,10 @@ add_executable(STGMapEditor WIN32
     src/panels/LeftDockPanel.cpp
     src/panels/DialogPanels.cpp
     src/panels/CreateClassPanel.cpp
+    src/panels/MaterialBrowserPanel.cpp
     src/workbench/MainWorkbench.cpp
     src/workbench/ClassEditorWorkbench.cpp
+    src/workbench/MaterialEditorWorkbench.cpp
     src/workbench/ViewportCameraController.cpp
     src/ui/Theme.cpp
     src/ui/Logo.cpp

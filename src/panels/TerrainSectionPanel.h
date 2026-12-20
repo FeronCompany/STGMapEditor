@@ -1,5 +1,8 @@
 #pragma once
 
+#include <string>
+#include <vector>
+
 #include "ui/UiNode.h"
 
 namespace cec {
@@ -30,6 +33,15 @@ private:
     core::UiSeparator* separator_ = nullptr;
     core::UiLabel* cursor_label_ = nullptr;
     core::UiLabel* peak_label_ = nullptr;
+    core::UiLabel* mat_label_ = nullptr;
+    core::UiDropdown* mat_dd_ = nullptr;
+    core::UiButton* mat_edit_ = nullptr;
+    std::vector<std::string> mat_item_labels_;
+    std::vector<std::string> mat_item_ids_;
+    std::vector<const char*> mat_item_ptrs_;
+    int mat_index_ = -1;
+    unsigned long long mat_list_revision_ = 0;
+    void rebuildMaterialItems();
 };
 
 }  // namespace editor

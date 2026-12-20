@@ -10,6 +10,7 @@
 #include "render/Camera.h"
 #include "render/SceneRenderer.h"
 #include "platform/Window.h"
+#include "render/MaterialLibrary.h"
 #include "scene/ActorClasses.h"
 #include "scene/Project.h"
 #include "scene/World.h"
@@ -31,6 +32,8 @@ namespace editor {
 
 class MainWorkbench;
 class ClassEditorWorkbench;
+class MaterialEditorWorkbench;
+class MaterialBrowserPanel;
 class TerrainSectionPanel;
 class RegionSectionPanel;
 class ObjectSectionPanel;
@@ -71,6 +74,7 @@ struct AppOptions {
     float camera_pitch = -1.0f;  // >=0 时覆盖俯仰角（弧度）
     bool hidden = false;
     bool class_editor = false;  // 启动后直接打开类编辑器工作台（QA/截图用）
+    bool material_editor = false;  // 启动后直接打开材质编辑器工作台（QA/截图用）
     bool create_class_dialog = false;  // 启动后直接打开“创建自定义类”窗口（QA/截图用）
     std::string project_path;           // 启动后打开的项目文件（可选）
     bool packaged = false;              // 由打包项目目录启动（忽略用户编辑器偏好并自动打开随包项目）
@@ -96,6 +100,8 @@ class EditorApp {
     friend class CreateClassDialogPanel;
     friend class MainWorkbench;
     friend class ClassEditorWorkbench;
+    friend class MaterialEditorWorkbench;
+    friend class MaterialBrowserPanel;
 
 public:
     int init(const AppOptions& options);
@@ -109,6 +115,21 @@ public:
     void openClassEditorForClass(const std::string& type_key);
     // 请求删除指定类型键对应的自定义类（弹出确认提示框）。
     void requestDeleteClass(const std::string& type_key);
+    // 打开材质编辑器工作台编辑指定材质（内置材质只读打开）。
+    void openMaterialEditor(const std::string& material_id);
+    // 在当前项目资源目录新建默认材质并打开材质编辑器。
+    void createProjectMaterial();
+    // 复制指定材质（内置或项目）为新的项目材质，返回新材质 id；失败返回空串。
+    std::string duplicateMaterialToProject(const std::string& source_id);
+    // 删除项目材质，并把引用该材质的材质槽回退到默认材质。
+    void deleteProjectMaterial(const std::string& material_id);
+    // 项目材质重命名后同步更新场景中引用旧 id 的材质槽。
+    void renameMaterialReferences(const std::string& old_id, const std::string& new_id);
+    // 打开材质浏览器停靠面板。
+    void openMaterialBrowser();
+    // 当前项目材质资源目录（无项目时返回空）。
+    std::string materialResourceDir() const;
+    std::string editing_material_id() const;
     // 从其它工作台返回主工作台。
     void returnToMainWorkbench();
     // 切换到上一个工作台（历史最多保存一条，可在两个工作台之间切换）。
@@ -178,10 +199,12 @@ private:
         bool show_colliders = false;
         bool show_object_outlines = false;
         bool param_panel_open = true;
+        float material_editor_graph_ratio = 0.66f;
         bool overview_expanded = true;
         bool dock_terrain = true;
         bool dock_region = true;
         bool dock_object = true;
+        bool dock_material_browser = true;
         int left_panel_width = 272;
         bool right_panel_collapsed = false;
         std::string theme_id = "dark";
@@ -409,6 +432,10 @@ private:
     // 顶栏以下的可切换工作台：主工作台（地图编辑）与类编辑器工作台，二者均由 ui_background_ 持有。
     MainWorkbench* main_workbench_ = nullptr;
     ClassEditorWorkbench* class_editor_workbench_ = nullptr;
+    MaterialEditorWorkbench* material_editor_workbench_ = nullptr;
+    core::MaterialLibrary materials_;
+    void reloadMaterials();
+    void syncMaterialReferences();
     WorkbenchKind active_workbench_ = WorkbenchKind::Main;
     WorkbenchKind previous_workbench_ = WorkbenchKind::Main;
     bool has_previous_workbench_ = false;
@@ -424,9 +451,9 @@ private:
     // 基础物体分类折叠状态（持久化到用户设置）。
     bool basic_geometry_expanded_ = true;
     bool basic_physics_expanded_ = true;
-    // 左侧停靠面板：下标 0 地形 / 1 行政区 / 2 物体 / 3 参数面板。
-    bool dock_open_[4] = {true, true, true, true};
-    // 当前激活的左侧面板下标（0..3）；参数面板与物体/地形/行政区平级。
+    // 左侧停靠面板：下标 0 对象 / 1 地形 / 2 行政区 / 3 参数面板 / 4 材质浏览器。
+    bool dock_open_[5] = {true, true, true, true, true};
+    // 当前激活的左侧面板下标（0..4）；参数面板与材质浏览器与其它面板平级。
     int active_dock_panel_ = 2;
     int docker_content_y_ = 0;
     int left_panel_width_ = 272;  // 左侧 docker 面板宽度，最小 272，最大窗口一半
@@ -435,11 +462,11 @@ private:
     bool right_panel_collapsed_ = false;
     int axis_mode_index_ = 1;  // 项目设置下拉框当前索引（与 project_.axisMode 同步，PD 编辑器默认 Z 向上）
     int default_map_index_ = 0;  // 项目设置“默认场景”下拉框当前索引
-    const char* window_menu_items_[4] = {nullptr, nullptr, nullptr, nullptr};
-    bool window_menu_checked_[4] = {false, false, false, false};
+    const char* window_menu_items_[5] = {nullptr, nullptr, nullptr, nullptr, nullptr};
+    bool window_menu_checked_[5] = {false, false, false, false, false};
     const char* file_menu_items_[4] = {nullptr, nullptr, nullptr, nullptr};
     const char* edit_menu_items_[2] = {nullptr, nullptr};
-    const char* package_menu_items_[1] = {nullptr};
+    const char* package_menu_items_[2] = {nullptr, nullptr};
     UserSettings settings_;
     bool interactive_mode_ = false;
     bool window_maximized_ = false;

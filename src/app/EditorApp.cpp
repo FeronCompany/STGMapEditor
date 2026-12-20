@@ -37,6 +37,7 @@
 #include "editor/PdClassStore.h"
 #include "workbench/MainWorkbench.h"
 #include "workbench/ClassEditorWorkbench.h"
+#include "workbench/MaterialEditorWorkbench.h"
 
 #ifndef STG_VERSION
 #define STG_VERSION "0.1.0"
@@ -160,6 +161,7 @@ int EditorApp::init(const AppOptions& options) {
     }
     axis_mode_index_ = static_cast<int>(project_.axisMode());
     default_map_index_ = project_.defaultMapIndex();
+    reloadMaterials();
 
     camera_.focus(core::Vec3(0.0f, 20.0f, 0.0f), 305.0f);
     camera_.yaw = -2.35f;
@@ -213,6 +215,7 @@ int EditorApp::init(const AppOptions& options) {
         dock_open_[static_cast<int>(ToolMode::Region)] = settings_.dock_region;
         dock_open_[static_cast<int>(ToolMode::Object)] = settings_.dock_object;
         dock_open_[3] = settings_.param_panel_open;
+        dock_open_[4] = settings_.dock_material_browser;
         left_panel_width_ = std::max(272, settings_.left_panel_width);
         right_panel_collapsed_ = settings_.right_panel_collapsed;
     }
@@ -235,6 +238,14 @@ int EditorApp::init(const AppOptions& options) {
             openClassEditorForActor(*actors[0]);
         }
     }
+    if (options_.material_editor) {
+        LOG_FILE_INFO("opening material editor (QA mode), builtins={} project={}", materials_.builtinMaterials().size(),
+                      materials_.projectMaterials().size());
+        std::string material_id = "builtin:pbr";
+        const std::vector<const core::MaterialAsset*> project_materials = materials_.projectMaterials();
+        if (!project_materials.empty() && project_materials[0]) material_id = project_materials[0]->id;
+        openMaterialEditor(material_id);
+    }
     if (options_.create_class_dialog) openCreateClassDialog();
 
     LOG_FILE_INFO("editor ready ({}x{})", options_.width, options_.height);
@@ -245,6 +256,7 @@ int EditorApp::destroy() {
     if (active_workbench_ == WorkbenchKind::ClassEditor && class_editor_workbench_) {
         class_editor_workbench_->persistClassData();
     }
+    if (material_editor_workbench_) material_editor_workbench_->persistMaterialData();
     if (interactive_mode_ && !options_.packaged) saveSettings();
     cancelStatusTimer();
     endRunSession();
@@ -342,9 +354,13 @@ int EditorApp::run() {
         // 拖拽左侧面板右边界时切换为水平双向箭头，提示可以左右调整宽度。
         const bool resize_cursor = active_workbench_ == WorkbenchKind::Main &&
                                    (resizing_left_panel_ || left_panel_resize_hover_);
-        window_.setCursorKind(resize_cursor ? core::CursorKind::SizeWE : core::CursorKind::Arrow);
+        const bool splitter_cursor = active_workbench_ == WorkbenchKind::MaterialEditor && material_editor_workbench_ &&
+                                     material_editor_workbench_->splitterHot();
+        window_.setCursorKind(resize_cursor || splitter_cursor ? core::CursorKind::SizeWE : core::CursorKind::Arrow);
         if (active_workbench_ == WorkbenchKind::ClassEditor && class_editor_workbench_) {
             class_editor_workbench_->renderViewport();
+        } else if (active_workbench_ == WorkbenchKind::MaterialEditor && material_editor_workbench_) {
+            material_editor_workbench_->renderViewport();
         } else {
             renderScene();
         }
@@ -478,6 +494,7 @@ void EditorApp::layout() {
     const int workbench_h = bottom_bar_.y;
     if (main_workbench_) main_workbench_->layoutWorkbench(w, workbench_h);
     if (class_editor_workbench_) class_editor_workbench_->layoutWorkbench(w, workbench_h);
+    if (material_editor_workbench_) material_editor_workbench_->layoutWorkbench(w, workbench_h);
 }
 
 void EditorApp::openClassEditorForSelectedActor() {
@@ -517,6 +534,10 @@ void EditorApp::switchWorkbench(WorkbenchKind kind) {
         class_editor_workbench_) {
         class_editor_workbench_->persistClassData();
     }
+    if (active_workbench_ == WorkbenchKind::MaterialEditor && kind != WorkbenchKind::MaterialEditor &&
+        material_editor_workbench_) {
+        material_editor_workbench_->persistMaterialData();
+    }
     if (kind != active_workbench_) {
         previous_workbench_ = active_workbench_;
         has_previous_workbench_ = true;
@@ -526,7 +547,123 @@ void EditorApp::switchWorkbench(WorkbenchKind kind) {
     ui_.cancelEditing();
     if (main_workbench_) main_workbench_->visible = (kind == WorkbenchKind::Main);
     if (class_editor_workbench_) class_editor_workbench_->visible = (kind == WorkbenchKind::ClassEditor);
+    if (material_editor_workbench_) material_editor_workbench_->visible = (kind == WorkbenchKind::MaterialEditor);
     layout();
+}
+
+void EditorApp::openMaterialEditor(const std::string& material_id) {
+    if (!material_editor_workbench_) return;
+    if (material_editor_workbench_->openForMaterial(material_id) != 0) {
+        LOG_FILE_WARN("material editor open failed: {}", material_id);
+        setStatusTransient(pick("材质不存在或无法打开", "Material not found"), 3.0f);
+        return;
+    }
+    switchWorkbench(WorkbenchKind::MaterialEditor);
+}
+
+std::string EditorApp::editing_material_id() const {
+    return material_editor_workbench_ ? material_editor_workbench_->materialId() : std::string();
+}
+
+std::string EditorApp::materialResourceDir() const {
+    if (project_path_.empty()) return std::string();
+    const std::filesystem::path project_dir = std::filesystem::u8path(project_path_).parent_path();
+    const std::string res = project_.resourceDirectory().empty() ? std::string("data") : project_.resourceDirectory();
+    return (project_dir / std::filesystem::u8path(res)).u8string();
+}
+
+void EditorApp::reloadMaterials() {
+    const std::string dir = materialResourceDir();
+    if (dir.empty()) {
+        materials_.clearProject();
+    } else {
+        materials_.loadProject(dir);
+    }
+}
+
+void EditorApp::createProjectMaterial() {
+    if (project_path_.empty()) {
+        setStatusTransient(pick("请先保存项目后再新建材质", "Save the project before creating materials"), 3.0f);
+        return;
+    }
+    std::string name;
+    for (int i = 1; i < 10000; ++i) {
+        name = "Material" + std::to_string(i);
+        if (!materials_.findProject(name)) break;
+    }
+    const core::MaterialAsset material = core::createDefaultMaterial("project:" + name, name);
+    if (materials_.saveProjectMaterial(material, materialResourceDir()) != 0) {
+        setStatusTransient(pick("新建材质失败：无法写入材质目录", "Failed to write material file"), 3.0f);
+        return;
+    }
+    openMaterialEditor("project:" + name);
+}
+
+std::string EditorApp::duplicateMaterialToProject(const std::string& source_id) {
+    if (project_path_.empty()) {
+        setStatusTransient(pick("请先保存项目后再复制材质", "Save the project before duplicating materials"), 3.0f);
+        return std::string();
+    }
+    const core::MaterialAsset* source = materials_.find(source_id);
+    if (!source) return std::string();
+    std::string base = source->name.empty() ? std::string("Material") : source->name;
+    if (base.rfind("builtin:", 0) == 0) base = "Material";
+    std::string name = base + "_Copy";
+    for (int i = 2; i < 10000 && materials_.findProject(name); ++i) {
+        name = base + "_Copy" + std::to_string(i);
+    }
+    core::MaterialAsset copy = *source;
+    copy.name = name;
+    copy.id = "project:" + name;
+    if (materials_.saveProjectMaterial(copy, materialResourceDir()) != 0) return std::string();
+    return copy.id;
+}
+
+void EditorApp::deleteProjectMaterial(const std::string& material_id) {
+    if (materials_.isReadOnly(material_id)) return;
+    const core::MaterialAsset* material = materials_.findProject(material_id);
+    if (!material) return;
+    const std::string name = material->name;
+    if (materials_.deleteProjectMaterial(name, materialResourceDir()) != 0) return;
+    for (const std::shared_ptr<core::Actor>& actor : world_.actors()) {
+        if (!actor) continue;
+        for (const std::shared_ptr<core::Component>& component : actor->components()) {
+            if (!component) continue;
+            if (auto* mesh = dynamic_cast<core::StaticMeshComponent*>(component.get())) {
+                if (mesh->material.material_id == material_id) {
+                    mesh->material.material_id = "builtin:default";
+                    mesh->material.clearOverrides();
+                }
+            }
+        }
+    }
+    if (world_.terrainMaterial().material_id == material_id) {
+        world_.terrainMaterial().material_id = "builtin:terrain";
+        world_.terrainMaterial().clearOverrides();
+    }
+    if (material_editor_workbench_ && material_editor_workbench_->materialId() == material_id) {
+        material_editor_workbench_->resetMaterial();
+        if (active_workbench_ == WorkbenchKind::MaterialEditor) returnToMainWorkbench();
+    }
+    setStatusTransient(pick("已删除材质", "Material deleted"), 3.0f);
+}
+
+void EditorApp::renameMaterialReferences(const std::string& old_id, const std::string& new_id) {
+    for (const std::shared_ptr<core::Actor>& actor : world_.actors()) {
+        if (!actor) continue;
+        for (const std::shared_ptr<core::Component>& component : actor->components()) {
+            if (!component) continue;
+            if (auto* mesh = dynamic_cast<core::StaticMeshComponent*>(component.get())) {
+                if (mesh->material.material_id == old_id) mesh->material.material_id = new_id;
+            }
+        }
+    }
+    if (world_.terrainMaterial().material_id == old_id) world_.terrainMaterial().material_id = new_id;
+}
+
+void EditorApp::openMaterialBrowser() {
+    dock_open_[4] = true;
+    active_dock_panel_ = 4;
 }
 
 void EditorApp::openDockPanel(ToolMode mode) {
@@ -568,14 +705,14 @@ void EditorApp::setDefaultMapIndex(int index) {
 void EditorApp::closeDockPanel(ToolMode mode) { closeDockPanelAt(static_cast<int>(mode)); }
 
 void EditorApp::closeDockPanelAt(int index) {
-    if (index < 0 || index >= 4 || !dock_open_[index]) return;
+    if (index < 0 || index >= 5 || !dock_open_[index]) return;
     dock_open_[index] = false;
     if (active_dock_panel_ != index) return;
     if (dock_open_[static_cast<int>(tool_)]) {
         active_dock_panel_ = static_cast<int>(tool_);
         return;
     }
-    for (int i = 0; i < 4; ++i) {
+    for (int i = 0; i < 5; ++i) {
         if (!dock_open_[i]) continue;
         active_dock_panel_ = i;
         if (i < 3) tool_ = static_cast<ToolMode>(i);
@@ -585,12 +722,12 @@ void EditorApp::closeDockPanelAt(int index) {
 }
 
 void EditorApp::normalizeDockPanels() {
-    if (active_dock_panel_ >= 0 && active_dock_panel_ < 4 && dock_open_[active_dock_panel_]) return;
+    if (active_dock_panel_ >= 0 && active_dock_panel_ < 5 && dock_open_[active_dock_panel_]) return;
     if (dock_open_[static_cast<int>(tool_)]) {
         active_dock_panel_ = static_cast<int>(tool_);
         return;
     }
-    for (int i = 0; i < 4; ++i) {
+    for (int i = 0; i < 5; ++i) {
         if (!dock_open_[i]) continue;
         active_dock_panel_ = i;
         if (i < 3) tool_ = static_cast<ToolMode>(i);
@@ -927,9 +1064,13 @@ void EditorApp::handleInput() {
         undo();
         return;
     }
-    // 类编辑器工作台独立处理输入（返回主工作台、预览视口相机），不执行主工作台的画布与工具逻辑。
+    // 类编辑器/材质编辑器工作台独立处理输入（返回主工作台、预览视口相机），不执行主工作台的画布与工具逻辑。
     if (active_workbench_ == WorkbenchKind::ClassEditor) {
         if (class_editor_workbench_) class_editor_workbench_->handleInput();
+        return;
+    }
+    if (active_workbench_ == WorkbenchKind::MaterialEditor) {
+        if (material_editor_workbench_) material_editor_workbench_->handleInput();
         return;
     }
     const core::MouseState& m = input_.mouse;
@@ -1132,6 +1273,9 @@ void EditorApp::buildUiTree() {
     class_editor_workbench_ =
         static_cast<ClassEditorWorkbench*>(ui_background_->addChild(std::make_unique<ClassEditorWorkbench>(this)));
     class_editor_workbench_->visible = false;
+    material_editor_workbench_ = static_cast<MaterialEditorWorkbench*>(
+        ui_background_->addChild(std::make_unique<MaterialEditorWorkbench>(this)));
+    material_editor_workbench_->visible = false;
     // 底部状态栏独立于工作台存在，切换工作台时始终显示。
     ui_background_->addChild(std::make_unique<BottomBarPanel>(this));
 
@@ -1171,6 +1315,9 @@ void EditorApp::drawUi() {
     // 只显示当前激活的工作台；顶栏始终可见。
     if (main_workbench_) main_workbench_->visible = (active_workbench_ == WorkbenchKind::Main);
     if (class_editor_workbench_) class_editor_workbench_->visible = (active_workbench_ == WorkbenchKind::ClassEditor);
+    if (material_editor_workbench_) {
+        material_editor_workbench_->visible = (active_workbench_ == WorkbenchKind::MaterialEditor);
+    }
 
     const bool modal_open = confirm_action_ != ConfirmAction::None || about_open_ || settings_open_ ||
                             error_dialog_open_ || project_dialog_mode_ != ProjectDialogMode::None || create_class_open_;

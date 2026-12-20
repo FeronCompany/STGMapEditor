@@ -11,14 +11,15 @@ namespace cec {
 namespace editor {
 
 LeftDockPanel::LeftDockPanel(EditorApp* app) : app_(app) {
-    const int tab_order[4] = {static_cast<int>(ToolMode::Object), static_cast<int>(ToolMode::Terrain),
-                              static_cast<int>(ToolMode::Region), 3};
-    for (int i = 0; i < 4; ++i) {
+    const int tab_order[5] = {static_cast<int>(ToolMode::Object), static_cast<int>(ToolMode::Terrain),
+                              static_cast<int>(ToolMode::Region), 3, 4};
+    for (int i = 0; i < 5; ++i) {
         const int mode = tab_order[i];
         core::UiDockTab* tab = static_cast<core::UiDockTab*>(addChild(std::make_unique<core::UiDockTab>("")));
         tabs_[i] = tab;
         tab->setOnClick([this, mode]() {
             if (mode == 3) app_->openParamPanel();
+            else if (mode == 4) app_->openMaterialBrowser();
             else app_->openDockPanel(static_cast<ToolMode>(mode));
         });
         tab->setOnClose([this, mode]() { app_->closeDockPanelAt(mode); });
@@ -46,14 +47,14 @@ void LeftDockPanel::drawSelf(core::Ui& ui) {
     const int row_y = y + 8;
 
     int open_count = 0;
-    for (int i = 0; i < 4; ++i) {
+    for (int i = 0; i < 5; ++i) {
         if (app_->dock_open_[i]) ++open_count;
     }
 
     has_section_ = false;
     if (open_count == 0) {
         app_->docker_content_y_ = y + 16;
-        for (int i = 0; i < 4; ++i) tabs_[i]->visible = false;
+        for (int i = 0; i < 5; ++i) tabs_[i]->visible = false;
         separator_->visible = false;
         empty_label_->visible = true;
         empty_label_->setBounds(cx, app_->docker_content_y_, cw, 0);
@@ -65,11 +66,11 @@ void LeftDockPanel::drawSelf(core::Ui& ui) {
     empty_label_->visible = false;
     separator_->visible = true;
 
-    const int tab_order[4] = {static_cast<int>(ToolMode::Object), static_cast<int>(ToolMode::Terrain),
-                              static_cast<int>(ToolMode::Region), 3};
-    const int tab_w = std::max(48, (cw - gap * (open_count - 1)) / open_count);
+    const int tab_order[5] = {static_cast<int>(ToolMode::Object), static_cast<int>(ToolMode::Terrain),
+                              static_cast<int>(ToolMode::Region), 3, 4};
+    const int tab_w = std::max(40, (cw - gap * (open_count - 1)) / open_count);
     int tx = cx;
-    for (int i = 0; i < 4; ++i) {
+    for (int i = 0; i < 5; ++i) {
         const int index = tab_order[i];
         if (!app_->dock_open_[index]) {
             tabs_[i]->visible = false;
@@ -77,7 +78,13 @@ void LeftDockPanel::drawSelf(core::Ui& ui) {
         }
         tabs_[i]->visible = true;
         tabs_[i]->setBounds(tx, row_y, tab_w, tab_h);
-        tabs_[i]->setLabel(index == 3 ? tr(Str::ParamPanelTitle) : EditorApp::toolLabel(static_cast<ToolMode>(index)));
+        if (index == 3) {
+            tabs_[i]->setLabel(tr(Str::ParamPanelTitle));
+        } else if (index == 4) {
+            tabs_[i]->setLabel(pick("材质浏览器", "Material Browser"));
+        } else {
+            tabs_[i]->setLabel(EditorApp::toolLabel(static_cast<ToolMode>(index)));
+        }
         tabs_[i]->setActive(app_->active_dock_panel_ == index);
         tx += tab_w + gap;
     }

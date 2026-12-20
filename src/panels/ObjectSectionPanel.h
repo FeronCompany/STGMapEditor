@@ -28,7 +28,6 @@ private:
     core::UiHeader* custom_header_ = nullptr;
     core::UiLabel* custom_hint_ = nullptr;
     core::UiButton* create_class_btn_ = nullptr;
-    core::UiButton* reload_project_btn_ = nullptr;
     static constexpr int kCustomRows = 32;
     core::UiListRow* custom_rows_[kCustomRows] = {};
     std::string custom_row_keys_[kCustomRows];

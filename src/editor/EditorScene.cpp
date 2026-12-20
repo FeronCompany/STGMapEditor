@@ -229,6 +229,7 @@ void EditorApp::renderScene() {
     const core::Vec3 focus = world_.hasSun() ? camera_.terrainFocus(world_.terrain()) : camera_.target;
     settings.graphics = effectiveGraphics();
     settings.effect_view = effect_view_;
+    settings.materials = &materials_;
     const core::RenderOutput output{ui_.usingGpu() ? window_.backbufferView() : nullptr, canvas_.x, canvas_.y};
     const core::RenderView view{camera_, rasterizer_, frame_, focus, output};
     render_result_ = core::SceneRenderer::render(world_, view, settings);

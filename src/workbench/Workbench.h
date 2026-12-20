@@ -7,8 +7,8 @@ namespace editor {
 
 class EditorApp;
 
-// 工作台类型：主工作台（地图编辑）与类编辑器工作台（类参数/组件编辑）。
-enum class WorkbenchKind { Main = 0, ClassEditor };
+// 工作台类型：主工作台（地图编辑）、类编辑器工作台（类参数/组件编辑）与材质编辑器工作台。
+enum class WorkbenchKind { Main = 0, ClassEditor, MaterialEditor };
 
 // 工作台内部区域矩形（窗口像素坐标）。
 struct WorkbenchRect {

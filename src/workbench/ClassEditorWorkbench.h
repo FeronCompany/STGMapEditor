@@ -188,6 +188,13 @@ private:
     int mesh_dropdown_index_ = 0;
     std::string mesh_items_storage_[6];
     const char* mesh_items_ptrs_[6] = {};
+    std::vector<std::string> material_items_storage_;
+    std::vector<std::string> material_items_ids_;
+    std::vector<const char*> material_items_ptrs_;
+    int material_dropdown_index_ = 0;
+    std::string material_synced_id_;
+    unsigned long long material_items_revision_ = 0;
+    void refreshMaterialItems(const std::string& current_id);
     float component_scroll_ = 0.0f;
     int component_content_height_ = 0;
     float basic_scroll_ = 0.0f;

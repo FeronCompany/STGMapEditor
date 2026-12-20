@@ -19,6 +19,7 @@
 #include "platform/Window.h"
 #include "render/Camera.h"
 #include "render/GraphicsSettings.h"
+#include "render/MaterialLibrary.h"
 #include "render/Rasterizer.h"
 #include "render/SceneRenderer.h"
 #include "scene/ActorClasses.h"
@@ -279,6 +280,9 @@ int runGameRuntime() {
     render_settings.regions = true;
     render_settings.graphics = core::GraphicsSettings();
     render_settings.graphics.normalize();
+    core::MaterialLibrary runtime_materials;
+    runtime_materials.loadProject(data_root.u8string());
+    render_settings.materials = &runtime_materials;
 
     while (window.pump(&input)) {
         const float dt = std::clamp(input.delta_time, 0.0f, 0.1f);

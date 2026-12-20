@@ -8,6 +8,7 @@
 #include "math/Math.h"
 #include "render/Mesh.h"
 #include "render/GraphicsSettings.h"
+#include "scene/MaterialSlot.h"
 #include "concurrency/TaskPool.h"
 
 namespace cec {
@@ -113,6 +114,7 @@ struct RenderOutput {
 };
 
 struct ProbeVolume;
+class MaterialLibrary;
 struct ShadeEnv {
     GraphicsSettings graphics;
     int effect_view = 0;
@@ -162,6 +164,7 @@ struct ShadeEnv {
     float cloud_clarity = 0.55f;
     float cloud_light = 0.0f;  // 云层受光强度（有太阳取太阳强度，仅天空时用默认日光）
     GroundOverlay overlay;
+    const MaterialLibrary* material_library = nullptr;
 };
 
 struct Material {
@@ -180,6 +183,8 @@ struct Material {
     // false 时不做深度测试也不写深度，用于始终压在最上层的 gizmo 交互区域。
     bool depth_test = true;
     bool receive_ground_shadow = false;
+    // 非空时使用材质资产管线绘制（地形的 builtin:terrain、预览等）；为空保持内置 PS_Mesh 路径。
+    MaterialSlot slot;
 };
 
 // 实例化网格的单个实例：共享一份基础网格，用逐实例变换与材质参数绘制。
@@ -196,6 +201,7 @@ struct CEC_CORE_API MeshInstance {
     bool unlit = false;
     int actor_id = 0;
     Surface surface;
+    MaterialSlot material;
 };
 
 // CPU framebuffer: float RGB + 1/z depth buffer.

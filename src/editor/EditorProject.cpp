@@ -6,6 +6,7 @@
 #include "scene/ActorClasses.h"
 #include "script/MapScript.h"
 #include "workbench/ClassEditorWorkbench.h"
+#include "workbench/MaterialEditorWorkbench.h"
 
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
@@ -1294,6 +1295,7 @@ void EditorApp::reloadProjectResources() {
     }
     syncProjectClassOverridesToInstances(project_dir, true);
     resetAfterWorldLoaded();
+    reloadMaterials();
     refreshMapLabels();
     if (error.empty()) {
         setStatusTransient(tr(Str::StatusReloaded), 4.0f);
@@ -1353,6 +1355,7 @@ bool EditorApp::loadProjectFromFile(const std::string& path, const std::string& 
     default_map_index_ = project_.defaultMapIndex();
     map_selector_index_ = active;
     resetAfterWorldLoaded();
+    reloadMaterials();
     refreshMapLabels();
     if (!resource_error.empty()) {
         setStatusTransient(trf(Str::StatusProjectLoadedWithWarning, path.c_str(), resource_error.c_str()), 5.0f);
@@ -1366,6 +1369,7 @@ void EditorApp::saveProject() {
     if (active_workbench_ == WorkbenchKind::ClassEditor && class_editor_workbench_) {
         class_editor_workbench_->persistClassData();
     }
+    if (material_editor_workbench_) material_editor_workbench_->persistMaterialData();
     if (!project_path_.empty()) {
         saveProjectToFile(project_path_);
         return;
@@ -1420,6 +1424,7 @@ void EditorApp::newProject() {
     default_map_index_ = 0;
     project_path_.clear();
     map_selector_index_ = 0;
+    reloadMaterials();
     if (world_.loadSceneFromString(scene_text) != 0) {
         setStatusTransient(trf(Str::StatusProjectLoadFailed, "new project"), 3.0f);
         return;

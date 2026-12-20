@@ -192,6 +192,43 @@ void ProbeVolume::advance(const World& world, int budget) {
     }
 }
 
+namespace detail_lighting {
+
+void writeMaterialSlot(std::ostream& out, const MaterialSlot& slot) {
+    out << std::quoted(slot.material_id) << ' ' << slot.params.size();
+    for (const MaterialParamOverride& item : slot.params) {
+        out << ' ' << std::quoted(item.name) << ' ' << item.value.x << ' ' << item.value.y << ' ' << item.value.z << ' '
+            << item.value.w;
+    }
+    out << ' ' << slot.textures.size();
+    for (const MaterialTextureOverride& item : slot.textures) {
+        out << ' ' << std::quoted(item.name) << ' ' << std::quoted(item.path);
+    }
+}
+
+bool readMaterialSlot(std::istream& in, MaterialSlot* slot) {
+    if (!slot) return false;
+    MaterialSlot loaded;
+    size_t param_count = 0;
+    size_t texture_count = 0;
+    if (!(in >> std::quoted(loaded.material_id) >> param_count) || param_count > 64) return false;
+    for (size_t i = 0; i < param_count; ++i) {
+        MaterialParamOverride item;
+        if (!(in >> std::quoted(item.name) >> item.value.x >> item.value.y >> item.value.z >> item.value.w)) return false;
+        loaded.params.push_back(std::move(item));
+    }
+    if (!(in >> texture_count) || texture_count > 64) return false;
+    for (size_t i = 0; i < texture_count; ++i) {
+        MaterialTextureOverride item;
+        if (!(in >> std::quoted(item.name) >> std::quoted(item.path))) return false;
+        loaded.textures.push_back(std::move(item));
+    }
+    *slot = std::move(loaded);
+    return true;
+}
+
+}  // namespace detail_lighting
+
 void writeLighting(std::ostream& out, const World& world) {
     const auto& sun = world.sun(); const auto& sky = world.sky();
     out << "lighting " << sun.physical << ' ' << sun.lux << ' ' << sun.kelvin << ' ' << sun.angular_diameter << ' '
@@ -206,6 +243,17 @@ void writeLighting(std::ostream& out, const World& world) {
             << ' ' << m.bake_static << ' ' << m.cutoff << ' ' << std::quoted(m.color_map) << ' ' << std::quoted(m.normal_map)
             << ' ' << std::quoted(m.orm_map) << '\n';
     }
+    // v17 材质槽段：地形 + 每个静态网格体组件（槽为空时写由旧 Surface 推导出的有效槽）。
+    out << "terrain_material ";
+    detail_lighting::writeMaterialSlot(out, world.terrainMaterial());
+    out << '\n';
+    for (const auto& a : world.actors()) if (a) for (const auto& c : a->components()) {
+        const auto* mesh = dynamic_cast<const StaticMeshComponent*>(c.get());
+        if (!mesh) continue;
+        out << "surface_material ";
+        detail_lighting::writeMaterialSlot(out, effectiveMaterialSlot(mesh->material, mesh->surface));
+        out << '\n';
+    }
     const auto& v = world.probes;
     if (!v.valid() || v.signature != detail_lighting::signature(world)) { out << "probes 0\n"; return; }
     out << "probes " << v.data.size() << ' ' << v.signature << ' ' << v.origin.x << ' ' << v.origin.y << ' ' << v.origin.z
@@ -214,7 +262,7 @@ void writeLighting(std::ostream& out, const World& world) {
     for (const auto& p : v.data) { put(p.diffuse); for (auto f : p.faces) put(f); }
 }
 
-bool readLighting(std::istream& in, World& world) {
+bool readLighting(std::istream& in, World& world, int version) {
     std::string tag;
     auto& sun = world.sun(); auto& sky = world.sky();
     if (!(in >> tag >> sun.physical >> sun.lux >> sun.kelvin >> sun.angular_diameter >> sky.independent >> sky.skylight
@@ -225,6 +273,7 @@ bool readLighting(std::istream& in, World& world) {
         if (!(in >> tag >> l.physical >> l.candela >> l.kelvin >> l.source_radius >> l.inner_cone) || tag != "emitter") return false;
         l.candela = clampf(l.candela, 0, 100000); l.source_radius = clampf(l.source_radius, 0.01f, 10);
     }
+    std::vector<StaticMeshComponent*> meshes;
     for (auto& a : world.actors()) if (a) for (auto& c : a->components()) {
         auto* mesh = const_cast<StaticMeshComponent*>(dynamic_cast<const StaticMeshComponent*>(c.get()));
         if (!mesh) continue;
@@ -233,6 +282,19 @@ bool readLighting(std::istream& in, World& world) {
               >> std::quoted(m.color_map) >> std::quoted(m.normal_map) >> std::quoted(m.orm_map)) || tag != "surface") return false;
         m.metallic = clampf(m.metallic, 0, 1); m.roughness = clampf(m.roughness, 0.04f, 1);
         m.occlusion = clampf(m.occlusion, 0, 1); m.emission = clampf(m.emission, 0, 1000); m.cutoff = clampf(m.cutoff, 0, 1);
+        meshes.push_back(mesh);
+    }
+    if (version >= 17) {
+        if (!(in >> tag) || tag != "terrain_material" || !detail_lighting::readMaterialSlot(in, &world.terrainMaterial()))
+            return false;
+        for (StaticMeshComponent* mesh : meshes) {
+            if (!(in >> tag) || tag != "surface_material" || !detail_lighting::readMaterialSlot(in, &mesh->material))
+                return false;
+        }
+    } else {
+        world.terrainMaterial() = MaterialSlot();
+        world.terrainMaterial().material_id = "builtin:terrain";
+        for (StaticMeshComponent* mesh : meshes) mesh->material = convertLegacySurface(mesh->surface);
     }
     ProbeVolume v;
     int count = 0;

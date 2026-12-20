@@ -52,8 +52,6 @@ ObjectSectionPanel::ObjectSectionPanel(EditorApp* app) : app_(app) {
     custom_header_ = static_cast<core::UiHeader*>(addChild(std::make_unique<core::UiHeader>("")));
     create_class_btn_ = static_cast<core::UiButton*>(addChild(std::make_unique<core::UiButton>("")));
     create_class_btn_->setOnClick([this]() { app_->openCreateClassDialog(); });
-    reload_project_btn_ = static_cast<core::UiButton*>(addChild(std::make_unique<core::UiButton>("")));
-    reload_project_btn_->setOnClick([this]() { app_->reloadProjectResources(); });
     custom_hint_ = static_cast<core::UiLabel*>(addChild(std::make_unique<core::UiLabel>("", 12)));
     for (int i = 0; i < kCustomRows; ++i) {
         core::UiListRow* row = static_cast<core::UiListRow*>(addChild(std::make_unique<core::UiListRow>("")));
@@ -201,7 +199,6 @@ void ObjectSectionPanel::drawSelf(core::Ui& ui) {
     custom_header_->visible = is_custom;
     custom_hint_->visible = is_custom;
     create_class_btn_->visible = is_custom;
-    reload_project_btn_->visible = is_custom;
     for (int i = 0; i < kCustomRows; ++i) custom_rows_[i]->visible = false;
     cat_lights_->visible = is_basic;
     for (int i = 0; i < 3; ++i) {
@@ -231,10 +228,7 @@ void ObjectSectionPanel::drawSelf(core::Ui& ui) {
         cy += 20;
         create_class_btn_->setBounds(cx, cy, cw, 24);
         create_class_btn_->setLabel(tr(Str::CreateCustomClass));
-        cy += 28;
-        reload_project_btn_->setBounds(cx, cy, cw, 24);
-        reload_project_btn_->setLabel(tr(Str::ReloadProjectResources));
-        cy += 32;
+        cy += 30;
 
         const core::MouseState& mouse = app_->input_.mouse;
         if (mouse.right_pressed) class_menu_open_ = false;

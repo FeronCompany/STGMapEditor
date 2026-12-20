@@ -49,6 +49,18 @@ struct GpuLight
     float4 params;
     float4 physical;
 };
+cbuffer MaterialParams : register(b4)
+{
+    float4 g_matParams[16];
+};
+Texture2D<float4> g_matTex0 : register(t16);
+Texture2D<float4> g_matTex1 : register(t17);
+Texture2D<float4> g_matTex2 : register(t18);
+Texture2D<float4> g_matTex3 : register(t19);
+Texture2D<float4> g_matTex4 : register(t20);
+Texture2D<float4> g_matTex5 : register(t21);
+Texture2D<float4> g_matTex6 : register(t22);
+Texture2D<float4> g_matTex7 : register(t23);
 Texture2D<float4> g_base : register(t10);
 Texture2D<float4> g_normal : register(t11);
 Texture2D<float4> g_orm : register(t12);
