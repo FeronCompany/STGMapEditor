@@ -265,6 +265,41 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
 }  // namespace detail_window
 using namespace detail_window;
 
+bool setClipboardTextUtf8(const std::string& text) {
+    bool opened = false;
+    for (int attempt = 0; attempt < 5; ++attempt) {
+        if (OpenClipboard(nullptr)) {
+            opened = true;
+            break;
+        }
+        Sleep(5);
+    }
+    if (!opened) return false;
+    const std::wstring wide = utf8ToWide(text);
+    const size_t byte_count = (wide.size() + 1) * sizeof(wchar_t);
+    HGLOBAL memory = GlobalAlloc(GMEM_MOVEABLE, byte_count);
+    if (!memory) {
+        CloseClipboard();
+        return false;
+    }
+    void* locked = GlobalLock(memory);
+    if (!locked) {
+        GlobalFree(memory);
+        CloseClipboard();
+        return false;
+    }
+    if (!wide.empty()) std::memcpy(locked, wide.data(), wide.size() * sizeof(wchar_t));
+    static_cast<wchar_t*>(locked)[wide.size()] = L'\0';
+    GlobalUnlock(memory);
+    if (!EmptyClipboard() || !SetClipboardData(CF_UNICODETEXT, memory)) {
+        GlobalFree(memory);
+        CloseClipboard();
+        return false;
+    }
+    CloseClipboard();
+    return true;
+}
+
 int Win32Window::init(const char* title_utf8, int width, int height, void* shared_device) {
     HINSTANCE instance = GetModuleHandleW(nullptr);
 

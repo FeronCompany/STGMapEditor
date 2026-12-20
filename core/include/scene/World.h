@@ -114,6 +114,8 @@ private:
 
     Aabb boundsAtPosition(const Actor& actor, const Vec3& position) const;
     bool collidesWithOtherActor(const Actor& actor, const Vec3& position) const;
+    // 返回 Actor 包围盒底部相对地形表面的穿透深度（正值表示陷入地表）。
+    float terrainPenetrationAt(const Actor& actor, const Vec3& position) const;
     // 场景物理参数签名：变化时重建物理刚体（不含被物理回写的位置与朝向）。
     std::string computePhysicsSignature() const;
     // 通过已注册的工厂按类型键构造 Actor，未注册时回退为普通 Actor。

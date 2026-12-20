@@ -12,98 +12,9 @@
 namespace cec {
 namespace editor {
 
-namespace detail_editorsession {
-
-bool parseCoordinate(const std::string& text, core::Vec3* out_coordinate) {
-    std::string normalized = text;
-    for (char& c : normalized) {
-        if (c == ',' || c == ';') c = ' ';
-    }
-    std::istringstream in(normalized);
-    float x = 0.0f;
-    float y = 0.0f;
-    float z = 0.0f;
-    if (!(in >> x >> y >> z)) return false;
-    std::string extra;
-    if (in >> extra) return false;
-    *out_coordinate = core::Vec3(x, y, z);
-    return true;
-}
-
-}  // namespace detail_editorsession
-using namespace detail_editorsession;
-
 int EditorApp::nativeMoveActorSimple(core::ScriptCallContext& context) {
-    const std::vector<core::ScriptValue>& args = context.arguments;
-    if (args.size() < 3) return context.fail("MoveActorSimple expects at least 3 arguments");
-    const size_t prefix_count = args.size() - 2;
-    if (!args[args.size() - 2].isNumber()) return context.fail("MoveActorSimple speed must be a number");
-    const float speed = static_cast<float>(args[args.size() - 2].asDouble());
-    if (!std::isfinite(speed) || speed < 0.0f) return context.fail("MoveActorSimple speed must be >= 0");
-    const bool stop_on_obstacle = args[args.size() - 1].asBool();
-
-    auto findActorBySelector = [this](const core::ScriptValue& selector) -> core::Actor* {
-        if (selector.isString()) {
-            for (const std::shared_ptr<core::Actor>& actor : world_.actors()) {
-                if (actor && actor->name() == selector.asString()) return actor.get();
-            }
-            return nullptr;
-        }
-        if (selector.isNumber()) return world_.findActor(static_cast<int>(selector.asInt()));
-        return nullptr;
-    };
-    auto defaultActor = [this]() -> core::Actor* {
-        if (selected_object_id_ != 0) {
-            core::Actor* selected = world_.findActor(selected_object_id_);
-            if (selected) return selected;
-        }
-        for (const std::shared_ptr<core::Actor>& actor : world_.actors()) {
-            if (actor) return actor.get();
-        }
-        return nullptr;
-    };
-
-    core::Vec3 target;
-    core::Actor* actor = nullptr;
-    if (prefix_count == 1) {
-        if (!args[0].isString() || !parseCoordinate(args[0].asString(), &target)) {
-            return context.fail("MoveActorSimple target coordinate must be a 'x,y,z' string");
-        }
-        actor = defaultActor();
-    } else if (prefix_count == 2) {
-        actor = findActorBySelector(args[0]);
-        if (!actor) return context.fail("MoveActorSimple actor not found");
-        if (!args[1].isString() || !parseCoordinate(args[1].asString(), &target)) {
-            return context.fail("MoveActorSimple target coordinate must be a 'x,y,z' string");
-        }
-    } else if (prefix_count == 3) {
-        if (!args[0].isNumber() || !args[1].isNumber() || !args[2].isNumber()) {
-            return context.fail("MoveActorSimple coordinate components must be numbers");
-        }
-        target = core::Vec3(static_cast<float>(args[0].asDouble()), static_cast<float>(args[1].asDouble()),
-                            static_cast<float>(args[2].asDouble()));
-        actor = defaultActor();
-    } else if (prefix_count == 4) {
-        actor = findActorBySelector(args[0]);
-        if (!actor) return context.fail("MoveActorSimple actor not found");
-        if (!args[1].isNumber() || !args[2].isNumber() || !args[3].isNumber()) {
-            return context.fail("MoveActorSimple coordinate components must be numbers");
-        }
-        target = core::Vec3(static_cast<float>(args[1].asDouble()), static_cast<float>(args[2].asDouble()),
-                            static_cast<float>(args[3].asDouble()));
-    } else {
-        return context.fail("MoveActorSimple argument count is invalid");
-    }
-    if (!actor) return context.fail("MoveActorSimple has no actor to move");
-    // 脚本坐标采用项目当前坐标轴约定，进入引擎前转换为内部规范坐标。
-    target = core::axisVectorToInternal(axisMode(), target);
-    if (world_.moveActorSimple(actor->id(), target, speed, stop_on_obstacle) != 0) {
-        return context.fail("MoveActorSimple failed to start movement");
-    }
-    context.result = core::ScriptValue(true);
-    return 0;
+    return scriptMoveActorSimple(world_, axisMode(), context);
 }
-
 int EditorApp::nativeApplyImpulse(core::ScriptCallContext& context) {
     return scriptApplyImpulse(world_, axisMode(), context);
 }

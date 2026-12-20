@@ -1,5 +1,7 @@
 #pragma once
 
+#include <string>
+
 #include "Export.h"
 
 namespace cec {
@@ -48,6 +50,9 @@ struct InputState {
 
 // 标准鼠标指针形状（由窗口在 WM_SETCURSOR 时应用）。
 enum class CursorKind { Arrow = 0, Hand, SizeWE };
+
+// 将 UTF-8 文本写入 Windows 剪贴板（CF_UNICODETEXT），供文本框复制快捷键使用。
+CEC_CORE_API bool setClipboardTextUtf8(const std::string& text);
 
 // Thin Win32 window with a 32bpp top-down DIB surface (also used as the GDI overlay target).
 class CEC_CORE_API Win32Window {

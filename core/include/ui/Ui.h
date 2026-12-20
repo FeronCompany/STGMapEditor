@@ -106,6 +106,8 @@ public:
     void cancelEditing() {
         edit_id_ = 0;
         text_id_ = 0;
+        text_edit_selection_anchor_ = -1;
+        text_dragging_ = false;
         palette_edit_channel_ = -1;
     }
 
@@ -191,6 +193,8 @@ private:
     char text_edit_[64] = {};
     int text_edit_len_ = 0;
     int text_edit_cursor_ = 0;
+    int text_edit_selection_anchor_ = -1;
+    bool text_dragging_ = false;
     char typed_[64] = {};
     int typed_count_ = 0;
     bool key_backspace_ = false;
@@ -201,6 +205,8 @@ private:
     bool key_end_ = false;
     bool key_return_ = false;
     bool key_escape_ = false;
+    bool key_copy_ = false;
+    bool key_select_all_ = false;
 
     MouseState saved_mouse_;
     bool saved_mouse_down_ = false;
@@ -217,6 +223,8 @@ private:
     bool saved_key_end_ = false;
     bool saved_key_return_ = false;
     bool saved_key_escape_ = false;
+    bool saved_key_copy_ = false;
+    bool saved_key_select_all_ = false;
 };
 
 }  // namespace core

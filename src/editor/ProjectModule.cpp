@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <fstream>
 #include <map>
 #include <set>
@@ -418,6 +419,24 @@ core::Actor* findActorBySelector(core::World& world, const core::ScriptValue& se
     return nullptr;
 }
 
+bool parseMoveCoordinate(const std::string& text, core::Vec3* out) {
+    if (!out) return false;
+    std::string normalized = text;
+    for (char& c : normalized) {
+        if (c == ',' || c == ';') c = ' ';
+    }
+    std::istringstream in(normalized);
+    float x = 0.0f;
+    float y = 0.0f;
+    float z = 0.0f;
+    if (!(in >> x >> y >> z)) return false;
+    std::string extra;
+    if (in >> extra) return false;
+    if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z)) return false;
+    *out = core::Vec3(x, y, z);
+    return true;
+}
+
 }  // namespace detail_scriptimpulse
 using namespace detail_scriptimpulse;
 
@@ -527,6 +546,57 @@ int scriptApplyImpulseWithDirection(core::World& world, core::AxisMode axis_mode
     }
     return applyImpulseResult(context, world.applyImpulseToActor(actor->id(), impulse),
                               "applyImpulseWithDirection");
+}
+
+int scriptMoveActorSimple(core::World& world, core::AxisMode axis_mode, core::ScriptCallContext& context) {
+    const std::vector<core::ScriptValue>& args = context.arguments;
+    if (args.size() != 4 && args.size() != 6) {
+        return context.fail(
+            "moveActorSimple expects (actor, \"x,y,z\", speed, stopOnObstacle) or (actor, x, y, z, speed, "
+            "stopOnObstacle)");
+    }
+    core::Actor* actor = findActorBySelector(world, args[0]);
+    if (!actor) return context.fail("moveActorSimple actor not found");
+    core::Vec3 target(0.0f);
+    float speed = 0.0f;
+    bool stop_on_obstacle = false;
+    if (args.size() == 4) {
+        if (!args[1].isString() || !parseMoveCoordinate(args[1].asString(), &target)) {
+            return context.fail("moveActorSimple target coordinate must be a 'x,y,z' string");
+        }
+        if (!args[2].isNumber()) return context.fail("moveActorSimple speed must be a number");
+        const double raw_speed = args[2].asDouble();
+        if (!std::isfinite(raw_speed) || raw_speed < 0.0) {
+            return context.fail("moveActorSimple speed must be a finite number >= 0");
+        }
+        speed = static_cast<float>(raw_speed);
+        stop_on_obstacle = args[3].asBool();
+    } else {
+        if (!args[1].isNumber() || !args[2].isNumber() || !args[3].isNumber()) {
+            return context.fail("moveActorSimple coordinate components must be numbers");
+        }
+        const double x = args[1].asDouble();
+        const double y = args[2].asDouble();
+        const double z = args[3].asDouble();
+        if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z)) {
+            return context.fail("moveActorSimple coordinate components must be finite numbers");
+        }
+        target = core::Vec3(static_cast<float>(x), static_cast<float>(y), static_cast<float>(z));
+        if (!args[4].isNumber()) return context.fail("moveActorSimple speed must be a number");
+        const double raw_speed = args[4].asDouble();
+        if (!std::isfinite(raw_speed) || raw_speed < 0.0) {
+            return context.fail("moveActorSimple speed must be a finite number >= 0");
+        }
+        speed = static_cast<float>(raw_speed);
+        stop_on_obstacle = args[5].asBool();
+    }
+    // 脚本坐标采用项目当前坐标轴约定，进入引擎前转换为内部规范坐标。
+    target = core::axisVectorToInternal(axis_mode, target);
+    if (world.moveActorSimple(actor->id(), target, speed, stop_on_obstacle) != 0) {
+        return context.fail("moveActorSimple failed to start movement");
+    }
+    context.result = core::ScriptValue(true);
+    return 0;
 }
 
 void reloadProjectClassOverrides(const std::filesystem::path& project_dir, const core::Project& project) {

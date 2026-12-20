@@ -81,6 +81,10 @@ int scriptApplyImpulse(core::World& world, core::AxisMode axis_mode, core::Scrip
 // - applyImpulseWithDirection(actor, { x, y, z })：直接把该向量作为冲量施加。
 int scriptApplyImpulseWithDirection(core::World& world, core::AxisMode axis_mode,
                                     core::ScriptCallContext& context);
+// moveActorSimple：目标对象为必传参数（Actor 名称或 ID），编辑器与运行时参数顺序统一：
+// - moveActorSimple(actor, "x,y,z", speed, stopOnObstacle)；
+// - moveActorSimple(actor, x, y, z, speed, stopOnObstacle)。
+int scriptMoveActorSimple(core::World& world, core::AxisMode axis_mode, core::ScriptCallContext& context);
 
 }  // namespace editor
 }  // namespace cec

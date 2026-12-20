@@ -202,10 +202,14 @@ void World::update(float dt) {
             bool blocked = false;
             bool reached = false;
             const float max_substep = 0.5f;
+            const float current_terrain_penetration = terrainPenetrationAt(*actor, current);
+            const float allowed_terrain_penetration = std::max(current_terrain_penetration, 0.0f) + 0.01f;
             while (travel > 1e-5f) {
                 const float step = std::min(std::min(travel, max_substep), remaining);
                 const Vec3 next = current + direction * step;
-                if (move.stop_on_obstacle && collidesWithOtherActor(*actor, next)) {
+                if (move.stop_on_obstacle &&
+                    (collidesWithOtherActor(*actor, next) ||
+                     terrainPenetrationAt(*actor, next) > allowed_terrain_penetration)) {
                     blocked = true;
                     break;
                 }
@@ -1217,6 +1221,21 @@ bool World::collidesWithOtherActor(const Actor& actor, const Vec3& position) con
         if (aabbOverlap(moved_box, objectBounds(*other))) return true;
     }
     return false;
+}
+
+float World::terrainPenetrationAt(const Actor& actor, const Vec3& position) const {
+    const Aabb box = boundsAtPosition(actor, position);
+    if (!box.valid()) return 0.0f;
+    // 采样 Actor 足迹范围（中心与四角）内的最高地表，避免斜向移动时局部切入地形。
+    const float sample_x[3] = {box.min.x, (box.min.x + box.max.x) * 0.5f, box.max.x};
+    const float sample_z[3] = {box.min.z, (box.min.z + box.max.z) * 0.5f, box.max.z};
+    float max_ground = -1e30f;
+    for (float sx : sample_x) {
+        for (float sz : sample_z) {
+            max_ground = std::max(max_ground, terrain_.worldHeight(sx, sz));
+        }
+    }
+    return max_ground - box.min.y;
 }
 
 namespace detail_world_physics {

@@ -875,6 +875,20 @@ void stop_lambda_timers() { ::cancelTimer(lambda_periodic_id); }
               "moveActorSimple rejects missing actor");
     }
     {
+        World terrain_move_world;
+        check(terrain_move_world.init(32, 32, 4.0f) == 0, "terrain move world init");
+        terrain_move_world.terrain().reset(0.0f);
+        core::Actor& grounded = terrain_move_world.spawnPrimitive(PrimitiveKind::Cube, core::Vec3(0.0f, 2.5f, 0.0f));
+        const int grounded_id = grounded.id();
+        check(terrain_move_world.moveActorSimple(grounded_id, core::Vec3(0.0f, -5.0f, 0.0f), 2.0f, true) == 0 &&
+                  terrain_move_world.isActorMoving(grounded_id),
+              "moveActorSimple terrain stop starts movement");
+        for (int i = 0; i < 20; ++i) terrain_move_world.update(0.25f);
+        check(!terrain_move_world.isActorMoving(grounded_id) &&
+                  grounded.position().y >= 0.4f && grounded.position().y <= 0.7f,
+              "moveActorSimple stops on terrain surface instead of sinking underground");
+    }
+    {
         auto writeScript = [](const std::filesystem::path& path, const std::string& text) -> bool {
             std::ofstream out(path, std::ios::binary);
             if (!out.is_open()) return false;

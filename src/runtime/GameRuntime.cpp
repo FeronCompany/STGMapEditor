@@ -78,85 +78,6 @@ bool loadRuntimeConfig(const std::filesystem::path& path, RuntimeConfig* out) {
     return !out->map_path.empty();
 }
 
-bool parseCoordinate(const std::string& text, core::Vec3* out) {
-    std::string normalized = text;
-    for (char& c : normalized) {
-        if (c == ',' || c == ';') c = ' ';
-    }
-    std::istringstream in(normalized);
-    float x = 0.0f, y = 0.0f, z = 0.0f;
-    if (!(in >> x >> y >> z)) return false;
-    std::string extra;
-    if (in >> extra) return false;
-    *out = core::Vec3(x, y, z);
-    return true;
-}
-
-int nativeMoveActorSimple(core::World& world, core::AxisMode axis_mode, core::ScriptCallContext& context) {
-    const std::vector<core::ScriptValue>& args = context.arguments;
-    if (args.size() < 3) return context.fail("MoveActorSimple expects at least 3 arguments");
-    const size_t prefix_count = args.size() - 2;
-    if (!args[args.size() - 2].isNumber()) return context.fail("MoveActorSimple speed must be a number");
-    const float speed = static_cast<float>(args[args.size() - 2].asDouble());
-    if (!std::isfinite(speed) || speed < 0.0f) return context.fail("MoveActorSimple speed must be >= 0");
-    const bool stop_on_obstacle = args[args.size() - 1].asBool();
-
-    auto findActorBySelector = [&world](const core::ScriptValue& selector) -> core::Actor* {
-        if (selector.isString()) {
-            for (const std::shared_ptr<core::Actor>& actor : world.actors()) {
-                if (actor && actor->name() == selector.asString()) return actor.get();
-            }
-            return nullptr;
-        }
-        if (selector.isNumber()) return world.findActor(static_cast<int>(selector.asInt()));
-        return nullptr;
-    };
-    auto defaultActor = [&world]() -> core::Actor* {
-        for (const std::shared_ptr<core::Actor>& actor : world.actors()) {
-            if (actor) return actor.get();
-        }
-        return nullptr;
-    };
-
-    core::Vec3 target;
-    core::Actor* actor = nullptr;
-    if (prefix_count == 1) {
-        if (!args[0].isString() || !parseCoordinate(args[0].asString(), &target)) {
-            return context.fail("MoveActorSimple target coordinate must be a 'x,y,z' string");
-        }
-        actor = defaultActor();
-    } else if (prefix_count == 2) {
-        if (!args[0].isString() || !parseCoordinate(args[0].asString(), &target)) {
-            return context.fail("MoveActorSimple target coordinate must be a 'x,y,z' string");
-        }
-        actor = findActorBySelector(args[1]);
-    } else if (prefix_count == 3) {
-        if (!args[0].isNumber() || !args[1].isNumber() || !args[2].isNumber()) {
-            return context.fail("MoveActorSimple coordinate components must be numbers");
-        }
-        target = core::Vec3(static_cast<float>(args[0].asDouble()), static_cast<float>(args[1].asDouble()),
-                            static_cast<float>(args[2].asDouble()));
-        actor = defaultActor();
-    } else if (prefix_count == 4) {
-        actor = findActorBySelector(args[0]);
-        if (!actor) return context.fail("MoveActorSimple actor not found");
-        if (!args[1].isNumber() || !args[2].isNumber() || !args[3].isNumber()) {
-            return context.fail("MoveActorSimple coordinate components must be numbers");
-        }
-        target = core::Vec3(static_cast<float>(args[1].asDouble()), static_cast<float>(args[2].asDouble()),
-                            static_cast<float>(args[3].asDouble()));
-    } else {
-        return context.fail("MoveActorSimple argument count is invalid");
-    }
-    if (!actor) return context.fail("MoveActorSimple has no actor to move");
-    target = core::axisVectorToInternal(axis_mode, target);
-    if (world.moveActorSimple(actor->id(), target, speed, stop_on_obstacle) != 0) {
-        return context.fail("MoveActorSimple failed to start movement");
-    }
-    context.result = core::ScriptValue(true);
-    return 0;
-}
-
 struct RuntimeLogEntry {
     std::string text;
     core::LogLevel level = core::LogLevel::Info;
@@ -332,7 +253,7 @@ int runGameRuntime() {
         [&screen_logs](core::LogLevel level, const std::string& text) { pushScreenLog(screen_logs, level, text); });
     map_script.setScriptDirectory(script_dir.u8string());
     map_script.interpreter().registerNative("moveActorSimple", [&world, &project](core::ScriptCallContext& context) {
-        return nativeMoveActorSimple(world, project.axisMode(), context);
+        return editor::scriptMoveActorSimple(world, project.axisMode(), context);
     });
     map_script.interpreter().registerNative("applyImpulse", [&world, &project](core::ScriptCallContext& context) {
         return editor::scriptApplyImpulse(world, project.axisMode(), context);

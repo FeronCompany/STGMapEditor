@@ -175,14 +175,39 @@ bool Ui::textField(int id, int x, int y, int w, int h, std::string* out_text) {
     auto commit = [&]() {
         syncOutText();
         text_id_ = 0;
+        text_edit_selection_anchor_ = -1;
+        text_dragging_ = false;
     };
     auto cursorForX = [&](const char* text, int len, int click_x) {
         return caretIndexForX(text, len, x + 6, click_x, 12);
+    };
+    auto hasSelection = [&]() {
+        return text_edit_selection_anchor_ >= 0 && text_edit_selection_anchor_ != text_edit_cursor_;
+    };
+    auto selectionStart = [&]() {
+        return std::min(text_edit_selection_anchor_, text_edit_cursor_);
+    };
+    auto selectionEnd = [&]() {
+        return std::max(text_edit_selection_anchor_, text_edit_cursor_);
+    };
+    auto eraseSelection = [&]() {
+        if (!hasSelection()) return false;
+        const int start = selectionStart();
+        const int end = selectionEnd();
+        std::memmove(&text_edit_[start], &text_edit_[end],
+                     static_cast<size_t>(text_edit_len_ - end) + 1);
+        text_edit_len_ -= end - start;
+        text_edit_cursor_ = start;
+        text_edit_selection_anchor_ = start;
+        text_dragging_ = false;
+        return true;
     };
 
     if (inside && press_) {
         if (text_id_ == id) {
             text_edit_cursor_ = cursorForX(text_edit_, text_edit_len_, mouse_.x);
+            text_edit_selection_anchor_ = text_edit_cursor_;
+            text_dragging_ = true;
         } else {
             text_id_ = id;
             const std::string src = out_text ? *out_text : std::string();
@@ -191,6 +216,8 @@ bool Ui::textField(int id, int x, int y, int w, int h, std::string* out_text) {
             text_edit_[len] = 0;
             text_edit_len_ = len;
             text_edit_cursor_ = cursorForX(text_edit_, text_edit_len_, mouse_.x);
+            text_edit_selection_anchor_ = text_edit_cursor_;
+            text_dragging_ = true;
         }
     } else if (press_ && text_id_ == id && !inside) {
         commit();
@@ -199,22 +226,25 @@ bool Ui::textField(int id, int x, int y, int w, int h, std::string* out_text) {
     if (text_id_ == id) {
         if (text_edit_cursor_ > text_edit_len_) text_edit_cursor_ = text_edit_len_;
         if (text_edit_cursor_ < 0) text_edit_cursor_ = 0;
+        if (text_edit_selection_anchor_ > text_edit_len_) text_edit_selection_anchor_ = text_edit_len_;
+        if (text_edit_selection_anchor_ < -1) text_edit_selection_anchor_ = -1;
+        if (text_edit_selection_anchor_ < 0) text_edit_selection_anchor_ = text_edit_cursor_;
 
-        for (int i = 0; i < typed_count_;) {
-            const unsigned char lead = static_cast<unsigned char>(typed_[i]);
-            int seq = 1;
-            if ((lead & 0xE0) == 0xC0) seq = 2;
-            else if ((lead & 0xF0) == 0xE0) seq = 3;
-            else if ((lead & 0xF8) == 0xF0) seq = 4;
-            if (i + seq > typed_count_) break;
-            if (text_edit_len_ + seq < static_cast<int>(sizeof(text_edit_))) {
-                std::memmove(&text_edit_[text_edit_cursor_ + seq], &text_edit_[text_edit_cursor_],
-                             static_cast<size_t>(text_edit_len_ - text_edit_cursor_) + 1);
-                for (int k = 0; k < seq; ++k) text_edit_[text_edit_cursor_ + k] = typed_[i + k];
-                text_edit_len_ += seq;
-                text_edit_cursor_ += seq;
-            }
-            i += seq;
+        // 鼠标按住拖动扩大选区；松开后保留选区供 Ctrl+C 复制。
+        if (text_dragging_ && mouse_down_) {
+            text_edit_cursor_ = cursorForX(text_edit_, text_edit_len_, mouse_.x);
+        } else if (!mouse_down_) {
+            text_dragging_ = false;
+        }
+        if (inside && mouse_.double_click) {
+            text_edit_selection_anchor_ = 0;
+            text_edit_cursor_ = text_edit_len_;
+            text_dragging_ = false;
+        }
+        if (key_select_all_) {
+            text_edit_selection_anchor_ = 0;
+            text_edit_cursor_ = text_edit_len_;
+            text_dragging_ = false;
         }
 
         auto prevBoundary = [&](int index) {
@@ -230,29 +260,86 @@ bool Ui::textField(int id, int x, int y, int w, int h, std::string* out_text) {
             return index;
         };
 
-        if (key_left_) text_edit_cursor_ = prevBoundary(text_edit_cursor_);
-        if (key_right_) text_edit_cursor_ = nextBoundary(text_edit_cursor_);
-        if (key_home_) text_edit_cursor_ = 0;
-        if (key_end_) text_edit_cursor_ = text_edit_len_;
-        if (key_backspace_ && text_edit_cursor_ > 0) {
-            const int prev = prevBoundary(text_edit_cursor_);
-            const int count = text_edit_cursor_ - prev;
-            std::memmove(&text_edit_[prev], &text_edit_[text_edit_cursor_],
-                         static_cast<size_t>(text_edit_len_ - text_edit_cursor_) + 1);
-            text_edit_len_ -= count;
-            text_edit_cursor_ = prev;
+        if (typed_count_ > 0) {
+            if (hasSelection()) eraseSelection();
+            for (int i = 0; i < typed_count_;) {
+                const unsigned char lead = static_cast<unsigned char>(typed_[i]);
+                int seq = 1;
+                if ((lead & 0xE0) == 0xC0) seq = 2;
+                else if ((lead & 0xF0) == 0xE0) seq = 3;
+                else if ((lead & 0xF8) == 0xF0) seq = 4;
+                if (i + seq > typed_count_) break;
+                if (text_edit_len_ + seq < static_cast<int>(sizeof(text_edit_))) {
+                    std::memmove(&text_edit_[text_edit_cursor_ + seq], &text_edit_[text_edit_cursor_],
+                                 static_cast<size_t>(text_edit_len_ - text_edit_cursor_) + 1);
+                    for (int k = 0; k < seq; ++k) text_edit_[text_edit_cursor_ + k] = typed_[i + k];
+                    text_edit_len_ += seq;
+                    text_edit_cursor_ += seq;
+                }
+                i += seq;
+            }
+            text_edit_selection_anchor_ = text_edit_cursor_;
         }
-        if (key_delete_ && text_edit_cursor_ < text_edit_len_) {
-            const int next = nextBoundary(text_edit_cursor_);
-            const int count = next - text_edit_cursor_;
-            std::memmove(&text_edit_[text_edit_cursor_], &text_edit_[next],
-                         static_cast<size_t>(text_edit_len_ - next) + 1);
-            text_edit_len_ -= count;
+
+        const bool selected = hasSelection();
+        if (key_left_) {
+            text_edit_cursor_ = selected ? selectionStart() : prevBoundary(text_edit_cursor_);
+            text_edit_selection_anchor_ = text_edit_cursor_;
+            text_dragging_ = false;
+        }
+        if (key_right_) {
+            text_edit_cursor_ = selected ? selectionEnd() : nextBoundary(text_edit_cursor_);
+            text_edit_selection_anchor_ = text_edit_cursor_;
+            text_dragging_ = false;
+        }
+        if (key_home_) {
+            text_edit_cursor_ = 0;
+            text_edit_selection_anchor_ = 0;
+            text_dragging_ = false;
+        }
+        if (key_end_) {
+            text_edit_cursor_ = text_edit_len_;
+            text_edit_selection_anchor_ = text_edit_cursor_;
+            text_dragging_ = false;
+        }
+        if (key_backspace_) {
+            if (!eraseSelection() && text_edit_cursor_ > 0) {
+                const int prev = prevBoundary(text_edit_cursor_);
+                const int count = text_edit_cursor_ - prev;
+                std::memmove(&text_edit_[prev], &text_edit_[text_edit_cursor_],
+                             static_cast<size_t>(text_edit_len_ - text_edit_cursor_) + 1);
+                text_edit_len_ -= count;
+                text_edit_cursor_ = prev;
+            }
+            text_edit_selection_anchor_ = text_edit_cursor_;
+            text_dragging_ = false;
+        }
+        if (key_delete_) {
+            if (!eraseSelection() && text_edit_cursor_ < text_edit_len_) {
+                const int next = nextBoundary(text_edit_cursor_);
+                const int count = next - text_edit_cursor_;
+                std::memmove(&text_edit_[text_edit_cursor_], &text_edit_[next],
+                             static_cast<size_t>(text_edit_len_ - next) + 1);
+                text_edit_len_ -= count;
+            }
+            text_edit_selection_anchor_ = text_edit_cursor_;
+            text_dragging_ = false;
+        }
+        if (key_copy_) {
+            if (hasSelection()) {
+                const int start = selectionStart();
+                const int end = selectionEnd();
+                (void)setClipboardTextUtf8(std::string(text_edit_ + start, static_cast<size_t>(end - start)));
+            } else {
+                (void)setClipboardTextUtf8(std::string(text_edit_, static_cast<size_t>(text_edit_len_)));
+            }
         }
         if (key_return_) {
             commit();
         } else if (key_escape_) {
             text_id_ = 0;
+            text_edit_selection_anchor_ = -1;
+            text_dragging_ = false;
         } else {
             // 实时同步到外部字符串：输入框内容一变化即可查询/生效，无需按回车或失焦。
             syncOutText();
@@ -264,6 +351,22 @@ bool Ui::textField(int id, int x, int y, int w, int h, std::string* out_text) {
     stroke(x, y, w, h, focused ? style().accent : style().button_border);
     const int ty = y + (h - 17) / 2;
     if (focused) {
+        if (hasSelection()) {
+            const int start = std::clamp(selectionStart(), 0, text_edit_len_);
+            const int end = std::clamp(selectionEnd(), 0, text_edit_len_);
+            if (end > start) {
+                char prefix[64];
+                std::memcpy(prefix, text_edit_, static_cast<size_t>(start));
+                prefix[start] = 0;
+                const int sel_x1 = x + 6 + textWidth(prefix, 12);
+                std::memcpy(prefix, text_edit_, static_cast<size_t>(end));
+                prefix[end] = 0;
+                const int sel_x2 = x + 6 + textWidth(prefix, 12);
+                Rgba selection_color = style().accent;
+                selection_color.a = 140;
+                fill(sel_x1, y + 2, std::max(1, sel_x2 - sel_x1), h - 4, selection_color);
+            }
+        }
         text(x + 6, ty, text_edit_, style().text, 12);
         char prefix[64];
         const int cursor = std::clamp(text_edit_cursor_, 0, text_edit_len_);
@@ -278,6 +381,5 @@ bool Ui::textField(int id, int x, int y, int w, int h, std::string* out_text) {
     if (inside) setCursorHand(true);
     return changed;
 }
-
 }  // namespace core
 }  // namespace cec
