@@ -1189,6 +1189,7 @@ void Rasterizer::GpuBackend::begin(const ShadeEnv& env, const Mat4& view, const 
     cb.ov_dim[2] = env.overlay.band_width;
     cb.ov_dim[3] = env.overlay.strength;
     cb.sky_zenith[0] = env.sky_zenith.x; cb.sky_zenith[1] = env.sky_zenith.y; cb.sky_zenith[2] = env.sky_zenith.z;
+    cb.sky_zenith[3] = env.sky_night;
     cb.sky_horizon[0] = env.fog_color.x; cb.sky_horizon[1] = env.fog_color.y; cb.sky_horizon[2] = env.fog_color.z;
     cb.sky_ground[0] = env.sky_ground.x; cb.sky_ground[1] = env.sky_ground.y; cb.sky_ground[2] = env.sky_ground.z;
     cb.screen[0] = static_cast<float>(height);

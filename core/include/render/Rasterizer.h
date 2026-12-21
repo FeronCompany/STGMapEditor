@@ -163,6 +163,7 @@ struct ShadeEnv {
     float cloud_thickness = 0.55f;
     float cloud_clarity = 0.55f;
     float cloud_light = 0.0f;  // 云层受光强度（有太阳取太阳强度，仅天空时用默认日光）
+    float sky_night = 0.0f;    // 夜空/星空强度 0..1：由太阳高度与光强共同决定
     GroundOverlay overlay;
     const MaterialLibrary* material_library = nullptr;
 };
@@ -219,7 +220,8 @@ struct CEC_CORE_API FrameBuffer {
     // 天穹渐变：按相机视线仰角着色（抬头为天顶色、地平线处为地平线色、低头为地面色），
     // 同时清空深度缓冲，供天空与云层在同一穹顶上绘制。
     void fillSkyDome(const Vec3& zenith_srgb, const Vec3& horizon_srgb, const Vec3& ground_srgb,
-                     const Vec3& forward, const Vec3& right, const Vec3& up, float tan_half_fov_y, float aspect);
+                     const Vec3& forward, const Vec3& right, const Vec3& up, float tan_half_fov_y, float aspect,
+                     float night = 0.0f);
     // 在已填充的天空上叠加太阳圆盘与散射光晕（CPU 渲染路径）。
     // forward/right/up 为相机世界空间基向量；tan_half_fov_y 与 aspect 对应投影；
     // to_sun 为指向太阳的单位方向。

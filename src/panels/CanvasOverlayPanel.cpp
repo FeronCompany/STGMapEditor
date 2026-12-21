@@ -1,5 +1,6 @@
 #include "panels/CanvasOverlayPanel.h"
 
+#include <cmath>
 #include <memory>
 #include <string>
 
@@ -13,7 +14,66 @@ namespace editor {
 
 namespace detail_canvasoverlay {
 constexpr int kCameraSpeedSliderId = 1500001;
+
+constexpr float kSunIconScale = 4.0f;
+constexpr float kSunIconHitRadius = 60.0f;
+
+// 光源类型 UI 图标：以 (cx, cy) 为中心绘制带底圆徽章的矢量图标。
+void drawLightTypeGlyph(core::Ui& ui, core::LightType type, int cx, int cy, const core::Rgba& color) {
+    switch (type) {
+        case core::LightType::Point: {
+            ui.disk(cx, cy, 3, color);
+            for (int i = 0; i < 8; ++i) {
+                const float angle = 6.2831853f * static_cast<float>(i) / 8.0f;
+                const float dx = std::cos(angle);
+                const float dy = std::sin(angle);
+                const bool major = (i % 2 == 0);
+                const float inner = major ? 5.5f : 5.0f;
+                const float outer = major ? 9.0f : 7.5f;
+                ui.lineThick(static_cast<float>(cx) + dx * inner, static_cast<float>(cy) + dy * inner,
+                             static_cast<float>(cx) + dx * outer, static_cast<float>(cy) + dy * outer, color,
+                             major ? 2 : 1);
+            }
+            break;
+        }
+        case core::LightType::Spot:
+            ui.disk(cx - 5, cy, 3, color);
+            ui.lineThick(static_cast<float>(cx - 4), static_cast<float>(cy), static_cast<float>(cx + 8),
+                         static_cast<float>(cy - 6), color, 2);
+            ui.lineThick(static_cast<float>(cx - 4), static_cast<float>(cy), static_cast<float>(cx + 8),
+                         static_cast<float>(cy + 6), color, 2);
+            ui.lineThick(static_cast<float>(cx + 8), static_cast<float>(cy - 6), static_cast<float>(cx + 8),
+                         static_cast<float>(cy + 6), color, 2);
+            break;
+        case core::LightType::Directional:
+            for (int row = -1; row <= 1; ++row) {
+                const int yy = cy + row * 6;
+                ui.lineThick(static_cast<float>(cx - 8), static_cast<float>(yy), static_cast<float>(cx + 7),
+                             static_cast<float>(yy), color, 2);
+                ui.lineThick(static_cast<float>(cx + 7), static_cast<float>(yy), static_cast<float>(cx + 3),
+                             static_cast<float>(yy - 3), color, 2);
+                ui.lineThick(static_cast<float>(cx + 7), static_cast<float>(yy), static_cast<float>(cx + 3),
+                             static_cast<float>(yy + 3), color, 2);
+            }
+            break;
+    }
+}
+
+void drawLightIconBadge(core::Ui& ui, core::LightType type, int cx, int cy, bool selected, bool hot,
+                        float alpha_scale = 1.0f) {
+    const auto alpha = [&](int a) { return static_cast<unsigned char>(core::clampf(a * alpha_scale, 0.0f, 255.0f)); };
+    const core::Rgba border = selected ? core::rgba(255, 205, 80, alpha(235))
+                                       : (hot ? theme::palette().accent : theme::palette().light_handle_ring);
+    const core::Rgba bg = theme::palette().light_handle_bg;
+    const core::Rgba glyph = selected ? core::rgba(255, 220, 110, alpha(255))
+                                      : core::rgba(245, 248, 255, alpha(245));
+    ui.disk(cx, cy, 15, core::rgba(14, 18, 24, alpha(200)));
+    ui.disk(cx, cy, 13, core::rgba(bg.r, bg.g, bg.b, alpha(235)));
+    ui.circle(cx, cy, 14, border);
+    drawLightTypeGlyph(ui, type, cx, cy, glyph);
+}
 }  // namespace detail_canvasoverlay
+using namespace detail_canvasoverlay;
 
 CanvasOverlayPanel::CanvasOverlayPanel(EditorApp* app) : app_(app) {
     hint_badge_ = static_cast<core::UiPaint*>(addChild(std::make_unique<core::UiPaint>([this](core::Ui& ui) {
@@ -42,6 +102,87 @@ CanvasOverlayPanel::CanvasOverlayPanel(EditorApp* app) : app_(app) {
         else if (index == 2) app_->show_contours_ = !app_->show_contours_;
         app_->saveSettings();
     });
+    // 太阳图标：纯 2D UI 图标（圆盘 + 放射光线），不再使用 3D 球体网格；
+    // 同时绘制从太阳图标到太阳方向手柄的连线。
+    sun_icon_paint_ = static_cast<core::UiPaint*>(addChild(std::make_unique<core::UiPaint>([this](core::Ui& ui) {
+        if (!app_->show_light_gizmos_ || !app_->world_.sun().enabled) return;
+        float sx = 0.0f, sy = 0.0f;
+        if (!app_->projectToCanvas(app_->sunIconCenter(), &sx, &sy)) return;
+        const int cx = app_->canvas_.x + static_cast<int>(sx + 0.5f);
+        const int cy = app_->canvas_.y + static_cast<int>(sy + 0.5f);
+        const int cull = static_cast<int>(kSunIconHitRadius) + 4;
+        if (cx < app_->canvas_.x - cull || cy < app_->canvas_.y - cull ||
+            cx > app_->canvas_.x + app_->canvas_.w + cull || cy > app_->canvas_.y + app_->canvas_.h + cull) {
+            return;
+        }
+        float hx = 0.0f, hy = 0.0f;
+        if (app_->sunDirectionHandleScreen(&hx, &hy)) {
+            const int hsx = app_->canvas_.x + static_cast<int>(hx + 0.5f);
+            const int hsy = app_->canvas_.y + static_cast<int>(hy + 0.5f);
+            ui.lineThick(static_cast<float>(cx), static_cast<float>(cy), static_cast<float>(hsx),
+                         static_cast<float>(hsy),
+                         core::rgba(255, 202, 74, app_->sun_direction_active_ ? 235 : 130), 3);
+        }
+        const float mdx = static_cast<float>(app_->input_.mouse.x - cx);
+        const float mdy = static_cast<float>(app_->input_.mouse.y - cy);
+        const bool hot = app_->sun_selected_ || app_->sun_direction_active_ ||
+                         (mdx * mdx + mdy * mdy <= kSunIconHitRadius * kSunIconHitRadius);
+        const core::Rgba outline = core::rgba(40, 30, 10, 225);
+        const core::Rgba fill = core::rgba(255, 208, 74, 255);
+        const core::Rgba ray = core::rgba(255, 198, 64, 245);
+        const float s = kSunIconScale;
+        for (int i = 0; i < 8; ++i) {
+            const float angle = 6.2831853f * static_cast<float>(i) / 8.0f;
+            const float dx = std::cos(angle);
+            const float dy = std::sin(angle);
+            const bool major = (i % 2 == 0);
+            const float inner = (major ? 9.5f : 9.0f) * s;
+            const float outer = (major ? 14.0f : 12.0f) * s;
+            ui.lineThick(static_cast<float>(cx) + dx * inner, static_cast<float>(cy) + dy * inner,
+                         static_cast<float>(cx) + dx * outer, static_cast<float>(cy) + dy * outer, ray,
+                         major ? 4 : 2);
+        }
+        ui.disk(cx, cy, static_cast<int>(7.0f * s), outline);
+        ui.disk(cx, cy, static_cast<int>(5.0f * s), fill);
+        if (hot) {
+            ui.circle(cx, cy, static_cast<int>(15.0f * s), theme::palette().accent);
+        }
+        ui.blockRect(cx - cull, cy - cull, cull * 2, cull * 2);
+    })));
+
+    // 点光源 / 圆锥光源 / 定向光源图标：与太阳图标一致的 2D UI 图标，不再使用 3D 球体/圆柱模型。
+    light_icon_paint_ = static_cast<core::UiPaint*>(addChild(std::make_unique<core::UiPaint>([this](core::Ui& ui) {
+        if (!app_->show_light_gizmos_) return;
+        const auto& lights = app_->world_.lights();
+        for (int i = 0; i < static_cast<int>(lights.size()); ++i) {
+            const core::Light& light = lights[static_cast<size_t>(i)];
+            float sx = 0.0f, sy = 0.0f;
+            if (!app_->projectToCanvas(light.position, &sx, &sy)) continue;
+            const int cx = app_->canvas_.x + static_cast<int>(sx + 0.5f);
+            const int cy = app_->canvas_.y + static_cast<int>(sy + 0.5f);
+            if (cx < app_->canvas_.x - 18 || cy < app_->canvas_.y - 18 ||
+                cx > app_->canvas_.x + app_->canvas_.w + 18 || cy > app_->canvas_.y + app_->canvas_.h + 18) {
+                continue;
+            }
+            const float mdx = static_cast<float>(app_->input_.mouse.x - cx);
+            const float mdy = static_cast<float>(app_->input_.mouse.y - cy);
+            const bool selected = i == app_->selected_light_;
+            const bool hot = selected || (mdx * mdx + mdy * mdy <= 16.0f * 16.0f) ||
+                             app_->dragging_light_radius_;
+            drawLightIconBadge(ui, light.type, cx, cy, selected, hot);
+        }
+        // 放置预览：光源放置模式下在地面落点上方绘制对应类型的 UI 图标。
+        if (app_->tool_ == ToolMode::Object && app_->place_enabled_ &&
+            app_->object_category_ == ObjectCategory::Light && app_->hover_valid_) {
+            float sx = 0.0f, sy = 0.0f;
+            if (app_->projectToCanvas(app_->lightPlacementPosition(), &sx, &sy)) {
+                const int cx = app_->canvas_.x + static_cast<int>(sx + 0.5f);
+                const int cy = app_->canvas_.y + static_cast<int>(sy + 0.5f);
+                drawLightIconBadge(ui, app_->place_light_type_, cx, cy, false, true, 0.55f);
+            }
+        }
+    })));
+
     gizmo_paint_ = static_cast<core::UiPaint*>(addChild(std::make_unique<core::UiPaint>([this](core::Ui& ui) {
         if (app_->tool_ == ToolMode::Object && app_->show_light_gizmos_) {
             float cx = 0.0f, cy = 0.0f, hx = 0.0f, hy = 0.0f, ppm = 1.0f;

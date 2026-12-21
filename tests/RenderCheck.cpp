@@ -787,6 +787,71 @@ void checkMaterialShadows(MaterialLibrary& library) {
     std::puts("Shadows: four light types on PBR ground and walls, cutout, normal, soft and cache passed");
 }
 
+void checkSunSky(bool save_images) {
+    World world;
+    require(world.init(16, 16, 4.0f) == 0, "sun sky test: world init");
+    world.terrain().reset(0.0f);
+    world.sun().enabled = true;
+    world.sun().direction = normalize(Vec3(-0.30f, -0.55f, -0.60f));
+    world.sun().intensity = 1.35f;
+    world.sky().enabled = true;
+    world.sky().clouds.density = 0.0f;
+
+    Viewport view;
+    view.resize(480, 270);
+    view.camera.focus(Vec3(0.0f, 80.0f, 0.0f), 90.0f);
+    view.camera.yaw = -2.35f;
+    view.camera.pitch = 0.02f;
+    view.settings.regions = false;
+    view.settings.graphics.fog = false;
+    view.settings.graphics.sun = SunShadows::Off;
+    view.settings.graphics.clouds = false;
+    view.settings.graphics.aa = AntiAliasing::Off;
+    view.settings.graphics.hdr = false;
+
+    auto skyStats = [&](double* avg_out, double* max_out, int* bright_out) {
+        double sum = 0.0;
+        double peak = 0.0;
+        int bright = 0;
+        int count = 0;
+        const int y0 = 10;
+        const int y1 = view.frame.height / 2;
+        for (int y = y0; y < y1; ++y) {
+            for (int x = 20; x < view.frame.width - 20; ++x) {
+                const size_t index = (static_cast<size_t>(y) * view.frame.width + x) * 4;
+                const double b = view.pixels[index];
+                const double g = view.pixels[index + 1];
+                const double r = view.pixels[index + 2];
+                const double lum = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255.0;
+                sum += lum;
+                peak = std::max(peak, lum);
+                if (lum > 0.45) ++bright;
+                ++count;
+            }
+        }
+        *avg_out = count > 0 ? sum / count : 0.0;
+        *max_out = peak;
+        *bright_out = bright;
+    };
+    view.render(world, RenderMode::Lit);
+    if (save_images) view.save("sun_sky_day.png");
+    double day_avg = 0.0, day_max = 0.0;
+    int day_bright = 0;
+    skyStats(&day_avg, &day_max, &day_bright);
+    require(day_avg > 0.25, "sun sky test: day sky too dark");
+
+    world.sun().intensity = 0.02f;
+    view.render(world, RenderMode::Lit);
+    if (save_images) view.save("sun_sky_night.png");
+    double night_avg = 0.0, night_max = 0.0;
+    int night_bright = 0;
+    skyStats(&night_avg, &night_max, &night_bright);
+    require(night_avg < day_avg * 0.35, "sun sky test: lowering sun intensity did not darken sky");
+    require(night_avg < 0.08, "sun sky test: night sky not dark");
+    require(night_max > 0.35 && night_bright > 8, "sun sky test: night sky has no visible stars");
+    std::printf("SunSky: day avg %.3f -> night avg %.3f, star pixels %d\n", day_avg, night_avg, night_bright);
+}
+
 void checkMaterials() {
     namespace fs = std::filesystem;
     const fs::path temp_dir = fs::temp_directory_path() / "stg_render_material_check";
@@ -970,6 +1035,10 @@ int main(int argc, char** argv) {
             checkShaderReload(world, view, argv[2], argv[3]);
             return 0;
         }
+        if (argc == 2 && std::string(argv[1]) == "--sun-sky-capture") {
+            checkSunSky(true);
+            return 0;
+        }
         checkRaisedTerrain();
         checkZoom(world, view);
         checkReceivers(world, view);
@@ -980,6 +1049,7 @@ int main(int argc, char** argv) {
         checkSelection(world, view);
         checkGraphics(world, view);
         checkAdvanced();
+        checkSunSky(false);
         checkMaterials();
         checkSceneSwitch(world, view);
         if (argc == 2 && std::string(argv[1]) == "--present") checkPresentation(world, view);

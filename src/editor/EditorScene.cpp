@@ -453,22 +453,7 @@ void EditorApp::drawPlacementGhost() {
 
     if (object_category_ == ObjectCategory::Light) {
         const core::Vec3 pos = lightPlacementPosition();
-        const float dist = core::length(camera_.position() - pos);
-        const float bulb = core::clampf(dist * 0.018f, 2.0f, 30.0f);
-        core::Material mat;
-        mat.albedo = core::Vec3(1.25f, 1.25f, 1.25f);
-        mat.alpha = 0.55f;
-        mat.unlit = true;
-        mat.specular = 0.0f;
-        mat.double_sided = true;
-        const core::Mesh globe = world_.primitive(core::PrimitiveKind::Sphere)
-                                     .transformed(pos, core::Vec3(0.0f), core::Vec3(bulb));
-        rasterizer_.drawMesh(globe, mat);
-        const core::Mesh base = world_.primitive(core::PrimitiveKind::Cylinder)
-                                    .transformed(pos - core::Vec3(0.0f, bulb * 0.77f, 0.0f), core::Vec3(0.0f),
-                                                 core::Vec3(bulb * 0.58f, bulb * 0.68f, bulb * 0.58f));
-        rasterizer_.drawMesh(base, mat);
-
+        // 光源图标改由 CanvasOverlayPanel 以 2D UI 图标绘制，这里只保留范围辅助线。
         core::Light preview = core::defaultLight(place_light_type_);
         preview.position = pos;
         const core::Vec3 white(1.0f, 1.0f, 1.0f);
@@ -544,36 +529,8 @@ void EditorApp::drawSelectionGizmo() {
 void EditorApp::drawLightGizmos() {
     const auto& lights = world_.lights();
 
-    // 光源本体：白色灯泡（白色发光球体 + 灯座），统一使用实例化绘制。
-    if (!lights.empty()) {
-        std::vector<core::MeshInstance> globes;
-        std::vector<core::MeshInstance> bases;
-        globes.reserve(lights.size());
-        bases.reserve(lights.size());
-        for (const core::Light& light : lights) {
-            // 灯泡大小随相机距离缩放，保证拉远时依然清晰可见（类似引擎里的图标/公告板）。
-            const float dist = core::length(camera_.position() - light.position);
-            const float bulb = core::clampf(dist * 0.018f, 2.0f, 30.0f);
-            core::MeshInstance globe;
-            globe.position = light.position;
-            globe.scale = core::Vec3(bulb);
-            globe.albedo = core::Vec3(1.25f, 1.25f, 1.25f);
-            globe.specular = 0.0f;
-            globe.unlit = true;
-            globes.push_back(globe);
-
-            core::MeshInstance base;
-            base.position = light.position - core::Vec3(0.0f, bulb * 0.77f, 0.0f);
-            base.scale = core::Vec3(bulb * 0.58f, bulb * 0.68f, bulb * 0.58f);
-            base.albedo = core::Vec3(1.0f, 1.0f, 1.0f);
-            base.specular = 0.0f;
-            base.unlit = true;
-            bases.push_back(base);
-        }
-        rasterizer_.drawInstancedMesh(world_.primitive(core::PrimitiveKind::Sphere), globes);
-        rasterizer_.drawInstancedMesh(world_.primitive(core::PrimitiveKind::Cylinder), bases);
-    }
-
+    // 光源图标改由 CanvasOverlayPanel 以 2D UI 图标绘制（见 light_icon_paint_），
+    // 这里只保留范围辅助线与选中光源的 3D 方向引导线。
     // 范围辅助线：按类型绘制点光源大圆 / 圆锥锥体 / 定向范围球与平行箭头。
     for (size_t i = 0; i < lights.size(); ++i) {
         const core::Light& light = lights[i];
@@ -592,44 +549,8 @@ void EditorApp::drawLightGizmos() {
         }
     }
 
-    // 太阳图标：仅作为太阳方向与位置的可视化标识，固定外观；太阳本体由天空渲染表现。
-    // 未布置太阳时不显示太阳图标与方向手柄。
-    if (world_.sun().enabled) {
-        const core::Vec3 sun_center = sunIconCenter();
-        const core::Vec3 sun_handle = sunDirectionHandleWorld();
-        rasterizer_.drawLine(sun_center, sun_handle, core::Vec3(1.0f, 0.84f, 0.30f),
-                             sun_direction_active_ ? 0.95f : 0.50f, true, 0.0f, 0.0f, 0.0f,
-                             sun_direction_active_ ? 3 : 2);
-        core::Vec3 cam_forward = camera_.target - camera_.position();
-        if (core::length(cam_forward) > 1e-4f) {
-            cam_forward = core::normalize(cam_forward);
-            core::Vec3 cam_right = core::cross(cam_forward, core::Vec3(0.0f, 1.0f, 0.0f));
-            if (core::length(cam_right) < 1e-4f) cam_right = core::Vec3(1.0f, 0.0f, 0.0f);
-            else cam_right = core::normalize(cam_right);
-            const core::Vec3 cam_up = core::normalize(core::cross(cam_right, cam_forward));
-
-            core::MeshInstance sun_disc;
-            sun_disc.position = sun_center;
-            sun_disc.scale = core::Vec3(14.0f);
-            sun_disc.albedo = core::Vec3(1.45f, 1.15f, 0.42f);
-            sun_disc.specular = 0.0f;
-            sun_disc.unlit = true;
-            std::vector<core::MeshInstance> discs;
-            discs.push_back(sun_disc);
-            rasterizer_.drawInstancedMesh(world_.primitive(core::PrimitiveKind::Sphere), discs);
-
-            const core::Vec3 ray_color(1.0f, 0.84f, 0.30f);
-            const int rays = 12;
-            for (int i = 0; i < rays; ++i) {
-                const float angle = 6.2831853f * static_cast<float>(i) / static_cast<float>(rays);
-                const core::Vec3 dir = cam_right * std::cos(angle) + cam_up * std::sin(angle);
-                const bool major = (i % 2 == 0);
-                const core::Vec3 inner = sun_center + dir * (major ? 9.5f : 9.0f);
-                const core::Vec3 outer = sun_center + dir * (major ? 18.0f : 14.0f);
-                rasterizer_.drawLine(inner, outer, ray_color, 0.95f, true, 0.0f, 0.0f, 0.0f, major ? 3 : 2);
-            }
-        }
-    }
+    // 太阳图标改在 CanvasOverlayPanel 中以 2D UI 图标绘制（见 sun_icon_paint_），
+    // 不再在场景中绘制球体/3D 光芒；未布置太阳时不显示太阳图标与方向手柄。
 }
 
 void EditorApp::drawSkyIcon() {

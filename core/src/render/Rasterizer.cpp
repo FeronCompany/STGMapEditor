@@ -117,6 +117,45 @@ inline void sampleOverlay(const GroundOverlay& ov, const Vec3& world_pos, Vec3* 
 
 inline float cloudFrac(float x) { return x - std::floor(x); }
 
+inline float starHash3(float x, float y, float z) {
+    x = cloudFrac(x * 0.1031f);
+    y = cloudFrac(y * 0.1030f);
+    z = cloudFrac(z * 0.0973f);
+    const float d = x * (y + 33.33f) + y * (z + 33.33f) + z * (x + 33.33f);
+    x += d;
+    y += d;
+    z += d;
+    return cloudFrac((x + y) * z);
+}
+
+inline Vec3 starLayer(const Vec3& ray, float scale, float threshold, float radius, float brightness) {
+    const float qx = ray.x * scale;
+    const float qy = ray.y * scale;
+    const float qz = ray.z * scale;
+    const float cx = std::floor(qx);
+    const float cy = std::floor(qy);
+    const float cz = std::floor(qz);
+    const float h = starHash3(cx, cy, cz);
+    if (h < threshold) return Vec3(0.0f);
+    const float fx = qx - cx - 0.5f;
+    const float fy = qy - cy - 0.5f;
+    const float fz = qz - cz - 0.5f;
+    const float jx = (starHash3(cx + 1.7f, cy + 9.2f, cz + 3.4f) - 0.5f) * 0.65f;
+    const float jy = (starHash3(cx + 8.3f, cy + 2.8f, cz + 5.1f) - 0.5f) * 0.65f;
+    const float jz = (starHash3(cx + 4.6f, cy + 6.9f, cz + 7.7f) - 0.5f) * 0.65f;
+    const float dx = fx - jx;
+    const float dy = fy - jy;
+    const float dz = fz - jz;
+    const float d = std::sqrt(dx * dx + dy * dy + dz * dz);
+    const float shape = smoothstepf(clampf(1.0f - d / radius, 0.0f, 1.0f));
+    const float mag = 0.55f + 0.45f * starHash3(cx + 3.1f, cy + 1.3f, cz + 6.2f);
+    return Vec3(0.82f, 0.90f, 1.0f) * (shape * brightness * mag);
+}
+
+inline Vec3 starField(const Vec3& ray) {
+    return starLayer(ray, 132.0f, 0.978f, 0.18f, 2.2f) + starLayer(ray, 290.0f, 0.964f, 0.20f, 1.5f);
+}
+
 // 与 GPU 天空着色器一致的云层噪声：哈希 + 值噪声 + 分形叠加 + 域扭曲。
 inline float cloudHash(float px, float py) {
     px = cloudFrac(px * 123.34f);
@@ -214,7 +253,7 @@ void FrameBuffer::fillSkyGradient(const Vec3& zenith_srgb, const Vec3& horizon_s
 
 void FrameBuffer::fillSkyDome(const Vec3& zenith_srgb, const Vec3& horizon_srgb, const Vec3& ground_srgb,
                               const Vec3& forward, const Vec3& right, const Vec3& up, float tan_half_fov_y,
-                              float aspect) {
+                              float aspect, float night) {
     std::fill(depth.begin(), depth.end(), 1e30f);
     if (width <= 0 || height <= 0) return;
     const Vec3 zenith = decodeColor(zenith_srgb);
@@ -247,6 +286,10 @@ void FrameBuffer::fillSkyDome(const Vec3& zenith_srgb, const Vec3& horizon_srgb,
                 }
                 const float band = 1.0f - smoothstepf(clampf(std::fabs(dir.y) / 0.16f, 0.0f, 1.0f));
                 c += horizon * (0.08f * band);
+                if (night > 0.001f && dir.y > 0.0f) {
+                    const float fade = smoothstepf(clampf(dir.y / 0.14f, 0.0f, 1.0f));
+                    c += starField(dir) * (night * fade);
+                }
                 line[x] = c;
             }
         }

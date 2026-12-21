@@ -71,7 +71,7 @@ void fillSoftwareSky(const World& world, const RenderView& view, const ShadeEnv&
     const Vec3 up(m[1][0], m[1][1], m[1][2]);
     const Vec3 forward(-m[2][0], -m[2][1], -m[2][2]);
     view.frame.fillSkyDome(world.skyZenith(), world.skyHorizon(), world.skyGround(), forward, right, up,
-                           tan_half, aspect);
+                           tan_half, aspect, env.sky_night);
     view.frame.drawSkySun(forward, right, up, tan_half, aspect, -env.sun.direction, env.sun_disc_color,
                           env.sun_halo_color, env.sun_brightness, env.sun_disc_scale, env.sun_halo_scale,
                           env.sun_halo_alpha, env.sun_rays, env.sun_ray_length, env.sun_ray_density);

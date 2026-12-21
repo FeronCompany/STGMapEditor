@@ -22,6 +22,8 @@ private:
     core::UiLabel* hint_label_ = nullptr;
     core::UiLabel* cursor_label_ = nullptr;
     core::UiLabel* warning_label_ = nullptr;
+    core::UiPaint* sun_icon_paint_ = nullptr;
+    core::UiPaint* light_icon_paint_ = nullptr;
     core::UiPaint* gizmo_paint_ = nullptr;
     core::UiMenu* viewport_menu_ = nullptr;
     std::string viewport_menu_items_[3];

@@ -265,7 +265,7 @@ void EditorApp::handleObjectTool() {
             if (!hit_sun && projectToCanvas(sunIconCenter(), &icx, &icy)) {
                 const float dx = static_cast<float>(canvas_x) - icx;
                 const float dy = static_cast<float>(canvas_y) - icy;
-                hit_sun = dx * dx + dy * dy <= 18.0f * 18.0f;
+                hit_sun = dx * dx + dy * dy <= 60.0f * 60.0f;
             }
             if (hit_sun) {
                 sun_selected_ = true;

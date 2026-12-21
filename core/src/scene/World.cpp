@@ -51,8 +51,21 @@ std::string canonicalName(const std::string& name) {
     return out;
 }
 
-Vec3 skyPaletteZenith(const Vec3& sun_direction) {
-    const float up = clampf(-sun_direction.y, 0.0f, 1.0f);
+// 太阳光强归一化系数：普通强度默认 1.35 对应满日光；物理模式 10000 lux 对应满日光。
+float sunLightLevel(const DirectionalLight& sun) {
+    if (!sun.enabled) return 0.0f;
+    if (sun.physical) return clampf(sun.lux / 10000.0f, 0.0f, 1.0f);
+    return clampf(sun.intensity / 1.35f, 0.0f, 1.0f);
+}
+
+// 夜空强度：太阳越低、光强越弱，天空越接近夜晚并显示星空。
+float skyNightFactor(const Vec3& sun_direction, float light) {
+    const float up_eff = clampf(-sun_direction.y, 0.0f, 1.0f) * clampf(light, 0.0f, 1.0f);
+    return 1.0f - smoothstepf((up_eff - 0.08f) / 0.27f);
+}
+
+Vec3 skyPaletteZenith(const Vec3& sun_direction, float light) {
+    const float up = clampf(-sun_direction.y, 0.0f, 1.0f) * clampf(light, 0.0f, 1.0f);
     const Vec3 night(0.02f, 0.03f, 0.07f);
     const Vec3 dusk(0.20f, 0.18f, 0.34f);
     const Vec3 day(0.24f, 0.44f, 0.80f);
@@ -60,8 +73,8 @@ Vec3 skyPaletteZenith(const Vec3& sun_direction) {
     return lerp(dusk, day, smoothstepf((up - 0.25f) / 0.75f));
 }
 
-Vec3 skyPaletteHorizon(const Vec3& sun_direction) {
-    const float up = clampf(-sun_direction.y, 0.0f, 1.0f);
+Vec3 skyPaletteHorizon(const Vec3& sun_direction, float light) {
+    const float up = clampf(-sun_direction.y, 0.0f, 1.0f) * clampf(light, 0.0f, 1.0f);
     const Vec3 night(0.05f, 0.06f, 0.11f);
     const Vec3 dusk(0.82f, 0.44f, 0.26f);
     const Vec3 day(0.66f, 0.76f, 0.90f);
@@ -69,8 +82,8 @@ Vec3 skyPaletteHorizon(const Vec3& sun_direction) {
     return lerp(dusk, day, smoothstepf((up - 0.25f) / 0.75f));
 }
 
-Vec3 skyPaletteGround(const Vec3& sun_direction) {
-    const float up = clampf(-sun_direction.y, 0.0f, 1.0f);
+Vec3 skyPaletteGround(const Vec3& sun_direction, float light) {
+    const float up = clampf(-sun_direction.y, 0.0f, 1.0f) * clampf(light, 0.0f, 1.0f);
     const Vec3 night(0.03f, 0.035f, 0.05f);
     const Vec3 day(0.34f, 0.36f, 0.30f);
     return lerp(night, day, smoothstepf(up));
@@ -516,17 +529,20 @@ Aabb World::objectBounds(const Actor& actor) const {
 
 Vec3 World::skyZenith() const {
     if (!sky_.enabled) return Vec3(0.0f);
-    return skyPaletteZenith(sun_.direction);
+    const float light = sun_.enabled ? sunLightLevel(sun_) : 1.0f;
+    return skyPaletteZenith(sun_.direction, light);
 }
 
 Vec3 World::skyHorizon() const {
     if (!sky_.enabled) return Vec3(0.0f);
-    return skyPaletteHorizon(sun_.direction);
+    const float light = sun_.enabled ? sunLightLevel(sun_) : 1.0f;
+    return skyPaletteHorizon(sun_.direction, light);
 }
 
 Vec3 World::skyGround() const {
     if (!sky_.enabled) return Vec3(0.0f);
-    return skyPaletteGround(sun_.direction);
+    const float light = sun_.enabled ? sunLightLevel(sun_) : 1.0f;
+    return skyPaletteGround(sun_.direction, light);
 }
 
 ShadeEnv World::makeShadeEnv(const Vec3& eye) const {
@@ -535,13 +551,15 @@ ShadeEnv World::makeShadeEnv(const Vec3& eye) const {
     env.sun = sun_;
     env.lights = lights_;
     env.fog_density = 0.00040f;
-    const Vec3 palette_zenith = skyPaletteZenith(sun_.direction);
-    const Vec3 palette_horizon = skyPaletteHorizon(sun_.direction);
-    const Vec3 palette_ground = skyPaletteGround(sun_.direction);
+    const float sun_light = sun_.enabled ? sunLightLevel(sun_) : 1.0f;
+    const Vec3 palette_zenith = skyPaletteZenith(sun_.direction, sun_light);
+    const Vec3 palette_horizon = skyPaletteHorizon(sun_.direction, sun_light);
+    const Vec3 palette_ground = skyPaletteGround(sun_.direction, sun_light);
     if (sun_.enabled) {
-        const float sun_scale = clampf(sun_.intensity / 1.45f, 0.06f, 1.0f);
-        env.ambient_sky = (decodeColor(palette_zenith) * 0.60f + Vec3(0.025f)) * sun_scale;
-        env.ambient_ground = decodeColor(palette_ground) * 0.45f * sun_scale;
+        const float ambient_scale = sun_.physical ? clampf(sun_light, 0.0f, 1.0f)
+                                                  : clampf(sun_.intensity / 1.45f, 0.0f, 1.0f);
+        env.ambient_sky = (decodeColor(palette_zenith) * 0.60f + Vec3(0.025f)) * ambient_scale;
+        env.ambient_ground = decodeColor(palette_ground) * 0.45f * ambient_scale;
     } else {
         env.sun.intensity = 0.0f;
         env.ambient_sky = Vec3(0.0f);
@@ -551,6 +569,7 @@ ShadeEnv World::makeShadeEnv(const Vec3& eye) const {
         env.fog_color = decodeColor(palette_horizon) * 0.95f;
         env.sky_zenith = decodeColor(palette_zenith);
         env.sky_ground = decodeColor(palette_ground);
+        env.sky_night = skyNightFactor(sun_.direction, sun_light);
         env.cloud_color = decodeColor(sky_.clouds.color);
         env.cloud_size = sky_.clouds.size;
         env.cloud_density = sky_.clouds.density;
@@ -563,7 +582,7 @@ ShadeEnv World::makeShadeEnv(const Vec3& eye) const {
         env.sun_disc_color = sun_app.disc_color;
         env.sun_halo_color = sun_app.halo_color;
         if (sun_.enabled) {
-            env.sun_brightness = sun_app.brightness;
+            env.sun_brightness = sun_app.brightness * sun_light;
             env.sun_disc_scale = sun_app.disc_scale;
             env.sun_halo_scale = sun_app.halo_scale;
             env.sun_halo_alpha = sun_app.halo_alpha;
@@ -585,6 +604,7 @@ ShadeEnv World::makeShadeEnv(const Vec3& eye) const {
         env.fog_color = sun_.enabled ? decodeColor(palette_horizon) * 0.95f : Vec3(0.0f);
         env.sky_zenith = Vec3(0.0f);
         env.sky_ground = Vec3(0.0f);
+        env.sky_night = 0.0f;
         env.cloud_color = Vec3(0.0f);
         env.cloud_size = 1.0f;
         env.cloud_density = 0.0f;
