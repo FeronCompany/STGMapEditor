@@ -849,17 +849,17 @@ void checkRaisedTerrain() {
     require(world.init(128, 128, 4.0f) == 0, "raised terrain: world init");
     auto& ground = world.terrain();
     ground.reset(0);
-    ground.sculpt(Vec3(0), 24.0f, 12.0f, SculptMode::Raise);
+    ground.sculpt(Vec3(0), 55.0f, 34.0f, SculptMode::Raise);
     view.resize(640, 360);
     view.camera.yaw = 0.31f;
     view.camera.pitch = 1.15f;
-    view.camera.focus(Vec3(0, 5, 0), 65);
+    view.camera.focus(Vec3(0, 10, 0), 95);
     view.settings.regions = false;
     view.settings.graphics.aa = AntiAliasing::Off;
     world.sun().direction = normalize(Vec3(-0.45f, -0.9f, -0.5f));
     view.settings.debug_light = 0;
     auto& light = world.addLight(LightType::Point, Vec3(0, 60, 0));
-    light.radius = 220;
+    light.radius = 600;
     light.direction = Vec3(0, -1, 0);
     light.cone_angle = 55;
     int darkest = 255;
@@ -891,6 +891,40 @@ void checkRaisedTerrain() {
     }
     require(darkest >= 245, "raised terrain: false shadow on unobstructed slope");
 
+    view.settings.graphics.sun = SunShadows::Ground;
+    world.sun().direction = normalize(Vec3(1.0f, -0.38f, 0.18f));
+    view.camera.yaw = 0.22f;
+    view.camera.pitch = 0.34f;
+    view.camera.focus(Vec3(10, 10, 0), 110);
+    view.render(world, RenderMode::Lit);
+    const auto litOn = view.pixels;
+    view.settings.graphics.sun = SunShadows::Off;
+    view.render(world, RenderMode::Lit);
+    const auto litOff = view.pixels;
+    view.settings.graphics.sun = SunShadows::Ground;
+    view.render(world, RenderMode::SunVisibility);
+    const auto visibility = view.pixels;
+    const Mat4 vp = view.camera.projection() * view.camera.view();
+    int shaded = 0;
+    for (float z = -24.0f; z <= 24.0f; z += 4.0f) {
+        for (float x = 4.0f; x <= 44.0f; x += 4.0f) {
+            const Vec3 p(x, ground.worldHeight(x, z), z);
+            if (dot(ground.normalAtWorld(x, z), -world.sun().direction) >= -0.05f) continue;
+            const Vec4 clip = vp * Vec4(p, 1.0f);
+            const int px = static_cast<int>((clip.x / clip.w * 0.5f + 0.5f) * view.frame.width);
+            const int py = static_cast<int>((0.5f - clip.y / clip.w * 0.5f) * view.frame.height);
+            if (px < 2 || py < 2 || px >= view.frame.width - 2 || py >= view.frame.height - 2) continue;
+            const size_t center = (static_cast<size_t>(py) * view.frame.width + px) * 4;
+            require(visibility[center + 2] >= 245, "raised terrain: noisy self shadow on shaded slope");
+            require(std::abs(int(litOn[center + 2]) - int(litOff[center + 2])) <= 1,
+                    "raised terrain: shadow grid visible on shaded slope");
+            ++shaded;
+        }
+    }
+    require(shaded > 6, "raised terrain: shaded slope not covered");
+    world.sun().direction = normalize(Vec3(-0.45f, -0.9f, -0.5f));
+    view.camera.yaw = 0.31f;
+    view.camera.pitch = 1.15f;
     view.settings.graphics.soft_shadows = false;
     world.sun().enabled = true;
     const Vec3 slope(12, ground.worldHeight(12, 0), 0);
@@ -903,8 +937,7 @@ void checkRaisedTerrain() {
     view.render(world, RenderMode::SunVisibility);
     require(view.red(320, 180) > 245, "raised terrain: stale object shadow on slope");
 
-    // 低角度光线应被山脊截住，移平山脊后同一个接收点应立即恢复受光。
-    view.camera.focus(Vec3(30, 0, 0), 16);
+    view.camera.focus(Vec3(65, 0, 0), 16);
     world.sun().direction = normalize(Vec3(1, -0.2f, 0));
     light.position = Vec3(-40, 14, 0);
     light.direction = world.sun().direction;

@@ -90,6 +90,7 @@ void ShadeSurface(VSOut i, MaterialSurface s, out float4 motion, out float4 indi
                   out float4 color)
 {
     const int mode = (int)g_fogParams.y;
+    const bool inst = g_flags.y > 0.5;
     float3 albedo = s.albedo;
     float3 dx = ddx(i.wpos), dy = ddy(i.wpos);
     float3 rawNormal = normalize(i.nrm);
@@ -145,8 +146,12 @@ void ShadeSurface(VSOut i, MaterialSurface s, out float4 motion, out float4 indi
         if (mode == 1) { color = float4(sqrt(saturate(albedo)), 1.0); return; }
         if (mode == 3) { color = float4(rawNormal * 0.5 + 0.5, 1.0); return; }
         if (mode == 4) { color = float4(saturate(dot(-eyeDelta, g_camFwd.xyz) / 500.0).xxx, 1.0); return; }
-        float4 coverage;
-        float shadow = ReceiverSunShadow(i.wpos, shadowNormal, dx, dy, coverage);
+        // 高度场阴影只写入背光面，背向光源的坡面不参与深度比较，避免网格自身采样产生暗纹。
+        bool terrain = !inst && g_flags.z > 0.5;
+        float4 coverage = 0.0;
+        float shadow = 1.0;
+        if (!terrain || dot(shadowNormal, -g_sunDir.xyz) > 0.0)
+            shadow = ReceiverSunShadow(i.wpos, shadowNormal, dx, dy, coverage);
         if (mode == 5) { color = float4(shadow.xxx, 1.0); return; }
         if (mode >= 6 && mode <= 9) { color = float4(ShadowDiagnostic(mode, coverage, i.wpos, shadowNormal), 1.0); return; }
         float3 lighting = lerp(g_ambGround.rgb, g_ambSky.rgb, n.y * 0.5 + 0.5);
@@ -216,7 +221,8 @@ void ShadeSurface(VSOut i, MaterialSurface s, out float4 motion, out float4 indi
             if (mode == 10 && (slot < 0 || slot != (int)g_fogParams.z || falloff * factor <= 0.0)) continue;
             if (mode != 10 && g_flags.y > 0.5 && dot(baseNormal, lDir) <= 0.0) continue;
             float visibility = 1.0;
-            [branch] if (slot >= 0) visibility = ReceiverLocalShadow(lt, slot, i.wpos, shadowNormal, dx, dy);
+            [branch] if (slot >= 0 && (!terrain || dot(shadowNormal, lDir) > 0.0))
+                visibility = ReceiverLocalShadow(lt, slot, i.wpos, shadowNormal, dx, dy);
             if (mode == 10) { color = float4(visibility.xxx, 1.0); return; }
             float3 radiance = lc.rgb * (lc.w * falloff * factor * visibility);
             rgb += DirectLight(s, baseNormal, n, V, lDir, radiance, curved, lighting);

@@ -1405,8 +1405,8 @@ bool Rasterizer::GpuBackend::beginShadowTarget(const ShadeEnv& env, const Mat4& 
     if (!dsv || !cb_shadow || !shadow_mesh_vs || !shadow_inst_vs) return false;
     const int layer = local_layer >= 0 ? ShadowManager::kSunMaps + local_layer :
                       dsv == shadow_dsv ? 0 : dsv == near_shadow_dsv ? 1 : 2;
-    if (shadows.reuse(layer, vp, map_size)) return true;
     ground_shadow_pass_ = dsv == ground_shadow_dsv;
+    if (shadows.reuse(layer, vp, map_size)) return true;
     material_library = env.material_library;
     materials.prepare(device, context, env.asset_root);
     D3D11_MAPPED_SUBRESOURCE mapped = {};
