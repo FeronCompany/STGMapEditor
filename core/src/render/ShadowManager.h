@@ -8,6 +8,8 @@
 namespace cec {
 namespace core {
 
+struct MaterialAsset;
+
 // 每个 Rasterizer 一份，缓存条目与本视口的物理深度图一一对应。
 class ShadowManager {
 public:
@@ -15,6 +17,7 @@ public:
     static constexpr int kLayersPerLight = 7;
     static constexpr int kSunMaps = 3;
 
+    static bool usesCutout(const MaterialAsset* material, const MaterialSlot& slot);
     void begin(const World& world, const OrbitCamera& camera, ShadeEnv& env, bool force);
     void track(const Mesh& mesh, const std::vector<MeshInstance>& instances);
     void finishCasters();
@@ -39,9 +42,14 @@ private:
         int revision;
         Mat4 model;
         Aabb bounds;
-        float cutoff;
         std::string mask;
+        Vec3 color;
     };
+    std::string maskKey(const MaterialSlot& slot) const;
+    const MaterialLibrary* library_ = nullptr;
+    unsigned long long library_revision_ = 0;
+    std::string asset_root_;
+    std::string terrain_mask_;
     void dirty(const Aabb& bounds);
     void select(const OrbitCamera& camera, ShadeEnv& env);
     std::array<Entry, kSunMaps + kLocalShadowSlots * kLayersPerLight> entries_{};

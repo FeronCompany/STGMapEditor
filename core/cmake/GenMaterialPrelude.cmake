@@ -9,5 +9,7 @@ foreach(name Common.hlsli Shadows.hlsli Surface.hlsli MaterialShading.hlsli)
     string(APPEND content "${part}\n")
 endforeach()
 string(REGEX REPLACE "#include[^\n]*\n" "" content "${content}")
+# MSVC 限制单个字符串字面量的长度；在行边界分段，保留 HLSL 换行及 UTF-8 字符。
+string(REPLACE "\n" "\n)MATPRELUDE\"\nR\"MATPRELUDE(" content "${content}")
 file(WRITE "${OUTPUT}"
 "// Generated material shader prelude. Do not edit.\nstatic const char kMaterialPrelude[] = R\"MATPRELUDE(\n${content}\n)MATPRELUDE\";\n")

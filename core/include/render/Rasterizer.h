@@ -298,6 +298,7 @@ public:
     // 局部光源阴影预通道：light_index 为 env.lights 下标，shadow_slot 为阴影槽位，face 为点光源立方体面（其他类型传 0）。
     bool beginLocalShadow(const ShadeEnv& env, int light_index, int shadow_slot, int face);
     void drawShadowMesh(const Mesh& mesh);
+    void drawShadowMesh(const Mesh& mesh, const MaterialSlot& slot);
     void drawShadowInstancedMesh(const Mesh& base_mesh, const std::vector<MeshInstance>& instances);
     void endShadow();
 

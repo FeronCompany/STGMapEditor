@@ -4,6 +4,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
+#include <limits>
 #include <map>
 #include <sstream>
 
@@ -673,7 +674,7 @@ MaterialSlot effectiveMaterialSlot(const MaterialSlot& slot, const Surface& lega
 
 std::string materialSlotKey(const MaterialSlot& slot) {
     std::ostringstream out;
-    out << std::setprecision(6) << slot.material_id;
+    out << std::setprecision(std::numeric_limits<float>::max_digits10) << slot.material_id;
     std::vector<const MaterialParamOverride*> params;
     for (const MaterialParamOverride& item : slot.params) params.push_back(&item);
     std::sort(params.begin(), params.end(),

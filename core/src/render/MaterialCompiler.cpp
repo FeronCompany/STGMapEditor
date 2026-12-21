@@ -134,10 +134,10 @@ std::string emitShader(const MaterialAsset& material, bool shadow) {
         } else if (type == "texcoord") {
             body << "    float4 " << out << " = float4(" << uv_expr << ", 0.0, 1.0);\n";
         } else if (type == "vertex_color") {
-            body << "    float4 " << out << " = " << (shadow ? "float4(1.0, 1.0, 1.0, 1.0)" : "float4(i.col, 1.0)") << ";\n";
+            body << "    float4 " << out << " = float4(i.col, 1.0);\n";
         } else if (type == "actor_color") {
             body << "    float4 " << out << " = "
-                 << (shadow ? "float4(1.0, 1.0, 1.0, 1.0)"
+                 << (shadow ? "float4(i.instColor.rgb, 1.0)"
                             : "float4(g_flags.y > 0.5 ? i.instColor.rgb : float3(1.0, 1.0, 1.0), 1.0)")
                  << ";\n";
         } else if (type == "texture_sample") {
@@ -184,14 +184,15 @@ std::string emitShader(const MaterialAsset& material, bool shadow) {
 
     const MaterialNode* output = findMaterialOutput(material);
     if (!output) return std::string();
-    const std::string cutoff_expr = cutoff_index >= 0 ? ("g_matParams[" + std::to_string(cutoff_index) + "].x") : "0.0";
+    // clip(0) 会保留像素。未暴露阈值的镂空材质也要能裁掉透明区域。
+    const std::string cutoff_expr = cutoff_index >= 0 ? ("g_matParams[" + std::to_string(cutoff_index) + "].x")
+                                                      : (material.blend == MaterialBlend::Cutout ? "0.5" : "0.0");
     const std::string opacity_expr = input_expr(output->id, 6, "float4(1.0, 1.0, 1.0, 1.0)");
 
     std::ostringstream out;
     out << kMaterialPrelude << "\n";
     if (shadow) {
-        out << "struct MaterialShadowIn { float4 pos : SV_POSITION; float3 uvCut : TEXCOORD0; };\n";
-        out << "float4 PS_Cutout(MaterialShadowIn i) : SV_Target\n{\n";
+        out << "float4 PS_Cutout(DepthOut i) : SV_Target\n{\n";
         out << body.str();
         out << "    clip((" << opacity_expr << ").x - (" << cutoff_expr << "));\n";
         out << "    return 0;\n}\n";

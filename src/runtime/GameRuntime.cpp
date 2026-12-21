@@ -215,6 +215,8 @@ int runGameRuntime() {
         return 1;
     }
 
+    world.asset_root = data_root.u8string();
+
     constexpr int kWidth = 1280;
     constexpr int kHeight = 720;
     core::Win32Window window;

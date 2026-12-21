@@ -10,8 +10,7 @@ cbuffer Frame : register(b0)
     row_major float4x4 g_shadowVP;
     float4 g_shadowParams; // x=1/尺寸 y=每纹素的归一化深度 z=尺寸 w=启用
     row_major float4x4 g_localShadowVP[4];
-    float4 g_localShadowBias;
-    float4 g_localShadowGrad[4][3]; // 局部定向光阴影接收面深度梯度基
+    float4 g_localShadowParams[4]; // 尺寸、tan(半角) 或正交深度步长、透视深度 A、B
     row_major float4x4 g_shadowNearVP;
     float4 g_shadowNearParams;
     row_major float4x4 g_shadowGroundVP;
@@ -34,6 +33,13 @@ cbuffer Frame : register(b0)
 cbuffer Shadow : register(b2)
 {
     row_major float4x4 g_shadowPassVP;
+};
+struct DepthOut
+{
+    float4 pos : SV_POSITION;
+    float3 uvCut : TEXCOORD0;
+    float3 col : TEXCOORD1;
+    float3 instColor : TEXCOORD2;
 };
 cbuffer Draw : register(b1)
 {
@@ -83,8 +89,6 @@ Texture2D<float> g_shadowNearTex : register(t8);
 Texture2D<float> g_shadowGroundTex : register(t9);
 Texture2DArray<float> g_localFaceTex : register(t15);
 SamplerState g_samp : register(s0);
-SamplerComparisonState g_shadowSamp : register(s1);
-SamplerComparisonState g_shadowSampPoint : register(s2);
 
 float3 toneMap(float3 c)
 {

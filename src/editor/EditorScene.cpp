@@ -334,6 +334,7 @@ void EditorApp::renderPlayScene() {
     core::RenderSettings settings;
     settings.regions = show_regions_;
     settings.profile = show_render_stats_;
+    settings.materials = &materials_;
     const core::Vec3 focus = world_.hasSun() ? play_camera_.terrainFocus(world_.terrain()) : play_camera_.target;
     settings.graphics = effectiveGraphics();
     settings.effect_view = effect_view_;

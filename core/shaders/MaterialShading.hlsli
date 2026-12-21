@@ -60,33 +60,58 @@ float3 ShadowDiagnostic(int mode, float4 coverage, float3 pos, float3 normal)
 float3 mappedNormalTS(float3 n, float4 tangent, float3 ts)
 {
     float3 t = tangent.xyz - dot(tangent.xyz, n) * n;
-    if (dot(t, t) < 1e-6) return n;
+    if (dot(t, t) < 1e-6 || dot(ts, ts) < 1e-8) return n;
     t = normalize(t);
     return normalize(t * ts.x + cross(n, t) * tangent.w * ts.y + n * ts.z);
+}
+
+// 平滑法线决定明暗交界，切线空间法线只影响交界内的漫反射与高光。
+float3 DirectLight(MaterialSurface s, float3 baseNormal, float3 n, float3 V, float3 L, float3 radiance,
+                   float curved, inout float3 lighting)
+{
+    float nl = dot(n, L);
+    float width = lerp(0.04, s.pbr > 0.5 ? 0.20 : 0.35, curved);
+    float horizon = g_flags.y > 0.5 ? smoothstep(0.0, width, dot(baseNormal, L)) : 1.0;
+    float3 incident = radiance * horizon;
+    float diffuse = saturate((nl + 0.25) / 1.25);
+    lighting += incident * diffuse;
+    if (s.pbr > 0.5)
+        return incident * directBRDF(s.albedo, s.metallic, s.roughness, n, V, L);
+    float spec = 0.0;
+    if (s.specular > 0.0 && nl > 0.0)
+    {
+        float3 h = (L + V) * rsqrt(max(1e-7, dot(L + V, L + V)));
+        spec = pow(saturate(dot(n, h)), s.shininess) * s.specular;
+    }
+    return incident * (s.albedo * diffuse + spec);
 }
 
 void ShadeSurface(VSOut i, MaterialSurface s, out float4 motion, out float4 indirect, out float4 sunlight,
                   out float4 color)
 {
     const int mode = (int)g_fogParams.y;
-    const bool inst = g_flags.y > 0.5;
     float3 albedo = s.albedo;
+    float3 dx = ddx(i.wpos), dy = ddy(i.wpos);
+    float3 rawNormal = normalize(i.nrm);
+    float curved = smoothstep(1e-6, 1e-5, length(fwidth(rawNormal)));
     if (s.cutout > 0.5) clip(s.opacity_mask - s.cutoff);
     float2 oldUV = i.previous.xy / max(i.previous.w, 0.0001) * float2(0.5, -0.5) + 0.5;
     motion = float4(oldUV - i.pos.xy / g_screen.yx, i.previous.w, i.pos.w);
     indirect = 0;
     sunlight = 0;
-    const float specularStrength = s.specular;
-    const float shininess = s.shininess;
-    const float alpha = s.alpha;
-    float3 n_raw = normalize(i.nrm);
-    float3 n = mappedNormalTS(n_raw, i.tangent, s.normal_ts);
+    color = 0;
     float3 eyeDelta = g_eye.xyz - i.wpos;
-    if (dot(n, eyeDelta) < 0.0) n = -n;
     float dist = max(length(eyeDelta), 1e-4);
-    const bool pbr = s.pbr > 0.5;
-    const float metal = saturate(s.metallic);
-    const float rough = clamp(s.roughness, 0.045, 1);
+    float3 V = eyeDelta / dist;
+    // 接收面只由真实三角形决定。双面朝向在应用法线贴图之前确定，避免视角变化时法线翻转。
+    float3 face = cross(dy, dx);
+    float3 shadowNormal = dot(face, face) > 1e-16 ? normalize(face) : rawNormal;
+    if (dot(shadowNormal, V) < 0.0) shadowNormal = -shadowNormal;
+    float side = dot(rawNormal, shadowNormal) < 0.0 ? -1.0 : 1.0;
+    float3 baseNormal = rawNormal * side;
+    float3 n = mappedNormalTS(rawNormal, i.tangent, s.normal_ts) * side;
+    s.metallic = saturate(s.metallic);
+    s.roughness = clamp(s.roughness, 0.045, 1);
 
     if (g_flags.x > 0.5)
     {
@@ -116,50 +141,30 @@ void ShadeSurface(VSOut i, MaterialSurface s, out float4 motion, out float4 indi
     float3 rgb = albedo;
     if (s.unlit < 0.5)
     {
-        float3 ambientBase = lerp(g_ambGround.rgb, g_ambSky.rgb, n.y * 0.5 + 0.5);
-        float3 lighting = ambientBase;
-        float3 pbrLit = 0;
-        float rawNdl = dot(n, -g_sunDir.xyz);
-        // 曲面上的直射光在切线前平滑归零，不改变投射阴影的可见度或地形的包裹光照。
-        float normal_change = length(fwidth(n_raw));
-        float curved = inst ? smoothstep(1e-6, 1e-5, normal_change) : 0.0;
-        float terminator = lerp(1.0, smoothstep(0.0, 0.35, rawNdl), curved);
-        float ndl = saturate((rawNdl + 0.25) / 1.25) * terminator;
-        // 接收面梯度只取决于实际三角面，平滑法线只参与光照。
-        float3 wpos_dx = ddx(i.wpos);
-        float3 wpos_dy = ddy(i.wpos);
-        float3 shadow_plane = cross(wpos_dy, wpos_dx);
-        float shadow_plane_len = length(shadow_plane);
-        float3 shadow_n = (shadow_plane_len > 1e-8) ? shadow_plane / shadow_plane_len : n;
-        float4 coverage;
-        float shadow = ReceiverSunShadow(i.wpos, shadow_n, coverage);
+        s.albedo = albedo;
         if (mode == 1) { color = float4(sqrt(saturate(albedo)), 1.0); return; }
-        if (mode == 3) { color = float4(n_raw * 0.5 + 0.5, 1.0); return; }
+        if (mode == 3) { color = float4(rawNormal * 0.5 + 0.5, 1.0); return; }
         if (mode == 4) { color = float4(saturate(dot(-eyeDelta, g_camFwd.xyz) / 500.0).xxx, 1.0); return; }
+        float4 coverage;
+        float shadow = ReceiverSunShadow(i.wpos, shadowNormal, dx, dy, coverage);
         if (mode == 5) { color = float4(shadow.xxx, 1.0); return; }
-        if (mode >= 6 && mode <= 9) { color = float4(ShadowDiagnostic(mode, coverage, i.wpos, shadow_n), 1.0); return; }
-        lighting += g_sunColor.rgb * (g_sunDir.w * ndl * shadow);
-        float3 V = eyeDelta / dist;
-        float spec = 0.0;
-        if (specularStrength > 0.0 && rawNdl > 0.0)
+        if (mode >= 6 && mode <= 9) { color = float4(ShadowDiagnostic(mode, coverage, i.wpos, shadowNormal), 1.0); return; }
+        float3 lighting = lerp(g_ambGround.rgb, g_ambSky.rgb, n.y * 0.5 + 0.5);
+        indirect = float4(albedo * lighting, 1);
+        rgb = indirect.rgb;
+        if (s.pbr > 0.5)
         {
-            float3 h = normalize(-g_sunDir.xyz + V);
-            spec += pow(saturate(dot(n, h)), shininess) * specularStrength * g_sunDir.w * terminator * shadow;
-        }
-        float3 sun = g_sunColor.rgb * (g_sunDir.w * shadow);
-        if (pbr) {
-            float3 reflected = environment(reflect(-V, n), rough);
+            float3 reflected = environment(reflect(-V, n), s.roughness);
             float3 ambient = environment(n, 1);
             sampleProbes(i.wpos, reflect(-V, n), ambient, reflected);
-            float3 F = fresnel(lerp(float3(0.04,0.04,0.04), albedo, metal), dot(n,V));
+            float3 F = fresnel(lerp(float3(0.04,0.04,0.04), albedo, s.metallic), dot(n,V));
             float bakedAO = saturate(s.occlusion);
-            indirect = float4(albedo * ambient * bakedAO * (1-metal) * (1-F), 1);
-            sunlight = float4(sun * directBRDF(albedo,metal,rough,n,V,-g_sunDir.xyz), 1);
-            pbrLit = indirect.rgb + reflected * F * (1-0.55*rough) * bakedAO + sunlight.rgb + s.emission;
-        } else {
-            indirect = float4(albedo * ambientBase, 1);
-            sunlight = float4(sun * albedo * ndl, 1);
+            indirect = float4(albedo * ambient * bakedAO * (1-s.metallic) * (1-F), 1);
+            rgb = indirect.rgb + reflected * F * (1-0.55*s.roughness) * bakedAO + s.emission;
         }
+        float3 sun = g_sunColor.rgb * (g_sunDir.w * shadow);
+        sunlight = float4(DirectLight(s, baseNormal, n, V, -g_sunDir.xyz, sun, curved, lighting), 1);
+        rgb += sunlight.rgb;
         uint2 tileCoord = uint2(
             min((uint)(i.pos.x / g_tileParams.z), (uint)g_tileParams.x - 1),
             min((uint)(i.pos.y / g_tileParams.z), (uint)g_tileParams.y - 1));
@@ -207,120 +212,27 @@ void ShadeSurface(VSOut i, MaterialSurface s, out float4 motion, out float4 indi
                     if (factor <= 0.001) continue;
                 }
             }
-            float localShadow = 1.0;
-            float rawLocalNdl = dot(n, lDir);
-            // 曲面直射在切线前平滑归零，避免圆柱等物体侧面出现生硬明暗分界。
-            float localTerminator = lerp(1.0, smoothstep(0.0, 0.35, rawLocalNdl), curved);
-            float localNdl = saturate((rawLocalNdl + 0.25) / 1.25) * localTerminator;
-            float localSlope = 1.0 + 3.0 * (1.0 - saturate(rawLocalNdl));
-            float3 shadowWpos = i.wpos + n * 0.02;
-            float shadowSlotVal = lt.params.w;
-            if (shadowSlotVal > 0.5)
-            {
-                int sslot = (int)(shadowSlotVal - 0.5);
-                float incidence = max(abs(dot(shadow_n, lDir)), 0.001);
-                float compression = 3.0 * (1.0 - smoothstep(0.08, 0.4, incidence));
-                if (kind < 0.5)
-                {
-                    float3 rel = shadowWpos - lp;
-                    float ax = abs(rel.x), ay = abs(rel.y), az = abs(rel.z);
-                    int face;
-                    if (ax >= ay && ax >= az) face = rel.x >= 0.0 ? 0 : 1;
-                    else if (ay >= az) face = rel.y >= 0.0 ? 2 : 3;
-                    else face = rel.z >= 0.0 ? 4 : 5;
-                    float3 uvAxis = PointFaceUV(rel, face);
-                    float2 suv = uvAxis.xy;
-                    float distAxis = uvAxis.z;
-                    float2 pixel_x = (PointFaceUV(rel + wpos_dx, face).xy - suv) * 1024.0;
-                    float2 pixel_y = (PointFaceUV(rel + wpos_dy, face).xy - suv) * 1024.0;
-                    float farZ = max(radius, 1.0);
-                    float nearZ = 0.5;
-                    float projZ = (farZ / (farZ - nearZ)) * (1.0 - nearZ / max(distAxis, nearZ));
-                    float linD = nearZ / max(1.0 - projZ * (farZ - nearZ) / farZ, 1e-4);
-                    float localBias =
-                        (farZ / (farZ - nearZ)) * nearZ * 0.02 * localSlope / max(linD * linD, 1e-4);
-                    float layer = (float)(sslot * 7 + face);
-                    float2 ndc_xy = float2(suv.x * 2.0 - 1.0, 1.0 - suv.y * 2.0);
-                    float2 grad = LocalPerspectiveDepthGrad(PointFaceViewNormal(shadow_n, face), ndc_xy,
-                                                            projZ, 1.0, nearZ, farZ, 1024.0);
-                    localShadow = SampleLocalShadowFiltered(suv, layer, projZ, grad, localBias, pixel_x, pixel_y,
-                                                            compression, 1024.0, false);
-                }
-                else
-                {
-                    float4 lclip = mul(g_localShadowVP[sslot], float4(shadowWpos, 1.0));
-                    if (lclip.w > 1e-5)
-                    {
-                        float3 lndc = lclip.xyz / lclip.w;
-                        if (lndc.x > -1.0 && lndc.x < 1.0 && lndc.y > -1.0 && lndc.y < 1.0 &&
-                            lndc.z > 0.0 && lndc.z < 1.0)
-                        {
-                            float2 suv = float2(lndc.x * 0.5 + 0.5, 0.5 - lndc.y * 0.5);
-                            float layer = (float)sslot;
-                            float4 dclip_dx = mul(g_localShadowVP[sslot], float4(wpos_dx, 0.0));
-                            float4 dclip_dy = mul(g_localShadowVP[sslot], float4(wpos_dy, 0.0));
-                            if (kind > 1.5)
-                            {
-                                float ndl_clamped = saturate(rawLocalNdl);
-                                float local_bias = (0.35 / 1024.0) + (0.15 / 1024.0) * (1.0 - ndl_clamped);
-                                float2 grad = LocalDirectionalDepthGrad(shadow_n, sslot, 4096.0);
-                                float2 pixel_x = float2(dclip_dx.x, -dclip_dx.y) * (0.5 * 4096.0);
-                                float2 pixel_y = float2(dclip_dy.x, -dclip_dy.y) * (0.5 * 4096.0);
-                                localShadow = SampleLocalShadowFiltered(suv, layer, lndc.z, grad, local_bias,
-                                                                        pixel_x, pixel_y, compression, 4096.0, true);
-                            }
-                            else
-                            {
-                                float farZ = max(radius, 1.0);
-                                float nearZ = 0.5;
-                                float linD = nearZ / max(1.0 - lndc.z * (farZ - nearZ) / farZ, 1e-4);
-                                float localBias = (farZ / (farZ - nearZ)) * nearZ * 0.02 * localSlope /
-                                                  max(linD * linD, 1e-4);
-                                float tan_half = tan(clamp(lt.params.x, 0.0174532925, 1.047197551));
-                                float4 nclip = mul(g_localShadowVP[sslot], float4(shadow_n, 0.0));
-                                float3 nv = float3(nclip.x * tan_half, nclip.y * tan_half, -nclip.w);
-                                float2 grad = LocalPerspectiveDepthGrad(nv, lndc.xy, lndc.z, tan_half, nearZ, farZ,
-                                                                        4096.0);
-                                float2 dndc_x = (dclip_dx.xy - lndc.xy * dclip_dx.w) / lclip.w;
-                                float2 dndc_y = (dclip_dy.xy - lndc.xy * dclip_dy.w) / lclip.w;
-                                float2 pixel_x = float2(dndc_x.x, -dndc_x.y) * (0.5 * 4096.0);
-                                float2 pixel_y = float2(dndc_y.x, -dndc_y.y) * (0.5 * 4096.0);
-                                localShadow = SampleLocalShadowFiltered(suv, layer, lndc.z, grad, localBias,
-                                                                        pixel_x, pixel_y, compression, 4096.0, true);
-                            }
-                        }
-                    }
-                }
-            }
-            // 地面局部阴影边缘减淡：只提亮半影过渡区，全遮挡阴影核心保持原有的深度。
-            if (!inst && g_flags.z > 0.5 && shadowSlotVal > 0.5)
-            {
-                localShadow = pow(saturate(localShadow), 0.6);
-            }
-            if (mode == 10 && shadowSlotVal > 0.5 && (int)shadowSlotVal - 1 == (int)g_fogParams.z && falloff * factor > 0.0)
-            { color = float4(localShadow.xxx, 1.0); return; }
-            float weight = lc.w * falloff * factor * localShadow;
-            lighting += lc.rgb * (weight * localNdl);
-            if (pbr) pbrLit += lc.rgb * weight * directBRDF(albedo,metal,rough,n,V,lDir);
-            else if (specularStrength > 0.0)
-            {
-                float3 h = normalize(lDir + eyeDelta / dist);
-                spec += pow(saturate(dot(n, h)), shininess) * specularStrength * weight * localTerminator;
-            }
+            int slot = (int)lt.params.w - 1;
+            if (mode == 10 && (slot < 0 || slot != (int)g_fogParams.z || falloff * factor <= 0.0)) continue;
+            if (mode != 10 && g_flags.y > 0.5 && dot(baseNormal, lDir) <= 0.0) continue;
+            float visibility = 1.0;
+            [branch] if (slot >= 0) visibility = ReceiverLocalShadow(lt, slot, i.wpos, shadowNormal, dx, dy);
+            if (mode == 10) { color = float4(visibility.xxx, 1.0); return; }
+            float3 radiance = lc.rgb * (lc.w * falloff * factor * visibility);
+            rgb += DirectLight(s, baseNormal, n, V, lDir, radiance, curved, lighting);
         }
         if (mode == 2) { color = float4(toneMap(lighting * 0.5), 1.0); return; }
         if (mode == 10) { color = float4(0.12, 0.16, 0.24, 1.0); return; }
         if (mode == 11) { color = float4(saturate(tileHeader.y / 16.0).xx, 0.0, 1.0); return; }
-        rgb = pbr ? pbrLit : albedo * lighting + spec;
         float fogX = dist * g_fogParams.x * 1.13;
         float fog = min(fogX / (1.0 + fogX), 0.85);
         rgb = lerp(rgb, g_fogColor.rgb, fog);
         indirect.rgb *= 1-fog;
         sunlight.rgb *= 1-fog;
     }
-    if (g_effects.x > 0) { color = float4(clamp(rgb,0,65000), alpha); return; }
+    if (g_effects.x > 0) { color = float4(clamp(rgb,0,65000), s.alpha); return; }
     float3 col = toneMap(rgb);
     // 轻微抖动消除 8 位输出在光滑曲面渐变上的条带。
     float dither = (frac(52.9829189 * frac(dot(i.pos.xy, float2(0.06711056, 0.00583715)))) - 0.5) / 255.0;
-    color = float4(saturate(col + dither), alpha);
+    color = float4(saturate(col + dither), s.alpha);
 }

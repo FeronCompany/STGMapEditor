@@ -157,7 +157,7 @@ SceneRenderResult SceneRenderer::render(World& world, const RenderView& view, co
     shadows.finishCasters();
     auto drawCasters = [&]() {
         if (shadows.reused()) return;
-        rasterizer.drawShadowMesh(world.terrain().renderMesh());
+        rasterizer.drawShadowMesh(world.terrain().renderMesh(), world.terrainMaterial());
         scene.drawBatches(world, rasterizer, true);
         rasterizer.endShadow();
     };

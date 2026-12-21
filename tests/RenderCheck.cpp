@@ -152,16 +152,22 @@ void checkReceivers(World& world, Viewport& view) {
     auto& cylinder = world.spawnPrimitive(PrimitiveKind::Cylinder, Vec3(0, 3, 0));
     cylinder.scale() = Vec3(5, 6, 5);
     cylinder.color() = Vec3(0.65f);
-    for (int i = 0; i < 8; ++i) {
-        cylinder.rotation().y = i * (2.0f * kPi / (64 * 8));
-        view.render(world, RenderMode::Lit);
-        require(view.red(500, 270) > view.red(615, 270) + 25, "T02: no cylinder terminator");
-        for (int x = 515; x < 625; ++x) {
-            const int diff = view.red(x, 270) - view.red(x - 1, 270);
-            require(diff >= -10 && diff <= 3, "T02: discontinuous cylinder lighting");
+    auto& material = cylinder.getComponent<StaticMeshComponent>()->material;
+    const auto original = material;
+    for (bool pbr : {false, true}) {
+        if (pbr) material.material_id = "builtin:default";
+        for (int i = 0; i < 8; ++i) {
+            cylinder.rotation().y = i * (2.0f * kPi / (64 * 8));
+            view.render(world, RenderMode::Lit);
+            require(view.red(500, 270) > view.red(615, 270) + 25, "T02: no cylinder terminator");
+            for (int x = 515; x < 625; ++x) {
+                const int diff = view.red(x, 270) - view.red(x - 1, 270);
+                require(diff >= -10 && diff <= 3, "T02: discontinuous cylinder lighting");
+            }
         }
     }
-    std::puts("T02: wall occlusion, moved caster and cylinder rotations passed");
+    material = original;
+    std::puts("T02: wall occlusion, moved caster and classic/PBR cylinder rotations passed");
 }
 
 void checkCascades(World& world, Viewport& view) {
@@ -681,6 +687,106 @@ void checkAdvanced() {
     std::puts("Advanced: HDR/PBR, physical lights, independent sky, AO/contact/PCSS/TAA/Bloom, v14 maps and probes passed");
 }
 
+void checkMaterialShadows(MaterialLibrary& library) {
+    MaterialAsset mask = createDefaultMaterial("project:Mask", "Mask");
+    mask.blend = MaterialBlend::Cutout;
+    mask.graph.nodes.push_back({5, "param_float", 0, 0, "cutoff", Vec4(0.5f, 0, 0, 0)});
+    mask.graph.nodes.push_back({6, "actor_color"});
+    mask.graph.links.push_back({6, 0, 100, 6});
+    require(library.saveProjectMaterial(mask, library.resourceDir()) == 0, "shadow: save mask");
+    MaterialAsset receiver = createDefaultMaterial("project:Receiver", "Receiver");
+    receiver.graph.nodes.push_back({5, "param_color", 0, 0, "normal", Vec4(0, 0, 1, 0)});
+    receiver.graph.links.push_back({5, 0, 100, 5});
+    require(library.saveProjectMaterial(receiver, library.resourceDir()) == 0, "shadow: save receiver");
+
+    World world;
+    require(world.init(32, 32, 1.0f) == 0, "shadow: world init");
+    world.terrain().reset(0);
+    world.asset_root = library.resourceDir();
+    Viewport view;
+    view.resize(640, 360);
+    view.settings.regions = false;
+    view.settings.materials = &library;
+    view.settings.graphics.aa = AntiAliasing::Off;
+    view.settings.debug_light = 0;
+    view.camera.yaw = 0;
+    auto& box = world.spawnPrimitive(PrimitiveKind::Cube, Vec3(-1, 1, 0));
+    auto& caster = box.getComponent<StaticMeshComponent>()->material;
+    caster.material_id = mask.id;
+    auto& light = world.addLight(LightType::Point, Vec3(-8, 8, 0));
+    light.radius = 40;
+    light.intensity = 4;
+    light.cone_angle = 80;
+    light.source_radius = 0.5f;
+    for (bool wall : {false, true}) {
+        const Vec3 target = wall ? Vec3(0, 2, 0) : Vec3(0);
+        MaterialSlot* surface = &world.terrainMaterial();
+        if (wall) {
+            auto& panel = world.spawnPrimitive(PrimitiveKind::Cube, Vec3(0, 2, -0.5f));
+            panel.scale() = Vec3(12, 4, 1);
+            surface = &panel.getComponent<StaticMeshComponent>()->material;
+        }
+        surface->material_id = receiver.id;
+        view.camera.pitch = wall ? 0.05f : 1.35f;
+        view.camera.focus(target, 6);
+        box.position() = wall ? Vec3(-1, 2, 1) : Vec3(-1, 1, 0);
+        box.scale() = Vec3(1, 2, 2);
+        light.position = wall ? Vec3(-8, 2, 8) : Vec3(-8, 8, 0);
+        world.sun().direction = normalize(target - light.position);
+        for (int kind = -1; kind <= 2; ++kind) {
+            const bool sun = kind < 0;
+            world.sun().enabled = sun;
+            light.type = sun ? LightType::Point : static_cast<LightType>(kind);
+            light.cast_shadows = !sun;
+            light.direction = world.sun().direction;
+            // 聚光灯让接收点落到 60 度以外；点光灯的接收点横跨两个立方体面。
+            if (light.type == LightType::Spot)
+                light.direction = normalize(wall ? Vec3(-0.4f, 0, -1) : Vec3(-0.4f, -1, 0));
+            const auto mode = sun ? RenderMode::SunVisibility : RenderMode::LocalVisibility;
+            caster.clearOverrides();
+            box.color() = Vec3(0.1f);
+            surface->setParam("normal", Vec4(0, 0, 1, 0));
+            view.render(world, mode);
+            require(view.red(320, 180) > 245, "shadow: clipped caster still blocks light");
+            box.color() = Vec3(1);
+            require(view.render(world, mode).shadows.geometry > 0, "shadow: mask color change missed");
+            for (int x = 314; x <= 326; ++x) require(view.red(x, 180) < 12, "shadow: detached or split projection");
+            require(view.red(500, 180) > 245, "shadow: receiver self-shadowed");
+            const auto hard = view.pixels;
+            surface->setParam("normal", Vec4(0.85f, 0, 0.52f, 0));
+            require(view.render(world, mode).shadows.redrawn == 0 && view.pixels == hard,
+                    "shadow: shading normal moved projection");
+            view.settings.graphics.soft_shadows = true;
+            view.render(world, mode);
+            require(view.red(320, 180) < 20 && view.red(500, 180) > 240, "shadow: soft shadow lost core");
+            if (!sun) require(hard != view.pixels, "shadow: local source radius ignored");
+            view.settings.graphics.soft_shadows = false;
+            box.color() = Vec3(0.1f);
+            view.render(world, mode);
+            require(view.red(320, 180) > 245, "shadow: stale caster after mask edit");
+            caster.setParam("cutoff", Vec4(0, 0, 0, 0));
+            view.render(world, mode);
+            require(view.red(320, 180) < 12, "shadow: cutoff override did not restore caster");
+            const auto cached = view.pixels;
+            view.settings.force_shadow_redraw = true;
+            view.render(world, mode);
+            view.settings.force_shadow_redraw = false;
+            require(view.pixels == cached, "shadow: cached mask differs from redraw");
+        }
+    }
+    // 保持同一实例和覆盖参数，只修改项目图，确保旧深度不会跨材质版本复用。
+    auto* threshold = findMaterialNode(mask, 5);
+    require(threshold != nullptr, "shadow: missing threshold");
+    threshold->type = "const_float";
+    require(library.saveProjectMaterial(mask, library.resourceDir()) == 0, "shadow: update mask");
+    const auto refreshed = view.render(world, RenderMode::LocalVisibility);
+    require(refreshed.shadows.redrawn > 0 && view.red(320, 180) > 245,
+            "shadow: stale material graph or missing default cutout threshold");
+    require(view.render(world, RenderMode::LocalVisibility).shadows.redrawn == 0,
+            "shadow: unchanged mask invalidated cache");
+    std::puts("Shadows: four light types on PBR ground and walls, cutout, normal, soft and cache passed");
+}
+
 void checkMaterials() {
     namespace fs = std::filesystem;
     const fs::path temp_dir = fs::temp_directory_path() / "stg_render_material_check";
@@ -732,6 +838,7 @@ void checkMaterials() {
     bool visible = false;
     for (unsigned char value : view.pixels) visible |= value > 0;
     require(visible, "material test: missing material fallback broke rendering");
+    checkMaterialShadows(loaded);
     fs::remove_all(temp_dir, ec);
     std::puts("Materials: runtime node graph compile, parameter overrides and fallback passed");
 }
