@@ -127,7 +127,6 @@ CanvasOverlayPanel::CanvasOverlayPanel(EditorApp* app) : app_(app) {
         const float mdy = static_cast<float>(app_->input_.mouse.y - cy);
         const bool hot = app_->sun_selected_ || app_->sun_direction_active_ ||
                          (mdx * mdx + mdy * mdy <= kSunIconHitRadius * kSunIconHitRadius);
-        const core::Rgba outline = core::rgba(40, 30, 10, 225);
         const core::Rgba fill = core::rgba(255, 208, 74, 255);
         const core::Rgba ray = core::rgba(255, 198, 64, 245);
         const float s = kSunIconScale;
@@ -142,8 +141,8 @@ CanvasOverlayPanel::CanvasOverlayPanel(EditorApp* app) : app_(app) {
                          static_cast<float>(cx) + dx * outer, static_cast<float>(cy) + dy * outer, ray,
                          major ? 4 : 2);
         }
-        ui.disk(cx, cy, static_cast<int>(7.0f * s), outline);
-        ui.disk(cx, cy, static_cast<int>(5.0f * s), fill);
+        // 去掉太阳圆盘的深色描边环，直接绘制亮黄色圆盘。
+        ui.disk(cx, cy, static_cast<int>(7.0f * s), fill);
         if (hot) {
             ui.circle(cx, cy, static_cast<int>(15.0f * s), theme::palette().accent);
         }

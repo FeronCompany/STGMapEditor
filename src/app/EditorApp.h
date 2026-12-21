@@ -433,6 +433,8 @@ private:
     MainWorkbench* main_workbench_ = nullptr;
     ClassEditorWorkbench* class_editor_workbench_ = nullptr;
     MaterialEditorWorkbench* material_editor_workbench_ = nullptr;
+    // 类默认参数/组件定义版本：类编辑器保存后递增，参数面板据此刷新“恢复类默认值”箭头比较基准。
+    unsigned long long class_definition_revision_ = 0;
     core::MaterialLibrary materials_;
     void reloadMaterials();
     void syncMaterialReferences();

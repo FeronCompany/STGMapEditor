@@ -176,7 +176,7 @@ void ProbeVolume::advance(const World& world, int budget) {
     for (const auto& a : world.actors()) {
         auto* c = a ? a->getComponent<StaticMeshComponent>() : nullptr;
         if (!c || !c->surface.bake_static) continue;
-        blocks.push_back({world.objectBounds(*a), decodeColor(a->color()), c->surface.emission});
+        blocks.push_back({world.objectBounds(*a), Vec3(1.0f), c->surface.emission});
     }
     const auto env = world.makeShadeEnv(next_origin_);
     while (progress < count && budget > 0) {

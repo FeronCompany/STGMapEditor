@@ -1,8 +1,11 @@
 #include "panels/ParamPanel.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
+#include <functional>
 #include <memory>
+#include <set>
 #include <string>
 
 #include "app/EditorApp.h"
@@ -11,17 +14,49 @@
 #include "panels/LightSectionPanel.h"
 #include "scene/Actor.h"
 #include "scene/ColliderComponent.h"
+#include "scene/Component.h"
+#include "scene/MaterialSlot.h"
+#include "scene/StaticMeshComponent.h"
 #include "ui/Theme.h"
 #include "ui/UiScroll.h"
 
 namespace cec {
 namespace editor {
 
+namespace detail_parampanel {
+// 参数面板组件树立即模式控件 id 段（与 UiNode 控件 id、类编辑器段错开）。
+constexpr int kIdCompTreeBase = 2160000;
+constexpr int kCompIdStride = 48;
+constexpr int kCompCollapse = 0;
+constexpr int kCompOffset = 1;
+constexpr int kCompRotation = 4;
+constexpr int kCompScale = 7;
+constexpr int kCompMesh = 10;
+constexpr int kCompMaterial = 11;
+constexpr int kCompTrigger = 13;
+constexpr int kCompDensity = 14;
+constexpr int kCompFrictionStatic = 15;
+constexpr int kCompFrictionDynamic = 16;
+constexpr int kCompRestitution = 17;
+// “恢复类默认值”箭头按钮 id。
+constexpr int kCompRevertOffset = 20;
+constexpr int kCompRevertRotation = 21;
+constexpr int kCompRevertScale = 22;
+constexpr int kCompRevertMesh = 23;
+constexpr int kCompRevertMaterial = 24;
+constexpr int kCompRevertTrigger = 25;
+constexpr int kCompRevertDensity = 26;
+constexpr int kCompRevertFrictionStatic = 27;
+constexpr int kCompRevertFrictionDynamic = 28;
+constexpr int kCompRevertRestitution = 29;
+}  // namespace detail_parampanel
+using namespace detail_parampanel;
+
 ParamPanel::ParamPanel(EditorApp* app) : app_(app) {
     empty_hint_ = static_cast<core::UiLabel*>(addChild(std::make_unique<core::UiLabel>("", 12)));
     light_panel_ = static_cast<LightSectionPanel*>(addChild(std::make_unique<LightSectionPanel>(app_)));
 
-    // ---- 选中物体参数子面板（原物体面板中的参数部分） ----
+    // ---- 选中物体基础参数子面板 ----
     header_selected_ = static_cast<core::UiHeader*>(addChild(std::make_unique<core::UiHeader>("")));
     header_obj_name_ = static_cast<core::UiHeader*>(addChild(std::make_unique<core::UiHeader>("")));
     obj_name_field_ = static_cast<core::UiTextField*>(addChild(std::make_unique<core::UiTextField>(&obj_name_edit_)));
@@ -89,141 +124,20 @@ ParamPanel::ParamPanel(EditorApp* app) : app_(app) {
         });
     }
 
-    header_color_ = static_cast<core::UiHeader*>(addChild(std::make_unique<core::UiHeader>("")));
-    obj_picker_ = static_cast<core::UiColorPicker*>(addChild(std::make_unique<core::UiColorPicker>(nullptr)));
-
-    header_material_ = static_cast<core::UiHeader*>(addChild(std::make_unique<core::UiHeader>("")));
-    auto surfaceOf = [this]() -> core::StaticMeshComponent* {
-        core::Actor* obj = app_->world_.findActor(app_->selected_object_id_);
-        return obj ? obj->getComponent<core::StaticMeshComponent>() : nullptr;
-    };
-    mat_pbr_box_ = static_cast<core::UiCheckbox*>(addChild(std::make_unique<core::UiCheckbox>("", false)));
-    mat_pbr_box_->setOnChange([this](bool value) {
-        if (auto* obj = app_->world_.findActor(app_->selected_object_id_))
-            if (auto* m = obj->getComponent<core::StaticMeshComponent>()) m->surface.pbr = value;
-    });
-    mat_bake_box_ = static_cast<core::UiCheckbox*>(addChild(std::make_unique<core::UiCheckbox>("", true)));
-    mat_bake_box_->setOnChange([this, surfaceOf](bool value) {
-        if (auto* m = surfaceOf()) m->surface.bake_static = value;
-    });
-    mat_metallic_ = static_cast<core::UiSlider*>(addChild(std::make_unique<core::UiSlider>(nullptr, 0.0f, 1.0f)));
-    mat_roughness_ = static_cast<core::UiSlider*>(addChild(std::make_unique<core::UiSlider>(nullptr, 0.04f, 1.0f)));
-    mat_occlusion_ = static_cast<core::UiSlider*>(addChild(std::make_unique<core::UiSlider>(nullptr, 0.0f, 1.0f)));
-    mat_emission_ = static_cast<core::UiSlider*>(addChild(std::make_unique<core::UiSlider>(nullptr, 0.0f, 20.0f)));
-    mat_cutoff_ = static_cast<core::UiSlider*>(addChild(std::make_unique<core::UiSlider>(nullptr, 0.0f, 0.95f)));
-    auto mapField = [this](std::string& text, core::UiTextField** out, auto assign) {
-        core::UiTextField* field = static_cast<core::UiTextField*>(
-            addChild(std::make_unique<core::UiTextField>(&text)));
-        *out = field;
-        field->setOnChange([this, assign](const std::string& value) {
-            if (auto* obj = app_->world_.findActor(app_->selected_object_id_))
-                if (auto* m = obj->getComponent<core::StaticMeshComponent>()) {
-                    app_->pushUndo(Str::UndoRenameObject);
-                    assign(m->surface, value);
-                }
-        });
-    };
-    mapField(mat_color_text_, &mat_color_field_, [](core::Surface& s, const std::string& v) { s.color_map = v; });
-    mapField(mat_normal_text_, &mat_normal_field_, [](core::Surface& s, const std::string& v) { s.normal_map = v; });
-    mapField(mat_orm_text_, &mat_orm_field_, [](core::Surface& s, const std::string& v) { s.orm_map = v; });
-
-    mat_slot_label_ = static_cast<core::UiLabel*>(addChild(std::make_unique<core::UiLabel>("", 11)));
-    mat_slot_dd_ = static_cast<core::UiDropdown*>(addChild(std::make_unique<core::UiDropdown>(&mat_slot_index_)));
-    mat_slot_dd_->setOnChange([this](int index) {
-        if (index < 0 || index >= static_cast<int>(mat_item_ids_.size())) return;
-        core::Actor* obj = app_->world_.findActor(app_->selected_object_id_);
-        core::StaticMeshComponent* mesh = obj ? obj->getComponent<core::StaticMeshComponent>() : nullptr;
-        if (!mesh) return;
-        app_->pushUndo(Str::UndoRenameObject);
-        mesh->material.material_id = mat_item_ids_[static_cast<size_t>(index)];
-        mesh->material.clearOverrides();
-    });
-    mat_edit_btn_ = static_cast<core::UiButton*>(addChild(std::make_unique<core::UiButton>("")));
-    mat_edit_btn_->setOnClick([this]() {
-        core::Actor* obj = app_->world_.findActor(app_->selected_object_id_);
-        core::StaticMeshComponent* mesh = obj ? obj->getComponent<core::StaticMeshComponent>() : nullptr;
-        if (!mesh) return;
-        const core::MaterialSlot slot = core::effectiveMaterialSlot(mesh->material, mesh->surface);
-        app_->openMaterialEditor(slot.material_id);
-    });
-
-    delete_btn_ = static_cast<core::UiButton*>(addChild(std::make_unique<core::UiButton>("")));
-    delete_btn_->setOnClick([this]() { app_->deleteSelectedObject(); });
-
-    // 类编辑器入口：对选中 Actor 的类进行参数与组件编辑（后续可扩展到其它开放给脚本的类）。
-    class_editor_btn_ = static_cast<core::UiButton*>(addChild(std::make_unique<core::UiButton>("")));
-    class_editor_btn_->setOnClick([this]() { app_->openClassEditorForSelectedActor(); });
-
-    // ---- 碰撞体子面板 ----
-    header_collider_ = static_cast<core::UiHeader*>(addChild(std::make_unique<core::UiHeader>("")));
-    collider_info_ = static_cast<core::UiLabel*>(addChild(std::make_unique<core::UiLabel>("", 12)));
-    collider_prev_ = static_cast<core::UiButton*>(addChild(std::make_unique<core::UiButton>("")));
-    collider_prev_->setOnClick([this]() {
-        int count = 0, index = 0;
-        if (selectedCollider(&count, &index) && count > 1) collider_index_ = (index - 1 + count) % count;
-    });
-    collider_next_ = static_cast<core::UiButton*>(addChild(std::make_unique<core::UiButton>("")));
-    collider_next_->setOnClick([this]() {
-        int count = 0, index = 0;
-        if (selectedCollider(&count, &index) && count > 1) collider_index_ = (index + 1) % count;
-    });
-    collider_add_ = static_cast<core::UiButton*>(addChild(std::make_unique<core::UiButton>("")));
-    collider_add_->setOnClick([this]() {
-        core::Actor* actor = selectedActor();
-        if (!actor) return;
-        app_->pushUndo(Str::UndoAddCollider);
-        auto collider = std::make_shared<core::ColliderComponent>();
-        const core::StaticMeshComponent* mesh = actor->getComponent<core::StaticMeshComponent>();
-        collider->setSourcePrimitive(mesh ? mesh->mesh() : core::PrimitiveKind::Cube);
-        actor->addComponent(collider);
-        int count = 0, index = 0;
-        selectedCollider(&count, &index);
-        collider_index_ = std::max(0, count - 1);
-    });
-    collider_remove_ = static_cast<core::UiButton*>(addChild(std::make_unique<core::UiButton>("")));
-    collider_remove_->setOnClick([this]() {
-        core::Actor* actor = selectedActor();
-        int count = 0, index = 0;
-        core::ColliderComponent* collider = selectedCollider(&count, &index);
-        if (!actor || !collider) return;
-        app_->pushUndo(Str::UndoRemoveCollider);
-        actor->removeComponent(collider);
-        if (count <= 1 && actor->physics().enabled) actor->physics().enabled = false;
-        int new_count = 0, new_index = 0;
-        selectedCollider(&new_count, &new_index);
-        collider_index_ = std::max(0, std::min(collider_index_, std::max(0, new_count - 1)));
-    });
-    col_trigger_ = static_cast<core::UiCheckbox*>(addChild(std::make_unique<core::UiCheckbox>("", false)));
-    col_trigger_->setOnChange([this](bool value) {
-        int count = 0, index = 0;
-        if (core::ColliderComponent* collider = selectedCollider(&count, &index)) collider->setTrigger(value);
-    });
-    col_friction_s_ = static_cast<core::UiSlider*>(
-        addChild(std::make_unique<core::UiSlider>(&col_friction_s_value_, 0.0f, 1.5f)));
-    col_friction_s_->setOnChange([this](float value) {
-        int count = 0, index = 0;
-        if (core::ColliderComponent* collider = selectedCollider(&count, &index)) collider->setFrictionStatic(value);
-    });
-    col_friction_d_ = static_cast<core::UiSlider*>(
-        addChild(std::make_unique<core::UiSlider>(&col_friction_d_value_, 0.0f, 1.5f)));
-    col_friction_d_->setOnChange([this](float value) {
-        int count = 0, index = 0;
-        if (core::ColliderComponent* collider = selectedCollider(&count, &index)) collider->setFrictionDynamic(value);
-    });
-    col_restitution_ = static_cast<core::UiSlider*>(
-        addChild(std::make_unique<core::UiSlider>(&col_restitution_value_, 0.0f, 1.0f)));
-    col_restitution_->setOnChange([this](float value) {
-        int count = 0, index = 0;
-        if (core::ColliderComponent* collider = selectedCollider(&count, &index)) collider->setRestitution(value);
-    });
-
     // ---- Actor 物理开关与物理参数子面板 ----
     header_physics_ = static_cast<core::UiHeader*>(addChild(std::make_unique<core::UiHeader>("")));
     phys_enable_ = static_cast<core::UiCheckbox*>(addChild(std::make_unique<core::UiCheckbox>("", false)));
     phys_enable_->setOnChange([this](bool value) {
         core::Actor* actor = selectedActor();
         if (!actor) return;
-        if (value && !actor->getComponent<core::ColliderComponent>()) return;
+        bool has_collider = false;
+        for (const std::shared_ptr<core::Component>& component : actor->components()) {
+            if (component && dynamic_cast<core::ColliderComponent*>(component.get())) {
+                has_collider = true;
+                break;
+            }
+        }
+        if (value && !has_collider) return;
         actor->physics().enabled = value;
     });
     phys_hint_ = static_cast<core::UiLabel*>(addChild(std::make_unique<core::UiLabel>("", 12)));
@@ -249,7 +163,6 @@ ParamPanel::ParamPanel(EditorApp* app) : app_(app) {
         if (!actor) return;
         if (!actor->physics().manual_mass) actor->physics().manual_mass = true;
         actor->physics().mass = value;
-        // 面板不显示密度：质量变化时按非触发器碰撞体总体积反推密度。
         const float volume = computeTotalVolume(actor);
         if (volume > 1e-9f) {
             const float density = value / volume;
@@ -298,6 +211,12 @@ ParamPanel::ParamPanel(EditorApp* app) : app_(app) {
         });
     }
 
+    delete_btn_ = static_cast<core::UiButton*>(addChild(std::make_unique<core::UiButton>("")));
+    delete_btn_->setOnClick([this]() { app_->deleteSelectedObject(); });
+
+    class_editor_btn_ = static_cast<core::UiButton*>(addChild(std::make_unique<core::UiButton>("")));
+    class_editor_btn_->setOnClick([this]() { app_->openClassEditorForSelectedActor(); });
+
     // ---- 行政区参数子面板 ----
     header_region_name_ = static_cast<core::UiHeader*>(addChild(std::make_unique<core::UiHeader>("")));
     region_name_field_ =
@@ -323,40 +242,12 @@ ParamPanel::ParamPanel(EditorApp* app) : app_(app) {
         app_->setStatus(tr(Str::StatusRegionDeleted));
     });
 
+    refreshMeshItems();
     light_panel_->visible = false;
 }
 
 core::Actor* ParamPanel::selectedActor() const {
     return app_->world_.findActor(app_->selected_object_id_);
-}
-
-core::ColliderComponent* ParamPanel::selectedCollider(int* out_count, int* out_index) {
-    int count = 0;
-    const core::Actor* actor = selectedActor();
-    if (actor) {
-        for (const std::shared_ptr<core::Component>& component : actor->components()) {
-            if (component && dynamic_cast<const core::ColliderComponent*>(component.get())) ++count;
-        }
-    }
-    if (count <= 0) {
-        collider_index_ = 0;
-        if (out_count) *out_count = 0;
-        if (out_index) *out_index = 0;
-        return nullptr;
-    }
-    collider_index_ = std::max(0, std::min(collider_index_, count - 1));
-    if (out_count) *out_count = count;
-    if (out_index) *out_index = collider_index_;
-    int seen = 0;
-    core::Actor* mutable_actor = selectedActor();
-    if (!mutable_actor) return nullptr;
-    for (const std::shared_ptr<core::Component>& component : mutable_actor->components()) {
-        core::ColliderComponent* collider = component ? dynamic_cast<core::ColliderComponent*>(component.get()) : nullptr;
-        if (!collider) continue;
-        if (seen == collider_index_) return collider;
-        ++seen;
-    }
-    return nullptr;
 }
 
 float ParamPanel::computeAutoMass(core::Actor* actor) {
@@ -413,32 +304,6 @@ void ParamPanel::hideObjectWidgets() {
     for (int i = 0; i < 3; ++i) rot_fields_[i]->visible = false;
     header_scale_->visible = false;
     for (int i = 0; i < 3; ++i) scale_fields_[i]->visible = false;
-    header_color_->visible = false;
-    obj_picker_->visible = false;
-    header_material_->visible = false;
-    mat_pbr_box_->visible = false;
-    mat_bake_box_->visible = false;
-    mat_metallic_->visible = false;
-    mat_roughness_->visible = false;
-    mat_occlusion_->visible = false;
-    mat_emission_->visible = false;
-    mat_cutoff_->visible = false;
-    mat_color_field_->visible = false;
-    mat_normal_field_->visible = false;
-    mat_orm_field_->visible = false;
-    if (mat_slot_label_) mat_slot_label_->visible = false;
-    if (mat_slot_dd_) mat_slot_dd_->visible = false;
-    if (mat_edit_btn_) mat_edit_btn_->visible = false;
-    header_collider_->visible = false;
-    collider_info_->visible = false;
-    collider_prev_->visible = false;
-    collider_next_->visible = false;
-    collider_add_->visible = false;
-    collider_remove_->visible = false;
-    col_trigger_->visible = false;
-    col_friction_s_->visible = false;
-    col_friction_d_->visible = false;
-    col_restitution_->visible = false;
     header_physics_->visible = false;
     phys_enable_->visible = false;
     phys_hint_->visible = false;
@@ -522,6 +387,18 @@ void ParamPanel::postDraw() {
     }
 }
 
+void ParamPanel::refreshMeshItems() {
+    component_mesh_labels_.clear();
+    component_mesh_ptrs_.clear();
+    const int count = core::primitiveKindCount();
+    component_mesh_labels_.reserve(static_cast<size_t>(count));
+    for (int i = 0; i < count; ++i) {
+        const char* label = primitiveLabel(i);
+        component_mesh_labels_.push_back(label ? label : "");
+    }
+    for (const std::string& label : component_mesh_labels_) component_mesh_ptrs_.push_back(label.c_str());
+}
+
 void ParamPanel::rebuildMaterialItems() {
     if (mat_list_revision_ == app_->materials_.revision() && !mat_item_ids_.empty()) return;
     mat_list_revision_ = app_->materials_.revision();
@@ -540,7 +417,358 @@ void ParamPanel::rebuildMaterialItems() {
     }
     mat_item_ptrs_.clear();
     for (const std::string& label : mat_item_labels_) mat_item_ptrs_.push_back(label.c_str());
-    mat_slot_dd_->setRawItems(mat_item_ptrs_.data(), static_cast<int>(mat_item_ptrs_.size()));
+}
+
+void ParamPanel::refreshClassDefaults(const core::Actor* actor) {
+    if (!actor) {
+        class_default_actor_.reset();
+        class_default_components_.clear();
+        class_default_type_key_.clear();
+        class_default_actor_id_ = -1;
+        class_default_revision_ = 0;
+        return;
+    }
+    const std::string type_key = actor->effectiveTypeKey();
+    const unsigned long long revision = app_->class_definition_revision_;
+    if (class_default_actor_id_ == actor->id() && class_default_type_key_ == type_key &&
+        class_default_revision_ == revision) {
+        return;
+    }
+    class_default_actor_id_ = actor->id();
+    class_default_type_key_ = type_key;
+    class_default_revision_ = revision;
+    class_default_actor_.reset();
+    class_default_components_.clear();
+    if (type_key.empty()) return;
+    class_default_actor_ = app_->createActorForClassImpl(type_key, true);
+    if (!class_default_actor_) return;
+    std::set<const core::Component*> visited;
+    std::function<void(const core::Component*)> collect = [&](const core::Component* comp) {
+        if (!comp || !visited.insert(comp).second) return;
+        class_default_components_.push_back(comp);
+        for (const core::Component* child : comp->children()) collect(child);
+    };
+    for (const std::shared_ptr<core::Component>& component : class_default_actor_->components()) {
+        if (!component || component->parent() != nullptr) continue;
+        collect(component.get());
+    }
+    for (const std::shared_ptr<core::Component>& component : class_default_actor_->components()) {
+        if (!component || visited.count(component.get())) continue;
+        collect(component.get());
+    }
+}
+
+void ParamPanel::drawComponentTree(core::Ui& ui, core::Actor* actor, int cx, int& cy, int cw, int scroll_top,
+                                   int panel_bottom) {
+    if (!actor) return;
+    rebuildMaterialItems();
+    auto visible = [&](int y, int h) { return y >= scroll_top && y + h <= panel_bottom; };
+
+    if (visible(cy, 20)) ui.header(cx, cy, cw, pick("组件参数", "Component Parameters"));
+    cy += 24;
+    if (actor->components().empty()) {
+        if (visible(cy, 18)) {
+            ui.text(cx, cy + 1, pick("该对象没有组件", "This object has no components"), theme::palette().text_faint, 11,
+                    false, cw);
+        }
+        cy += 22;
+        return;
+    }
+
+    const int label_w = 64;
+    const int arrow_w = 20;
+    const int row_x = cx + 10;
+    const int right_x = cx + cw - 18;
+    const int field_x = row_x + label_w;
+    const int fields_w = std::max(48, (right_x - 4) - field_x);
+    const int fw3 = std::max(16, (fields_w - 8) / 3);
+    const int row_w = std::max(32, (right_x - 4) - row_x);
+    (void)arrow_w;
+    std::set<const core::Component*> visited;
+    int component_index = 0;
+
+    auto sameComponentType = [](const core::Component* a, const core::Component* b) {
+        if (!a || !b) return false;
+        const char* ta = a->typeKey();
+        const char* tb = b->typeKey();
+        return ta && tb && std::string(ta) == std::string(tb);
+    };
+    auto defaultComponentFor = [&](const core::Component* comp, int index) -> const core::Component* {
+        if (!comp || class_default_components_.empty()) return nullptr;
+        if (index >= 0 && index < static_cast<int>(class_default_components_.size())) {
+            const core::Component* candidate = class_default_components_[static_cast<size_t>(index)];
+            if (sameComponentType(candidate, comp)) return candidate;
+        }
+        if (!comp->name().empty()) {
+            for (const core::Component* candidate : class_default_components_) {
+                if (candidate && candidate->name() == comp->name() && sameComponentType(candidate, comp)) {
+                    return candidate;
+                }
+            }
+        }
+        return nullptr;
+    };
+    // 在参数右侧绘制“恢复类默认值”撤回箭头；仅当参数与类默认值不一致时显示。
+    auto drawRevertArrow = [&](int id, int y, bool differs, const std::function<void()>& reset) {
+        if (!differs) return;
+        if (!visible(y, 18)) return;
+        if (ui.button(id, right_x, y, 18, 18, "", false)) {
+            app_->pushUndo(Str::UndoClassComponentParam);
+            reset();
+        }
+        const core::Rgba color = theme::palette().accent;
+        const float ccx = static_cast<float>(right_x) + 9.0f;
+        const float ccy = static_cast<float>(y) + 9.0f;
+        const float radius = 4.2f;
+        auto arcPoint = [&](float angle) {
+            return core::Vec2{ccx + std::cos(angle) * radius, ccy + std::sin(angle) * radius};
+        };
+        core::Vec2 previous = arcPoint(-0.35f);
+        for (int i = 1; i <= 10; ++i) {
+            const float angle = -0.35f + (5.2f * static_cast<float>(i)) / 10.0f;
+            const core::Vec2 point = arcPoint(angle);
+            ui.lineThick(previous.x, previous.y, point.x, point.y, color, 2);
+            previous = point;
+        }
+        // 左上方箭头尖。
+        const core::Vec2 tip = arcPoint(-0.35f);
+        ui.lineThick(tip.x + 1.0f, tip.y - 3.5f, tip.x - 1.2f, tip.y + 0.4f, color, 2);
+        ui.lineThick(tip.x - 1.2f, tip.y + 0.4f, tip.x + 2.4f, tip.y + 1.6f, color, 2);
+    };
+
+    std::function<void(core::Component*, int)> drawComp = [&](core::Component* comp, int depth) {
+        if (!comp || !visited.insert(comp).second) return;
+        const int component_slot = component_index;
+        const int id_base = kIdCompTreeBase + component_slot * kCompIdStride;
+        ++component_index;
+        const core::Component* default_comp = defaultComponentFor(comp, component_slot);
+        ComponentUiState& state = component_states_[comp];
+        const int indent = std::min(depth, 6) * 10;
+        const int hx = cx + indent;
+        const int hw = std::max(40, cw - indent);
+        const char* type_key = comp->typeKey();
+        std::string type_text = type_key ? type_key : "Component";
+        std::string title = comp->name().empty() ? type_text : (comp->name() + " · " + type_text);
+        if (visible(cy, 18)) {
+            if (ui.collapseHeader(id_base + kCompCollapse, hx, cy, hw, title.c_str(), !state.collapsed)) {
+                state.collapsed = !state.collapsed;
+            }
+        }
+        cy += 20;
+        if (state.collapsed) return;
+
+        auto vec3_row = [&](int id_offset, int revert_id, const char* label_text, const core::Vec3& value,
+                            const core::Vec3& default_value, bool has_default, float lo, float hi,
+                            const std::function<core::Vec3(const core::Vec3&)>& transform,
+                            const std::function<void(const core::Vec3&)>& apply,
+                            const std::function<void()>& reset_default) {
+            if (visible(cy, 18)) {
+                ui.text(row_x, cy + 2, label_text, theme::palette().text_dim, 10, false, label_w - 4);
+                float values[3] = {value.x, value.y, value.z};
+                bool changed = false;
+                for (int i = 0; i < 3; ++i) {
+                    if (ui.numberField(id_base + id_offset + i, field_x + i * (fw3 + 4), cy, fw3, &values[i], lo, hi)) {
+                        changed = true;
+                    }
+                }
+                if (changed) {
+                    app_->pushUndo(Str::UndoClassComponentParam);
+                    const core::Vec3 input(values[0], values[1], values[2]);
+                    apply(transform ? transform(input) : input);
+                }
+                const bool differs =
+                    has_default && (std::fabs(value.x - default_value.x) > 1e-3f ||
+                                    std::fabs(value.y - default_value.y) > 1e-3f ||
+                                    std::fabs(value.z - default_value.z) > 1e-3f);
+                drawRevertArrow(id_base + revert_id, cy, differs, reset_default);
+            }
+            cy += 22;
+        };
+
+        const core::Vec3 default_offset = default_comp ? default_comp->localOffset() : core::Vec3();
+        vec3_row(kCompOffset, kCompRevertOffset, pick("局部位置", "Offset"), comp->localOffset(), default_offset,
+                 default_comp != nullptr, -1000.0f, 1000.0f, nullptr,
+                 [&](const core::Vec3& value) { comp->setLocalOffset(value); },
+                 [&, default_offset]() { comp->setLocalOffset(default_offset); });
+        const core::Vec3 rot_rad = comp->localRotation();
+        const float kRadToDeg = 57.29577951308232f;
+        const float kDegToRad = 0.017453292519943295f;
+        const core::Vec3 default_rot_rad = default_comp ? default_comp->localRotation() : core::Vec3();
+        const core::Vec3 default_rot_deg(default_rot_rad.x * kRadToDeg, default_rot_rad.y * kRadToDeg,
+                                         default_rot_rad.z * kRadToDeg);
+        vec3_row(kCompRotation, kCompRevertRotation, pick("局部旋转", "Rotation"),
+                 core::Vec3(rot_rad.x * kRadToDeg, rot_rad.y * kRadToDeg, rot_rad.z * kRadToDeg), default_rot_deg,
+                 default_comp != nullptr, -360.0f, 360.0f,
+                 [kDegToRad](const core::Vec3& degrees) {
+                     return core::Vec3(degrees.x * kDegToRad, degrees.y * kDegToRad, degrees.z * kDegToRad);
+                 },
+                 [&](const core::Vec3& value) { comp->setLocalRotation(value); },
+                 [&, default_rot_rad]() { comp->setLocalRotation(default_rot_rad); });
+        const core::Vec3 default_scale = default_comp ? default_comp->localScale() : core::Vec3(1.0f);
+        vec3_row(kCompScale, kCompRevertScale, pick("局部缩放", "Scale"), comp->localScale(), default_scale,
+                 default_comp != nullptr, 0.01f, 100.0f, nullptr,
+                 [&](const core::Vec3& value) {
+                     comp->setLocalScale(core::Vec3(std::max(0.01f, value.x), std::max(0.01f, value.y),
+                                                    std::max(0.01f, value.z)));
+                 },
+                 [&, default_scale]() { comp->setLocalScale(default_scale); });
+
+        if (auto* mesh = dynamic_cast<core::StaticMeshComponent*>(comp)) {
+            const auto* default_mesh = dynamic_cast<const core::StaticMeshComponent*>(default_comp);
+            const int mesh_kind = static_cast<int>(mesh->mesh());
+            if (state.mesh_synced != mesh_kind) {
+                state.mesh_synced = mesh_kind;
+                state.mesh_index = mesh_kind;
+            }
+            if (visible(cy, 22)) {
+                ui.text(row_x, cy + 4, pick("网格体", "Mesh"), theme::palette().text_dim, 10, false, label_w - 4);
+                state.mesh_index =
+                    std::clamp(state.mesh_index, 0, std::max(0, static_cast<int>(component_mesh_ptrs_.size()) - 1));
+                ui.dropdown(id_base + kCompMesh, field_x, cy, fields_w, 22, component_mesh_ptrs_.data(),
+                            static_cast<int>(component_mesh_ptrs_.size()), &state.mesh_index);
+                if (state.mesh_index >= 0 && state.mesh_index < core::primitiveKindCount() &&
+                    state.mesh_index != static_cast<int>(mesh->mesh())) {
+                    app_->pushUndo(Str::UndoClassComponentParam);
+                    mesh->setMesh(static_cast<core::PrimitiveKind>(state.mesh_index));
+                    state.mesh_synced = state.mesh_index;
+                }
+                const bool mesh_differs = default_mesh && mesh->mesh() != default_mesh->mesh();
+                const int default_kind = default_mesh ? static_cast<int>(default_mesh->mesh()) : 0;
+                ComponentUiState* state_ptr = &state;
+                drawRevertArrow(id_base + kCompRevertMesh, cy + 2, mesh_differs,
+                                [&, mesh, state_ptr, default_kind]() {
+                                    mesh->setMesh(static_cast<core::PrimitiveKind>(default_kind));
+                                    state_ptr->mesh_synced = default_kind;
+                                    state_ptr->mesh_index = default_kind;
+                                });
+            }
+            cy += 26;
+
+            const core::MaterialSlot slot = core::effectiveMaterialSlot(mesh->material, mesh->surface);
+            if (state.material_synced_id != slot.material_id) {
+                state.material_synced_id = slot.material_id;
+                state.material_index = 0;
+                for (int i = 0; i < static_cast<int>(mat_item_ids_.size()); ++i) {
+                    if (mat_item_ids_[static_cast<size_t>(i)] == slot.material_id) {
+                        state.material_index = i;
+                        break;
+                    }
+                }
+            }
+            if (visible(cy, 22)) {
+                ui.text(row_x, cy + 4, pick("材质", "Material"), theme::palette().text_dim, 10, false, label_w - 4);
+                if (!mat_item_ptrs_.empty()) {
+                    state.material_index = std::clamp(state.material_index, 0,
+                                                      static_cast<int>(mat_item_ptrs_.size()) - 1);
+                    ui.dropdown(id_base + kCompMaterial, field_x, cy, fields_w, 22, mat_item_ptrs_.data(),
+                                static_cast<int>(mat_item_ptrs_.size()), &state.material_index);
+                    if (state.material_index >= 0 &&
+                        state.material_index < static_cast<int>(mat_item_ids_.size())) {
+                        const std::string& chosen = mat_item_ids_[static_cast<size_t>(state.material_index)];
+                        if (chosen != slot.material_id) {
+                            app_->pushUndo(Str::UndoClassComponentParam);
+                            mesh->material.material_id = chosen;
+                            mesh->material.clearOverrides();
+                            app_->materials_.touch();
+                            state.material_synced_id = chosen;
+                        }
+                    }
+                }
+                bool material_differs = false;
+                core::MaterialSlot default_slot;
+                if (default_mesh) {
+                    default_slot = core::effectiveMaterialSlot(default_mesh->material, default_mesh->surface);
+                    material_differs = slot.material_id != default_slot.material_id;
+                }
+                ComponentUiState* state_ptr = &state;
+                const core::MaterialSlot default_material = default_mesh ? default_mesh->material : core::MaterialSlot();
+                const core::Surface default_surface = default_mesh ? default_mesh->surface : core::Surface();
+                drawRevertArrow(id_base + kCompRevertMaterial, cy + 2, material_differs,
+                                [&, mesh, state_ptr, default_material, default_surface]() {
+                                    mesh->material = default_material;
+                                    mesh->surface = default_surface;
+                                    app_->materials_.touch();
+                                    // 用不可能存在的同步标记强制下一帧重新匹配下拉框选项。
+                                    state_ptr->material_synced_id = "\x01";
+                                    state_ptr->material_index = -1;
+                                });
+            }
+            cy += 26;
+        } else if (auto* collider = dynamic_cast<core::ColliderComponent*>(comp)) {
+            const auto* default_collider = dynamic_cast<const core::ColliderComponent*>(default_comp);
+            const core::ColliderShape& shape = collider->ensureShape(actor->scale());
+            char info[224];
+            std::snprintf(info, sizeof(info), "%s  LOD%d  parts %d  verts %d  layer %u  mask 0x%08X",
+                          core::colliderShapeName(collider->shapeKind()), collider->generatedLod(),
+                          static_cast<int>(shape.parts.size()), shape.totalVertexCount(), collider->layer(),
+                          collider->mask());
+            if (visible(cy, 18)) {
+                ui.text(row_x, cy + 1, info, theme::palette().text_dim, 10, false, row_w);
+            }
+            cy += 22;
+            if (visible(cy, 18)) {
+                bool trigger = collider->trigger();
+                if (ui.checkbox(id_base + kCompTrigger, row_x, cy, row_w, tr(Str::ColliderTrigger), &trigger)) {
+                    app_->pushUndo(Str::UndoClassComponentParam);
+                    collider->setTrigger(trigger);
+                }
+                const bool trigger_differs = default_collider && trigger != default_collider->trigger();
+                const bool default_trigger = default_collider ? default_collider->trigger() : false;
+                drawRevertArrow(id_base + kCompRevertTrigger, cy, trigger_differs,
+                                [&, collider, default_trigger]() { collider->setTrigger(default_trigger); });
+            }
+            cy += 22;
+            auto slider_row = [&](int id_offset, int revert_id, const char* label, float lo, float hi,
+                                  float current, const std::function<void(float)>& apply,
+                                  bool has_default, float default_value,
+                                  const std::function<void(float)>& reset_default) {
+                if (visible(cy, 26)) {
+                    float value = current;
+                    if (ui.slider(id_base + id_offset, row_x, cy, row_w, 26, label, &value, lo, hi) &&
+                        std::fabs(value - current) > 1e-6f) {
+                        apply(value);
+                    }
+                    const bool differs = has_default && std::fabs(current - default_value) > 1e-3f;
+                    drawRevertArrow(id_base + revert_id, cy + 4, differs, [&]() { reset_default(default_value); });
+                }
+                cy += 28;
+            };
+            const bool has_default = default_collider != nullptr;
+            const float default_density = has_default ? default_collider->density() : 0.0f;
+            const float default_friction_static = has_default ? default_collider->frictionStatic() : 0.0f;
+            const float default_friction_dynamic = has_default ? default_collider->frictionDynamic() : 0.0f;
+            const float default_restitution = has_default ? default_collider->restitution() : 0.0f;
+            slider_row(kCompDensity, kCompRevertDensity, tr(Str::ColliderDensity), 0.0f, 5000.0f,
+                       collider->density(), [&](float value) { collider->setDensity(value); }, has_default,
+                       default_density, [&](float value) { collider->setDensity(value); });
+            slider_row(kCompFrictionStatic, kCompRevertFrictionStatic, tr(Str::ColliderFrictionStatic), 0.0f, 1.5f,
+                       collider->frictionStatic(), [&](float value) { collider->setFrictionStatic(value); },
+                       has_default, default_friction_static,
+                       [&](float value) { collider->setFrictionStatic(value); });
+            slider_row(kCompFrictionDynamic, kCompRevertFrictionDynamic, tr(Str::ColliderFrictionDynamic), 0.0f, 1.5f,
+                       collider->frictionDynamic(), [&](float value) { collider->setFrictionDynamic(value); },
+                       has_default, default_friction_dynamic,
+                       [&](float value) { collider->setFrictionDynamic(value); });
+            slider_row(kCompRestitution, kCompRevertRestitution, tr(Str::ColliderRestitution), 0.0f, 1.0f,
+                       collider->restitution(), [&](float value) { collider->setRestitution(value); }, has_default,
+                       default_restitution, [&](float value) { collider->setRestitution(value); });
+        } else if (visible(cy, 18)) {
+            ui.text(row_x, cy + 1, type_text.c_str(), theme::palette().text_faint, 10, false, row_w);
+            cy += 20;
+        }
+        cy += 4;
+
+        for (core::Component* child : comp->children()) drawComp(child, depth + 1);
+    };
+
+    for (const std::shared_ptr<core::Component>& component : actor->components()) {
+        if (!component || component->parent() != nullptr) continue;
+        drawComp(component.get(), 0);
+    }
+    for (const std::shared_ptr<core::Component>& component : actor->components()) {
+        if (!component || visited.count(component.get())) continue;
+        drawComp(component.get(), 0);
+    }
 }
 
 void ParamPanel::drawSelf(core::Ui& ui) {
@@ -583,7 +811,6 @@ void ParamPanel::drawSelf(core::Ui& ui) {
         return;
     }
     if (mode == Mode::Light) {
-        // LightSectionPanel 作为子节点随后绘制，使用左侧停靠面板坐标体系。
         return;
     }
     if (mode == Mode::Region) {
@@ -632,15 +859,18 @@ void ParamPanel::drawSelf(core::Ui& ui) {
         scroll_key_ = scroll_key;
         scroll_ = 0.0f;
     }
-    scroll_ = core::UiScroll::update(app_->input_, x, scroll_top, w, viewport_h, scroll_, static_cast<float>(content_height_),
-                                     static_cast<float>(viewport_h), 48.0f);
+    if (component_state_actor_id_ != app_->selected_object_id_ && !app_->ui_.popupOpen()) {
+        component_state_actor_id_ = app_->selected_object_id_;
+        component_states_.clear();
+    }
+    scroll_ = core::UiScroll::update(app_->input_, x, scroll_top, w, viewport_h, scroll_,
+                                     static_cast<float>(content_height_), static_cast<float>(viewport_h), 48.0f);
     int cy = scroll_top - static_cast<int>(scroll_);
     auto label = [&](int lx, int ly, const char* text) {
         if (ly >= scroll_top && ly + 16 <= panel_bottom) ui.text(lx, ly, text, theme::palette().text_dim, 11);
     };
 
     const core::StaticMeshComponent* mesh_component = obj->getComponent<core::StaticMeshComponent>();
-    const bool has_surface = mesh_component != nullptr;
     const int mesh_kind = mesh_component ? static_cast<int>(mesh_component->mesh()) : 0;
     const core::Component* root_component = obj->rootComponent();
     const char* selected_kind_label = primitiveLabel(mesh_kind);
@@ -738,68 +968,23 @@ void ParamPanel::drawSelf(core::Ui& ui) {
     scale_fields_[2]->setValue(&obj_scale_value_[2]);
     cy += 26;
 
-    header_color_->visible = true;
-    header_color_->setBounds(cx, cy, cw, 0);
-    header_color_->setText(tr(Str::HeaderColor));
-    cy += 18;
-    obj_picker_->visible = true;
-    obj_picker_->setBounds(cx, cy, 24, 18);
-    obj_picker_->setColor(&obj->color());
-    cy += 28;
-
     class_editor_btn_->visible = true;
     class_editor_btn_->setBounds(cx, cy, cw, 24);
     class_editor_btn_->setLabel(tr(Str::ButtonClassEditor));
     cy += 32;
 
-    // ---- 碰撞体子面板 ----
-    int collider_count = 0;
-    int collider_sel = 0;
-    core::ColliderComponent* collider = selectedCollider(&collider_count, &collider_sel);
-    const bool has_collider = collider != nullptr;
-    header_collider_->visible = has_collider;
-    collider_info_->visible = has_collider;
-    collider_prev_->visible = has_collider && collider_count > 1;
-    collider_next_->visible = has_collider && collider_count > 1;
-    collider_add_->visible = has_collider;
-    collider_remove_->visible = has_collider;
-    col_trigger_->visible = has_collider;
-    if (collider) {
-        collider->ensureShape(obj->scale());
-        header_collider_->setBounds(cx, cy, cw, 16);
-        header_collider_->setText(tr(Str::ColliderHeader));
-        cy += 20;
-        if (collider_count > 1) {
-            const int bw = cw / 2 - 3;
-            collider_prev_->setBounds(cx, cy, bw, 20);
-            collider_prev_->setLabel(tr(Str::ColliderPrev));
-            collider_next_->setBounds(cx + bw + 6, cy, bw, 20);
-            collider_next_->setLabel(tr(Str::ColliderNext));
-            cy += 26;
-        }
-        char info[192];
-        std::snprintf(info, sizeof(info), "%s  LOD%d  parts %d  verts %d%s", core::colliderShapeName(collider->shapeKind()),
-                      collider->generatedLod(), static_cast<int>(collider->shape().parts.size()),
-                      collider->shape().totalVertexCount(),
-                      collider_count > 1 ? ("  " + std::to_string(collider_sel + 1) + "/" + std::to_string(collider_count)).c_str()
-                                         : "");
-        collider_info_->setBounds(cx, cy, cw, 16);
-        collider_info_->setText(info);
-        collider_info_->setColorOverride(true, theme::palette().text_dim);
-        cy += 20;
-        const int half_w = cw / 2 - 3;
-        collider_add_->setBounds(cx, cy, half_w, 22);
-        collider_add_->setLabel(tr(Str::ColliderAdd));
-        collider_remove_->setBounds(cx + half_w + 6, cy, half_w, 22);
-        collider_remove_->setLabel(tr(Str::ColliderRemove));
-        cy += 28;
-        col_trigger_->setBounds(cx, cy, cw, 18);
-        col_trigger_->setLabel(tr(Str::ColliderTrigger));
-        col_trigger_->setValue(collider->trigger());
-        cy += 22;
-    }
+    // ---- 按对象所属类的组件层级递归展开各组件参数（替代旧颜色/碰撞体/材质重复参数块） ----
+    refreshClassDefaults(obj);
+    drawComponentTree(ui, obj, cx, cy, cw, scroll_top, panel_bottom);
 
-    // ---- 物理开关与物理参数子面板 ----
+    // ---- 物理开关与物理参数子面板（Actor 级物理；碰撞体自身参数已在组件树中） ----
+    bool has_collider = false;
+    for (const std::shared_ptr<core::Component>& component : obj->components()) {
+        if (component && dynamic_cast<const core::ColliderComponent*>(component.get())) {
+            has_collider = true;
+            break;
+        }
+    }
     header_physics_->visible = true;
     header_physics_->setBounds(cx, cy, cw, 16);
     header_physics_->setText(tr(Str::PhysicsBodyHeader));
@@ -827,9 +1012,6 @@ void ParamPanel::drawSelf(core::Ui& ui) {
     phys_lin_damp_->visible = show_physics;
     phys_ang_damp_->visible = show_physics;
     phys_lock_->visible = show_physics;
-    col_friction_s_->visible = show_physics;
-    col_friction_d_->visible = show_physics;
-    col_restitution_->visible = show_physics;
     if (show_physics) {
         const int bw = cw / 3 - 4;
         const Str motion_labels[3] = {Str::PhysicsMotionStatic, Str::PhysicsMotionDynamic, Str::PhysicsMotionKinematic};
@@ -849,21 +1031,6 @@ void ParamPanel::drawSelf(core::Ui& ui) {
         phys_mass_->setBounds(cx + 76, cy, cw - 76, 18);
         phys_mass_->setRange(0.01f, 1000000.0f);
         cy += 24;
-        col_friction_s_value_ = collider->frictionStatic();
-        col_friction_s_->setBounds(cx, cy, cw, 26);
-        col_friction_s_->setLabel(tr(Str::ColliderFrictionStatic));
-        col_friction_s_->setRange(0.0f, 1.5f);
-        cy += 28;
-        col_friction_d_value_ = collider->frictionDynamic();
-        col_friction_d_->setBounds(cx, cy, cw, 26);
-        col_friction_d_->setLabel(tr(Str::ColliderFrictionDynamic));
-        col_friction_d_->setRange(0.0f, 1.5f);
-        cy += 28;
-        col_restitution_value_ = collider->restitution();
-        col_restitution_->setBounds(cx, cy, cw, 26);
-        col_restitution_->setLabel(tr(Str::ColliderRestitution));
-        col_restitution_->setRange(0.0f, 1.0f);
-        cy += 28;
         phys_lin_damp_value_ = obj->physics().linear_damping;
         phys_lin_damp_->setBounds(cx, cy, cw, 26);
         phys_lin_damp_->setLabel(tr(Str::PhysicsLinearDamping));
@@ -901,47 +1068,6 @@ void ParamPanel::drawSelf(core::Ui& ui) {
             phys_iav_[i]->setRange(-50.0f, 50.0f);
         }
         cy += 24;
-    }
-
-    // ---- 材质槽（旧 Surface 内联控件已由材质资产取代，仅保留隐藏兼容控件） ----
-    header_material_->visible = has_surface;
-    mat_pbr_box_->visible = false;
-    mat_bake_box_->visible = false;
-    mat_metallic_->visible = false;
-    mat_roughness_->visible = false;
-    mat_occlusion_->visible = false;
-    mat_emission_->visible = false;
-    mat_cutoff_->visible = false;
-    mat_color_field_->visible = false;
-    mat_normal_field_->visible = false;
-    mat_orm_field_->visible = false;
-    if (mesh_component) {
-        rebuildMaterialItems();
-        const core::MaterialSlot slot = core::effectiveMaterialSlot(mesh_component->material, mesh_component->surface);
-        mat_slot_index_ = -1;
-        for (int i = 0; i < static_cast<int>(mat_item_ids_.size()); ++i) {
-            if (mat_item_ids_[static_cast<size_t>(i)] == slot.material_id) {
-                mat_slot_index_ = i;
-                break;
-            }
-        }
-        if (mat_slot_index_ < 0) mat_slot_index_ = 0;
-        header_material_->setBounds(cx, cy, cw, 0);
-        header_material_->setText(pick("材质", "Material"));
-        cy += 18;
-        mat_slot_label_->visible = true;
-        mat_slot_label_->setBounds(cx, cy, cw, 16);
-        mat_slot_label_->setText(pick("材质槽", "Material slot"));
-        mat_slot_label_->setColorOverride(true, theme::palette().text_dim);
-        cy += 18;
-        mat_slot_dd_->visible = true;
-        mat_slot_dd_->setBounds(cx, cy, cw, 24);
-        mat_slot_dd_->setRawItems(mat_item_ptrs_.data(), static_cast<int>(mat_item_ptrs_.size()));
-        cy += 30;
-        mat_edit_btn_->visible = true;
-        mat_edit_btn_->setBounds(cx, cy, cw, 24);
-        mat_edit_btn_->setLabel(pick("编辑材质", "Edit Material"));
-        cy += 30;
     }
 
     delete_btn_->visible = true;

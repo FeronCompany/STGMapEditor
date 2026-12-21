@@ -15,6 +15,7 @@ struct PdComponentData {
     int parent_index = -1;
     // 网格体组件
     int mesh = 0;
+    std::string material_id;  // 材质槽材质名（如 builtin:pbr / project:MyMat）
     bool pbr = false;
     float metallic = 0.0f;
     float roughness = 0.55f;
@@ -49,8 +50,6 @@ struct PdComponentData {
 struct PdClassData {
     bool has_scale = false;
     core::Vec3 scale = core::Vec3(1.0f);
-    bool has_color = false;
-    core::Vec3 color = core::Vec3(0.85f);
     bool has_physics = false;
     bool physics_enabled = false;
     core::ActorMotionType motion = core::ActorMotionType::Static;

@@ -33,6 +33,7 @@ struct RenderScene {
                 instance.scale = actor->scale();
                 instance.model_matrix = component->worldTransformMatrix(*actor);
                 instance.use_model_matrix = true;
+                // 主视口通过材质槽渲染材质；actor.color 仅作为兼容参数供 actor_color 节点使用。
                 instance.albedo = decodeColor(actor->color());
                 instance.actor_id = actor->id();
                 instance.surface = component->surface;

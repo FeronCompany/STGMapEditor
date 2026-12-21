@@ -4,6 +4,9 @@
 #include "editor/EditorActors.h"
 #include "editor/PdClassStore.h"
 #include "scene/ActorClasses.h"
+#include "scene/ColliderComponent.h"
+#include "scene/MaterialSlot.h"
+#include "scene/StaticMeshComponent.h"
 #include "script/MapScript.h"
 #include "workbench/ClassEditorWorkbench.h"
 #include "workbench/MaterialEditorWorkbench.h"
@@ -647,6 +650,15 @@ void applyScriptComponentParams(const core::ScriptInterpreter& interpreter, cons
                 mesh->setMesh(static_cast<core::PrimitiveKind>(kind));
             }
         }
+        core::ScriptValue material_value;
+        if ((interpreter.getInstanceField(instance, name + ".material", &material_value) ||
+             interpreter.getInstanceField(instance, name + "_material", &material_value)) &&
+            material_value.isString()) {
+            if (auto* mesh = dynamic_cast<core::StaticMeshComponent*>(component)) {
+                mesh->material.material_id = material_value.asString();
+                mesh->material.clearOverrides();
+            }
+        }
     }
 }
 
@@ -666,24 +678,93 @@ void applyScriptActorInitParams(const core::ScriptInterpreter& interpreter, cons
     if (readScriptVec3Field(interpreter, instance, {"default_scale", "default_scales", "scale", "scales"}, &value)) {
         actor.setScale(value);
     }
-    if (readScriptVec3Field(interpreter, instance, {"default_color", "default_colors", "color", "colors"}, &value)) {
-        actor.setColor(value);
+}
+
+void copyComponentParams(const core::Component& src, core::Component& dst) {
+    dst.setLocalOffset(src.localOffset());
+    dst.setLocalRotation(src.localRotation());
+    dst.setLocalScale(src.localScale());
+    if (const auto* src_mesh = dynamic_cast<const core::StaticMeshComponent*>(&src)) {
+        if (auto* dst_mesh = dynamic_cast<core::StaticMeshComponent*>(&dst)) {
+            dst_mesh->setMesh(src_mesh->mesh());
+            dst_mesh->material = src_mesh->material;
+            dst_mesh->surface = src_mesh->surface;
+        }
+    } else if (const auto* src_collider = dynamic_cast<const core::ColliderComponent*>(&src)) {
+        if (auto* dst_collider = dynamic_cast<core::ColliderComponent*>(&dst)) {
+            dst_collider->setGenerationMode(src_collider->generationMode());
+            if (src_collider->hasSourcePrimitive()) dst_collider->setSourcePrimitive(src_collider->sourcePrimitive());
+            dst_collider->setLodLevel(src_collider->lodLevel());
+            dst_collider->setHullVertexBudget(src_collider->hullVertexBudget());
+            dst_collider->setMaxParts(src_collider->maxParts());
+            dst_collider->setOverrideVertices(src_collider->overrideVertices());
+            dst_collider->setLocalOffset(src_collider->localOffset());
+            dst_collider->setLocalRotation(src_collider->localRotation());
+            dst_collider->setLocalScale(src_collider->localScale());
+            dst_collider->setTrigger(src_collider->trigger());
+            dst_collider->setDensity(src_collider->density());
+            dst_collider->setFrictionStatic(src_collider->frictionStatic());
+            dst_collider->setFrictionDynamic(src_collider->frictionDynamic());
+            dst_collider->setRestitution(src_collider->restitution());
+            dst_collider->setLayer(src_collider->layer());
+            dst_collider->setMask(src_collider->mask());
+        }
     }
 }
 
-void replaceComponentsFromTemplate(core::Actor& target, const core::Actor& class_template) {
+void replaceComponentsFromTemplate(core::Actor& target, const core::Actor& class_template, bool preserve_values) {
     const std::vector<std::shared_ptr<core::Component>>& source_components = class_template.components();
     std::vector<const core::Component*> source_ptrs;
     source_ptrs.reserve(source_components.size());
     for (const std::shared_ptr<core::Component>& component : source_components) {
         source_ptrs.push_back(component.get());
     }
+    // 保留旧组件实例以按名称/类型匹配并继承其实例参数。
+    const std::vector<std::shared_ptr<core::Component>> old_components = target.components();
+    std::vector<bool> old_used(old_components.size(), false);
+    auto sameType = [](const core::Component* a, const core::Component* b) {
+        if (!a || !b) return false;
+        const char* ta = a->typeKey();
+        const char* tb = b->typeKey();
+        return ta && tb && std::string(ta) == std::string(tb);
+    };
+    auto findOld = [&](const core::Component* source, size_t source_index) -> const core::Component* {
+        if (!source) return nullptr;
+        if (!source->name().empty()) {
+            for (size_t i = 0; i < old_components.size(); ++i) {
+                if (old_used[i] || !old_components[i]) continue;
+                if (old_components[i]->name() == source->name() && sameType(old_components[i].get(), source)) {
+                    old_used[i] = true;
+                    return old_components[i].get();
+                }
+            }
+        }
+        if (source_index < old_components.size() && old_components[source_index] &&
+            !old_used[source_index] && sameType(old_components[source_index].get(), source)) {
+            old_used[source_index] = true;
+            return old_components[source_index].get();
+        }
+        for (size_t i = 0; i < old_components.size(); ++i) {
+            if (old_used[i] || !old_components[i]) continue;
+            if (sameType(old_components[i].get(), source)) {
+                old_used[i] = true;
+                return old_components[i].get();
+            }
+        }
+        return nullptr;
+    };
+
     target.clearComponents();
     std::vector<core::Component*> added(source_components.size(), nullptr);
     for (size_t i = 0; i < source_components.size(); ++i) {
         if (!source_components[i]) continue;
         std::shared_ptr<core::Component> copy = source_components[i]->clone();
         if (!copy) continue;
+        if (preserve_values) {
+            if (const core::Component* old = findOld(source_components[i].get(), i)) {
+                copyComponentParams(*old, *copy);
+            }
+        }
         added[i] = target.addComponent(copy);
     }
     for (size_t i = 0; i < source_components.size(); ++i) {
@@ -703,10 +784,9 @@ bool syncActorToClassTemplate(core::Actor& actor, const core::Actor& class_templ
     if (actor.effectiveTypeKey() != type_key) return false;
     if (apply_defaults) {
         actor.setScale(class_template.scale());
-        actor.setColor(class_template.color());
         actor.physics() = class_template.physics();
     }
-    replaceComponentsFromTemplate(actor, class_template);
+    replaceComponentsFromTemplate(actor, class_template, !apply_defaults);
     return true;
 }
 
@@ -967,6 +1047,7 @@ void EditorApp::syncProjectClassOverridesToInstances(const std::filesystem::path
         // 手动重新加载资源时同时应用类默认参数。
         applyClassTemplateToInstances(info.type_key, *class_template, apply_defaults);
     }
+    ++class_definition_revision_;
 }
 
 std::vector<std::string> EditorApp::collectClassSubclasses(const std::string& type_key) const {

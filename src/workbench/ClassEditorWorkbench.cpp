@@ -9,6 +9,8 @@
 
 #include "app/EditorApp.h"
 #include "app/KeyBindings.h"
+#include "diagnostics/Log.h"
+#include "editor/ProjectModule.h"
 #include "editor/ViewportGrid.h"
 #include "editor/PdClassStore.h"
 #include "i18n/I18n.h"
@@ -18,6 +20,7 @@
 #include "scene/Actor.h"
 #include "scene/ColliderComponent.h"
 #include "scene/Component.h"
+#include "scene/MaterialSlot.h"
 #include "scene/StaticMeshComponent.h"
 #include "ui/Theme.h"
 #include "ui/UiScroll.h"
@@ -43,7 +46,6 @@ constexpr int kIdGraphRow = 2020000;
 constexpr int kIdSearchResult = 2021000;
 constexpr int kIdClassName = 2030000;
 constexpr int kIdBasicScale = 2030001;
-constexpr int kIdBasicColor = 2030005;
 constexpr int kIdBasicPhys = 2030006;
 constexpr int kIdBasicMotion = 2030010;
 constexpr int kIdBasicManualMass = 2030014;
@@ -648,6 +650,8 @@ void ClassEditorWorkbench::renderViewport() {
     env.graphics = gfx;
     env.mode = core::RenderMode::Lit;
     env.eye = preview_camera_.position();
+    env.material_library = &app_->materials_;
+    env.asset_root = app_->world_.asset_root;
     env.sun.enabled = true;
     env.sun.direction = core::normalize(core::Vec3(-0.45f, -0.85f, -0.35f));
     env.sun.color = core::Vec3(1.0f, 0.98f, 0.95f);
@@ -763,8 +767,22 @@ void ClassEditorWorkbench::persistClassData() {
         saved = saveScriptComponentParamsToScript(script_path, class_name_, *template_actor_, inherited_components_);
     }
     if (saved) {
-        // 类修改立即同步到当前工程所有地图中该类的已放置实例，保证保存后改动生效。
-        app_->applyClassTemplateToInstances(class_type_key_, *template_actor_);
+        // 脚本类新语法（组件参数字段等）以常驻脚本解释器中的类定义为准，写盘后必须重新加载脚本类，
+        // 否则重新进入类编辑器或参数面板比较类默认值时仍会读到旧的材质/参数值。
+        const std::filesystem::path project_dir = std::filesystem::u8path(app_->project_path_).parent_path();
+        std::string script_error;
+        if (!loadProjectScriptClasses(project_dir, app_->project_, &script_error) && !script_error.empty()) {
+            LOG_FILE_WARN("reload project script classes after class save: {}", script_error);
+        }
+        std::string material_node_error;
+        if (!loadProjectMaterialNodeScripts(project_dir, app_->project_, &material_node_error) &&
+            !material_node_error.empty()) {
+            LOG_FILE_WARN("reload project material node scripts after class save: {}", material_node_error);
+        }
+        // 同步类组件结构到已放置实例，但保留实例已有参数值：
+        // 修改类默认参数不会立刻覆盖地图中的对象，需在参数面板点击撤回箭头手动恢复默认值。
+        app_->applyClassTemplateToInstances(class_type_key_, *template_actor_, false);
+        ++app_->class_definition_revision_;
     }
 }
 
@@ -1708,24 +1726,6 @@ void ClassEditorWorkbench::drawBasicParams(core::Ui& ui, const WorkbenchRect& r)
     }
     cy += 24;
 
-    label(cy + 2, tr(Str::ClassEditorDefaultColor));
-    cy += 16;
-    if (visible(cy, 18)) {
-        if (defaults_editable) {
-            const core::Vec3 old_color = template_actor_->color();
-            core::Vec3 color = old_color;
-            ui.colorPicker(kIdBasicColor, cx, cy, 24, 18, &color);
-            if (core::length(color - old_color) > 1e-5f) {
-                pushUndo(Str::UndoClassDefaultParam);
-                template_actor_->setColor(color);
-            }
-        } else {
-            ui.fill(cx, cy, 24, 18, toRgba(template_actor_->color()));
-            ui.stroke(cx, cy, 24, 18, theme::palette().panel_border);
-        }
-    }
-    cy += 26;
-
     ui.header(cx, cy + 2, inner_w, tr(Str::PhysicsBodyHeader));
     cy += 22;
     if (defaults_editable) {
@@ -2175,14 +2175,17 @@ void ClassEditorWorkbench::drawComponentSolid(core::Component* component) {
     if (auto* mesh = dynamic_cast<core::StaticMeshComponent*>(component)) {
         const int kind = static_cast<int>(mesh->mesh());
         if (kind >= 0 && kind < kMeshes && !preview_meshes_[kind].empty()) {
-            const core::Mesh world_mesh =
-                transformMeshByMatrix(preview_meshes_[kind], componentWorldMatrix(component));
-            core::Material mat;
-            mat.albedo = core::decodeColor(template_actor_->color());
-            mat.specular = 0.35f;
-            mat.shininess = 42.0f;
-            mat.double_sided = false;
-            preview_rasterizer_.drawMesh(world_mesh, mat);
+            // 类编辑器视口按组件材质槽渲染（不再使用基础颜色字段）。
+            core::MeshInstance instance;
+            instance.position = template_actor_->position();
+            instance.rotation = template_actor_->rotation();
+            instance.scale = template_actor_->scale();
+            instance.model_matrix = componentWorldMatrix(component);
+            instance.use_model_matrix = true;
+            instance.albedo = core::Vec3(1.0f);
+            instance.surface = mesh->surface;
+            instance.material = core::effectiveMaterialSlot(mesh->material, mesh->surface);
+            preview_rasterizer_.drawInstancedMesh(preview_meshes_[kind], std::vector<core::MeshInstance>{instance});
         }
     }
     for (core::Component* child : component->children()) drawComponentSolid(child);
