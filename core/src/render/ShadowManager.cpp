@@ -146,6 +146,7 @@ void ShadowManager::begin(const World& world, const OrbitCamera& camera, ShadeEn
         for (const auto& caster : casters_) if (!caster.mask.empty()) dirty(caster.bounds);
     }
     const auto& terrain = world.terrain();
+    terrain_mesh_ = &terrain.renderMesh();
     const auto& heights = terrain.heights();
     const bool same_grid = terrain.vertsX() == grid_width_ && terrain.cellSize() == cell_size_ && heights_.size() == heights.size();
     if (same_grid && terrain.version() == terrain_version_ && terrain.renderMesh().revision == terrain_revision_) return;

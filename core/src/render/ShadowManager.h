@@ -23,6 +23,9 @@ public:
     void finishCasters();
     bool reuse(int layer, const Mat4& vp, int size);
     bool reused() const { return hit_; }
+    bool isSolidTerrain(const Mesh& mesh) const {
+        return active_ && terrain_mesh_ == &mesh && terrain_mask_.empty();
+    }
     void commit(bool success);
     ShadowStats finish(const ShadeEnv& env);
     void invalidate();
@@ -50,6 +53,7 @@ private:
     unsigned long long library_revision_ = 0;
     std::string asset_root_;
     std::string terrain_mask_;
+    const Mesh* terrain_mesh_ = nullptr;
     void dirty(const Aabb& bounds);
     void select(const OrbitCamera& camera, ShadeEnv& env);
     std::array<Entry, kSunMaps + kLocalShadowSlots * kLayersPerLight> entries_{};

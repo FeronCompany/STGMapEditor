@@ -351,6 +351,8 @@ struct Rasterizer::GpuBackend {
     UINT vb_instance_capacity = 0;
     ID3D11Buffer* vb_line = nullptr;
     ID3D11RasterizerState* rs = nullptr;
+    Microsoft::WRL::ComPtr<ID3D11RasterizerState> terrain_shadow_rs, terrain_ground_rs;
+    bool ground_shadow_pass_ = false;
     ID3D11DepthStencilState* dss_write = nullptr;
     ID3D11DepthStencilState* dss_test = nullptr;
     ID3D11DepthStencilState* dss_none = nullptr;
@@ -726,6 +728,13 @@ bool Rasterizer::GpuBackend::createResources(D3D_FEATURE_LEVEL level) {
     rd.CullMode = D3D11_CULL_NONE;
     rd.DepthClipEnable = TRUE;
     if (FAILED(device->CreateRasterizerState(&rd, &rs))) return false;
+
+    // 高度场只记录光线穿出山体的背光面。地面斜投影直接使用 X/Z，绕序与观察矩阵相反。
+    rd.CullMode = D3D11_CULL_FRONT;
+    rd.FrontCounterClockwise = TRUE;
+    if (FAILED(device->CreateRasterizerState(&rd, &terrain_shadow_rs))) return false;
+    rd.FrontCounterClockwise = FALSE;
+    if (FAILED(device->CreateRasterizerState(&rd, &terrain_ground_rs))) return false;
 
     D3D11_DEPTH_STENCIL_DESC dd = {};
     dd.DepthEnable = TRUE;
@@ -1397,6 +1406,7 @@ bool Rasterizer::GpuBackend::beginShadowTarget(const ShadeEnv& env, const Mat4& 
     const int layer = local_layer >= 0 ? ShadowManager::kSunMaps + local_layer :
                       dsv == shadow_dsv ? 0 : dsv == near_shadow_dsv ? 1 : 2;
     if (shadows.reuse(layer, vp, map_size)) return true;
+    ground_shadow_pass_ = dsv == ground_shadow_dsv;
     material_library = env.material_library;
     materials.prepare(device, context, env.asset_root);
     D3D11_MAPPED_SUBRESOURCE mapped = {};
@@ -1539,7 +1549,10 @@ void Rasterizer::GpuBackend::shadowDrawMesh(const Mesh& mesh, const MaterialSlot
     context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     context->VSSetShader(shadow_mesh_vs, nullptr, 0);
     bindShadowMaterial(slot);
+    const bool solid_terrain = shadows.isSolidTerrain(mesh);
+    if (solid_terrain) context->RSSetState(ground_shadow_pass_ ? terrain_ground_rs.Get() : terrain_shadow_rs.Get());
     context->Draw(vertex_count, 0);
+    if (solid_terrain) context->RSSetState(rs);
     profiler.draw(vertex_count);
 }
 

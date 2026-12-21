@@ -843,6 +843,86 @@ void checkMaterials() {
     std::puts("Materials: runtime node graph compile, parameter overrides and fallback passed");
 }
 
+void checkRaisedTerrain() {
+    World world;
+    Viewport view;
+    require(world.init(128, 128, 4.0f) == 0, "raised terrain: world init");
+    auto& ground = world.terrain();
+    ground.reset(0);
+    ground.sculpt(Vec3(0), 24.0f, 12.0f, SculptMode::Raise);
+    view.resize(640, 360);
+    view.camera.yaw = 0.31f;
+    view.camera.pitch = 1.15f;
+    view.camera.focus(Vec3(0, 5, 0), 65);
+    view.settings.regions = false;
+    view.settings.graphics.aa = AntiAliasing::Off;
+    world.sun().direction = normalize(Vec3(-0.45f, -0.9f, -0.5f));
+    view.settings.debug_light = 0;
+    auto& light = world.addLight(LightType::Point, Vec3(0, 60, 0));
+    light.radius = 220;
+    light.direction = Vec3(0, -1, 0);
+    light.cone_angle = 55;
+    int darkest = 255;
+    for (int kind = -1; kind <= 2; ++kind) {
+        world.sun().enabled = kind < 0;
+        light.cast_shadows = kind >= 0;
+        light.type = kind < 0 ? LightType::Point : static_cast<LightType>(kind);
+        light.intensity = kind < 0 ? 0.0f : 2.0f;
+        for (bool soft : {false, true}) {
+            view.settings.graphics.soft_shadows = soft;
+            view.render(world, kind < 0 ? RenderMode::SunVisibility : RenderMode::LocalVisibility);
+            int low = 255, count = 0;
+            for (int y = 60; y < 300; ++y) for (int x = 190; x < 450; ++x) {
+                const int value = view.red(x, y);
+                low = std::min(low, value);
+                if (value < 245) ++count;
+            }
+            darkest = std::min(darkest, low);
+            std::printf("Raised terrain: kind=%d soft=%d min=%d dark pixels=%d\n", kind, soft, low, count);
+            if (kind < 0 && !soft) {
+                view.render(world, RenderMode::Lit);
+                const auto lit = view.pixels;
+                view.settings.graphics.sun = SunShadows::Off;
+                view.render(world, RenderMode::Lit);
+                view.settings.graphics.sun = SunShadows::Ground;
+                require(lit == view.pixels, "raised terrain: shadows darken an unobstructed hill");
+            }
+        }
+    }
+    require(darkest >= 245, "raised terrain: false shadow on unobstructed slope");
+
+    view.settings.graphics.soft_shadows = false;
+    world.sun().enabled = true;
+    const Vec3 slope(12, ground.worldHeight(12, 0), 0);
+    view.camera.focus(slope, 16);
+    auto& box = world.spawnPrimitive(PrimitiveKind::Cube, slope - world.sun().direction * 8.0f);
+    box.scale() = Vec3(2);
+    view.render(world, RenderMode::SunVisibility);
+    require(view.red(320, 180) < 10, "raised terrain: missing object shadow on slope");
+    world.removeActor(box.id());
+    view.render(world, RenderMode::SunVisibility);
+    require(view.red(320, 180) > 245, "raised terrain: stale object shadow on slope");
+
+    // 低角度光线应被山脊截住，移平山脊后同一个接收点应立即恢复受光。
+    view.camera.focus(Vec3(30, 0, 0), 16);
+    world.sun().direction = normalize(Vec3(1, -0.2f, 0));
+    light.position = Vec3(-40, 14, 0);
+    light.direction = world.sun().direction;
+    for (auto level : {SunShadows::Global, SunShadows::Near, SunShadows::Ground}) {
+        view.settings.graphics.sun = level;
+        view.render(world, RenderMode::SunVisibility);
+        require(view.red(320, 180) < 10, "raised terrain: hill lost sun shadow");
+    }
+    for (auto type : {LightType::Point, LightType::Spot, LightType::Directional}) {
+        light.type = type;
+        view.render(world, RenderMode::LocalVisibility);
+        require(view.red(320, 180) < 10, "raised terrain: hill lost local shadow");
+    }
+    ground.reset(0);
+    view.render(world, RenderMode::SunVisibility);
+    require(view.red(320, 180) > 245, "raised terrain: stale hill shadow");
+}
+
 }  // namespace render_check
 
 int main(int argc, char** argv) {
@@ -857,6 +937,7 @@ int main(int argc, char** argv) {
             checkShaderReload(world, view, argv[2], argv[3]);
             return 0;
         }
+        checkRaisedTerrain();
         checkZoom(world, view);
         checkReceivers(world, view);
         checkCascades(world, view);
