@@ -92,6 +92,26 @@ private:
     bool linking_ = false;
     int link_from_node_ = 0;
     int link_from_pin_ = 0;
+    bool link_from_output_ = true;
+    bool link_press_active_ = false;
+    bool link_dragging_ = false;
+    float link_press_x_ = 0.0f;
+    float link_press_y_ = 0.0f;
+    // 拖动未连接接口到空白处松手后弹出的“选择新节点类型”菜单。
+    bool link_menu_open_ = false;
+    int link_menu_x_ = 0;
+    int link_menu_y_ = 0;
+    float link_create_x_ = 0.0f;
+    float link_create_y_ = 0.0f;
+    // 双击节点后的内联数值/颜色编辑状态。
+    int inline_edit_node_ = -1;
+    int inline_color_node_ = -1;
+    core::Vec3 inline_color_ = core::Vec3(0.8f, 0.8f, 0.8f);
+    // 连线中继点拖动状态。
+    int drag_reroute_link_ = -1;
+    int drag_reroute_point_ = -1;
+    float drag_reroute_last_x_ = 0.0f;
+    float drag_reroute_last_y_ = 0.0f;
     bool show_add_menu_ = false;
     float pan_x_ = 0.0f;
     float pan_y_ = 0.0f;

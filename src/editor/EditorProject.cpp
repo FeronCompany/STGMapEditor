@@ -563,6 +563,11 @@ void EditorApp::loadProjectResourcesFor(const std::filesystem::path& project_dir
     }
     const bool scripts_ok = loadProjectScriptClasses(project_dir, project, &script_error);
     if (!scripts_ok) LOG_FILE_WARN("project script classes load warning/error: {}", script_error);
+    std::string material_script_error;
+    if (!loadProjectMaterialNodeScripts(project_dir, project, &material_script_error) &&
+        !material_script_error.empty()) {
+        LOG_FILE_WARN("project material node scripts load warning: {}", material_script_error);
+    }
     reloadProjectClassOverrides(project_dir, project);
     std::string combined;
     if (!module_error.empty()) combined = module_error;

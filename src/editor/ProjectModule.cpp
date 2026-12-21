@@ -18,6 +18,7 @@
 
 #include "diagnostics/Log.h"
 #include "project/ProjectModuleApi.h"
+#include "render/MaterialNodeClass.h"
 #include "scene/ActorClasses.h"
 #include "scene/Project.h"
 #include "scene/World.h"
@@ -84,6 +85,7 @@ bool ProjectModule::load(const std::filesystem::path& project_dir, const core::P
                          std::string* out_error) {
     unload();
     core::removeActorClassesBySource(core::ActorClassSource::ProjectCpp);
+    core::removeMaterialNodeClassesBySource(core::MaterialNodeClassSource::ProjectCpp);
     const std::filesystem::path dll_path = resolveRuntimeModulePath(project_dir, project);
     if (!std::filesystem::is_regular_file(dll_path)) {
         if (out_error) {
@@ -126,6 +128,7 @@ bool ProjectModule::load(const std::filesystem::path& project_dir, const core::P
     if (result != 0) {
         FreeLibrary(handle);
         core::removeActorClassesBySource(core::ActorClassSource::ProjectCpp);
+        core::removeMaterialNodeClassesBySource(core::MaterialNodeClassSource::ProjectCpp);
         if (out_error) *out_error = "Project module registration failed (code " + std::to_string(result) + ")";
         return false;
     }
@@ -139,6 +142,7 @@ bool ProjectModule::load(const std::filesystem::path& project_dir, const core::P
 void ProjectModule::unload() {
     // 先移除引用模块代码的工厂，再卸载模块本身。
     core::removeActorClassesBySource(core::ActorClassSource::ProjectCpp);
+    core::removeMaterialNodeClassesBySource(core::MaterialNodeClassSource::ProjectCpp);
     if (handle_) {
         FreeLibrary(static_cast<HMODULE>(handle_));
         handle_ = nullptr;
@@ -250,8 +254,23 @@ core::ScriptInterpreter* projectScriptInterpreter() { return g_script_interprete
 
 void clearProjectScriptClasses() {
     core::removeActorClassesBySource(core::ActorClassSource::PdScript);
+    core::removeMaterialNodeClassesBySource(core::MaterialNodeClassSource::PdScript);
     g_script_classes.clear();
     g_script_interpreter.reset();
+}
+
+bool loadProjectMaterialNodeScripts(const std::filesystem::path& project_dir, const core::Project& project,
+                                    std::string* out_error) {
+    const std::string script_rel = project.scriptDirectory().empty() ? std::string("script")
+                                                                     : project.scriptDirectory();
+    const std::filesystem::path script_dir = project_dir / std::filesystem::u8path(script_rel);
+    std::string error;
+    const bool ok = core::loadMaterialNodeScripts(script_dir.u8string(), &error);
+    if (!error.empty()) {
+        LOG_FILE_WARN("project material node scripts: {}", error);
+    }
+    if (out_error) *out_error = error;
+    return ok;
 }
 
 bool loadProjectScriptClasses(const std::filesystem::path& project_dir, const core::Project& project,
@@ -279,6 +298,12 @@ bool loadProjectScriptClasses(const std::filesystem::path& project_dir, const co
             // 地图专属脚本（script/map_*.pdscript）由 MapScript 按地图加载，不计入脚本类定义。
             const std::string stem = it->path().stem().u8string();
             if (stem.rfind("map_", 0) == 0) continue;
+            std::string normalized = it->path().u8string();
+            for (char& c : normalized) {
+                if (c == '\\') c = '/';
+            }
+            // 材质节点类脚本由 loadProjectMaterialNodeScripts 单独解析，不作为 Actor 脚本类加载。
+            if (normalized.find("/material_nodes/") != std::string::npos) continue;
             files.push_back(it->path());
         }
     }

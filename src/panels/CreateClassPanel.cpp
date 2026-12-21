@@ -593,6 +593,8 @@ void CreateClassDialogPanel::submitCreate() {
         if (!createScriptClass(project_dir)) return;
         std::string script_error;
         loadProjectScriptClasses(project_dir, app_->project_, &script_error);
+        std::string material_node_error;
+        loadProjectMaterialNodeScripts(project_dir, app_->project_, &material_node_error);
         if (!script_error.empty()) {
             stage_ = Stage::Failed;
             status_text_ = trf(Str::CreateClassFailed, script_error.c_str());

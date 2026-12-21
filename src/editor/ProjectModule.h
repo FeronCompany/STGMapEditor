@@ -58,6 +58,9 @@ bool loadProjectScriptClasses(const std::filesystem::path& project_dir, const co
                               std::string* out_error);
 // 清理已登记的 PdScript 类与脚本类记录。
 void clearProjectScriptClasses();
+// 扫描项目 script/material_nodes 下的 .pdscript 材质节点类并登记为 PdScript 来源。
+bool loadProjectMaterialNodeScripts(const std::filesystem::path& project_dir, const core::Project& project,
+                                    std::string* out_error);
 // 当前已加载的脚本类列表。
 const std::vector<ScriptClassRecord>& projectScriptClasses();
 // 编辑器侧常驻脚本解释器：已加载项目脚本类，用于创建脚本类 Actor 时执行字段/init 初始化。

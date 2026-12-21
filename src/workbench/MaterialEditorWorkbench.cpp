@@ -2,12 +2,15 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <memory>
+#include <set>
 
 #include "app/EditorApp.h"
 #include "editor/ViewportGrid.h"
 #include "i18n/I18n.h"
 #include "render/MaterialLibrary.h"
+#include "render/MaterialNodeClass.h"
 #include "scene/MaterialSlot.h"
 #include "ui/Theme.h"
 
@@ -35,16 +38,125 @@ constexpr int kIdTextureField = 2130101;
 constexpr int kIdSrgb = 2130102;
 constexpr int kIdNormalMap = 2130103;
 constexpr int kIdDisconnect = 2130104;
+constexpr int kIdInlineField = 2130120;
+constexpr int kIdInlineColor = 2130130;
+constexpr int kIdLinkMenuItem = 2130200;
 
-const char* const kAddableTypes[] = {"const_color", "const_float", "param_color", "param_float",
-                                     "texcoord",    "vertex_color", "actor_color", "texture_sample",
-                                     "add",         "subtract",    "multiply",  "divide",
-                                     "lerp",        "clamp",       "channel"};
+const char* const kBuiltinAddableOrder[] = {"const_color", "const_float", "param_color", "param_float",
+                                            "texcoord",    "vertex_color", "actor_color", "texture_sample",
+                                            "add",         "subtract",    "multiply",  "divide",
+                                            "lerp",        "clamp",       "channel"};
+
+std::vector<std::string> addableMaterialNodeTypes() {
+    std::vector<std::string> result;
+    std::set<std::string> seen;
+    for (const char* key : kBuiltinAddableOrder) {
+        if (core::findMaterialNodeClass(key) && seen.insert(key).second) result.push_back(key);
+    }
+    for (const core::MaterialNodeClassInfo& info : core::listMaterialNodeClasses()) {
+        if (info.source == core::MaterialNodeClassSource::EngineCpp ||
+            info.source == core::MaterialNodeClassSource::EditorCpp) {
+            continue;
+        }
+        if (core::materialNodeIsOutput(info.type_key)) continue;
+        if (seen.insert(info.type_key).second) result.push_back(info.type_key);
+    }
+    return result;
+}
 
 int nodeWidth() { return 168; }
 int nodeHeight(const core::MaterialNode& node) {
     const int pins = std::max(1, core::materialNodeInputCount(node.type));
     return 34 + pins * 16;
+}
+
+std::string materialNodeTypeLabel(const std::string& type) {
+    const core::MaterialNodeClassInfo* class_info = core::findMaterialNodeClassInfo(type);
+    if (class_info && class_info->source != core::MaterialNodeClassSource::EngineCpp &&
+        class_info->source != core::MaterialNodeClassSource::EditorCpp) {
+        return class_info->display_name.empty() ? type : class_info->display_name;
+    }
+    if (type == "const_color") return pick("常量颜色", "Const Color");
+    if (type == "const_float") return pick("常量数值", "Const Float");
+    if (type == "param_color") return pick("颜色参数", "Color Param");
+    if (type == "param_float") return pick("数值参数", "Float Param");
+    if (type == "texcoord") return pick("纹理坐标", "TexCoord");
+    if (type == "vertex_color") return pick("顶点色", "Vertex Color");
+    if (type == "actor_color") return pick("对象颜色", "Actor Color");
+    if (type == "texture_sample") return pick("纹理采样", "Texture Sample");
+    if (type == "add") return pick("加法", "Add");
+    if (type == "subtract") return pick("减法", "Subtract");
+    if (type == "multiply") return pick("乘法", "Multiply");
+    if (type == "divide") return pick("除法", "Divide");
+    if (type == "lerp") return pick("插值", "Lerp");
+    if (type == "clamp") return pick("钳制", "Clamp");
+    if (type == "channel") return pick("通道", "Channel");
+    if (type == "output") return pick("材质输出", "Material Output");
+    return type;
+}
+
+float bezierHandle(float ax, float ay, float bx, float by, float zoom) {
+    const float scale = std::max(0.6f, zoom);
+    return std::max(std::fabs(bx - ax) * 0.5f, 46.0f * scale) + std::min(std::fabs(by - ay) * 0.12f, 32.0f * scale);
+}
+
+core::Vec2 bezierPoint(float ax, float ay, float bx, float by, float handle, float t) {
+    const float c1x = ax + handle;
+    const float c2x = bx - handle;
+    const float u = 1.0f - t;
+    const float u2 = u * u;
+    const float t2 = t * t;
+    core::Vec2 point;
+    point.x = u2 * u * ax + 3.0f * u2 * t * c1x + 3.0f * u * t2 * c2x + t2 * t * bx;
+    point.y = u2 * u * ay + 3.0f * u2 * t * ay + 3.0f * u * t2 * by + t2 * t * by;
+    return point;
+}
+
+void drawBezierWire(core::Ui& ui, float ax, float ay, float bx, float by, core::Rgba color, float zoom,
+                    int thickness = 2) {
+    const float handle = bezierHandle(ax, ay, bx, by, zoom);
+    const int steps = 24;
+    // 深色描边 + 彩色线芯，增强曲线层次与对比度。
+    core::Vec2 prev{ax, ay};
+    for (int i = 1; i <= steps; ++i) {
+        const core::Vec2 point = bezierPoint(ax, ay, bx, by, handle, static_cast<float>(i) / static_cast<float>(steps));
+        ui.lineThick(prev.x, prev.y, point.x, point.y, core::rgba(8, 10, 14, 120), thickness + 3);
+        prev = point;
+    }
+    prev = core::Vec2{ax, ay};
+    for (int i = 1; i <= steps; ++i) {
+        const core::Vec2 point = bezierPoint(ax, ay, bx, by, handle, static_cast<float>(i) / static_cast<float>(steps));
+        ui.lineThick(prev.x, prev.y, point.x, point.y, color, thickness);
+        prev = point;
+    }
+}
+
+std::vector<std::string> compatibleNodeTypesForPin(bool from_output) {
+    std::vector<std::string> result;
+    for (const std::string& type : addableMaterialNodeTypes()) {
+        if (from_output) {
+            if (core::materialNodeInputCount(type) > 0) result.push_back(type);
+        } else if (core::materialNodeOutputCount(type) > 0) {
+            result.push_back(type);
+        }
+    }
+    return result;
+}
+
+core::MaterialNode makeMaterialNode(const char* type, int id, float x, float y) {
+    core::MaterialNode node;
+    node.id = id;
+    node.type = type ? type : "const_float";
+    node.x = x;
+    node.y = y;
+    if (const core::MaterialNodeClass* node_class = core::findMaterialNodeClass(node.type)) {
+        node_class->applyDefaults(node);
+    }
+    node.id = id;
+    node.type = type ? type : "const_float";
+    node.x = x;
+    node.y = y;
+    return node;
 }
 
 }  // namespace detail_material_editor
@@ -78,6 +190,13 @@ void MaterialEditorWorkbench::resetMaterial() {
     selected_node_ = -1;
     drag_node_ = -1;
     linking_ = false;
+    link_press_active_ = false;
+    link_dragging_ = false;
+    link_menu_open_ = false;
+    inline_edit_node_ = -1;
+    inline_color_node_ = -1;
+    drag_reroute_link_ = -1;
+    drag_reroute_point_ = -1;
     show_add_menu_ = false;
     viewport_camera_.reset();
 }
@@ -93,6 +212,13 @@ int MaterialEditorWorkbench::openForMaterial(const std::string& material_id) {
     selected_node_ = -1;
     drag_node_ = -1;
     linking_ = false;
+    link_press_active_ = false;
+    link_dragging_ = false;
+    link_menu_open_ = false;
+    inline_edit_node_ = -1;
+    inline_color_node_ = -1;
+    drag_reroute_link_ = -1;
+    drag_reroute_point_ = -1;
     show_add_menu_ = false;
     compile_error_.clear();
     status_text_.clear();
@@ -145,25 +271,9 @@ void MaterialEditorWorkbench::commitMaterial(bool save_file) {
 
 void MaterialEditorWorkbench::addNodeOfType(const char* type) {
     if (read_only_ || !type) return;
-    core::MaterialNode node;
-    node.id = nextNodeId();
-    node.type = type;
-    node.x = 40.0f + static_cast<float>((node.id * 37) % 220);
-    node.y = 30.0f + static_cast<float>((node.id * 71) % 220);
-    if (std::string(type) == "const_color") {
-        node.value = core::Vec4(0.8f, 0.8f, 0.8f, 1.0f);
-    } else if (std::string(type) == "param_float" || std::string(type) == "const_float") {
-        node.value = core::Vec4(0.5f, 0.5f, 0.5f, 1.0f);
-        if (std::string(type) == "param_float") node.name = "param";
-    } else if (std::string(type) == "param_color") {
-        node.value = core::Vec4(0.8f, 0.8f, 0.8f, 1.0f);
-        node.name = "color";
-    } else if (std::string(type) == "texture_sample") {
-        node.name = "texture";
-        node.srgb = true;
-    } else if (std::string(type) == "clamp") {
-        node.value = core::Vec4(0.0f, 1.0f, 0.0f, 1.0f);
-    }
+    const int id = nextNodeId();
+    core::MaterialNode node = makeMaterialNode(type, id, 40.0f + static_cast<float>((id * 37) % 220),
+                                               30.0f + static_cast<float>((id * 71) % 220));
     material_.graph.nodes.push_back(node);
     selected_node_ = node.id;
     commitMaterial(true);
@@ -439,11 +549,13 @@ void MaterialEditorWorkbench::drawProperties(core::Ui& ui) {
     if (node) {
         ui.fill(cx, cy, cw, 1, theme::palette().panel_border);
         cy += 8;
-        const std::string head = std::string(pick("节点 #", "Node #")) + std::to_string(node->id) + " · " + node->type;
+        const std::string head =
+            std::string(pick("节点 #", "Node #")) + std::to_string(node->id) + " · " + materialNodeTypeLabel(node->type);
         ui.text(cx, cy, head.c_str(), theme::palette().text, 12, true, cw);
         cy += 22;
         if (!read_only_) {
-            if (node->type == "param_float" || node->type == "param_color" || node->type == "texture_sample") {
+            const core::MaterialNodePropertyKind prop = core::materialNodePropertyKind(node->type);
+            if (core::materialNodeIsParameter(node->type) || prop == core::MaterialNodePropertyKind::TexturePath) {
                 ui.text(cx, cy, pick("参数名", "Parameter name"), theme::palette().text_dim, 11);
                 cy += 16;
                 std::string node_name = node->name;
@@ -453,7 +565,7 @@ void MaterialEditorWorkbench::drawProperties(core::Ui& ui) {
                 }
                 cy += 26;
             }
-            if (node->type == "const_color" || node->type == "param_color") {
+            if (prop == core::MaterialNodePropertyKind::Color) {
                 float rgb[3] = {node->value.x, node->value.y, node->value.z};
                 bool changed = false;
                 const int fw = (cw - 12) / 3;
@@ -468,14 +580,14 @@ void MaterialEditorWorkbench::drawProperties(core::Ui& ui) {
                     commitMaterial(true);
                 }
                 cy += 26;
-            } else if (node->type == "const_float" || node->type == "param_float") {
+            } else if (prop == core::MaterialNodePropertyKind::Float) {
                 float value = node->value.x;
                 if (ui.numberField(kIdNodeField, cx, cy, cw, &value, 0.0f, 20.0f)) {
                     node->value = core::Vec4(value, value, value, 1.0f);
                     commitMaterial(true);
                 }
                 cy += 26;
-            } else if (node->type == "clamp") {
+            } else if (prop == core::MaterialNodePropertyKind::ClampRange) {
                 float lo = node->value.x;
                 float hi = node->value.y;
                 bool changed = false;
@@ -488,14 +600,14 @@ void MaterialEditorWorkbench::drawProperties(core::Ui& ui) {
                     commitMaterial(true);
                 }
                 cy += 26;
-            } else if (node->type == "channel") {
+            } else if (prop == core::MaterialNodePropertyKind::ChannelIndex) {
                 float channel = node->channel;
                 if (ui.numberField(kIdNodeField, cx, cy, cw, &channel, 0.0f, 3.0f)) {
                     node->channel = std::round(channel);
                     commitMaterial(true);
                 }
                 cy += 26;
-            } else if (node->type == "texture_sample") {
+            } else if (prop == core::MaterialNodePropertyKind::TexturePath) {
                 ui.text(cx, cy, pick("贴图路径", "Texture path"), theme::palette().text_dim, 11);
                 cy += 16;
                 texture_edit_ = node->texture;
@@ -572,7 +684,7 @@ void MaterialEditorWorkbench::drawNodeGraph(core::Ui& ui) {
     if (canvas_w <= 10 || canvas_h <= 10) return;
     ui.fill(canvas_x, canvas_y, canvas_w, canvas_h, theme::palette().panel_bg);
 
-    // 工具栏：添加节点 / 删除节点 / 平移缩放提示。
+    // 工具栏：添加节点 / 删除节点 / 操作提示。
     if (ui.button(kIdAddNode, r.x + 8, r.y + 5, 86, 24, pick("+ 添加节点", "+ Add Node"), show_add_menu_)) {
         show_add_menu_ = !show_add_menu_;
     }
@@ -597,13 +709,16 @@ void MaterialEditorWorkbench::drawNodeGraph(core::Ui& ui) {
             }
         }
     }
-    ui.text(r.x + 196, r.y + 10, pick("滚轮缩放 · 右键拖动平移 · 左键拖动节点", "Wheel zoom · RMB pan · LMB drag node"),
+    ui.text(r.x + 196, r.y + 10,
+            pick("滚轮缩放 · 右键平移 · 拖动节点 · 双击连线添加中继点（中键删除）",
+                 "Wheel zoom · RMB pan · Drag nodes · Double-click wire for reroute (MMB removes)"),
             theme::palette().text_faint, 11, false, std::max(40, r.w - 204));
 
     if (show_add_menu_) {
-        const int menu_w = 160;
+        const std::vector<std::string> addable_types = addableMaterialNodeTypes();
+        const int menu_w = 180;
         const int item_h = 24;
-        const int count = static_cast<int>(sizeof(kAddableTypes) / sizeof(kAddableTypes[0]));
+        const int count = static_cast<int>(addable_types.size());
         const int menu_h = count * (item_h + 2) + 8;
         const int mx = r.x + 8;
         const int my = r.y + toolbar_h + 4;
@@ -611,9 +726,10 @@ void MaterialEditorWorkbench::drawNodeGraph(core::Ui& ui) {
         ui.stroke(mx, my, menu_w, menu_h, theme::palette().panel_border);
         ui.blockRect(mx, my, menu_w, menu_h);
         for (int i = 0; i < count; ++i) {
-            if (ui.button(kIdAddItem + i, mx + 4, my + 4 + i * (item_h + 2), menu_w - 8, item_h, kAddableTypes[i],
+            const std::string label = materialNodeTypeLabel(addable_types[static_cast<size_t>(i)]);
+            if (ui.button(kIdAddItem + i, mx + 4, my + 4 + i * (item_h + 2), menu_w - 8, item_h, label.c_str(),
                           false)) {
-                if (!read_only_) addNodeOfType(kAddableTypes[i]);
+                if (!read_only_) addNodeOfType(addable_types[static_cast<size_t>(i)].c_str());
                 show_add_menu_ = false;
             }
         }
@@ -641,6 +757,11 @@ void MaterialEditorWorkbench::drawNodeGraph(core::Ui& ui) {
         int id = 0;
         int x = 0, y = 0, w = 0, h = 0;
     };
+    struct RerouteHit {
+        int link_index = -1;
+        int point_index = -1;
+        int x = 0, y = 0;
+    };
     std::vector<NodeBox> boxes;
     for (const core::MaterialNode& node : material_.graph.nodes) {
         const int nx = screenX(node.x);
@@ -650,13 +771,15 @@ void MaterialEditorWorkbench::drawNodeGraph(core::Ui& ui) {
         boxes.push_back(NodeBox{node.id, nx, ny, nw, nh});
         const int in_count = core::materialNodeInputCount(node.type);
         for (int i = 0; i < in_count; ++i) {
-            pins.push_back(PinHit{node.id, i, false, nx, ny + static_cast<int>(34 * zoom_) + i * static_cast<int>(16 * zoom_) +
-                                                               static_cast<int>(8 * zoom_)});
+            pins.push_back(PinHit{node.id, i, false, nx,
+                                  ny + static_cast<int>(34 * zoom_) + i * static_cast<int>(16 * zoom_) +
+                                      static_cast<int>(8 * zoom_)});
         }
         const int out_count = core::materialNodeOutputCount(node.type);
         for (int i = 0; i < out_count; ++i) {
-            pins.push_back(PinHit{node.id, i, true, nx + nw, ny + static_cast<int>(34 * zoom_) + i * static_cast<int>(16 * zoom_) +
-                                                              static_cast<int>(8 * zoom_)});
+            pins.push_back(PinHit{node.id, i, true, nx + nw,
+                                  ny + static_cast<int>(34 * zoom_) + i * static_cast<int>(16 * zoom_) +
+                                      static_cast<int>(8 * zoom_)});
         }
     }
 
@@ -671,99 +794,412 @@ void MaterialEditorWorkbench::drawNodeGraph(core::Ui& ui) {
         return false;
     };
 
-    // 连线。
-    for (const core::MaterialLink& link : material_.graph.links) {
+    auto linkAnchors = [&](size_t link_index, std::vector<core::Vec2>* out) -> bool {
+        if (link_index >= material_.graph.links.size()) return false;
+        const core::MaterialLink& link = material_.graph.links[link_index];
         int ax = 0, ay = 0, bx = 0, by = 0;
-        if (!pinPosition(link.from_node, link.from_pin, true, &ax, &ay)) continue;
-        if (!pinPosition(link.to_node, link.to_pin, false, &bx, &by)) continue;
-        if (ax < canvas_x || ax > canvas_x + canvas_w || bx < canvas_x || bx > canvas_x + canvas_w) continue;
-        ui.lineThick(static_cast<float>(ax), static_cast<float>(ay), static_cast<float>(bx), static_cast<float>(by),
-                     theme::palette().accent, 2);
+        if (!pinPosition(link.from_node, link.from_pin, true, &ax, &ay)) return false;
+        if (!pinPosition(link.to_node, link.to_pin, false, &bx, &by)) return false;
+        out->clear();
+        out->push_back(core::Vec2{static_cast<float>(ax), static_cast<float>(ay)});
+        for (const core::Vec2& point : link.points) {
+            out->push_back(core::Vec2{static_cast<float>(screenX(point.x)), static_cast<float>(screenY(point.y))});
+        }
+        out->push_back(core::Vec2{static_cast<float>(bx), static_cast<float>(by)});
+        return true;
+    };
+
+    std::vector<RerouteHit> reroutes;
+    for (size_t li = 0; li < material_.graph.links.size(); ++li) {
+        const core::MaterialLink& link = material_.graph.links[li];
+        for (size_t pi = 0; pi < link.points.size(); ++pi) {
+            reroutes.push_back(RerouteHit{static_cast<int>(li), static_cast<int>(pi),
+                                          screenX(link.points[pi].x), screenY(link.points[pi].y)});
+        }
     }
-    if (linking_) {
-        int ax = 0, ay = 0;
-        if (pinPosition(link_from_node_, link_from_pin_, true, &ax, &ay)) {
-            ui.lineThick(static_cast<float>(ax), static_cast<float>(ay), static_cast<float>(mouse.x),
-                         static_cast<float>(mouse.y), theme::palette().warning, 2);
+
+    auto connectPins = [&](int from_node, int from_pin, int to_node, int to_pin) {
+        material_.graph.links.erase(
+            std::remove_if(material_.graph.links.begin(), material_.graph.links.end(),
+                           [&](const core::MaterialLink& link) {
+                               return link.to_node == to_node && link.to_pin == to_pin;
+                           }),
+            material_.graph.links.end());
+        core::MaterialLink link;
+        link.from_node = from_node;
+        link.from_pin = from_pin;
+        link.to_node = to_node;
+        link.to_pin = to_pin;
+        material_.graph.links.push_back(link);
+        commitMaterial(true);
+    };
+    auto inputConnected = [&](int node_id, int pin) {
+        for (const core::MaterialLink& link : material_.graph.links) {
+            if (link.to_node == node_id && link.to_pin == pin) return true;
+        }
+        return false;
+    };
+    auto inlineEditorSize = [&](const std::string& type, int* out_w, int* out_h) -> bool {
+        const core::MaterialNodePropertyKind prop = core::materialNodePropertyKind(type);
+        if (prop == core::MaterialNodePropertyKind::Color) {
+            *out_w = 224;
+            *out_h = 58;
+            return true;
+        }
+        if (prop == core::MaterialNodePropertyKind::Float || prop == core::MaterialNodePropertyKind::ChannelIndex) {
+            *out_w = 180;
+            *out_h = 34;
+            return true;
+        }
+        if (prop == core::MaterialNodePropertyKind::ClampRange) {
+            *out_w = 190;
+            *out_h = 34;
+            return true;
+        }
+        return false;
+    };
+    WorkbenchRect inline_rect{0, 0, 0, 0};
+    if (inline_edit_node_ >= 0 && !read_only_) {
+        const core::MaterialNode* inline_node = core::findMaterialNode(material_, inline_edit_node_);
+        int iw = 0, ih = 0;
+        if (inline_node && inlineEditorSize(inline_node->type, &iw, &ih)) {
+            for (const NodeBox& box : boxes) {
+                if (box.id != inline_edit_node_) continue;
+                int ix = box.x;
+                int iy = box.y + box.h + 8;
+                ix = std::clamp(ix, canvas_x + 4, std::max(canvas_x + 4, canvas_x + canvas_w - iw - 4));
+                iy = std::clamp(iy, canvas_y + 4, std::max(canvas_y + 4, canvas_y + canvas_h - ih - 4));
+                inline_rect = WorkbenchRect{ix, iy, iw, ih};
+                break;
+            }
+        }
+        if (inline_rect.w == 0) inline_edit_node_ = -1;
+    }
+    const bool over_inline_editor = inline_rect.w > 0 && mouse.x >= inline_rect.x &&
+                                    mouse.x < inline_rect.x + inline_rect.w && mouse.y >= inline_rect.y &&
+                                    mouse.y < inline_rect.y + inline_rect.h;
+
+    std::vector<std::string> link_menu_types;
+    WorkbenchRect link_menu_rect{0, 0, 0, 0};
+    if (link_menu_open_) {
+        link_menu_types = compatibleNodeTypesForPin(link_from_output_);
+        if (!link_menu_types.empty()) {
+            const int menu_w = 180;
+            const int item_h = 22;
+            const int menu_h = static_cast<int>(link_menu_types.size()) * (item_h + 2) + 8;
+            const int mx = std::clamp(link_menu_x_, canvas_x + 4,
+                                      std::max(canvas_x + 4, canvas_x + canvas_w - menu_w - 4));
+            const int my = std::clamp(link_menu_y_, canvas_y + 4,
+                                      std::max(canvas_y + 4, canvas_y + canvas_h - menu_h - 4));
+            link_menu_rect = WorkbenchRect{mx, my, menu_w, menu_h};
+        } else {
+            link_menu_open_ = false;
+            linking_ = false;
         }
     }
 
     const bool active_input = over_canvas && !read_only_;
+    const int type_tag_extra = std::max(14, static_cast<int>(18.0f * zoom_));
     PinHit* hover_pin = nullptr;
+    RerouteHit* hover_reroute = nullptr;
     NodeBox* hover_box = nullptr;
     if (active_input) {
         for (PinHit& hit : pins) {
             const int dx = mouse.x - hit.x;
             const int dy = mouse.y - hit.y;
-            if (dx * dx + dy * dy <= 81) {
+            if (dx * dx + dy * dy <= 100) {
                 hover_pin = &hit;
                 break;
             }
         }
         if (!hover_pin) {
+            for (RerouteHit& hit : reroutes) {
+                const int dx = mouse.x - hit.x;
+                const int dy = mouse.y - hit.y;
+                if (dx * dx + dy * dy <= 12 * 12) {
+                    hover_reroute = &hit;
+                    break;
+                }
+            }
+        }
+        if (!hover_pin && !hover_reroute) {
             for (NodeBox& box : boxes) {
-                if (mouse.x >= box.x && mouse.y >= box.y && mouse.x < box.x + box.w && mouse.y < box.y + box.h) {
+                if (mouse.x >= box.x && mouse.x < box.x + box.w && mouse.y >= box.y - type_tag_extra &&
+                    mouse.y < box.y + box.h) {
                     hover_box = &box;
                     break;
                 }
             }
         }
     }
+    if (active_input && (hover_pin || hover_reroute)) ui.setCursorHand(true);
 
-    if (active_input) {
-        if (mouse.left_pressed && hover_pin) {
-            if (hover_pin->output) {
-                linking_ = true;
-                link_from_node_ = hover_pin->node_id;
-                link_from_pin_ = hover_pin->pin;
-            } else if (linking_) {
-                const int target_node = hover_pin->node_id;
-                const int target_pin = hover_pin->pin;
-                material_.graph.links.erase(
-                    std::remove_if(material_.graph.links.begin(), material_.graph.links.end(),
-                                   [&](const core::MaterialLink& link) {
-                                       return link.to_node == target_node && link.to_pin == target_pin;
-                                   }),
-                    material_.graph.links.end());
-                core::MaterialLink link;
-                link.from_node = link_from_node_;
-                link.from_pin = link_from_pin_;
-                link.to_node = target_node;
-                link.to_pin = target_pin;
-                material_.graph.links.push_back(link);
-                linking_ = false;
-                commitMaterial(true);
-            }
-        } else if (mouse.left_pressed && hover_box) {
-            selected_node_ = hover_box->id;
-            drag_node_ = hover_box->id;
-            drag_last_x_ = static_cast<float>(mouse.x);
-            drag_last_y_ = static_cast<float>(mouse.y);
-            linking_ = false;
-        } else if (mouse.left_pressed) {
-            selected_node_ = -1;
-            linking_ = false;
-        }
-        if (drag_node_ >= 0 && mouse.left) {
-            if (core::MaterialNode* node = core::findMaterialNode(material_, drag_node_)) {
-                const float dx = (static_cast<float>(mouse.x) - drag_last_x_) / zoom_;
-                const float dy = (static_cast<float>(mouse.y) - drag_last_y_) / zoom_;
-                if (dx != 0.0f || dy != 0.0f) {
-                    node->x += dx;
-                    node->y += dy;
-                    drag_last_x_ = static_cast<float>(mouse.x);
-                    drag_last_y_ = static_cast<float>(mouse.y);
-                    dirty_ = true;
-                }
+    // 绘制连线：每段都使用类似 UE5 的柔和三次贝塞尔曲线，中继点作为曲线锚点。
+    std::vector<core::Vec2> anchors;
+    for (size_t li = 0; li < material_.graph.links.size(); ++li) {
+        if (!linkAnchors(li, &anchors) || anchors.size() < 2) continue;
+        bool any_visible = false;
+        for (const core::Vec2& point : anchors) {
+            if (point.x >= canvas_x - 80 && point.x <= canvas_x + canvas_w + 80 && point.y >= canvas_y - 80 &&
+                point.y <= canvas_y + canvas_h + 80) {
+                any_visible = true;
+                break;
             }
         }
-        if (!mouse.left) {
-            if (drag_node_ >= 0 && dirty_) commitMaterial(true);
-            drag_node_ = -1;
+        if (!any_visible) continue;
+        for (size_t i = 0; i + 1 < anchors.size(); ++i) {
+            drawBezierWire(ui, anchors[i].x, anchors[i].y, anchors[i + 1].x, anchors[i + 1].y,
+                           theme::palette().accent, zoom_);
+        }
+    }
+    if (linking_) {
+        int ax = 0, ay = 0;
+        if (pinPosition(link_from_node_, link_from_pin_, link_from_output_, &ax, &ay)) {
+            float ex = static_cast<float>(mouse.x);
+            float ey = static_cast<float>(mouse.y);
+            if (hover_pin && hover_pin->output != link_from_output_) {
+                ex = static_cast<float>(hover_pin->x);
+                ey = static_cast<float>(hover_pin->y);
+            }
+            // 拖动接口时引出白色高亮的临时连线。
+            drawBezierWire(ui, static_cast<float>(ax), static_cast<float>(ay), ex, ey, core::rgba(255, 255, 255, 255),
+                           zoom_, 3);
         }
     }
 
-    // 绘制节点。
+    // 接口拖拽距离超过阈值后视为拖拽手势（用于松手弹出“选择节点类型”菜单）。
+    if (linking_ && link_press_active_ && mouse.left) {
+        const float dx = static_cast<float>(mouse.x) - link_press_x_;
+        const float dy = static_cast<float>(mouse.y) - link_press_y_;
+        if (dx * dx + dy * dy > 36.0f) link_dragging_ = true;
+    }
+    // 拖动接口松手：落在相反类型接口上直接连线；落在空白处弹出可选节点类型菜单。
+    if (link_press_active_ && !link_menu_open_ && (mouse.left_released || !mouse.left)) {
+        const bool was_dragging = link_dragging_;
+        link_press_active_ = false;
+        link_dragging_ = false;
+        if (was_dragging) {
+            if (over_canvas && hover_pin && hover_pin->output != link_from_output_) {
+                if (link_from_output_) {
+                    connectPins(link_from_node_, link_from_pin_, hover_pin->node_id, hover_pin->pin);
+                } else {
+                    connectPins(hover_pin->node_id, hover_pin->pin, link_from_node_, link_from_pin_);
+                }
+                linking_ = false;
+            } else if (over_canvas && !over_inline_editor) {
+                link_menu_open_ = true;
+                link_menu_x_ = mouse.x;
+                link_menu_y_ = mouse.y;
+                link_create_x_ = graphX(mouse.x) - 20.0f;
+                link_create_y_ = graphY(mouse.y) - 16.0f;
+            } else {
+                linking_ = false;
+            }
+        } else if (!link_from_output_) {
+            linking_ = false;
+        }
+    }
+
+    if (active_input) {
+        if (link_menu_open_) {
+            const bool inside_menu = link_menu_rect.w > 0 && mouse.x >= link_menu_rect.x &&
+                                     mouse.x < link_menu_rect.x + link_menu_rect.w && mouse.y >= link_menu_rect.y &&
+                                     mouse.y < link_menu_rect.y + link_menu_rect.h;
+            if ((mouse.left_pressed && !inside_menu) || mouse.right_pressed) {
+                link_menu_open_ = false;
+                linking_ = false;
+                link_press_active_ = false;
+                link_dragging_ = false;
+            }
+        } else if (over_inline_editor) {
+            // 内联编辑器区域内的点击交给其控件处理。
+            if (mouse.left_pressed) {
+                link_press_active_ = false;
+                link_dragging_ = false;
+            }
+        } else {
+            auto eraseReroute = [&](int link_index, int point_index) {
+                if (link_index < 0 || link_index >= static_cast<int>(material_.graph.links.size())) return;
+                auto& points = material_.graph.links[static_cast<size_t>(link_index)].points;
+                if (point_index < 0 || point_index >= static_cast<int>(points.size())) return;
+                points.erase(points.begin() + point_index);
+                commitMaterial(true);
+            };
+            if (mouse.double_click && hover_box) {
+                // 双击节点：打开内联数值/颜色编辑面板。
+                selected_node_ = hover_box->id;
+                if (!read_only_) {
+                    inline_edit_node_ = hover_box->id;
+                    inline_color_node_ = hover_box->id;
+                    if (const core::MaterialNode* node = core::findMaterialNode(material_, hover_box->id)) {
+                        inline_color_ = core::Vec3(node->value.x, node->value.y, node->value.z);
+                    }
+                }
+                drag_node_ = -1;
+                drag_reroute_link_ = -1;
+                drag_reroute_point_ = -1;
+                linking_ = false;
+                link_press_active_ = false;
+                link_dragging_ = false;
+            } else if (hover_reroute && mouse.middle) {
+                eraseReroute(hover_reroute->link_index, hover_reroute->point_index);
+                hover_reroute = nullptr;
+            } else if (mouse.double_click && hover_reroute) {
+                eraseReroute(hover_reroute->link_index, hover_reroute->point_index);
+                hover_reroute = nullptr;
+            } else if (mouse.left_pressed && hover_pin) {
+                inline_edit_node_ = -1;
+                inline_color_node_ = -1;
+                if (hover_pin->output) {
+                    linking_ = true;
+                    link_from_output_ = true;
+                    link_from_node_ = hover_pin->node_id;
+                    link_from_pin_ = hover_pin->pin;
+                    link_press_active_ = true;
+                    link_dragging_ = false;
+                    link_press_x_ = static_cast<float>(mouse.x);
+                    link_press_y_ = static_cast<float>(mouse.y);
+                    link_menu_open_ = false;
+                    drag_node_ = -1;
+                    drag_reroute_link_ = -1;
+                    drag_reroute_point_ = -1;
+                } else if (linking_ && link_from_output_) {
+                    connectPins(link_from_node_, link_from_pin_, hover_pin->node_id, hover_pin->pin);
+                    linking_ = false;
+                    link_press_active_ = false;
+                    link_dragging_ = false;
+                } else if (!inputConnected(hover_pin->node_id, hover_pin->pin)) {
+                    linking_ = true;
+                    link_from_output_ = false;
+                    link_from_node_ = hover_pin->node_id;
+                    link_from_pin_ = hover_pin->pin;
+                    link_press_active_ = true;
+                    link_dragging_ = false;
+                    link_press_x_ = static_cast<float>(mouse.x);
+                    link_press_y_ = static_cast<float>(mouse.y);
+                    link_menu_open_ = false;
+                    drag_node_ = -1;
+                    drag_reroute_link_ = -1;
+                    drag_reroute_point_ = -1;
+                }
+            } else if (mouse.left_pressed && hover_reroute) {
+                selected_node_ = -1;
+                drag_node_ = -1;
+                drag_reroute_link_ = hover_reroute->link_index;
+                drag_reroute_point_ = hover_reroute->point_index;
+                drag_reroute_last_x_ = static_cast<float>(mouse.x);
+                drag_reroute_last_y_ = static_cast<float>(mouse.y);
+                linking_ = false;
+                link_press_active_ = false;
+                link_dragging_ = false;
+                inline_edit_node_ = -1;
+                inline_color_node_ = -1;
+            } else if (mouse.left_pressed && hover_box) {
+                selected_node_ = hover_box->id;
+                drag_node_ = hover_box->id;
+                drag_last_x_ = static_cast<float>(mouse.x);
+                drag_last_y_ = static_cast<float>(mouse.y);
+                drag_reroute_link_ = -1;
+                drag_reroute_point_ = -1;
+                linking_ = false;
+                link_press_active_ = false;
+                link_dragging_ = false;
+                if (inline_edit_node_ != hover_box->id) {
+                    inline_edit_node_ = -1;
+                    inline_color_node_ = -1;
+                }
+            } else if (mouse.double_click && !hover_pin && !hover_reroute && !hover_box) {
+                // 双击连线：找到最近的曲线段并在点击位置插入中继点。
+                int best_link = -1;
+                int best_segment = 0;
+                float best_t = 0.5f;
+                float best_dist2 = 12.0f * 12.0f;
+                for (size_t li = 0; li < material_.graph.links.size(); ++li) {
+                    if (!linkAnchors(li, &anchors) || anchors.size() < 2) continue;
+                    for (size_t si = 0; si + 1 < anchors.size(); ++si) {
+                        const core::Vec2 a = anchors[si];
+                        const core::Vec2 b = anchors[si + 1];
+                        const float handle = bezierHandle(a.x, a.y, b.x, b.y, zoom_);
+                        const int steps = 24;
+                        for (int k = 0; k <= steps; ++k) {
+                            const float t = static_cast<float>(k) / static_cast<float>(steps);
+                            const core::Vec2 p = bezierPoint(a.x, a.y, b.x, b.y, handle, t);
+                            const float dx = static_cast<float>(mouse.x) - p.x;
+                            const float dy = static_cast<float>(mouse.y) - p.y;
+                            const float dist2 = dx * dx + dy * dy;
+                            if (dist2 < best_dist2) {
+                                best_dist2 = dist2;
+                                best_link = static_cast<int>(li);
+                                best_segment = static_cast<int>(si);
+                                best_t = t;
+                            }
+                        }
+                    }
+                }
+                if (best_link >= 0) {
+                    core::MaterialLink& link = material_.graph.links[static_cast<size_t>(best_link)];
+                    const int insert_index = std::clamp(best_segment + (best_t > 0.5f ? 1 : 0), 0,
+                                                        static_cast<int>(link.points.size()));
+                    link.points.insert(link.points.begin() + insert_index,
+                                       core::Vec2{graphX(mouse.x), graphY(mouse.y)});
+                    selected_node_ = -1;
+                    linking_ = false;
+                    commitMaterial(true);
+                } else {
+                    selected_node_ = -1;
+                    linking_ = false;
+                }
+                inline_edit_node_ = -1;
+                inline_color_node_ = -1;
+            } else if (mouse.left_pressed) {
+                selected_node_ = -1;
+                linking_ = false;
+                link_press_active_ = false;
+                link_dragging_ = false;
+                inline_edit_node_ = -1;
+                inline_color_node_ = -1;
+            }
+            if (!mouse.left) {
+                if (drag_reroute_link_ >= 0 && drag_reroute_point_ >= 0 && dirty_) commitMaterial(true);
+                drag_reroute_link_ = -1;
+                drag_reroute_point_ = -1;
+            } else if (drag_reroute_link_ >= 0 && drag_reroute_point_ >= 0 &&
+                       drag_reroute_link_ < static_cast<int>(material_.graph.links.size())) {
+                core::MaterialLink& link = material_.graph.links[static_cast<size_t>(drag_reroute_link_)];
+                if (drag_reroute_point_ < static_cast<int>(link.points.size())) {
+                    core::Vec2& point = link.points[static_cast<size_t>(drag_reroute_point_)];
+                    const float dx = (static_cast<float>(mouse.x) - drag_reroute_last_x_) / zoom_;
+                    const float dy = (static_cast<float>(mouse.y) - drag_reroute_last_y_) / zoom_;
+                    if (dx != 0.0f || dy != 0.0f) {
+                        point.x += dx;
+                        point.y += dy;
+                        drag_reroute_last_x_ = static_cast<float>(mouse.x);
+                        drag_reroute_last_y_ = static_cast<float>(mouse.y);
+                        dirty_ = true;
+                    }
+                }
+            }
+            if (drag_node_ >= 0 && mouse.left) {
+                if (core::MaterialNode* node = core::findMaterialNode(material_, drag_node_)) {
+                    const float dx = (static_cast<float>(mouse.x) - drag_last_x_) / zoom_;
+                    const float dy = (static_cast<float>(mouse.y) - drag_last_y_) / zoom_;
+                    if (dx != 0.0f || dy != 0.0f) {
+                        node->x += dx;
+                        node->y += dy;
+                        drag_last_x_ = static_cast<float>(mouse.x);
+                        drag_last_y_ = static_cast<float>(mouse.y);
+                        dirty_ = true;
+                    }
+                }
+            }
+            if (!mouse.left) {
+                if (drag_node_ >= 0 && dirty_) commitMaterial(true);
+                drag_node_ = -1;
+            }
+        }
+    }
+
+    // 绘制节点：阴影 + 双层圆角边框 + 顶部类型标签 + 头部信息区。
     for (const core::MaterialNode& node : material_.graph.nodes) {
         NodeBox* box = nullptr;
         for (NodeBox& candidate : boxes) {
@@ -773,24 +1209,90 @@ void MaterialEditorWorkbench::drawNodeGraph(core::Ui& ui) {
             }
         }
         if (!box) continue;
-        if (box->x > canvas_x + canvas_w || box->x + box->w < canvas_x || box->y > canvas_y + canvas_h ||
-            box->y + box->h < canvas_y) {
+        if (box->x > canvas_x + canvas_w + type_tag_extra || box->x + box->w < canvas_x - type_tag_extra ||
+            box->y > canvas_y + canvas_h || box->y + box->h + type_tag_extra < canvas_y) {
             continue;
         }
         const bool selected = node.id == selected_node_;
-        ui.fill(box->x, box->y, box->w, box->h, theme::palette().panel_bg_soft);
-        ui.stroke(box->x, box->y, box->w, box->h, selected ? theme::palette().accent : theme::palette().panel_border);
-        const int title_size = zoom_ < 0.8f ? 10 : 12;
-        const std::string title = node.type + (node.name.empty() ? std::string() : (" · " + node.name));
-        ui.text(box->x + 6, box->y + 6, title.c_str(), selected ? theme::palette().text : theme::palette().text_dim,
-                title_size, selected, std::max(20, box->w - 12));
+        const core::Rgba accent = theme::palette().accent;
+        // 节点框线统一为灰白色（选中略亮，外发光保持强调色）。
+        const core::Rgba border = selected ? core::rgba(250, 252, 255, 255) : core::rgba(186, 193, 203, 255);
+
+        // 节点上方类型标签。
+        const std::string type_label = materialNodeTypeLabel(node.type);
+        const int tag_font = zoom_ < 0.75f ? 9 : 10;
+        const int tag_w = std::min(box->w, std::max(34, ui.textWidth(type_label.c_str(), tag_font, true) + 16));
+        const int tag_h = tag_font + 9;
+        const int tag_x = box->x;
+        const int tag_y = box->y - tag_h - 4;
+        if (tag_y >= canvas_y - 2) {
+            ui.roundedRect(tag_x, tag_y, tag_w, tag_h, 4, selected ? accent : theme::palette().accent_soft);
+            ui.roundedRect(tag_x + 1, tag_y + 1, tag_w - 2, tag_h - 2, 3, theme::palette().panel_bg);
+            ui.text(tag_x + 7, tag_y + 4, type_label.c_str(), selected ? accent : theme::palette().text, tag_font, true,
+                    std::max(10, tag_w - 12));
+        }
+
+        // 阴影与外发光。
+        ui.roundedRect(box->x + 3, box->y + 4, box->w, box->h, 6, core::rgba(0, 0, 0, 80));
+        if (selected) {
+            ui.roundedRect(box->x - 4, box->y - 4, box->w + 8, box->h + 8, 9, core::rgba(255, 190, 60, 55));
+        }
+        // 2px 外框与圆角主体。
+        ui.roundedRect(box->x - 2, box->y - 2, box->w + 4, box->h + 4, 7, border);
+        ui.roundedRect(box->x, box->y, box->w, box->h, 5, theme::palette().panel_bg_soft);
+        const int header_h = std::max(16, static_cast<int>(30.0f * zoom_));
+        ui.fill(box->x + 2, box->y + 2, std::max(0, box->w - 4), header_h, theme::palette().panel_bg);
+        ui.fill(box->x + 2, box->y + 2 + header_h, std::max(0, box->w - 4), 1,
+                selected ? accent : theme::palette().panel_border);
+
+        // 头部信息：节点名 / 参数值 / 颜色预览。
+        const int title_size = zoom_ < 0.8f ? 10 : 11;
+        const core::MaterialNodePropertyKind prop_kind = core::materialNodePropertyKind(node.type);
+        const bool color_node = prop_kind == core::MaterialNodePropertyKind::Color;
+        const bool float_node = prop_kind == core::MaterialNodePropertyKind::Float;
+        const bool output_node = core::materialNodeIsOutput(node.type);
+        std::string title = node.name;
+        if (title.empty()) {
+            if (float_node) {
+                char buf[32];
+                std::snprintf(buf, sizeof(buf), "%.2f", static_cast<double>(node.value.x));
+                title = buf;
+            } else if (color_node) {
+                title = "RGB";
+            } else if (core::materialNodeIsTextureSample(node.type) ||
+                       prop_kind == core::MaterialNodePropertyKind::TexturePath) {
+                title = node.texture.empty() ? std::string(pick("贴图", "Texture")) : node.texture;
+            } else if (!output_node) {
+                title = "#" + std::to_string(node.id);
+            }
+        }
+        const int title_max_w = std::max(10, box->w - (color_node ? 34 : 16));
+        if (!title.empty()) {
+            ui.text(box->x + 8, box->y + std::max(6, static_cast<int>(8.0f * zoom_)), title.c_str(),
+                    selected ? theme::palette().text_bright : theme::palette().text, title_size, true, title_max_w);
+        }
+        if (color_node) {
+            const int sw = std::max(10, static_cast<int>(16.0f * zoom_));
+            const int sh = std::max(8, static_cast<int>(11.0f * zoom_));
+            const int sx = box->x + box->w - sw - 7;
+            const int sy = box->y + std::max(5, static_cast<int>(7.0f * zoom_));
+            ui.fill(sx - 1, sy - 1, sw + 2, sh + 2, core::rgba(10, 12, 16, 220));
+            ui.fill(sx, sy, sw, sh, core::toRgba(core::Vec3(node.value.x, node.value.y, node.value.z)));
+        }
+
+        const int pin_r = std::max(3, static_cast<int>(std::lround(4.0f * zoom_)));
         const int in_count = core::materialNodeInputCount(node.type);
         for (int i = 0; i < in_count; ++i) {
             int px = box->x, py = 0;
             if (pinPosition(node.id, i, false, &px, &py)) {
-                ui.disk(px, py, 4, theme::palette().accent_soft);
-                if (node.type == "output") {
-                    ui.text(px + 10, py - 7, core::materialOutputInputKey(i), theme::palette().text_faint, 10, false,
+                const bool hovered = hover_pin && !hover_pin->output && hover_pin->node_id == node.id &&
+                                     hover_pin->pin == i;
+                ui.disk(px, py, pin_r + 2, core::rgba(8, 10, 14, 225));
+                ui.disk(px, py, pin_r, hovered ? theme::palette().text_bright : theme::palette().accent_soft);
+                if (core::materialNodeIsOutput(node.type)) {
+                    std::string input_label = core::materialNodeInputLabel(node.type, i);
+                    if (input_label.empty()) input_label = core::materialOutputInputKey(i);
+                    ui.text(px + 10, py - 6, input_label.c_str(), theme::palette().text_dim, 10, false,
                             std::max(20, box->w - 20));
                 }
             }
@@ -799,7 +1301,158 @@ void MaterialEditorWorkbench::drawNodeGraph(core::Ui& ui) {
         for (int i = 0; i < out_count; ++i) {
             int px = 0, py = 0;
             if (pinPosition(node.id, i, true, &px, &py)) {
-                ui.disk(px, py, 4, theme::palette().accent);
+                const bool hovered = hover_pin && hover_pin->output && hover_pin->node_id == node.id &&
+                                     hover_pin->pin == i;
+                ui.disk(px, py, pin_r + 2, core::rgba(8, 10, 14, 225));
+                ui.disk(px, py, pin_r, hovered ? theme::palette().text_bright : accent);
+            }
+        }
+    }
+
+    // 绘制中继点：深色外圈 + 彩色圆点，悬停/拖动时高亮。
+    const int reroute_r = std::max(4, static_cast<int>(std::lround(5.0f * zoom_)));
+    for (size_t li = 0; li < material_.graph.links.size(); ++li) {
+        const core::MaterialLink& link = material_.graph.links[li];
+        for (size_t pi = 0; pi < link.points.size(); ++pi) {
+            const int px = screenX(link.points[pi].x);
+            const int py = screenY(link.points[pi].y);
+            if (px < canvas_x - reroute_r || px > canvas_x + canvas_w + reroute_r || py < canvas_y - reroute_r ||
+                py > canvas_y + canvas_h + reroute_r) {
+                continue;
+            }
+            const float dx = static_cast<float>(mouse.x - px);
+            const float dy = static_cast<float>(mouse.y - py);
+            const bool hovered = dx * dx + dy * dy <= 12.0f * 12.0f;
+            const bool dragging =
+                drag_reroute_link_ == static_cast<int>(li) && drag_reroute_point_ == static_cast<int>(pi);
+            ui.disk(px, py, reroute_r + 2, core::rgba(8, 10, 14, 235));
+            ui.disk(px, py, reroute_r, hovered || dragging ? theme::palette().text_bright : theme::palette().accent);
+            if (reroute_r >= 4) {
+                ui.disk(px, py, std::max(1, reroute_r - 3), theme::palette().accent_soft);
+            }
+        }
+    }
+
+    // 双击节点后的内联数值/颜色编辑面板。
+    if (inline_edit_node_ >= 0 && !read_only_ && inline_rect.w > 0) {
+        if (core::MaterialNode* node = core::findMaterialNode(material_, inline_edit_node_)) {
+            ui.roundedRect(inline_rect.x + 3, inline_rect.y + 4, inline_rect.w, inline_rect.h, 6,
+                           core::rgba(0, 0, 0, 90));
+            ui.roundedRect(inline_rect.x - 2, inline_rect.y - 2, inline_rect.w + 4, inline_rect.h + 4, 7,
+                           core::rgba(210, 216, 224, 255));
+            ui.roundedRect(inline_rect.x, inline_rect.y, inline_rect.w, inline_rect.h, 5,
+                           theme::palette().panel_bg_soft);
+            ui.blockRect(inline_rect.x, inline_rect.y, inline_rect.w, inline_rect.h);
+            const int ix = inline_rect.x + 8;
+            const int iy = inline_rect.y + 8;
+            const int iw = inline_rect.w - 16;
+            const core::MaterialNodePropertyKind inline_prop = core::materialNodePropertyKind(node->type);
+            if (inline_prop == core::MaterialNodePropertyKind::Color) {
+                float rgb[3] = {inline_color_.x, inline_color_.y, inline_color_.z};
+                const int fw = (iw - 12) / 3;
+                bool changed = false;
+                for (int i = 0; i < 3; ++i) {
+                    if (ui.numberField(kIdInlineField + i, ix + i * (fw + 6), iy, fw, &rgb[i], 0.0f, 1.0f)) {
+                        changed = true;
+                    }
+                }
+                if (changed) {
+                    inline_color_ = core::Vec3(rgb[0], rgb[1], rgb[2]);
+                    node->value = core::Vec4(rgb[0], rgb[1], rgb[2], 1.0f);
+                    inline_color_node_ = node->id;
+                    commitMaterial(true);
+                }
+                if (ui.colorPicker(kIdInlineColor, ix, iy + 24, 96, 20, &inline_color_)) {
+                    node->value = core::Vec4(inline_color_.x, inline_color_.y, inline_color_.z, 1.0f);
+                    inline_color_node_ = node->id;
+                    commitMaterial(true);
+                }
+                ui.text(ix + 106, iy + 28, pick("点击颜色弹出调色板", "Click color for palette"),
+                        theme::palette().text_faint, 10, false, iw - 106);
+            } else if (inline_prop == core::MaterialNodePropertyKind::Float) {
+                float value = node->value.x;
+                if (ui.numberField(kIdInlineField, ix, iy, iw, &value, 0.0f, 20.0f)) {
+                    node->value = core::Vec4(value, value, value, 1.0f);
+                    commitMaterial(true);
+                }
+            } else if (inline_prop == core::MaterialNodePropertyKind::ClampRange) {
+                float lo = node->value.x;
+                float hi = node->value.y;
+                const int fw = (iw - 8) / 2;
+                bool changed = false;
+                if (ui.numberField(kIdInlineField, ix, iy, fw, &lo, -10.0f, 10.0f)) changed = true;
+                if (ui.numberField(kIdInlineField + 1, ix + fw + 8, iy, fw, &hi, -10.0f, 10.0f)) changed = true;
+                if (changed) {
+                    node->value.x = lo;
+                    node->value.y = hi;
+                    commitMaterial(true);
+                }
+            } else if (inline_prop == core::MaterialNodePropertyKind::ChannelIndex) {
+                float channel = node->channel;
+                if (ui.numberField(kIdInlineField, ix, iy, iw, &channel, 0.0f, 3.0f)) {
+                    node->channel = std::round(channel);
+                    commitMaterial(true);
+                }
+            }
+        }
+    }
+
+    // 拖动未连接接口松手后弹出的“选择节点类型”菜单。
+    if (link_menu_open_) {
+        const std::vector<std::string> menu_types = compatibleNodeTypesForPin(link_from_output_);
+        if (!menu_types.empty()) {
+            const int menu_w = 180;
+            const int item_h = 22;
+            const int menu_h = static_cast<int>(menu_types.size()) * (item_h + 2) + 8;
+            const int mx = std::clamp(link_menu_x_, canvas_x + 4,
+                                      std::max(canvas_x + 4, canvas_x + canvas_w - menu_w - 4));
+            const int my = std::clamp(link_menu_y_, canvas_y + 4,
+                                      std::max(canvas_y + 4, canvas_y + canvas_h - menu_h - 4));
+            ui.roundedRect(mx + 3, my + 4, menu_w, menu_h, 6, core::rgba(0, 0, 0, 100));
+            ui.roundedRect(mx - 2, my - 2, menu_w + 4, menu_h + 4, 7, core::rgba(210, 216, 224, 255));
+            ui.roundedRect(mx, my, menu_w, menu_h, 5, theme::palette().panel_bg_soft);
+            ui.blockRect(mx, my, menu_w, menu_h);
+            for (int i = 0; i < static_cast<int>(menu_types.size()); ++i) {
+                const std::string& type = menu_types[static_cast<size_t>(i)];
+                const std::string label = materialNodeTypeLabel(type);
+                if (ui.button(kIdLinkMenuItem + i, mx + 6, my + 4 + i * (item_h + 2), menu_w - 12, item_h,
+                              label.c_str(), false)) {
+                    const int new_id = nextNodeId();
+                    core::MaterialNode new_node = makeMaterialNode(type.c_str(), new_id, link_create_x_, link_create_y_);
+                    material_.graph.nodes.push_back(new_node);
+                    if (link_from_output_) {
+                        if (core::materialNodeInputCount(type) > 0) {
+                            core::MaterialLink link;
+                            link.from_node = link_from_node_;
+                            link.from_pin = link_from_pin_;
+                            link.to_node = new_id;
+                            link.to_pin = 0;
+                            material_.graph.links.push_back(link);
+                        }
+                    } else if (core::materialNodeOutputCount(type) > 0) {
+                        material_.graph.links.erase(
+                            std::remove_if(material_.graph.links.begin(), material_.graph.links.end(),
+                                           [&](const core::MaterialLink& link) {
+                                               return link.to_node == link_from_node_ && link.to_pin == link_from_pin_;
+                                           }),
+                            material_.graph.links.end());
+                        core::MaterialLink link;
+                        link.from_node = new_id;
+                        link.from_pin = 0;
+                        link.to_node = link_from_node_;
+                        link.to_pin = link_from_pin_;
+                        material_.graph.links.push_back(link);
+                    }
+                    selected_node_ = new_id;
+                    linking_ = false;
+                    link_press_active_ = false;
+                    link_dragging_ = false;
+                    link_menu_open_ = false;
+                    inline_edit_node_ = -1;
+                    inline_color_node_ = -1;
+                    commitMaterial(true);
+                    break;
+                }
             }
         }
     }

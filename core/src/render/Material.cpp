@@ -1,4 +1,5 @@
 #include "render/Material.h"
+#include "render/MaterialNodeClass.h"
 
 #include <algorithm>
 #include <filesystem>
@@ -108,25 +109,17 @@ const char* materialOutputInputKey(int index) {
 }
 
 int materialNodeInputCount(const std::string& type) {
-    if (type == "output") return materialOutputInputCount();
-    if (type == "texture_sample" || type == "clamp" || type == "channel") return 1;
-    if (type == "add" || type == "subtract" || type == "multiply" || type == "divide") return 2;
-    if (type == "lerp") return 3;
-    return 0;
+    const MaterialNodeClass* node_class = findMaterialNodeClass(type);
+    return node_class ? node_class->inputCount() : 0;
 }
 
 int materialNodeOutputCount(const std::string& type) {
-    if (type == "output") return 0;
-    if (type == "texture_sample") return 2;
-    if (materialNodeTypeValid(type)) return 1;
-    return 0;
+    const MaterialNodeClass* node_class = findMaterialNodeClass(type);
+    return node_class ? node_class->outputCount() : 0;
 }
 
 bool materialNodeTypeValid(const std::string& type) {
-    return type == "output" || type == "const_color" || type == "const_float" || type == "param_color" ||
-           type == "param_float" || type == "texcoord" || type == "vertex_color" || type == "actor_color" ||
-           type == "texture_sample" || type == "add" || type == "subtract" || type == "multiply" ||
-           type == "divide" || type == "lerp" || type == "clamp" || type == "channel";
+    return findMaterialNodeClass(type) != nullptr;
 }
 
 const MaterialNode* findMaterialNode(const MaterialAsset& material, int id) {
@@ -145,14 +138,14 @@ MaterialNode* findMaterialNode(MaterialAsset& material, int id) {
 
 const MaterialNode* findMaterialOutput(const MaterialAsset& material) {
     for (const MaterialNode& node : material.graph.nodes) {
-        if (node.type == "output") return &node;
+        if (materialNodeIsOutput(node.type)) return &node;
     }
     return nullptr;
 }
 
 MaterialNode* findMaterialOutput(MaterialAsset& material) {
     for (MaterialNode& node : material.graph.nodes) {
-        if (node.type == "output") return &node;
+        if (materialNodeIsOutput(node.type)) return &node;
     }
     return nullptr;
 }
@@ -170,11 +163,11 @@ std::vector<MaterialParamInfo> enumerateMaterialParams(const MaterialAsset& mate
     for (const MaterialNode& node : material.graph.nodes) nodes.push_back(&node);
     std::sort(nodes.begin(), nodes.end(), [](const MaterialNode* a, const MaterialNode* b) { return a->id < b->id; });
     for (const MaterialNode* node : nodes) {
-        if (node->type != "param_float" && node->type != "param_color") continue;
+        if (!materialNodeIsParameter(node->type)) continue;
         MaterialParamInfo info;
         info.name = node->name.empty() ? ("param" + std::to_string(node->id)) : node->name;
         info.node_id = node->id;
-        info.is_color = node->type == "param_color";
+        info.is_color = materialNodePropertyKind(node->type) == MaterialNodePropertyKind::Color;
         info.default_value = info.is_color ? node->value : Vec4(node->value.x, node->value.x, node->value.x, 1.0f);
         result.push_back(info);
         if (static_cast<int>(result.size()) >= kMaxMaterialParams) break;
@@ -188,7 +181,7 @@ std::vector<MaterialTextureInfo> enumerateMaterialTextures(const MaterialAsset& 
     for (const MaterialNode& node : material.graph.nodes) nodes.push_back(&node);
     std::sort(nodes.begin(), nodes.end(), [](const MaterialNode* a, const MaterialNode* b) { return a->id < b->id; });
     for (const MaterialNode* node : nodes) {
-        if (node->type != "texture_sample") continue;
+        if (!materialNodeIsTextureSample(node->type)) continue;
         MaterialTextureInfo info;
         info.name = node->name.empty() ? ("tex" + std::to_string(node->id)) : node->name;
         info.node_id = node->id;
@@ -216,7 +209,12 @@ std::string serializeMaterial(const MaterialAsset& material) {
             << node.channel << "\n";
     }
     for (const MaterialLink& link : material.graph.links) {
-        out << "link " << link.from_node << ' ' << link.from_pin << ' ' << link.to_node << ' ' << link.to_pin << "\n";
+        out << "link " << link.from_node << ' ' << link.from_pin << ' ' << link.to_node << ' ' << link.to_pin;
+        if (!link.points.empty()) {
+            out << ' ' << link.points.size();
+            for (const Vec2& point : link.points) out << ' ' << point.x << ' ' << point.y;
+        }
+        out << "\n";
     }
     return out.str();
 }
@@ -279,7 +277,23 @@ bool parseMaterial(const std::string& text, MaterialAsset* out, std::string* err
                 if (error) *error = "malformed link line";
                 return false;
             }
-            material.graph.links.push_back(link);
+            size_t point_count = 0;
+            if (row >> point_count) {
+                if (point_count > 64) {
+                    if (error) *error = "too many link reroute points";
+                    return false;
+                }
+                link.points.reserve(point_count);
+                for (size_t i = 0; i < point_count; ++i) {
+                    Vec2 point;
+                    if (!(row >> point.x >> point.y)) {
+                        if (error) *error = "malformed link reroute point";
+                        return false;
+                    }
+                    link.points.push_back(point);
+                }
+            }
+            material.graph.links.push_back(std::move(link));
         }
     }
     material.id = "project:" + material.name;

@@ -1,4 +1,5 @@
 #include "render/Material.h"
+#include "render/MaterialNodeClass.h"
 
 #include <algorithm>
 #include <cmath>
@@ -86,7 +87,7 @@ const char* defaultValueForOutput(int pin) {
     }
 }
 
-std::string emitShader(const MaterialAsset& material, bool shadow) {
+std::string emitShader(const MaterialAsset& material, bool shadow, std::string* error_out = nullptr) {
     std::string error;
     if (!validateMaterialGraph(material, &error)) return std::string();
     std::vector<const MaterialNode*> order;
@@ -114,72 +115,42 @@ std::string emitShader(const MaterialAsset& material, bool shadow) {
         if (!link) return fallback;
         const MaterialNode* from = findMaterialNode(material, link->from_node);
         std::string ref = var(link->from_node);
-        if (from && from->type == "texture_sample" && link->from_pin == 1) return "float4(" + ref + ".www, " + ref + ".w)";
+        if (from && materialNodeIsTextureSample(from->type) && link->from_pin == 1) {
+            return "float4(" + ref + ".www, " + ref + ".w)";
+        }
         return ref;
     };
     const std::string uv_expr = shadow ? "i.uvCut.xy" : "i.uv";
+    MaterialNodeEmitContext emit_ctx;
+    emit_ctx.shadow = shadow;
+    emit_ctx.uv_expr = uv_expr;
+    emit_ctx.input_expr = input_expr;
+    emit_ctx.param_index = [&](int node_id) {
+        return param_index_by_node.count(node_id) ? param_index_by_node[node_id] : 0;
+    };
+    emit_ctx.texture_index = [&](int node_id) {
+        return tex_index_by_node.count(node_id) ? tex_index_by_node[node_id] : 0;
+    };
     std::ostringstream body;
     for (const MaterialNode* node : order) {
-        if (!node || node->type == "output") continue;
-        const std::string out = var(node->id);
-        const std::string& type = node->type;
-        if (type == "const_color") {
-            body << "    float4 " << out << " = " << vec4Text(node->value) << ";\n";
-        } else if (type == "const_float") {
-            body << "    float4 " << out << " = " << vec4Text(Vec4(node->value.x, node->value.x, node->value.x, node->value.x))
-                 << ";\n";
-        } else if (type == "param_color" || type == "param_float") {
-            const int index = param_index_by_node.count(node->id) ? param_index_by_node[node->id] : 0;
-            body << "    float4 " << out << " = g_matParams[" << index << "];\n";
-        } else if (type == "texcoord") {
-            body << "    float4 " << out << " = float4(" << uv_expr << ", 0.0, 1.0);\n";
-        } else if (type == "vertex_color") {
-            body << "    float4 " << out << " = float4(i.col, 1.0);\n";
-        } else if (type == "actor_color") {
-            body << "    float4 " << out << " = "
-                 << (shadow ? "float4(i.instColor.rgb, 1.0)"
-                            : "float4(g_flags.y > 0.5 ? i.instColor.rgb : float3(1.0, 1.0, 1.0), 1.0)")
-                 << ";\n";
-        } else if (type == "texture_sample") {
-            const int index = tex_index_by_node.count(node->id) ? tex_index_by_node[node->id] : 0;
-            const int slot = std::clamp(index, 0, kMaxMaterialTextures - 1);
-            const std::string uv = input_expr(node->id, 0, ("float4(" + uv_expr + ", 0.0, 1.0)").c_str());
-            body << "    float4 tex" << node->id << " = g_matTex" << slot << ".Sample(g_materialSampler, (" << uv
-                 << ").xy);\n";
-            if (node->normal_map) {
-                body << "    float4 " << out << " = float4(tex" << node->id << ".xyz * 2.0 - 1.0, tex" << node->id
-                     << ".a);\n";
-            } else {
-                body << "    float4 " << out << " = tex" << node->id << ";\n";
-            }
-        } else if (type == "add" || type == "subtract" || type == "multiply" || type == "divide") {
-            const char* op = type == "add" ? " + " : type == "subtract" ? " - " : type == "multiply" ? " * " : " / ";
-            const std::string a = input_expr(node->id, 0, "float4(0.0, 0.0, 0.0, 0.0)");
-            const std::string b = input_expr(node->id, 1, type == "multiply" || type == "divide"
-                                                                 ? "float4(1.0, 1.0, 1.0, 1.0)"
-                                                                 : "float4(0.0, 0.0, 0.0, 0.0)");
-            if (type == "divide") {
-                body << "    float4 " << out << " = " << a << " / max(" << b << ", float4(1e-6, 1e-6, 1e-6, 1e-6));\n";
-            } else {
-                body << "    float4 " << out << " = " << a << op << b << ";\n";
-            }
-        } else if (type == "lerp") {
-            const std::string a = input_expr(node->id, 0, "float4(0.0, 0.0, 0.0, 1.0)");
-            const std::string b = input_expr(node->id, 1, "float4(1.0, 1.0, 1.0, 1.0)");
-            const std::string t = input_expr(node->id, 2, "float4(0.5, 0.5, 0.5, 0.5)");
-            body << "    float4 " << out << " = lerp(" << a << ", " << b << ", (" << t << ").x);\n";
-        } else if (type == "clamp") {
-            const std::string a = input_expr(node->id, 0, "float4(0.0, 0.0, 0.0, 0.0)");
-            const float lo = node->value.x;
-            const float hi = std::max(node->value.x, node->value.y);
-            body << "    float4 " << out << " = clamp(" << a << ", " << vec4Text(Vec4(lo, lo, lo, lo)) << ", "
-                 << vec4Text(Vec4(hi, hi, hi, hi)) << ");\n";
-        } else if (type == "channel") {
-            const std::string a = input_expr(node->id, 0, "float4(0.0, 0.0, 0.0, 0.0)");
-            static const char* comps[] = {".x", ".y", ".z", ".w"};
-            const int channel = std::clamp(static_cast<int>(std::lround(node->channel)), 0, 3);
-            body << "    float4 " << out << " = (" << a << ")" << comps[channel] << ".xxxx;\n";
+        if (!node) continue;
+        if (materialNodeIsOutput(node->type)) continue;
+        const MaterialNodeClass* node_class = findMaterialNodeClass(node->type);
+        if (!node_class) {
+            if (error_out) *error_out = "node " + std::to_string(node->id) + ": unknown type " + node->type;
+            return std::string();
         }
+        const std::string out = var(node->id);
+        std::string node_code;
+        std::string node_error;
+        if (!node_class->emitHlsl(*node, emit_ctx, out, &node_code, &node_error)) {
+            if (error_out) {
+                *error_out = "node " + std::to_string(node->id) + " (" + node->type + "): " +
+                             (node_error.empty() ? std::string("HLSL generation failed") : node_error);
+            }
+            return std::string();
+        }
+        body << node_code;
     }
 
     const MaterialNode* output = findMaterialOutput(material);
@@ -246,7 +217,7 @@ bool validateMaterialGraph(const MaterialAsset& material, std::string* error) {
             if (error) *error = "node " + std::to_string(node.id) + ": unknown type " + node.type;
             return false;
         }
-        if (node.type == "output") {
+        if (materialNodeIsOutput(node.type)) {
             if (output) {
                 if (error) *error = "multiple output nodes";
                 return false;
@@ -260,7 +231,7 @@ bool validateMaterialGraph(const MaterialAsset& material, std::string* error) {
     }
     int param_count = 0;
     for (const MaterialNode& node : material.graph.nodes) {
-        if (node.type == "param_float" || node.type == "param_color") ++param_count;
+        if (materialNodeIsParameter(node.type)) ++param_count;
     }
     if (param_count > kMaxMaterialParams) {
         if (error) *error = "too many parameters (max 16)";
@@ -269,7 +240,7 @@ bool validateMaterialGraph(const MaterialAsset& material, std::string* error) {
     bool has_more_textures = false;
     int texture_count = 0;
     for (const MaterialNode& node : material.graph.nodes) {
-        if (node.type == "texture_sample" && ++texture_count > kMaxMaterialTextures) has_more_textures = true;
+        if (materialNodeIsTextureSample(node.type) && ++texture_count > kMaxMaterialTextures) has_more_textures = true;
     }
     if (has_more_textures) {
         if (error) *error = "too many texture slots (max 8)";
@@ -309,8 +280,9 @@ bool validateMaterialGraph(const MaterialAsset& material, std::string* error) {
 std::string generateMaterialPixelShader(const MaterialAsset& material, std::string* error) {
     if (error) error->clear();
     if (!validateMaterialGraph(material, error)) return std::string();
-    std::string source = emitShader(material, false);
-    if (source.empty() && error) *error = "failed to generate material shader";
+    std::string emit_error;
+    std::string source = emitShader(material, false, &emit_error);
+    if (source.empty() && error) *error = emit_error.empty() ? "failed to generate material shader" : emit_error;
     return source;
 }
 
@@ -319,8 +291,9 @@ std::string generateMaterialShadowShader(const MaterialAsset& material, const st
     (void)cutoff_param;
     if (error) error->clear();
     if (!validateMaterialGraph(material, error)) return std::string();
-    std::string source = emitShader(material, true);
-    if (source.empty() && error) *error = "failed to generate shadow shader";
+    std::string emit_error;
+    std::string source = emitShader(material, true, &emit_error);
+    if (source.empty() && error) *error = emit_error.empty() ? "failed to generate shadow shader" : emit_error;
     return source;
 }
 

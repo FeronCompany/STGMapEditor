@@ -20,8 +20,10 @@
 #include "diagnostics/Log.h"
 #include "physics/ColliderBuilder.h"
 #include "physics/PhysicsWorld.h"
+#include "project/ProjectModuleApi.h"
 #include "render/Material.h"
 #include "render/MaterialLibrary.h"
+#include "render/MaterialNodeClass.h"
 #include "scene/ColliderComponent.h"
 #include "scene/MaterialSlot.h"
 #include "scene/Project.h"
@@ -1589,12 +1591,18 @@ void stop_lambda_timers() { ::cancelTimer(lambda_periodic_id); }
         tex.texture = "textures/a.png";
         custom.graph.nodes.push_back(tex);
         custom.blend = MaterialBlend::Cutout;
+        if (!custom.graph.links.empty()) {
+            custom.graph.links[0].points.push_back(Vec2{12.5f, -8.0f});
+            custom.graph.links[0].points.push_back(Vec2{48.0f, 12.0f});
+        }
         const std::string text = serializeMaterial(custom);
         MaterialAsset parsed;
         error.clear();
         check(parseMaterial(text, &parsed, &error) && parsed.name == "Custom" &&
                   parsed.graph.nodes.size() == custom.graph.nodes.size() &&
                   parsed.graph.links.size() == custom.graph.links.size() &&
+                  !parsed.graph.links.empty() && parsed.graph.links[0].points.size() == 2 &&
+                  std::fabs(parsed.graph.links[0].points[0].x - 12.5f) < 1e-4f &&
                   materialGraphKey(parsed) == materialGraphKey(custom) && parsed.blend == MaterialBlend::Cutout,
               "material serialization round trip");
 
@@ -1694,6 +1702,191 @@ void stop_lambda_timers() { ::cancelTimer(lambda_periodic_id); }
                   reloaded_library.findProject("SelMat2") == nullptr,
               "project material deleted");
         fs::remove_all(temp_dir, ec);
+    }
+
+    // --- material node class abstraction ------------------------------------
+    {
+        ensureBuiltinMaterialNodeClasses();
+        check(materialNodeTypeValid("multiply") && materialNodeTypeValid("param_color") &&
+                  materialNodeClassInheritsFrom("param_color", "const_color") &&
+                  materialNodeClassInheritsFrom("param_float", "const_float") &&
+                  materialNodeIsParameter("param_color") && materialNodeIsTextureSample("texture_sample") &&
+                  materialNodeIsOutput("output") && materialNodeInputCount("lerp") == 3,
+              "builtin material node classes and inheritance registered");
+
+        auto compilePs = [](const std::string& source, std::string* out_error) -> bool {
+            Microsoft::WRL::ComPtr<ID3DBlob> blob;
+            Microsoft::WRL::ComPtr<ID3DBlob> errors;
+            const HRESULT hr = D3DCompile(source.data(), source.size(), "selftest_custom_node", nullptr, nullptr,
+                                          "PS_Mesh", "ps_5_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &blob, &errors);
+            if (FAILED(hr) && errors) {
+                if (out_error) *out_error = static_cast<const char*>(errors->GetBufferPointer());
+            }
+            return SUCCEEDED(hr) && blob != nullptr;
+        };
+
+        project::MaterialNodeClassDesc desc;
+        desc.type_key = "project_test_mul";
+        desc.display_name = "Project Test Multiply";
+        desc.base_type_key = "multiply";
+        desc.property_kind = 1;  // Float 属性编辑
+        desc.has_default_value = 1;
+        desc.default_value[0] = 0.25f;
+        desc.default_value[1] = 0.5f;
+        desc.default_value[2] = 0.75f;
+        desc.default_value[3] = 1.0f;
+        desc.hlsl = "{in0} * {in1} + float4({value.x}, {value.y}, {value.z}, 1.0)";
+        const project::HostApi& host = project::defaultHostApi();
+        check(host.register_material_node_class != nullptr && host.register_material_node_class(&desc) == 0,
+              "project C++ material node class registered via host api");
+        const MaterialNodeClass* custom_cls = findMaterialNodeClass("project_test_mul");
+        check(custom_cls != nullptr && custom_cls->inputCount() == 2 && custom_cls->outputCount() == 1 &&
+                  custom_cls->propertyKind() == MaterialNodePropertyKind::Float && !custom_cls->isParameter() &&
+                  materialNodeClassInheritsFrom("project_test_mul", "multiply"),
+              "project material node class inherits base ports and metadata");
+        project::MaterialNodeClassDesc invalid;
+        invalid.type_key = "project_bad_base";
+        invalid.base_type_key = "missing_material_node_class";
+        check(host.register_material_node_class(&invalid) == -2, "custom material node class rejects missing base");
+
+        MaterialAsset custom_node_material;
+        custom_node_material.id = "project:CustomNodeMaterial";
+        custom_node_material.name = "CustomNodeMaterial";
+        MaterialNode output_node;
+        check(instantiateMaterialNodeClass("output", &output_node), "builtin output node instantiated via class");
+        output_node.id = 100;
+        output_node.x = 220.0f;
+        output_node.y = 10.0f;
+        custom_node_material.graph.nodes.push_back(output_node);
+        MaterialNode custom_node;
+        check(instantiateMaterialNodeClass("project_test_mul", &custom_node) && custom_node.id == 0 &&
+                  custom_node.type == "project_test_mul" &&
+                  std::fabs(custom_node.value.x - 0.25f) < 1e-5f,
+              "custom material node class applies inherited defaults and keeps instance fields");
+        custom_node.id = 50;
+        custom_node.x = 20.0f;
+        custom_node.y = 30.0f;
+        custom_node_material.graph.nodes.push_back(custom_node);
+        MaterialLink custom_link;
+        custom_link.from_node = 50;
+        custom_link.from_pin = 0;
+        custom_link.to_node = 100;
+        custom_link.to_pin = 0;
+        custom_node_material.graph.links.push_back(custom_link);
+        std::string custom_error;
+        const std::string custom_source = generateMaterialPixelShader(custom_node_material, &custom_error);
+        check(!custom_source.empty() && custom_source.find("float4 v50") != std::string::npos,
+              "custom material node class generates HLSL");
+        std::string compile_error;
+        check(custom_source.empty() || compilePs(custom_source, &compile_error),
+              "custom material node class HLSL compiles to ps_5_0");
+        if (!compile_error.empty()) std::printf("[FAIL] custom node shader: %s\n", compile_error.c_str());
+        removeMaterialNodeClassesBySource(MaterialNodeClassSource::ProjectCpp);
+        check(findMaterialNodeClass("project_test_mul") == nullptr, "project material node classes removed by source");
+
+        namespace fs = std::filesystem;
+        const fs::path root = fs::temp_directory_path() / "cec_material_node_selftest";
+        std::error_code ec;
+        fs::remove_all(root, ec);
+        const fs::path node_dir = root / "script" / "material_nodes";
+        fs::create_directories(node_dir, ec);
+        {
+            std::ofstream out(node_dir / "MyTint.pdscript", std::ios::binary);
+            out << "package my_tint;\n"
+                   "class MyTint : param_color {\n"
+                   "    pdmatnode {\n"
+                   "        display_name = \"My Tint\"\n"
+                   "        default_name = \"my_tint\"\n"
+                   "        default_value = 0.2 0.4 0.6 1.0\n"
+                   "    }\n"
+                   "}\n";
+        }
+        {
+            std::ofstream out(node_dir / "DeepTint.pdscript", std::ios::binary);
+            out << "package deep_tint;\n"
+                   "class DeepTint : MyTint {\n"
+                   "    pdmatnode {\n"
+                   "        display_name = \"Deep Tint\"\n"
+                   "        default_value = 0.9 0.1 0.1 1.0\n"
+                   "    }\n"
+                   "}\n";
+        }
+        {
+            std::ofstream out(node_dir / "MyMultiply.pdscript", std::ios::binary);
+            out << "package my_multiply;\n"
+                   "class MyMultiply : multiply {\n"
+                   "    pdmatnode {\n"
+                   "        display_name = \"My Multiply\"\n"
+                   "        hlsl = \"{in0} * {in1} + float4({value.x}, 0.0, 0.0, 0.0)\"\n"
+                   "    }\n"
+                   "}\n";
+        }
+        std::string script_error;
+        check(loadMaterialNodeScripts((root / "script").u8string(), &script_error),
+              "script material node classes loaded");
+        if (!script_error.empty()) std::printf("[FAIL] script material nodes: %s\n", script_error.c_str());
+        const MaterialNodeClass* script_tint = findMaterialNodeClass("script:MyTint");
+        const MaterialNodeClass* script_deep = findMaterialNodeClass("script:DeepTint");
+        const MaterialNodeClass* script_mul = findMaterialNodeClass("script:MyMultiply");
+        check(script_tint && script_deep && script_mul && script_tint->isParameter() &&
+                  script_tint->propertyKind() == MaterialNodePropertyKind::Color &&
+                  materialNodeClassInheritsFrom("script:DeepTint", "script:MyTint") &&
+                  materialNodeClassInheritsFrom("script:DeepTint", "param_color") &&
+                  materialNodeClassInheritsFrom("script:DeepTint", "const_color"),
+              "script material node classes support custom inheritance chains");
+        MaterialNode script_node;
+        check(instantiateMaterialNodeClass("script:DeepTint", &script_node) &&
+                  script_node.type == "script:DeepTint" && script_node.name == "my_tint" &&
+                  std::fabs(script_node.value.x - 0.9f) < 1e-5f,
+              "script material node class inherits param defaults and overrides value");
+        MaterialAsset script_material;
+        script_material.id = "project:ScriptNodeMaterial";
+        script_material.name = "ScriptNodeMaterial";
+        MaterialNode script_out;
+        instantiateMaterialNodeClass("output", &script_out);
+        script_out.id = 200;
+        script_material.graph.nodes.push_back(script_out);
+        script_node.id = 150;
+        script_node.x = 10.0f;
+        script_node.y = 10.0f;
+        script_material.graph.nodes.push_back(script_node);
+        MaterialLink script_link;
+        script_link.from_node = 150;
+        script_link.from_pin = 0;
+        script_link.to_node = 200;
+        script_link.to_pin = 0;
+        script_material.graph.links.push_back(script_link);
+        std::string script_shader_error;
+        const std::string script_source = generateMaterialPixelShader(script_material, &script_shader_error);
+        check(!script_source.empty() && script_source.find("g_matParams[0]") != std::string::npos &&
+                  compilePs(script_source, &script_shader_error),
+              "script derived param node emits inherited parameter shader");
+        MaterialAsset custom_mul_material = script_material;
+        custom_mul_material.id = "project:ScriptMulMaterial";
+        custom_mul_material.name = "ScriptMulMaterial";
+        custom_mul_material.graph.nodes.clear();
+        custom_mul_material.graph.links.clear();
+        MaterialNode mul_out;
+        instantiateMaterialNodeClass("output", &mul_out);
+        mul_out.id = 300;
+        custom_mul_material.graph.nodes.push_back(mul_out);
+        MaterialNode mul_node;
+        instantiateMaterialNodeClass("script:MyMultiply", &mul_node);
+        mul_node.id = 250;
+        custom_mul_material.graph.nodes.push_back(mul_node);
+        MaterialLink mul_link;
+        mul_link.from_node = 250;
+        mul_link.from_pin = 0;
+        mul_link.to_node = 300;
+        mul_link.to_pin = 0;
+        custom_mul_material.graph.links.push_back(mul_link);
+        std::string mul_shader_error;
+        const std::string mul_source = generateMaterialPixelShader(custom_mul_material, &mul_shader_error);
+        check(!mul_source.empty() && compilePs(mul_source, &mul_shader_error),
+              "script custom HLSL material node compiles");
+        removeMaterialNodeClassesBySource(MaterialNodeClassSource::PdScript);
+        check(findMaterialNodeClass("script:MyTint") == nullptr, "script material node classes removed by source");
+        fs::remove_all(root, ec);
     }
 
     std::printf("---- core self test: %d failure(s) ----\n", g_failures);

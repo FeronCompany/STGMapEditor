@@ -42,6 +42,7 @@ add_library(cec_core SHARED
     src/render/Image.cpp
     src/render/Material.cpp
     src/render/MaterialCompiler.cpp
+    src/render/MaterialNodeClass.cpp
     src/render/Mesh.cpp
     src/render/Rasterizer.cpp
     src/render/RasterizerGpu.cpp

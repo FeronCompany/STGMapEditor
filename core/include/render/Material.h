@@ -27,11 +27,13 @@ struct MaterialNode {
 };
 
 // 节点连线：from 节点输出端口（0=主值，1=Alpha）→ to 节点输入端口。
+// points 为连线上可选的中继点（按 from→to 顺序），仅影响编辑器走线与持久化，不改变着色器语义。
 struct MaterialLink {
     int from_node = 0;
     int from_pin = 0;
     int to_node = 0;
     int to_pin = 0;
+    std::vector<Vec2> points;
 };
 
 struct MaterialGraph {

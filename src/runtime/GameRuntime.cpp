@@ -184,6 +184,11 @@ int runGameRuntime() {
     if (!editor::loadProjectScriptClasses(exe_dir, project, &script_error) && !script_error.empty()) {
         LOG_FILE_WARN("runtime: script classes load warning: {}", script_error);
     }
+    std::string material_node_error;
+    if (!editor::loadProjectMaterialNodeScripts(exe_dir, project, &material_node_error) &&
+        !material_node_error.empty()) {
+        LOG_FILE_WARN("runtime: material node scripts load warning: {}", material_node_error);
+    }
 
     const std::filesystem::path data_root = exe_dir / std::filesystem::u8path(config.data_dir);
     const std::filesystem::path map_file = data_root / std::filesystem::u8path(config.map_path);

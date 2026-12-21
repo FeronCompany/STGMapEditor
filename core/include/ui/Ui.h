@@ -211,6 +211,8 @@ private:
     bool key_escape_ = false;
     bool key_copy_ = false;
     bool key_select_all_ = false;
+    float key_backspace_repeat_timer_ = 0.0f;
+    float key_delete_repeat_timer_ = 0.0f;
 
     MouseState saved_mouse_;
     bool saved_mouse_down_ = false;
