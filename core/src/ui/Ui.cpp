@@ -289,6 +289,53 @@ void Ui::fill(int x, int y, int w, int h, Rgba color) {
     }
 }
 
+void Ui::drawImage(int image_id, int x, int y, int w, int h, const unsigned char* bgra, int src_w, int src_h,
+                   unsigned int version) {
+    if (!bgra || src_w <= 0 || src_h <= 0 || w <= 0 || h <= 0) return;
+    ImageCache& cache = images_[image_id];
+    if (cache.version != version || cache.width != src_w || cache.height != src_h || cache.pixels.empty()) {
+        cache.version = version;
+        cache.width = src_w;
+        cache.height = src_h;
+        cache.pixels.assign(bgra, bgra + static_cast<size_t>(src_w) * static_cast<size_t>(src_h) * 4u);
+        cache.uploaded = false;
+    }
+    if (gpu_) {
+        if (!cache.uploaded) {
+            cache.uploaded = gpu_->uploadImage(image_id, cache.width, cache.height, cache.pixels.data());
+        }
+        if (cache.uploaded) {
+            gpu_->drawImage(image_id, static_cast<float>(x), static_cast<float>(y), static_cast<float>(w),
+                            static_cast<float>(h));
+        }
+        return;
+    }
+    if (!pixels_) return;
+    for (int dy = 0; dy < h; ++dy) {
+        const int py = y + dy;
+        if (py < 0 || py >= height_) continue;
+        const int sy = (dy * cache.height) / h;
+        const unsigned char* src_row =
+            cache.pixels.data() + static_cast<size_t>(sy) * static_cast<size_t>(cache.width) * 4u;
+        for (int dx = 0; dx < w; ++dx) {
+            const int px = x + dx;
+            if (px < 0 || px >= width_) continue;
+            const int sx = (dx * cache.width) / w;
+            const unsigned char* sp = src_row + static_cast<size_t>(sx) * 4u;
+            if (sp[3] == 0) continue;
+            if (sp[3] == 255) {
+                unsigned char* dst = pixels_ + (static_cast<size_t>(py) * width_ + px) * 4;
+                dst[0] = sp[0];
+                dst[1] = sp[1];
+                dst[2] = sp[2];
+                dst[3] = 255;
+            } else {
+                blendPixel(px, py, rgba(sp[2], sp[1], sp[0], sp[3]));
+            }
+        }
+    }
+}
+
 void Ui::stroke(int x, int y, int w, int h, Rgba color) {
     fill(x, y, w, 1, color);
     fill(x, y + h - 1, w, 1, color);

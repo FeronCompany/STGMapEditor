@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <initializer_list>
 #include <memory>
 #include <set>
 
@@ -43,7 +44,12 @@ constexpr int kIdNormalMap = 2130103;
 constexpr int kIdDisconnect = 2130104;
 constexpr int kIdInlineField = 2130120;
 constexpr int kIdInlineColor = 2130130;
+constexpr int kIdNodePalette = 2130131;
 constexpr int kIdLinkMenuItem = 2130200;
+constexpr int kIdContextAdd = 2130300;
+constexpr int kIdContextNodeItem = 2130320;
+constexpr int kIdContextDelete = 2130400;
+constexpr int kIdContextRemoveLinks = 2130401;
 
 const char* const kBuiltinAddableOrder[] = {"const_color", "const_float", "param_color", "param_float",
                                             "texcoord",    "vertex_color", "actor_color", "texture_sample",
@@ -67,10 +73,93 @@ std::vector<std::string> addableMaterialNodeTypes() {
     return result;
 }
 
+struct MaterialNodeCategory {
+    std::string label;
+    std::vector<std::string> types;
+};
+
+std::vector<MaterialNodeCategory> materialNodeCategories() {
+    const std::vector<std::string> addable = addableMaterialNodeTypes();
+    std::set<std::string> used;
+    std::vector<MaterialNodeCategory> categories;
+    auto pushCategory = [&](const char* zh, const char* en, std::initializer_list<const char*> keys) {
+        MaterialNodeCategory category;
+        category.label = pick(zh, en);
+        for (const char* key : keys) {
+            if (std::find(addable.begin(), addable.end(), key) == addable.end()) continue;
+            category.types.push_back(key);
+            used.insert(key);
+        }
+        if (!category.types.empty()) categories.push_back(category);
+    };
+    pushCategory("常量", "Constants", {"const_color", "const_float"});
+    pushCategory("参数", "Parameters", {"param_color", "param_float"});
+    pushCategory("输入", "Inputs", {"texcoord", "vertex_color", "actor_color", "texture_sample"});
+    pushCategory("运算", "Math", {"add", "subtract", "multiply", "divide", "lerp", "clamp", "channel"});
+    MaterialNodeCategory custom;
+    custom.label = pick("自定义", "Custom");
+    for (const std::string& type : addable) {
+        if (!used.count(type)) custom.types.push_back(type);
+    }
+    if (!custom.types.empty()) categories.push_back(custom);
+    return categories;
+}
+
+core::Rgba mixColor(core::Rgba a, core::Rgba b, float t) {
+    t = std::clamp(t, 0.0f, 1.0f);
+    auto mix = [t](unsigned char x, unsigned char y) {
+        const float value = static_cast<float>(x) + (static_cast<float>(y) - static_cast<float>(x)) * t;
+        return static_cast<unsigned char>(std::clamp(static_cast<int>(std::lround(value)), 0, 255));
+    };
+    return core::rgba(mix(a.r, b.r), mix(a.g, b.g), mix(a.b, b.b), mix(a.a, b.a));
+}
+
+core::Rgba shadeColor(core::Rgba color, int delta) {
+    auto shift = [delta](unsigned char c) {
+        return static_cast<unsigned char>(std::clamp(static_cast<int>(c) + delta, 0, 255));
+    };
+    return core::rgba(shift(color.r), shift(color.g), shift(color.b), color.a);
+}
+
+int roundedCornerInset(int row, int height, int radius) {
+    if (radius <= 0 || height <= 0) return 0;
+    int dy = 0;
+    if (row < radius) {
+        dy = radius - row;
+    } else if (row >= height - radius) {
+        dy = row - (height - radius) + 1;
+    } else {
+        return 0;
+    }
+    const float offset = static_cast<float>(dy) - 0.5f;
+    const float squared = static_cast<float>(radius * radius) - offset * offset;
+    const float inset = static_cast<float>(radius) - std::sqrt(std::max(0.0f, squared));
+    return static_cast<int>(std::lround(inset));
+}
+
+void drawNodeSurface(core::Ui& ui, int x, int y, int w, int h, int radius, int header_h, core::Rgba header_top,
+                     core::Rgba header_bottom, core::Rgba body_top, core::Rgba body_bottom, core::Rgba separator) {
+    for (int row = 0; row < h; ++row) {
+        const int inset = roundedCornerInset(row, h, radius);
+        core::Rgba color = body_bottom;
+        if (row < header_h) {
+            const int span = std::max(1, header_h - 1);
+            color = mixColor(header_top, header_bottom, static_cast<float>(row) / static_cast<float>(span));
+        } else if (row == header_h) {
+            color = separator;
+        } else {
+            const int body_span = std::max(1, h - header_h - 1);
+            color = mixColor(body_top, body_bottom, static_cast<float>(row - header_h - 1) / static_cast<float>(body_span));
+        }
+        ui.fill(x + inset, y + row, w - inset * 2, 1, color);
+    }
+}
+
 int nodeWidth() { return 168; }
+int nodePinSpacing(const std::string& type) { return core::materialNodeIsOutput(type) ? 22 : 16; }
 int nodeHeight(const core::MaterialNode& node) {
     const int pins = std::max(1, core::materialNodeInputCount(node.type));
-    return 34 + pins * 16;
+    return 34 + pins * nodePinSpacing(node.type);
 }
 
 std::string materialNodeTypeLabel(const std::string& type) {
@@ -210,6 +299,15 @@ void MaterialEditorWorkbench::resetMaterial() {
     drag_reroute_link_ = -1;
     drag_reroute_point_ = -1;
     show_add_menu_ = false;
+    context_menu_open_ = false;
+    context_submenu_open_ = false;
+    context_menu_node_ = -1;
+    right_pan_candidate_ = false;
+    right_pan_dragging_ = false;
+    right_menu_pending_ = false;
+    if (color_palette_node_ >= 0) ctx_.ui.closePopup();
+    color_palette_node_ = -1;
+    drag_node_moved_ = false;
     viewport_camera_.reset();
 }
 
@@ -232,6 +330,15 @@ int MaterialEditorWorkbench::openForMaterial(const std::string& material_id) {
     drag_reroute_link_ = -1;
     drag_reroute_point_ = -1;
     show_add_menu_ = false;
+    context_menu_open_ = false;
+    context_submenu_open_ = false;
+    context_menu_node_ = -1;
+    right_pan_candidate_ = false;
+    right_pan_dragging_ = false;
+    right_menu_pending_ = false;
+    if (color_palette_node_ >= 0) ctx_.ui.closePopup();
+    color_palette_node_ = -1;
+    drag_node_moved_ = false;
     compile_error_.clear();
     status_text_.clear();
     name_edit_ = material_.name;
@@ -281,13 +388,43 @@ void MaterialEditorWorkbench::commitMaterial(bool save_file) {
     }
 }
 
-void MaterialEditorWorkbench::addNodeOfType(const char* type) {
+void MaterialEditorWorkbench::addNodeOfType(const char* type, float graph_x, float graph_y) {
     if (read_only_ || !type) return;
     const int id = nextNodeId();
-    core::MaterialNode node = makeMaterialNode(type, id, 40.0f + static_cast<float>((id * 37) % 220),
-                                               30.0f + static_cast<float>((id * 71) % 220));
+    core::MaterialNode node = makeMaterialNode(type, id, graph_x, graph_y);
     material_.graph.nodes.push_back(node);
     selected_node_ = node.id;
+    commitMaterial(true);
+}
+
+void MaterialEditorWorkbench::deleteNode(int node_id) {
+    if (read_only_ || node_id < 0) return;
+    const core::MaterialNode* node = core::findMaterialNode(material_, node_id);
+    if (!node || node->type == "output") return;
+    if (color_palette_node_ == node_id) {
+        ctx_.ui.closePopup();
+        color_palette_node_ = -1;
+    }
+    material_.graph.nodes.erase(
+        std::remove_if(material_.graph.nodes.begin(), material_.graph.nodes.end(),
+                       [node_id](const core::MaterialNode& item) { return item.id == node_id; }),
+        material_.graph.nodes.end());
+    removeNodeLinks(node_id);
+    if (selected_node_ == node_id) selected_node_ = -1;
+    if (drag_node_ == node_id) drag_node_ = -1;
+    if (inline_edit_node_ == node_id) inline_edit_node_ = -1;
+    if (inline_color_node_ == node_id) inline_color_node_ = -1;
+    if (context_menu_node_ == node_id) context_menu_node_ = -1;
+}
+
+void MaterialEditorWorkbench::removeNodeLinks(int node_id) {
+    if (read_only_ || node_id < 0) return;
+    material_.graph.links.erase(
+        std::remove_if(material_.graph.links.begin(), material_.graph.links.end(),
+                       [node_id](const core::MaterialLink& link) {
+                           return link.from_node == node_id || link.to_node == node_id;
+                       }),
+        material_.graph.links.end());
     commitMaterial(true);
 }
 
@@ -684,13 +821,7 @@ void MaterialEditorWorkbench::drawProperties(core::Ui& ui) {
                 cy += 24;
             }
             if (ui.button(kIdDisconnect, cx, cy, cw, 22, pick("断开该节点连线", "Disconnect node links"), false)) {
-                material_.graph.links.erase(
-                    std::remove_if(material_.graph.links.begin(), material_.graph.links.end(),
-                                   [&](const core::MaterialLink& link) {
-                                       return link.from_node == node->id || link.to_node == node->id;
-                                   }),
-                    material_.graph.links.end());
-                commitMaterial(true);
+                removeNodeLinks(node->id);
             }
             cy += 28;
         }
@@ -737,6 +868,17 @@ void MaterialEditorWorkbench::drawNodeGraph(core::Ui& ui) {
     if (canvas_w <= 10 || canvas_h <= 10) return;
     ui.fill(canvas_x, canvas_y, canvas_w, canvas_h, theme::palette().panel_bg);
 
+    // 节点调色盘的颜色变化实时写回节点并落盘。
+    if (color_palette_node_ >= 0) {
+        if (ui.paletteChanged(kIdNodePalette)) {
+            if (core::MaterialNode* node = core::findMaterialNode(material_, color_palette_node_)) {
+                node->value = core::Vec4(inline_color_.x, inline_color_.y, inline_color_.z, 1.0f);
+                commitMaterial(true);
+            }
+        }
+        if (!ui.popupOpen()) color_palette_node_ = -1;
+    }
+
     // 工具栏：添加节点 / 删除节点 / 操作提示。
     if (ui.button(kIdAddNode, r.x + 8, r.y + 5, 86, 24, pick("+ 添加节点", "+ Add Node"), show_add_menu_)) {
         show_add_menu_ = !show_add_menu_;
@@ -744,27 +886,11 @@ void MaterialEditorWorkbench::drawNodeGraph(core::Ui& ui) {
     if (ui.button(kIdDeleteNode, r.x + 100, r.y + 5, 86, 24, pick("删除节点", "Delete Node"),
                   selected_node_ >= 0) &&
         !read_only_) {
-        if (core::MaterialNode* node = selectedNode()) {
-            if (node->type != "output") {
-                const int id = node->id;
-                material_.graph.nodes.erase(
-                    std::remove_if(material_.graph.nodes.begin(), material_.graph.nodes.end(),
-                                   [id](const core::MaterialNode& item) { return item.id == id; }),
-                    material_.graph.nodes.end());
-                material_.graph.links.erase(
-                    std::remove_if(material_.graph.links.begin(), material_.graph.links.end(),
-                                   [id](const core::MaterialLink& link) {
-                                       return link.from_node == id || link.to_node == id;
-                                   }),
-                    material_.graph.links.end());
-                selected_node_ = -1;
-                commitMaterial(true);
-            }
-        }
+        if (core::MaterialNode* node = selectedNode()) deleteNode(node->id);
     }
     ui.text(r.x + 196, r.y + 10,
-            pick("滚轮缩放 · 右键平移 · 拖动节点 · 双击连线添加中继点（中键删除）",
-                 "Wheel zoom · RMB pan · Drag nodes · Double-click wire for reroute (MMB removes)"),
+            pick("滚轮缩放 · 右键空白添加节点 / 右键节点删除 · 拖动节点 · 双击连线加中继点（中键删除）",
+                 "Wheel zoom · RMB blank to add / RMB node to manage · Drag nodes · Double-click wire for reroute (MMB removes)"),
             theme::palette().text_faint, 11, false, std::max(40, r.w - 204));
 
     if (show_add_menu_) {
@@ -782,7 +908,12 @@ void MaterialEditorWorkbench::drawNodeGraph(core::Ui& ui) {
             const std::string label = materialNodeTypeLabel(addable_types[static_cast<size_t>(i)]);
             if (ui.button(kIdAddItem + i, mx + 4, my + 4 + i * (item_h + 2), menu_w - 8, item_h, label.c_str(),
                           false)) {
-                if (!read_only_) addNodeOfType(addable_types[static_cast<size_t>(i)].c_str());
+                if (!read_only_) {
+                    const int new_id = nextNodeId();
+                    addNodeOfType(addable_types[static_cast<size_t>(i)].c_str(),
+                                  40.0f + static_cast<float>((new_id * 37) % 220),
+                                  30.0f + static_cast<float>((new_id * 71) % 220));
+                }
                 show_add_menu_ = false;
             }
         }
@@ -795,9 +926,33 @@ void MaterialEditorWorkbench::drawNodeGraph(core::Ui& ui) {
     if (over_canvas && mouse.wheel != 0) {
         zoom_ = std::clamp(zoom_ + static_cast<float>(mouse.wheel) * 0.1f, 0.6f, 1.8f);
     }
-    if (over_canvas && mouse.right) {
-        pan_x_ += static_cast<float>(mouse.delta_x);
-        pan_y_ += static_cast<float>(mouse.delta_y);
+    // 右键：按住拖动画布平移，按下后未移动便松手则弹出节点图右键菜单。
+    if (mouse.right_pressed) {
+        if (context_menu_open_) {
+            context_menu_open_ = false;
+            context_submenu_open_ = false;
+            context_menu_node_ = -1;
+        }
+        right_pan_candidate_ = over_canvas;
+        right_pan_dragging_ = false;
+        right_menu_pending_ = false;
+        right_press_x_ = mouse.x;
+        right_press_y_ = mouse.y;
+    }
+    if (right_pan_candidate_ && mouse.right) {
+        if (!right_pan_dragging_ &&
+            (std::abs(mouse.x - right_press_x_) > 4 || std::abs(mouse.y - right_press_y_) > 4)) {
+            right_pan_dragging_ = true;
+        }
+        if (right_pan_dragging_ && over_canvas) {
+            pan_x_ += static_cast<float>(mouse.delta_x);
+            pan_y_ += static_cast<float>(mouse.delta_y);
+        }
+    }
+    if (right_pan_candidate_ && !mouse.right) {
+        if (!right_pan_dragging_ && over_canvas && !read_only_) right_menu_pending_ = true;
+        right_pan_candidate_ = false;
+        right_pan_dragging_ = false;
     }
 
     auto screenX = [&](float gx) { return canvas_x + 8 + static_cast<int>(pan_x_ + gx * zoom_); };
@@ -822,18 +977,39 @@ void MaterialEditorWorkbench::drawNodeGraph(core::Ui& ui) {
         const int nw = static_cast<int>(nodeWidth() * zoom_);
         const int nh = static_cast<int>(nodeHeight(node) * zoom_);
         boxes.push_back(NodeBox{node.id, nx, ny, nw, nh});
+        const int pin_spacing = nodePinSpacing(node.type);
+        const int pin_top = static_cast<int>(34 * zoom_) + static_cast<int>(pin_spacing * 0.5f * zoom_);
         const int in_count = core::materialNodeInputCount(node.type);
         for (int i = 0; i < in_count; ++i) {
-            pins.push_back(PinHit{node.id, i, false, nx,
-                                  ny + static_cast<int>(34 * zoom_) + i * static_cast<int>(16 * zoom_) +
-                                      static_cast<int>(8 * zoom_)});
+            pins.push_back(PinHit{node.id, i, false, nx, ny + pin_top + i * static_cast<int>(pin_spacing * zoom_)});
         }
         const int out_count = core::materialNodeOutputCount(node.type);
         for (int i = 0; i < out_count; ++i) {
-            pins.push_back(PinHit{node.id, i, true, nx + nw,
-                                  ny + static_cast<int>(34 * zoom_) + i * static_cast<int>(16 * zoom_) +
-                                      static_cast<int>(8 * zoom_)});
+            pins.push_back(PinHit{node.id, i, true, nx + nw, ny + pin_top + i * static_cast<int>(pin_spacing * zoom_)});
         }
+    }
+
+    if (right_menu_pending_) {
+        right_menu_pending_ = false;
+        context_menu_open_ = true;
+        context_submenu_open_ = false;
+        context_menu_x_ = right_press_x_;
+        context_menu_y_ = right_press_y_;
+        context_menu_node_ = -1;
+        const int tag_extra = std::max(14, static_cast<int>(18.0f * zoom_));
+        for (const NodeBox& box : boxes) {
+            if (right_press_x_ >= box.x && right_press_x_ < box.x + box.w && right_press_y_ >= box.y - tag_extra &&
+                right_press_y_ < box.y + box.h) {
+                context_menu_node_ = box.id;
+                break;
+            }
+        }
+        context_create_x_ = graphX(right_press_x_) - 20.0f;
+        context_create_y_ = graphY(right_press_y_) - 16.0f;
+        drag_node_ = -1;
+        linking_ = false;
+        link_press_active_ = false;
+        link_dragging_ = false;
     }
 
     auto pinPosition = [&](int node_id, int pin, bool output, int* out_x, int* out_y) {
@@ -899,7 +1075,12 @@ void MaterialEditorWorkbench::drawNodeGraph(core::Ui& ui) {
             *out_h = 58;
             return true;
         }
-        if (prop == core::MaterialNodePropertyKind::Float || prop == core::MaterialNodePropertyKind::ChannelIndex) {
+        if (prop == core::MaterialNodePropertyKind::Float && core::materialNodeIsParameter(type)) {
+            *out_w = 180;
+            *out_h = 34;
+            return true;
+        }
+        if (prop == core::MaterialNodePropertyKind::ChannelIndex) {
             *out_w = 180;
             *out_h = 34;
             return true;
@@ -911,11 +1092,34 @@ void MaterialEditorWorkbench::drawNodeGraph(core::Ui& ui) {
         }
         return false;
     };
+    auto inNodeFloatRect = [&](int node_id, WorkbenchRect* out) -> bool {
+        for (const NodeBox& box : boxes) {
+            if (box.id != node_id) continue;
+            const int inset = std::max(3, static_cast<int>(5.0f * zoom_));
+            out->x = box.x + inset;
+            out->y = box.y + inset;
+            out->w = std::max(40, box.w - inset * 2);
+            out->h = 18;
+            return true;
+        }
+        return false;
+    };
+    bool inline_in_node = false;
     WorkbenchRect inline_rect{0, 0, 0, 0};
     if (inline_edit_node_ >= 0 && !read_only_) {
         const core::MaterialNode* inline_node = core::findMaterialNode(material_, inline_edit_node_);
         int iw = 0, ih = 0;
-        if (inline_node && inlineEditorSize(inline_node->type, &iw, &ih)) {
+        const core::MaterialNodePropertyKind inline_kind =
+            inline_node ? core::materialNodePropertyKind(inline_node->type) : core::MaterialNodePropertyKind::None;
+        if (inline_node && inline_kind == core::MaterialNodePropertyKind::Float &&
+            !core::materialNodeIsParameter(inline_node->type)) {
+            // 常量数值节点：直接在节点头部数字位置编辑，不弹独立面板。
+            if (inNodeFloatRect(inline_edit_node_, &inline_rect)) {
+                inline_in_node = true;
+            } else {
+                inline_edit_node_ = -1;
+            }
+        } else if (inline_node && inlineEditorSize(inline_node->type, &iw, &ih)) {
             for (const NodeBox& box : boxes) {
                 if (box.id != inline_edit_node_) continue;
                 int ix = box.x;
@@ -925,9 +1129,16 @@ void MaterialEditorWorkbench::drawNodeGraph(core::Ui& ui) {
                 inline_rect = WorkbenchRect{ix, iy, iw, ih};
                 break;
             }
+            if (inline_rect.w == 0) inline_edit_node_ = -1;
+        } else {
+            inline_edit_node_ = -1;
         }
-        if (inline_rect.w == 0) inline_edit_node_ = -1;
     }
+    auto clearInlineEdit = [&]() {
+        if (inline_in_node) return;  // 节点内数值编辑在绘制阶段提交并收起，避免丢失未提交输入
+        inline_edit_node_ = -1;
+        inline_color_node_ = -1;
+    };
     const bool over_inline_editor = inline_rect.w > 0 && mouse.x >= inline_rect.x &&
                                     mouse.x < inline_rect.x + inline_rect.w && mouse.y >= inline_rect.y &&
                                     mouse.y < inline_rect.y + inline_rect.h;
@@ -1054,7 +1265,15 @@ void MaterialEditorWorkbench::drawNodeGraph(core::Ui& ui) {
     }
 
     if (active_input) {
-        if (link_menu_open_) {
+        if (context_menu_open_) {
+            // 右键菜单打开时屏蔽画布拖动/连线交互，菜单项在下方绘制阶段响应。
+            drag_node_ = -1;
+            drag_reroute_link_ = -1;
+            drag_reroute_point_ = -1;
+            linking_ = false;
+            link_press_active_ = false;
+            link_dragging_ = false;
+        } else if (link_menu_open_) {
             const bool inside_menu = link_menu_rect.w > 0 && mouse.x >= link_menu_rect.x &&
                                      mouse.x < link_menu_rect.x + link_menu_rect.w && mouse.y >= link_menu_rect.y &&
                                      mouse.y < link_menu_rect.y + link_menu_rect.h;
@@ -1079,13 +1298,18 @@ void MaterialEditorWorkbench::drawNodeGraph(core::Ui& ui) {
                 commitMaterial(true);
             };
             if (mouse.double_click && hover_box) {
-                // 双击节点：打开内联数值/颜色编辑面板。
+                // 双击节点：常量数值节点直接在节点内数字处编辑，其余节点打开内联面板。
                 selected_node_ = hover_box->id;
                 if (!read_only_) {
                     inline_edit_node_ = hover_box->id;
                     inline_color_node_ = hover_box->id;
+                    inline_in_node = false;
                     if (const core::MaterialNode* node = core::findMaterialNode(material_, hover_box->id)) {
                         inline_color_ = core::Vec3(node->value.x, node->value.y, node->value.z);
+                        if (core::materialNodePropertyKind(node->type) == core::MaterialNodePropertyKind::Float &&
+                            !core::materialNodeIsParameter(node->type)) {
+                            inline_in_node = inNodeFloatRect(hover_box->id, &inline_rect);
+                        }
                     }
                 }
                 drag_node_ = -1;
@@ -1101,8 +1325,7 @@ void MaterialEditorWorkbench::drawNodeGraph(core::Ui& ui) {
                 eraseReroute(hover_reroute->link_index, hover_reroute->point_index);
                 hover_reroute = nullptr;
             } else if (mouse.left_pressed && hover_pin) {
-                inline_edit_node_ = -1;
-                inline_color_node_ = -1;
+                clearInlineEdit();
                 if (hover_pin->output) {
                     linking_ = true;
                     link_from_output_ = true;
@@ -1145,11 +1368,11 @@ void MaterialEditorWorkbench::drawNodeGraph(core::Ui& ui) {
                 linking_ = false;
                 link_press_active_ = false;
                 link_dragging_ = false;
-                inline_edit_node_ = -1;
-                inline_color_node_ = -1;
+                clearInlineEdit();
             } else if (mouse.left_pressed && hover_box) {
                 selected_node_ = hover_box->id;
                 drag_node_ = hover_box->id;
+                drag_node_moved_ = false;
                 drag_last_x_ = static_cast<float>(mouse.x);
                 drag_last_y_ = static_cast<float>(mouse.y);
                 drag_reroute_link_ = -1;
@@ -1157,10 +1380,7 @@ void MaterialEditorWorkbench::drawNodeGraph(core::Ui& ui) {
                 linking_ = false;
                 link_press_active_ = false;
                 link_dragging_ = false;
-                if (inline_edit_node_ != hover_box->id) {
-                    inline_edit_node_ = -1;
-                    inline_color_node_ = -1;
-                }
+                if (inline_edit_node_ != hover_box->id) clearInlineEdit();
             } else if (mouse.double_click && !hover_pin && !hover_reroute && !hover_box) {
                 // 双击连线：找到最近的曲线段并在点击位置插入中继点。
                 int best_link = -1;
@@ -1202,15 +1422,13 @@ void MaterialEditorWorkbench::drawNodeGraph(core::Ui& ui) {
                     selected_node_ = -1;
                     linking_ = false;
                 }
-                inline_edit_node_ = -1;
-                inline_color_node_ = -1;
+                clearInlineEdit();
             } else if (mouse.left_pressed) {
                 selected_node_ = -1;
                 linking_ = false;
                 link_press_active_ = false;
                 link_dragging_ = false;
-                inline_edit_node_ = -1;
-                inline_color_node_ = -1;
+                clearInlineEdit();
             }
             if (!mouse.left) {
                 if (drag_reroute_link_ >= 0 && drag_reroute_point_ >= 0 && dirty_) commitMaterial(true);
@@ -1241,13 +1459,36 @@ void MaterialEditorWorkbench::drawNodeGraph(core::Ui& ui) {
                         node->y += dy;
                         drag_last_x_ = static_cast<float>(mouse.x);
                         drag_last_y_ = static_cast<float>(mouse.y);
+                        drag_node_moved_ = true;
                         dirty_ = true;
                     }
                 }
             }
             if (!mouse.left) {
+                const int clicked_node = drag_node_;
+                const bool clicked_only = drag_node_ >= 0 && !drag_node_moved_;
                 if (drag_node_ >= 0 && dirty_) commitMaterial(true);
                 drag_node_ = -1;
+                if (clicked_only && clicked_node >= 0 && !read_only_) {
+                    if (core::MaterialNode* node = core::findMaterialNode(material_, clicked_node)) {
+                        if (core::materialNodePropertyKind(node->type) == core::MaterialNodePropertyKind::Color) {
+                            // 单击 RGB 颜色节点直接打开调色盘。
+                            inline_color_ = core::Vec3(node->value.x, node->value.y, node->value.z);
+                            color_palette_node_ = node->id;
+                            clearInlineEdit();
+                            int anchor_x = mouse.x;
+                            int anchor_y = mouse.y + 8;
+                            for (const NodeBox& box : boxes) {
+                                if (box.id == node->id) {
+                                    anchor_x = box.x + box.w / 2;
+                                    anchor_y = box.y + box.h + 8;
+                                    break;
+                                }
+                            }
+                            ui.openPalette(kIdNodePalette, anchor_x, anchor_y, &inline_color_);
+                        }
+                    }
+                }
             }
         }
     }
@@ -1267,9 +1508,9 @@ void MaterialEditorWorkbench::drawNodeGraph(core::Ui& ui) {
             continue;
         }
         const bool selected = node.id == selected_node_;
+        const bool hovered = hover_box && hover_box->id == node.id;
         const core::Rgba accent = theme::palette().accent;
-        // 节点框线统一为灰白色（选中略亮，外发光保持强调色）。
-        const core::Rgba border = selected ? core::rgba(250, 252, 255, 255) : core::rgba(186, 193, 203, 255);
+        const core::Rgba soft = theme::palette().panel_bg_soft;
 
         // 节点上方类型标签。
         const std::string type_label = materialNodeTypeLabel(node.type);
@@ -1279,24 +1520,31 @@ void MaterialEditorWorkbench::drawNodeGraph(core::Ui& ui) {
         const int tag_x = box->x;
         const int tag_y = box->y - tag_h - 4;
         if (tag_y >= canvas_y - 2) {
+            ui.roundedRect(tag_x + 1, tag_y + 2, tag_w, tag_h, 4, core::rgba(0, 0, 0, 70));
             ui.roundedRect(tag_x, tag_y, tag_w, tag_h, 4, selected ? accent : theme::palette().accent_soft);
             ui.roundedRect(tag_x + 1, tag_y + 1, tag_w - 2, tag_h - 2, 3, theme::palette().panel_bg);
             ui.text(tag_x + 7, tag_y + 4, type_label.c_str(), selected ? accent : theme::palette().text, tag_font, true,
                     std::max(10, tag_w - 12));
         }
 
-        // 阴影与外发光。
-        ui.roundedRect(box->x + 3, box->y + 4, box->w, box->h, 6, core::rgba(0, 0, 0, 80));
+        // 柔和双层投影与选中外发光。
+        ui.roundedRect(box->x + 2, box->y + 6, box->w, box->h, 9, core::rgba(0, 0, 0, 55));
+        ui.roundedRect(box->x + 1, box->y + 3, box->w, box->h, 8, core::rgba(0, 0, 0, 95));
         if (selected) {
-            ui.roundedRect(box->x - 4, box->y - 4, box->w + 8, box->h + 8, 9, core::rgba(255, 190, 60, 55));
+            ui.roundedRect(box->x - 7, box->y - 7, box->w + 14, box->h + 14, 12, core::rgba(255, 190, 60, 26));
+            ui.roundedRect(box->x - 4, box->y - 4, box->w + 8, box->h + 8, 9, core::rgba(255, 190, 60, 66));
         }
-        // 2px 外框与圆角主体。
-        ui.roundedRect(box->x - 2, box->y - 2, box->w + 4, box->h + 4, 7, border);
-        ui.roundedRect(box->x, box->y, box->w, box->h, 5, theme::palette().panel_bg_soft);
-        const int header_h = std::max(16, static_cast<int>(30.0f * zoom_));
-        ui.fill(box->x + 2, box->y + 2, std::max(0, box->w - 4), header_h, theme::palette().panel_bg);
-        ui.fill(box->x + 2, box->y + 2 + header_h, std::max(0, box->w - 4), 1,
-                selected ? accent : theme::palette().panel_border);
+        // 外框、亮边与带渐变的圆角主体。
+        const core::Rgba outer_border = selected ? core::rgba(250, 252, 255, 255)
+                                                : (hovered ? core::rgba(156, 170, 190, 255) : core::rgba(96, 108, 126, 255));
+        const core::Rgba rim = selected ? core::rgba(255, 226, 170, 150) : core::rgba(255, 255, 255, 36);
+        ui.roundedRect(box->x - 2, box->y - 2, box->w + 4, box->h + 4, 9, outer_border);
+        ui.roundedRect(box->x - 1, box->y - 1, box->w + 2, box->h + 2, 8, rim);
+        const int header_h = std::clamp(std::max(16, static_cast<int>(30.0f * zoom_)), 1, std::max(1, box->h - 1));
+        drawNodeSurface(ui, box->x, box->y, box->w, box->h, 7, header_h, shadeColor(soft, selected ? 30 : 20),
+                        shadeColor(soft, 10), shadeColor(soft, 8), shadeColor(soft, -10),
+                        selected ? accent : shadeColor(soft, 34));
+        ui.fill(box->x + 7, box->y + 1, std::max(0, box->w - 14), 1, core::rgba(255, 255, 255, selected ? 52 : 26));
 
         // 头部信息：节点名 / 参数值 / 颜色预览。
         const int title_size = zoom_ < 0.8f ? 10 : 11;
@@ -1320,7 +1568,8 @@ void MaterialEditorWorkbench::drawNodeGraph(core::Ui& ui) {
             }
         }
         const int title_max_w = std::max(10, box->w - (color_node ? 34 : 16));
-        if (!title.empty()) {
+        const bool inline_float_editing = inline_in_node && inline_edit_node_ == node.id;
+        if (!title.empty() && !inline_float_editing) {
             ui.text(box->x + 8, box->y + std::max(6, static_cast<int>(8.0f * zoom_)), title.c_str(),
                     selected ? theme::palette().text_bright : theme::palette().text, title_size, true, title_max_w);
         }
@@ -1329,8 +1578,11 @@ void MaterialEditorWorkbench::drawNodeGraph(core::Ui& ui) {
             const int sh = std::max(8, static_cast<int>(11.0f * zoom_));
             const int sx = box->x + box->w - sw - 7;
             const int sy = box->y + std::max(5, static_cast<int>(7.0f * zoom_));
-            ui.fill(sx - 1, sy - 1, sw + 2, sh + 2, core::rgba(10, 12, 16, 220));
-            ui.fill(sx, sy, sw, sh, core::toRgba(core::Vec3(node.value.x, node.value.y, node.value.z)));
+            ui.roundedRect(sx - 2, sy - 2, sw + 4, sh + 4, 3, core::rgba(8, 10, 14, 230));
+            ui.roundedRect(sx - 1, sy - 1, sw + 2, sh + 2, 2, core::rgba(190, 200, 214, 190));
+            const core::Rgba swatch = core::toRgba(core::Vec3(node.value.x, node.value.y, node.value.z));
+            ui.roundedRect(sx, sy, sw, sh, 2, swatch);
+            ui.fill(sx + 1, sy + 1, std::max(0, sw - 2), std::max(1, sh / 3), core::rgba(255, 255, 255, 46));
         }
 
         const int pin_r = std::max(3, static_cast<int>(std::lround(4.0f * zoom_)));
@@ -1386,21 +1638,38 @@ void MaterialEditorWorkbench::drawNodeGraph(core::Ui& ui) {
         }
     }
 
-    // 双击节点后的内联数值/颜色编辑面板。
+    // 双击节点后的内联编辑：常量数值节点在节点内数字处编辑，其余节点弹出内联面板。
     if (inline_edit_node_ >= 0 && !read_only_ && inline_rect.w > 0) {
         if (core::MaterialNode* node = core::findMaterialNode(material_, inline_edit_node_)) {
-            ui.roundedRect(inline_rect.x + 3, inline_rect.y + 4, inline_rect.w, inline_rect.h, 6,
-                           core::rgba(0, 0, 0, 90));
-            ui.roundedRect(inline_rect.x - 2, inline_rect.y - 2, inline_rect.w + 4, inline_rect.h + 4, 7,
-                           core::rgba(210, 216, 224, 255));
-            ui.roundedRect(inline_rect.x, inline_rect.y, inline_rect.w, inline_rect.h, 5,
-                           theme::palette().panel_bg_soft);
-            ui.blockRect(inline_rect.x, inline_rect.y, inline_rect.w, inline_rect.h);
-            const int ix = inline_rect.x + 8;
-            const int iy = inline_rect.y + 8;
-            const int iw = inline_rect.w - 16;
-            const core::MaterialNodePropertyKind inline_prop = core::materialNodePropertyKind(node->type);
-            if (inline_prop == core::MaterialNodePropertyKind::Color) {
+            if (inline_in_node) {
+                float value = node->value.x;
+                if (ui.numberField(kIdInlineField, inline_rect.x, inline_rect.y, inline_rect.w, &value, 0.0f, 20.0f)) {
+                    node->value = core::Vec4(value, value, value, 1.0f);
+                    commitMaterial(true);
+                }
+                const core::MouseState& inline_mouse = ctx_.input.mouse;
+                const bool inside_field = inline_mouse.x >= inline_rect.x &&
+                                          inline_mouse.x < inline_rect.x + inline_rect.w &&
+                                          inline_mouse.y >= inline_rect.y &&
+                                          inline_mouse.y < inline_rect.y + inline_rect.h;
+                const bool close_key = ctx_.input.key_pressed[0x0D] || ctx_.input.key_pressed[0x1B];
+                if ((inline_mouse.left_pressed && !inline_mouse.double_click && !inside_field) || close_key) {
+                    inline_edit_node_ = -1;
+                    inline_color_node_ = -1;
+                }
+            } else {
+                ui.roundedRect(inline_rect.x + 3, inline_rect.y + 4, inline_rect.w, inline_rect.h, 6,
+                               core::rgba(0, 0, 0, 90));
+                ui.roundedRect(inline_rect.x - 2, inline_rect.y - 2, inline_rect.w + 4, inline_rect.h + 4, 7,
+                               core::rgba(210, 216, 224, 255));
+                ui.roundedRect(inline_rect.x, inline_rect.y, inline_rect.w, inline_rect.h, 5,
+                               theme::palette().panel_bg_soft);
+                ui.blockRect(inline_rect.x, inline_rect.y, inline_rect.w, inline_rect.h);
+                const int ix = inline_rect.x + 8;
+                const int iy = inline_rect.y + 8;
+                const int iw = inline_rect.w - 16;
+                const core::MaterialNodePropertyKind inline_prop = core::materialNodePropertyKind(node->type);
+                if (inline_prop == core::MaterialNodePropertyKind::Color) {
                 float rgb[3] = {inline_color_.x, inline_color_.y, inline_color_.z};
                 const int fw = (iw - 12) / 3;
                 bool changed = false;
@@ -1446,6 +1715,7 @@ void MaterialEditorWorkbench::drawNodeGraph(core::Ui& ui) {
                     node->channel = std::round(channel);
                     commitMaterial(true);
                 }
+            }
             }
         }
     }
@@ -1501,12 +1771,136 @@ void MaterialEditorWorkbench::drawNodeGraph(core::Ui& ui) {
                     link_press_active_ = false;
                     link_dragging_ = false;
                     link_menu_open_ = false;
-                    inline_edit_node_ = -1;
-                    inline_color_node_ = -1;
+                    clearInlineEdit();
                     commitMaterial(true);
                     break;
                 }
             }
+        }
+    }
+    // 节点图右键菜单：空白处弹出“添加”及其分类子菜单，节点上弹出删除/移除全部连接。
+    if (context_menu_open_) {
+        const core::MouseState& menu_mouse = ctx_.input.mouse;
+        const int menu_w = 168;
+        const int item_h = 26;
+        const int pad = 6;
+        const bool on_node = context_menu_node_ >= 0;
+        const int item_count = on_node ? 2 : 1;
+        const int menu_h = pad * 2 + item_count * item_h + (item_count - 1) * 2;
+        const int mx = std::clamp(context_menu_x_, canvas_x + 4,
+                                  std::max(canvas_x + 4, canvas_x + canvas_w - menu_w - 4));
+        const int my = std::clamp(context_menu_y_, canvas_y + 4,
+                                  std::max(canvas_y + 4, canvas_y + canvas_h - menu_h - 4));
+        const WorkbenchRect menu_rect{mx, my, menu_w, menu_h};
+        auto in_rect = [](const WorkbenchRect& rect, int px, int py) {
+            return px >= rect.x && px < rect.x + rect.w && py >= rect.y && py < rect.y + rect.h;
+        };
+
+        const int sub_w = 190;
+        const int sub_item_h = 22;
+        const int sub_header_h = 18;
+        const int sub_pad = 6;
+        std::vector<std::string> sub_labels;
+        std::vector<std::string> sub_types;
+        std::vector<bool> sub_headers;
+        int sub_h = sub_pad * 2;
+        if (!on_node) {
+            const std::vector<MaterialNodeCategory> categories = materialNodeCategories();
+            sub_h = sub_pad * 2;
+            for (const MaterialNodeCategory& category : categories) {
+                sub_labels.push_back(category.label);
+                sub_types.push_back(std::string());
+                sub_headers.push_back(true);
+                sub_h += sub_header_h + 2;
+                for (const std::string& type : category.types) {
+                    sub_labels.push_back(materialNodeTypeLabel(type));
+                    sub_types.push_back(type);
+                    sub_headers.push_back(false);
+                    sub_h += sub_item_h;
+                }
+            }
+        }
+        int sub_x = mx + menu_w + 4;
+        if (sub_x + sub_w > canvas_x + canvas_w - 4) sub_x = mx - sub_w - 4;
+        sub_x = std::clamp(sub_x, canvas_x + 4, std::max(canvas_x + 4, canvas_x + canvas_w - sub_w - 4));
+        const int sub_y = std::clamp(my, canvas_y + 4,
+                                     std::max(canvas_y + 4, canvas_y + canvas_h - sub_h - 4));
+        const WorkbenchRect sub_rect{sub_x, sub_y, sub_w, sub_h};
+
+        const bool add_hover = !on_node && in_rect(menu_rect, menu_mouse.x, menu_mouse.y) &&
+                               menu_mouse.y < my + pad + item_h;
+        if (!on_node) {
+            if (add_hover) {
+                context_submenu_open_ = true;
+            } else if (context_submenu_open_ && !in_rect(menu_rect, menu_mouse.x, menu_mouse.y) &&
+                       !in_rect(sub_rect, menu_mouse.x, menu_mouse.y)) {
+                context_submenu_open_ = false;
+            }
+        } else {
+            context_submenu_open_ = false;
+        }
+
+        auto drawMenuPanel = [&](const WorkbenchRect& rect) {
+            ui.roundedRect(rect.x + 3, rect.y + 5, rect.w, rect.h, 7, core::rgba(0, 0, 0, 105));
+            ui.roundedRect(rect.x - 2, rect.y - 2, rect.w + 4, rect.h + 4, 8, core::rgba(196, 205, 218, 255));
+            ui.roundedRect(rect.x, rect.y, rect.w, rect.h, 6, theme::palette().panel_bg_soft);
+            ui.blockRect(rect.x, rect.y, rect.w, rect.h);
+        };
+        drawMenuPanel(menu_rect);
+
+        bool close_menu = false;
+        if (!on_node) {
+            const int item_y = my + pad;
+            if (ui.button(kIdContextAdd, mx + pad, item_y, menu_w - pad * 2, item_h, pick("添加", "Add"), false)) {
+                context_submenu_open_ = true;
+            }
+            ui.text(mx + menu_w - 18, item_y + 4, ">", theme::palette().text_dim, 12, false);
+            if (context_submenu_open_ && !sub_types.empty()) {
+                drawMenuPanel(sub_rect);
+                int cursor_y = sub_y + sub_pad;
+                for (size_t i = 0; i < sub_labels.size(); ++i) {
+                    if (sub_headers[i]) {
+                        cursor_y += 2;
+                        if (cursor_y + sub_header_h <= canvas_y + canvas_h - 2) {
+                            ui.text(sub_x + 10, cursor_y + 2, sub_labels[i].c_str(), theme::palette().accent, 10,
+                                    true, sub_w - 20);
+                        }
+                        cursor_y += sub_header_h;
+                    } else {
+                        if (cursor_y + sub_item_h <= canvas_y + canvas_h - 2) {
+                            if (ui.button(kIdContextNodeItem + static_cast<int>(i), sub_x + 4, cursor_y, sub_w - 8,
+                                          sub_item_h, sub_labels[i].c_str(), false)) {
+                                addNodeOfType(sub_types[i].c_str(), context_create_x_, context_create_y_);
+                                close_menu = true;
+                            }
+                        }
+                        cursor_y += sub_item_h;
+                    }
+                }
+            }
+            if (menu_mouse.left_pressed && !in_rect(menu_rect, menu_mouse.x, menu_mouse.y) &&
+                !(context_submenu_open_ && in_rect(sub_rect, menu_mouse.x, menu_mouse.y))) {
+                close_menu = true;
+            }
+        } else {
+            const int item0_y = my + pad;
+            const int item1_y = item0_y + item_h + 2;
+            if (ui.button(kIdContextDelete, mx + pad, item0_y, menu_w - pad * 2, item_h,
+                          pick("删除节点", "Delete Node"), false)) {
+                deleteNode(context_menu_node_);
+                close_menu = true;
+            }
+            if (ui.button(kIdContextRemoveLinks, mx + pad, item1_y, menu_w - pad * 2, item_h,
+                          pick("移除节点所有连接", "Remove All Links"), false)) {
+                removeNodeLinks(context_menu_node_);
+                close_menu = true;
+            }
+            if (menu_mouse.left_pressed && !in_rect(menu_rect, menu_mouse.x, menu_mouse.y)) close_menu = true;
+        }
+        if (close_menu) {
+            context_menu_open_ = false;
+            context_submenu_open_ = false;
+            context_menu_node_ = -1;
         }
     }
     ui.stroke(canvas_x, canvas_y, canvas_w, canvas_h, theme::palette().panel_border);

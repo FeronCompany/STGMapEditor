@@ -65,7 +65,9 @@ private:
     void renderPreviewFrame();
     core::ShadeEnv previewEnv(const core::Vec3& background) const;
     int nextNodeId() const;
-    void addNodeOfType(const char* type);
+    void addNodeOfType(const char* type, float graph_x, float graph_y);
+    void deleteNode(int node_id);
+    void removeNodeLinks(int node_id);
     core::MaterialNode* selectedNode();
 
     std::string material_id_;
@@ -120,6 +122,22 @@ private:
     float drag_reroute_last_x_ = 0.0f;
     float drag_reroute_last_y_ = 0.0f;
     bool show_add_menu_ = false;
+    // 节点图右键菜单与右键拖动平移判定状态。
+    bool context_menu_open_ = false;
+    bool context_submenu_open_ = false;
+    int context_menu_x_ = 0;
+    int context_menu_y_ = 0;
+    int context_menu_node_ = -1;
+    float context_create_x_ = 0.0f;
+    float context_create_y_ = 0.0f;
+    bool right_pan_candidate_ = false;
+    bool right_pan_dragging_ = false;
+    bool right_menu_pending_ = false;
+    int right_press_x_ = 0;
+    int right_press_y_ = 0;
+    // 单击 RGB 节点直接打开调色盘的节点 id 与节点拖动判定。
+    int color_palette_node_ = -1;
+    bool drag_node_moved_ = false;
     float pan_x_ = 0.0f;
     float pan_y_ = 0.0f;
     float zoom_ = 1.0f;

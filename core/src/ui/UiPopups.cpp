@@ -294,6 +294,23 @@ void Ui::drawMenuPopup() {
     popup_just_opened_ = false;
 }
 
+bool Ui::openPalette(int id, int anchor_x, int anchor_y, Vec3* color) {
+    if (!color) return false;
+    popup_color_ = color;
+    palette_slider_ = -1;
+    palette_edit_channel_ = -1;
+    const int pw = kPaletteColumns * (kPaletteCell + 1) + kPaletteMargin * 2 - 1;
+    const int ph = kPaletteRows * (kPaletteCell + 1) + kPaletteMargin * 2 - 1 + kPaletteFooterH;
+    openPopup(id, PopupKind::Palette, anchor_x - pw / 2, anchor_y, pw, ph);
+    return true;
+}
+
+bool Ui::paletteChanged(int id) {
+    if (color_pick_event_id_ != id) return false;
+    color_pick_event_id_ = 0;
+    return true;
+}
+
 bool Ui::colorPicker(int id, int x, int y, int w, int h, Vec3* color) {
     const bool picked = (color_pick_event_id_ == id);
     if (picked) color_pick_event_id_ = 0;

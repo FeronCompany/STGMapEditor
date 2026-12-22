@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <memory>
@@ -13,8 +15,10 @@
 #include "editor/DockState.h"
 #include "editor/ProjectModule.h"
 #include "i18n/I18n.h"
+#include "render/Camera.h"
 #include "render/MaterialLibrary.h"
 #include "render/MaterialNodeClass.h"
+#include "render/Mesh.h"
 #include "script/ScriptInterpreter.h"
 #include "ui/Theme.h"
 #include "ui/UiScroll.h"
@@ -83,6 +87,49 @@ std::string sourceLabel(core::MaterialNodeClassSource source) {
     return "Custom";
 }
 
+unsigned long long hashBytes(unsigned long long seed, const void* data, size_t size) {
+    const unsigned char* bytes = static_cast<const unsigned char*>(data);
+    for (size_t i = 0; i < size; ++i) seed = (seed ^ bytes[i]) * 1099511628211ull;
+    return seed;
+}
+
+unsigned long long hashString(unsigned long long seed, const std::string& text) {
+    return hashBytes(seed, text.data(), text.size());
+}
+
+unsigned long long materialSignature(const core::MaterialAsset& material) {
+    unsigned long long h = 1469598103934665603ull;
+    h = hashString(h, material.name);
+    const int blend = static_cast<int>(material.blend);
+    const int shading = static_cast<int>(material.shading);
+    h = hashBytes(h, &blend, sizeof(blend));
+    h = hashBytes(h, &shading, sizeof(shading));
+    h = hashBytes(h, &material.two_sided, sizeof(material.two_sided));
+    h = hashBytes(h, &material.classic, sizeof(material.classic));
+    for (const core::MaterialNode& node : material.graph.nodes) {
+        h = hashBytes(h, &node.id, sizeof(node.id));
+        h = hashString(h, node.type);
+        h = hashString(h, node.name);
+        const float value[4] = {node.value.x, node.value.y, node.value.z, node.value.w};
+        h = hashBytes(h, value, sizeof(value));
+        h = hashString(h, node.texture);
+        h = hashBytes(h, &node.srgb, sizeof(node.srgb));
+        h = hashBytes(h, &node.normal_map, sizeof(node.normal_map));
+        h = hashBytes(h, &node.channel, sizeof(node.channel));
+    }
+    for (const core::MaterialLink& link : material.graph.links) {
+        h = hashBytes(h, &link.from_node, sizeof(link.from_node));
+        h = hashBytes(h, &link.from_pin, sizeof(link.from_pin));
+        h = hashBytes(h, &link.to_node, sizeof(link.to_node));
+        h = hashBytes(h, &link.to_pin, sizeof(link.to_pin));
+        for (const core::Vec2& point : link.points) {
+            const float xy[2] = {point.x, point.y};
+            h = hashBytes(h, xy, sizeof(xy));
+        }
+    }
+    return h;
+}
+
 std::string propertyKindLabel(core::MaterialNodePropertyKind kind) {
     switch (kind) {
         case core::MaterialNodePropertyKind::Float:
@@ -122,10 +169,18 @@ void MaterialBrowserPanel::refreshRows() {
         if (!material) continue;
         rows_.push_back(Row{material->id, material->name, project_tag, false, 0, 0, 0, 0});
     }
+    for (auto it = thumbnails_.begin(); it != thumbnails_.end();) {
+        if (!ctx_.materials.materials_.find(it->first)) {
+            it = thumbnails_.erase(it);
+        } else {
+            ++it;
+        }
+    }
 }
 
 bool MaterialBrowserPanel::drawTaggedRow(core::Ui& ui, int id, int x, int y, int w, int h, const std::string& label,
-                                         const std::string& tag, bool custom, bool active) {
+                                         const std::string& tag, bool custom, bool active, bool reserve_thumb,
+                                         const ThumbnailCache* thumbnail) {
     const core::MouseState& mouse = ctx_.input.mouse;
     const bool inside = mouse.x >= x && mouse.y >= y && mouse.x < x + w && mouse.y < y + h;
     if (inside) {
@@ -151,13 +206,28 @@ bool MaterialBrowserPanel::drawTaggedRow(core::Ui& ui, int id, int x, int y, int
     ui.fill(x, y, w, h, background);
     ui.stroke(x, y, w, h, active ? theme::palette().accent : theme::palette().button_border);
 
+    int label_x = x + 10;
+    if (reserve_thumb) {
+        const int thumb_size = 24;
+        const int thumb_x = x + 3;
+        const int thumb_y = y + (h - thumb_size) / 2;
+        if (thumbnail && !thumbnail->bgra.empty()) {
+            ui.drawImage(thumbnail->image_id, thumb_x, thumb_y, thumb_size, thumb_size, thumbnail->bgra.data(),
+                         thumb_size, thumb_size, thumbnail->version);
+        } else {
+            ui.fill(thumb_x, thumb_y, thumb_size, thumb_size, core::rgba(38, 44, 54, 255));
+            ui.stroke(thumb_x, thumb_y, thumb_size, thumb_size, core::rgba(24, 30, 38, 160));
+        }
+        label_x = thumb_x + thumb_size + 6;
+    }
+
     const core::Rgba text_color = core::rgba(22, 28, 36, 255);
     const int tag_font = 10;
     const std::string tag_text = tag;
     const int tag_w = tag.empty() ? 0 : (ui.textWidth(tag_text.c_str(), tag_font, true) + 10);
     const int tag_x = x + w - tag_w - 6;
-    const int label_max = std::max(10, (tag.empty() ? x + w - 10 : tag_x - 4) - (x + 10));
-    ui.text(x + 10, y + (h - 17) / 2, label.c_str(), text_color, 13, active, label_max);
+    const int label_max = std::max(10, (tag.empty() ? x + w - 10 : tag_x - 4) - label_x);
+    ui.text(label_x, y + (h - 17) / 2, label.c_str(), text_color, 13, active, label_max);
     if (!tag.empty()) {
         const int tag_h = 16;
         const int tag_y = y + (h - tag_h) / 2;
@@ -256,6 +326,133 @@ bool MaterialBrowserPanel::createCustomNodeScript() {
     return true;
 }
 
+bool MaterialBrowserPanel::renderMaterialThumbnail(const std::string& material_id,
+                                                   std::vector<unsigned char>* out_bgra) {
+    if (!out_bgra) return false;
+    if (!thumbnail_rasterizer_) {
+        thumbnail_rasterizer_ = std::make_unique<core::Rasterizer>();
+        thumbnail_rasterizer_->setSharedDevice(ctx_.window.d3dDevice(), ctx_.window.d3dContext());
+        thumbnail_rasterizer_->setMaterialPreviewMode(true);
+        static const core::Mesh sphere = core::MeshBuilder::sphere(16, 10);
+        thumbnail_mesh_ = &sphere;
+    }
+    if (!thumbnail_mesh_) return false;
+    constexpr int kThumbSize = 24;
+    constexpr int kThumbRender = 48;
+    const core::Vec3 background(0.085f, 0.095f, 0.115f);
+    thumbnail_frame_.resize(kThumbRender, kThumbRender);
+    thumbnail_frame_.clear(background);
+    core::OrbitCamera camera;
+    camera.fov_y_deg = 38.0f;
+    camera.yaw = -2.35f;
+    camera.pitch = 0.35f;
+    camera.focus(core::Vec3(0.0f, 0.85f, 0.0f), 2.6f);
+    camera.setViewport(kThumbRender, kThumbRender);
+    core::GraphicsSettings gfx;
+    gfx.scale_percent = 100;
+    gfx.aa = core::AntiAliasing::Off;
+    gfx.sun = core::SunShadows::Off;
+    gfx.local_shadow_limit = 0;
+    gfx.fog = false;
+    gfx.clouds = false;
+    gfx.hdr = false;
+    gfx.bloom = false;
+    gfx.contact_shadows = false;
+    gfx.indirect = false;
+    gfx.reflections = false;
+    core::ShadeEnv env;
+    env.graphics = gfx;
+    env.mode = core::RenderMode::Lit;
+    env.eye = camera.position();
+    env.material_library = &ctx_.materials.materials_;
+    env.asset_root = ctx_.document.world_.asset_root;
+    env.sun.enabled = true;
+    env.sun.direction = core::normalize(core::Vec3(-0.45f, -0.85f, -0.35f));
+    env.sun.color = core::Vec3(1.0f, 0.98f, 0.95f);
+    env.sun.intensity = 1.8f;
+    env.ambient_sky = core::Vec3(0.52f, 0.55f, 0.60f);
+    env.ambient_ground = core::Vec3(0.32f, 0.33f, 0.36f);
+    env.fog_color = background;
+    env.fog_density = 0.0f;
+    env.sky_zenith = background;
+    env.sky_ground = background;
+    env.sky_visible = false;
+    env.sun_brightness = 0.0f;
+    env.sun_disc_scale = 0.0f;
+    env.sun_halo_scale = 0.0f;
+    env.sun_halo_alpha = 0.0f;
+    env.sun_rays = 0.0f;
+    env.cloud_density = 0.0f;
+    env.debug_light = -1;
+    thumbnail_rasterizer_->begin(thumbnail_frame_, env, camera.view(), camera.projection());
+    core::MeshInstance inst;
+    inst.position = core::Vec3(0.0f, 0.85f, 0.0f);
+    inst.scale = core::Vec3(1.6f);
+    inst.albedo = core::Vec3(0.8f, 0.8f, 0.8f);
+    inst.material.material_id = material_id;
+    thumbnail_rasterizer_->drawInstancedMesh(*thumbnail_mesh_, std::vector<core::MeshInstance>{inst});
+    thumbnail_rasterizer_->end();
+    std::vector<unsigned char> big(static_cast<size_t>(kThumbRender) * kThumbRender * 4u, 255);
+    if (thumbnail_rasterizer_->usingGpu()) {
+        if (!thumbnail_rasterizer_->copyGpuCanvasTo(big.data(), kThumbRender, kThumbRender, 0, 0)) return false;
+    } else {
+        thumbnail_frame_.resolveToBgra(big.data(), kThumbRender, kThumbRender, 0, 0);
+    }
+    // 2x 超采样降采样并裁剪圆角，得到平滑的小材质球图标。
+    out_bgra->assign(static_cast<size_t>(kThumbSize) * kThumbSize * 4u, 0);
+    const float radius = 4.0f;
+    for (int y = 0; y < kThumbSize; ++y) {
+        for (int x = 0; x < kThumbSize; ++x) {
+            unsigned int sum[4] = {0, 0, 0, 0};
+            for (int sy = 0; sy < 2; ++sy) {
+                for (int sx = 0; sx < 2; ++sx) {
+                    const unsigned char* p =
+                        big.data() + (static_cast<size_t>(y * 2 + sy) * kThumbRender + (x * 2 + sx)) * 4u;
+                    for (int c = 0; c < 4; ++c) sum[c] += p[c];
+                }
+            }
+            unsigned char* dst = out_bgra->data() + (static_cast<size_t>(y) * kThumbSize + x) * 4u;
+            for (int c = 0; c < 4; ++c) dst[c] = static_cast<unsigned char>(sum[c] / 4u);
+            const float fx = static_cast<float>(x) + 0.5f;
+            const float fy = static_cast<float>(y) + 0.5f;
+            const float dx = std::max(0.0f, std::max(radius - fx, fx - (static_cast<float>(kThumbSize) - radius)));
+            const float dy = std::max(0.0f, std::max(radius - fy, fy - (static_cast<float>(kThumbSize) - radius)));
+            if (dx * dx + dy * dy > radius * radius) dst[3] = 0;
+        }
+    }
+    return true;
+}
+
+const MaterialBrowserPanel::ThumbnailCache* MaterialBrowserPanel::prepareThumbnail(const std::string& material_id,
+                                                                                   int* budget) {
+    const core::MaterialAsset* asset = ctx_.materials.materials_.find(material_id);
+    if (!asset) return nullptr;
+    const unsigned long long signature = materialSignature(*asset);
+    auto it = thumbnails_.find(material_id);
+    if (it == thumbnails_.end() || it->second.signature != signature || it->second.bgra.empty()) {
+        if (!budget || *budget <= 0) return nullptr;
+        int image_id = 0;
+        auto id_it = thumbnail_image_ids_.find(material_id);
+        if (id_it != thumbnail_image_ids_.end()) {
+            image_id = id_it->second;
+        } else {
+            image_id = next_thumbnail_image_id_++;
+            thumbnail_image_ids_[material_id] = image_id;
+        }
+        const unsigned int old_version = it != thumbnails_.end() ? it->second.version : 0u;
+        std::vector<unsigned char> bgra;
+        if (!renderMaterialThumbnail(asset->id, &bgra)) return nullptr;
+        ThumbnailCache& cache = thumbnails_[material_id];
+        cache.image_id = image_id;
+        cache.signature = signature;
+        cache.version = old_version + 1u;
+        cache.bgra = std::move(bgra);
+        --(*budget);
+        return &cache;
+    }
+    return &it->second;
+}
+
 void MaterialBrowserPanel::drawMaterialsTab(core::Ui& ui, int cx, int cy, int cw, int bottom) {
     if (ui.button(kIdNew, cx, cy, cw, 24, pick("新建材质", "New Material"), false)) {
         ctx_.materials.createProjectMaterial();
@@ -278,6 +475,8 @@ void MaterialBrowserPanel::drawMaterialsTab(core::Ui& ui, int cx, int cy, int cw
     scroll_ = core::UiScroll::update(ctx_.input, cx, cy, cw, view_h, scroll_,
                                      static_cast<float>(total * row_step), static_cast<float>(view_h),
                                      static_cast<float>(row_step));
+    // 缩略图按需逐个生成（每帧最多一个），避免滚动或打开面板时集中阻塞。
+    int thumbnail_budget = 1;
     for (int i = 0; i < total; ++i) {
         Row& row = rows_[static_cast<size_t>(i)];
         const int ry = cy + i * row_step - static_cast<int>(scroll_);
@@ -287,7 +486,9 @@ void MaterialBrowserPanel::drawMaterialsTab(core::Ui& ui, int cx, int cy, int cw
         row.h = row_h;
         if (ry + row_h <= cy || ry >= bottom) continue;
         const bool active = ctx_.workbenches.editingMaterialId() == row.id;
-        if (drawTaggedRow(ui, kRowIdBase + i, cx, ry, cw, row_h, row.label, row.tag, !row.builtin, active) &&
+        const ThumbnailCache* thumbnail = prepareThumbnail(row.id, &thumbnail_budget);
+        if (drawTaggedRow(ui, kRowIdBase + i, cx, ry, cw, row_h, row.label, row.tag, !row.builtin, active, true,
+                          thumbnail) &&
             menu_material_id_.empty()) {
             ctx_.workbenches.openMaterialEditor(row.id);
         }

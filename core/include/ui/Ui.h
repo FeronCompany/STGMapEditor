@@ -86,6 +86,13 @@ public:
     void dropdown(int id, int x, int y, int w, int h, const char* const* items, int count, int* selected);
     // 取色器；颜色写回 color，选色后的下一帧返回 true。
     bool colorPicker(int id, int x, int y, int w, int h, Vec3* color);
+    // 直接在指定锚点（弹窗水平中心 x、期望顶部 y）打开调色盘，颜色实时写回 color。
+    bool openPalette(int id, int anchor_x, int anchor_y, Vec3* color);
+    // 读取并清除指定取色器 id 的颜色变化事件（配合 openPalette 使用）。
+    bool paletteChanged(int id);
+    // 绘制缓存图像（BGRA，紧密排列）；version 变化时重新缓存并上传，支持软件与 GPU UI 两条路径。
+    void drawImage(int image_id, int x, int y, int w, int h, const unsigned char* bgra, int src_w, int src_h,
+                   unsigned int version);
     // 设置取色器随机取色按钮的文案（由使用方按当前语言提供）。
     void setColorPickerRandomLabel(const char* label) { color_picker_random_label_ = label ? label : "Random color"; }
     // 可折叠区域的标题栏；expanded 表示展开状态，点击返回 true。
@@ -147,6 +154,14 @@ private:
     bool over_ui_ = false;
     bool cursor_hand_ = false;
     std::vector<int> blocked_;
+    struct ImageCache {
+        unsigned int version = 0;
+        int width = 0;
+        int height = 0;
+        bool uploaded = false;
+        std::vector<unsigned char> pixels;
+    };
+    std::map<int, ImageCache> images_;
     std::map<int, void*> fonts_;
     const UiStyle* style_ = nullptr;
     UiStyle default_style_ = defaultUiStyle();

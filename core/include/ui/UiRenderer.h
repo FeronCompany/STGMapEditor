@@ -29,6 +29,10 @@ public:
                int max_width = 0);
     // 文字宽度（不绘制）
     float textWidth(const std::string& utf8, int size, bool bold);
+    // 上传/更新一张 BGRA 图像到独立图像图集（image_id 由调用方稳定复用）。
+    bool uploadImage(int image_id, int width, int height, const unsigned char* bgra);
+    // 绘制已上传图像到屏幕矩形。
+    void drawImage(int image_id, float x, float y, float w, float h);
     // 把这一帧的 UI 画到给定的渲染目标（通常是交换链后台缓冲）
     bool submit(void* rtv, int width, int height);
 
@@ -41,6 +45,12 @@ private:
         float pos[2];
         float uv[2];
         float color[4];  // 直通 alpha（非预乘）
+        float mode;      // 0 = 字形/纯色图集，1 = 图像图集
+    };
+
+    struct ImageSlot {
+        int id = 0;
+        int x = 0, y = 0, w = 0, h = 0;
     };
 
     struct GlyphKey {
@@ -63,6 +73,8 @@ private:
 
     void pushQuad(float x0, float y0, float x1, float y1, float u0, float v0, float u1, float v1,
                   unsigned int argb);
+    void pushQuadUv(float x0, float y0, float x1, float y1, float u0, float v0, float u1, float v1,
+                    unsigned int argb, float mode);
     void pushTriangle(float x0, float y0, float x1, float y1, float x2, float y2, unsigned int argb);
     size_t glyphIndex(int codepoint, int size, bool bold);
     bool rasterizeGlyph(int codepoint, int size, bool bold, Glyph* out);
@@ -73,6 +85,7 @@ private:
     int textAscent(int size, bool bold) const;
     bool createPipelines();
     void uploadAtlasIfDirty();
+    void uploadImagesIfDirty();
     std::vector<unsigned int> decodeUtf8(const std::string& utf8) const;
 
     void* device_ = nullptr;
@@ -85,6 +98,8 @@ private:
     void* raster_state_ = nullptr;
     void* atlas_texture_ = nullptr;
     void* atlas_srv_ = nullptr;
+    void* image_texture_ = nullptr;
+    void* image_srv_ = nullptr;
     void* sampler_ = nullptr;
     int vertex_capacity_ = 0;
 
@@ -96,6 +111,14 @@ private:
     int atlas_y_ = 0;
     int atlas_row_h_ = 0;
     bool atlas_dirty_ = true;
+    std::vector<unsigned int> image_pixels_;  // 512x512 BGRA
+    int image_w_ = 0;
+    int image_h_ = 0;
+    int image_x_ = 0;
+    int image_y_ = 0;
+    int image_row_h_ = 0;
+    bool image_dirty_ = false;
+    std::vector<ImageSlot> image_slots_;
     std::vector<std::pair<GlyphKey, Glyph>> glyphs_;
     bool available_ = false;
     int present_count_ = 0;

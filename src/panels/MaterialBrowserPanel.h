@@ -1,9 +1,18 @@
 #pragma once
 
+#include <map>
+#include <memory>
 #include <string>
 #include <vector>
 
+#include "render/Rasterizer.h"
 #include "ui/UiNode.h"
+
+namespace cec {
+namespace core {
+struct Mesh;
+}
+}
 
 namespace cec {
 namespace editor {
@@ -29,9 +38,19 @@ private:
         int x = 0, y = 0, w = 0, h = 0;
     };
 
+    struct ThumbnailCache {
+        int image_id = 0;
+        unsigned long long signature = 0;
+        unsigned int version = 0;
+        std::vector<unsigned char> bgra;
+    };
+
     void refreshRows();
     bool drawTaggedRow(core::Ui& ui, int id, int x, int y, int w, int h, const std::string& label,
-                       const std::string& tag, bool custom, bool active);
+                       const std::string& tag, bool custom, bool active, bool reserve_thumb = false,
+                       const ThumbnailCache* thumbnail = nullptr);
+    const ThumbnailCache* prepareThumbnail(const std::string& material_id, int* budget);
+    bool renderMaterialThumbnail(const std::string& material_id, std::vector<unsigned char>* out_bgra);
     void drawMaterialsTab(core::Ui& ui, int cx, int cy, int cw, int bottom);
     void drawCustomNodesTab(core::Ui& ui, int cx, int cy, int cw, int bottom);
     void buildNodeBaseOptions();
@@ -40,6 +59,12 @@ private:
     EditorContext& ctx_;
     unsigned long long seen_revision_ = 0;
     std::vector<Row> rows_;
+    std::map<std::string, ThumbnailCache> thumbnails_;
+    std::map<std::string, int> thumbnail_image_ids_;
+    int next_thumbnail_image_id_ = 1;
+    std::unique_ptr<core::Rasterizer> thumbnail_rasterizer_;
+    core::FrameBuffer thumbnail_frame_;
+    const core::Mesh* thumbnail_mesh_ = nullptr;
     std::string menu_material_id_;
     int menu_x_ = 0;
     int menu_y_ = 0;
