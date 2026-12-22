@@ -45,21 +45,24 @@ add_executable(STGMapEditor WIN32
     src/app/main.cpp
     src/app/EditorApp.cpp
     src/app/EditorFormat.cpp
-    src/app/EditorSettings.cpp
     src/app/KeyBindings.cpp
     src/editor/EditorActors.cpp
     src/editor/ProjectModule.cpp
     src/editor/ProjectScaffold.cpp
     src/editor/PdClassStore.cpp
     src/editor/EditorCamera.cpp
-    src/editor/EditorAppTools.cpp
-    src/editor/EditorGizmo.cpp
+    src/editor/EditorDocument.cpp
+    src/editor/EditorHistory.cpp
+    src/editor/EditorInputRouter.cpp
+    src/editor/EditorPreferences.cpp
+    src/editor/EditorSession.cpp
+    src/editor/EditorStatus.cpp
+    src/editor/InteractionController.cpp
+    src/editor/MaterialService.cpp
+    src/editor/SunSkyController.cpp
     src/editor/TransformGizmo.cpp
-    src/editor/EditorPlaySession.cpp
-    src/editor/EditorProject.cpp
-    src/editor/EditorScene.cpp
+    src/editor/ViewportController.cpp
     src/editor/ViewportGrid.cpp
-    src/panels/EditorOverlays.cpp
     src/panels/EditorSectionShared.cpp
     src/panels/TerrainSectionPanel.cpp
     src/panels/RegionSectionPanel.cpp
@@ -77,6 +80,8 @@ add_executable(STGMapEditor WIN32
     src/workbench/MainWorkbench.cpp
     src/workbench/ClassEditorWorkbench.cpp
     src/workbench/MaterialEditorWorkbench.cpp
+    src/workbench/WorkbenchHost.cpp
+    src/workbench/DialogRouter.cpp
     src/workbench/ViewportCameraController.cpp
     src/ui/Theme.cpp
     src/ui/Logo.cpp

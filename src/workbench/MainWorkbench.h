@@ -23,7 +23,7 @@ class TerrainSectionPanel;
 // 打包为一个整体，由 EditorApp 统一控制显示与切换；底部状态栏独立于工作台存在。
 class MainWorkbench : public Workbench {
 public:
-    explicit MainWorkbench(EditorApp* app);
+    explicit MainWorkbench(EditorContext& ctx);
     ~MainWorkbench() override;
 
     WorkbenchKind kind() const override { return WorkbenchKind::Main; }

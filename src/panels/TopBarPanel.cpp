@@ -5,7 +5,7 @@
 #include <memory>
 #include <string>
 
-#include "app/EditorApp.h"
+#include "editor/EditorContext.h"
 #include "app/EditorFormat.h"
 #include "ui/Logo.h"
 #include "ui/Theme.h"
@@ -13,40 +13,42 @@
 namespace cec {
 namespace editor {
 
-TopBarPanel::TopBarPanel(EditorApp* app) : app_(app) {
+TopBarPanel::TopBarPanel(EditorContext& ctx) : ctx_(ctx) {
+    lang_index_ = currentLanguageIndex();
+    theme_index_ = theme::currentIndex();
     title_label_ = static_cast<core::UiLabel*>(addChild(std::make_unique<core::UiLabel>("", 19, true)));
     subtitle_label_ = static_cast<core::UiLabel*>(addChild(std::make_unique<core::UiLabel>("", 12)));
 
     file_menu_ = static_cast<core::UiMenu*>(addChild(std::make_unique<core::UiMenu>("")));
     file_menu_->setOnSelect([this](int index) {
-        if (index == 0) app_->newProject();
-        else if (index == 1) app_->loadProjectWithDialog();
-        else if (index == 2) app_->saveProject();
-        else if (index == 3) app_->saveProjectWithDialog();
+        if (index == 0) ctx_.document.newProject();
+        else if (index == 1) ctx_.dialogs.openProject(ProjectDialogMode::Load);
+        else if (index == 2) ctx_.document.saveProject();
+        else if (index == 3) ctx_.dialogs.openProject(ProjectDialogMode::Save);
     });
     edit_menu_ = static_cast<core::UiMenu*>(addChild(std::make_unique<core::UiMenu>("")));
     edit_menu_->setOnSelect([this](int index) {
-        if (index == 0) app_->undo();
-        else if (index == 1) app_->redo();
+        if (index == 0) ctx_.history.undo();
+        else if (index == 1) ctx_.history.redo();
     });
     window_menu_ = static_cast<core::UiMenu*>(addChild(std::make_unique<core::UiMenu>("")));
     window_menu_->setOnSelect([this](int index) {
-        if (index == 0) app_->openDockPanel(ToolMode::Object);
-        else if (index == 1) app_->openDockPanel(ToolMode::Terrain);
-        else if (index == 2) app_->openDockPanel(ToolMode::Region);
-        else if (index == 3) app_->openParamPanel();
-        else if (index == 4) app_->openMaterialBrowser();
+        if (index == 0) ctx_.dock.openDockPanel(ToolMode::Object);
+        else if (index == 1) ctx_.dock.openDockPanel(ToolMode::Terrain);
+        else if (index == 2) ctx_.dock.openDockPanel(ToolMode::Region);
+        else if (index == 3) ctx_.dock.openParamPanel();
+        else if (index == 4) ctx_.workbenches.openMaterialBrowser();
     });
     package_menu_ = static_cast<core::UiMenu*>(addChild(std::make_unique<core::UiMenu>("")));
     package_menu_->setOnSelect([this](int index) {
-        if (index == 0) app_->packageProject();
-        else if (index == 1) app_->reloadProjectResources();
+        if (index == 0) ctx_.document.packageProject();
+        else if (index == 1) ctx_.document.reloadProjectResources();
     });
 
     lang_dropdown_ =
-        static_cast<core::UiDropdown*>(addChild(std::make_unique<core::UiDropdown>(&app_->lang_index_)));
+        static_cast<core::UiDropdown*>(addChild(std::make_unique<core::UiDropdown>(&lang_index_)));
     theme_dropdown_ =
-        static_cast<core::UiDropdown*>(addChild(std::make_unique<core::UiDropdown>(&app_->theme_index_)));
+        static_cast<core::UiDropdown*>(addChild(std::make_unique<core::UiDropdown>(&theme_index_)));
 
     gear_btn_ = static_cast<core::UiIconButton*>(addChild(std::make_unique<core::UiIconButton>(
         [this](core::Ui& ui, int gcx, int gcy, int /*gw*/, int /*gh*/) {
@@ -88,21 +90,33 @@ TopBarPanel::TopBarPanel(EditorApp* app) : app_(app) {
                 }
             }
         })));
-    gear_btn_->setOnClick([this]() { app_->openSettings(); });
+    gear_btn_->setOnClick([this]() { ctx_.dialogs.openSettings(); });
 
     shot_btn_ = static_cast<core::UiButton*>(addChild(std::make_unique<core::UiButton>("")));
-    shot_btn_->setOnClick([this]() { app_->pending_screenshot_ = "screenshot.png"; });
+    shot_btn_->setOnClick([this]() { ctx_.view.pending_screenshot_ = "screenshot.png"; });
     about_btn_ = static_cast<core::UiButton*>(addChild(std::make_unique<core::UiButton>("")));
-    about_btn_->setOnClick([this]() { app_->openAboutDialog(); });
+    about_btn_->setOnClick([this]() { ctx_.dialogs.openAbout(); });
 
     fps_label_ = static_cast<core::UiLabel*>(addChild(std::make_unique<core::UiLabel>("", 12)));
 }
 
 void TopBarPanel::drawSelf(core::Ui& ui) {
-    const int w = app_->top_bar_.w;
-    ui.fill(0, 0, w, app_->top_bar_.h, theme::palette().bar_bg);
-    ui.fill(0, app_->top_bar_.h - 1, w, 1, theme::palette().panel_border);
-    ui.blockRect(0, 0, w, app_->top_bar_.h);
+    // 下拉框只改索引，真正的语言/主题切换在这里统一完成。
+    const int lang_count_all = languageCount();
+    if (lang_index_ < 0 || lang_index_ >= lang_count_all) {
+        lang_index_ = currentLanguageIndex();
+    } else {
+        const Lang target = languageId(lang_index_);
+        if (target != language()) {
+            setLanguage(target);
+            ctx_.preferences.applyLanguage();
+        }
+    }
+    if (theme_index_ != theme::currentIndex()) theme::setIndex(theme_index_);
+    const int w = ctx_.layout.top_bar_.w;
+    ui.fill(0, 0, w, ctx_.layout.top_bar_.h, theme::palette().bar_bg);
+    ui.fill(0, ctx_.layout.top_bar_.h - 1, w, 1, theme::palette().panel_border);
+    ui.blockRect(0, 0, w, ctx_.layout.top_bar_.h);
 
     const char* title = tr(Str::AppTitle);
     const int title_x = 56;
@@ -121,10 +135,10 @@ void TopBarPanel::drawSelf(core::Ui& ui) {
 
     const int subtitle_x = badge_right + 14;
     std::string subtitle = tr(Str::AppSubtitle);
-    if (!app_->project_.maps().empty()) {
+    if (!ctx_.document.project_.maps().empty()) {
         const int active = std::max(
-            0, std::min(app_->project_.activeMap(), static_cast<int>(app_->project_.maps().size()) - 1));
-        subtitle = app_->project_.name() + " / " + app_->project_.maps()[static_cast<size_t>(active)].name;
+            0, std::min(ctx_.document.project_.activeMap(), static_cast<int>(ctx_.document.project_.maps().size()) - 1));
+        subtitle = ctx_.document.project_.name() + " / " + ctx_.document.project_.maps()[static_cast<size_t>(active)].name;
     }
     const int subtitle_max_w = 360;
     const int subtitle_w = std::min(ui.textWidth(subtitle.c_str(), 12, false), subtitle_max_w);
@@ -134,71 +148,71 @@ void TopBarPanel::drawSelf(core::Ui& ui) {
 
     const int file_menu_w = std::max(52, ui.textWidth(tr(Str::MenuFile), 12) + 26);
     const int file_menu_x = subtitle_x + subtitle_w + 14;
-    app_->file_menu_items_[0] = tr(Str::MenuNewProject);
-    app_->file_menu_items_[1] = tr(Str::ButtonLoad);
-    app_->file_menu_items_[2] = tr(Str::ButtonSave);
-    app_->file_menu_items_[3] = tr(Str::MenuSaveAs);
+    file_menu_items_[0] = tr(Str::MenuNewProject);
+    file_menu_items_[1] = tr(Str::ButtonLoad);
+    file_menu_items_[2] = tr(Str::ButtonSave);
+    file_menu_items_[3] = tr(Str::MenuSaveAs);
     file_menu_->setBounds(file_menu_x, 10, file_menu_w, 26);
     file_menu_->setLabel(tr(Str::MenuFile));
-    file_menu_->setItems(app_->file_menu_items_, nullptr, 4);
+    file_menu_->setItems(file_menu_items_, nullptr, 4);
 
-    app_->edit_menu_items_[0] = tr(Str::MenuUndo);
-    app_->edit_menu_items_[1] = tr(Str::MenuRedo);
+    edit_menu_items_[0] = tr(Str::MenuUndo);
+    edit_menu_items_[1] = tr(Str::MenuRedo);
     const int edit_menu_w = std::max(52, ui.textWidth(tr(Str::MenuEdit), 12) + 26);
     const int edit_menu_x = file_menu_x + file_menu_w + 6;
     edit_menu_->setBounds(edit_menu_x, 10, edit_menu_w, 26);
     edit_menu_->setLabel(tr(Str::MenuEdit));
-    edit_menu_->setItems(app_->edit_menu_items_, nullptr, 2);
+    edit_menu_->setItems(edit_menu_items_, nullptr, 2);
 
-    app_->window_menu_items_[0] = tr(Str::ToolObject);
-    app_->window_menu_items_[1] = tr(Str::ToolTerrain);
-    app_->window_menu_items_[2] = tr(Str::ToolRegion);
-    app_->window_menu_items_[3] = tr(Str::ParamPanelTitle);
-    app_->window_menu_items_[4] = pick("材质浏览器", "Material Browser");
-    app_->window_menu_checked_[0] = app_->dock_open_[static_cast<int>(ToolMode::Object)];
-    app_->window_menu_checked_[1] = app_->dock_open_[static_cast<int>(ToolMode::Terrain)];
-    app_->window_menu_checked_[2] = app_->dock_open_[static_cast<int>(ToolMode::Region)];
-    app_->window_menu_checked_[3] = app_->dock_open_[3];
-    app_->window_menu_checked_[4] = app_->dock_open_[4];
+    window_menu_items_[0] = tr(Str::ToolObject);
+    window_menu_items_[1] = tr(Str::ToolTerrain);
+    window_menu_items_[2] = tr(Str::ToolRegion);
+    window_menu_items_[3] = tr(Str::ParamPanelTitle);
+    window_menu_items_[4] = pick("材质浏览器", "Material Browser");
+    window_menu_checked_[0] = ctx_.dock.dock_open_[static_cast<int>(ToolMode::Object)];
+    window_menu_checked_[1] = ctx_.dock.dock_open_[static_cast<int>(ToolMode::Terrain)];
+    window_menu_checked_[2] = ctx_.dock.dock_open_[static_cast<int>(ToolMode::Region)];
+    window_menu_checked_[3] = ctx_.dock.dock_open_[3];
+    window_menu_checked_[4] = ctx_.dock.dock_open_[4];
     const int menu_w = std::max(52, ui.textWidth(tr(Str::MenuWindow), 12) + 26);
     const int menu_x = edit_menu_x + edit_menu_w + 6;
     window_menu_->setBounds(menu_x, 10, menu_w, 26);
     window_menu_->setLabel(tr(Str::MenuWindow));
-    window_menu_->setItems(app_->window_menu_items_, app_->window_menu_checked_, 5);
+    window_menu_->setItems(window_menu_items_, window_menu_checked_, 5);
 
-    app_->package_menu_items_[0] = tr(Str::MenuPackageProject);
-    app_->package_menu_items_[1] = tr(Str::ReloadProjectResources);
+    package_menu_items_[0] = tr(Str::MenuPackageProject);
+    package_menu_items_[1] = tr(Str::ReloadProjectResources);
     const int package_menu_w = std::max(52, ui.textWidth(tr(Str::MenuPackage), 12) + 26);
     const int package_menu_x = menu_x + menu_w + 6;
     package_menu_->setBounds(package_menu_x, 10, package_menu_w, 26);
     package_menu_->setLabel(tr(Str::MenuPackage));
-    package_menu_->setItems(app_->package_menu_items_, nullptr, 2);
+    package_menu_->setItems(package_menu_items_, nullptr, 2);
 
     const int lang_count = languageCount();
-    if (static_cast<int>(app_->lang_items_.size()) != lang_count) {
-        app_->lang_items_.clear();
-        app_->lang_items_.reserve(static_cast<size_t>(std::max(0, lang_count)));
-        for (int i = 0; i < lang_count; ++i) app_->lang_items_.push_back(languageName(i));
+    if (static_cast<int>(lang_items_.size()) != lang_count) {
+        lang_items_.clear();
+        lang_items_.reserve(static_cast<size_t>(std::max(0, lang_count)));
+        for (int i = 0; i < lang_count; ++i) lang_items_.push_back(languageName(i));
     }
     int bx = w - 16;
     int lang_w = 88;
-    for (const char* label : app_->lang_items_) {
+    for (const char* label : lang_items_) {
         lang_w = std::max(lang_w, ui.textWidth(label, 12) + 32);
     }
-    if (app_->lang_index_ < 0 || app_->lang_index_ >= lang_count) app_->lang_index_ = currentLanguageIndex();
+    if (lang_index_ < 0 || lang_index_ >= lang_count) lang_index_ = currentLanguageIndex();
     bx -= lang_w;
     lang_dropdown_->setBounds(bx, 10, lang_w, 26);
-    lang_dropdown_->setRawItems(app_->lang_items_.data(), lang_count);
-    lang_dropdown_->setSelected(&app_->lang_index_);
+    lang_dropdown_->setRawItems(lang_items_.data(), lang_count);
+    lang_dropdown_->setSelected(&lang_index_);
     bx -= 8;
 
-    app_->theme_items_.resize(static_cast<size_t>(theme::count()));
-    for (int i = 0; i < theme::count(); ++i) app_->theme_items_[static_cast<size_t>(i)] = theme::name(i);
+    theme_items_.resize(static_cast<size_t>(theme::count()));
+    for (int i = 0; i < theme::count(); ++i) theme_items_[static_cast<size_t>(i)] = theme::name(i);
     int theme_w = 88;
     bx -= theme_w;
     theme_dropdown_->setBounds(bx, 10, theme_w, 26);
-    theme_dropdown_->setRawItems(app_->theme_items_.data(), static_cast<int>(app_->theme_items_.size()));
-    theme_dropdown_->setSelected(&app_->theme_index_);
+    theme_dropdown_->setRawItems(theme_items_.data(), static_cast<int>(theme_items_.size()));
+    theme_dropdown_->setSelected(&theme_index_);
     bx -= 8;
 
     const int gear_w = 32;
@@ -218,8 +232,8 @@ void TopBarPanel::drawSelf(core::Ui& ui) {
         bx -= 8;
     }
 
-    const double render_fps = (app_->render_ms_ > 0.01f) ? 1000.0 / static_cast<double>(app_->render_ms_) : 0.0;
-    std::string fps_text = formatString(tr(Str::TopFps), static_cast<double>(app_->fps_), render_fps);
+    const double render_fps = (ctx_.view.render_ms_ > 0.01f) ? 1000.0 / static_cast<double>(ctx_.view.render_ms_) : 0.0;
+    std::string fps_text = formatString(tr(Str::TopFps), static_cast<double>(ctx_.stats.fps_), render_fps);
     const int fps_w = ui.textWidth(fps_text.c_str(), 12);
     fps_label_->setBounds(bx - fps_w - 10, 18, fps_w + 10, 0);
     fps_label_->setText(fps_text);

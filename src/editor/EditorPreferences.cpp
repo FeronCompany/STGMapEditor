@@ -1,4 +1,4 @@
-#include "app/EditorApp.h"
+#include "editor/EditorContext.h"
 
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
@@ -16,6 +16,7 @@
 #include <system_error>
 
 #include "diagnostics/Log.h"
+#include "ui/Theme.h"
 
 namespace cec {
 namespace editor {
@@ -87,12 +88,12 @@ bool parseColorValue(const std::string& text, core::Vec3* out_color) {
 }  // namespace detail_editorsettings
 using namespace detail_editorsettings;
 
-core::GraphicsSettings EditorApp::effectiveGraphics() const {
+core::GraphicsSettings EditorPreferences::effectiveGraphics() const {
     auto value = graphics_;
-    if (options_.antialias == 0) value.aa = core::AntiAliasing::Off;
-    else if (options_.antialias > 0 && value.aa == core::AntiAliasing::Off) value.aa = core::AntiAliasing::Msaa4;
-    if (options_.target_fps >= 0.0f) value.fps_limit = static_cast<int>(std::min(360.0f, options_.target_fps));
-    if (options_.bench_seconds > 0.0f) {
+    if (ctx_->options.antialias == 0) value.aa = core::AntiAliasing::Off;
+    else if (ctx_->options.antialias > 0 && value.aa == core::AntiAliasing::Off) value.aa = core::AntiAliasing::Msaa4;
+    if (ctx_->options.target_fps >= 0.0f) value.fps_limit = static_cast<int>(std::min(360.0f, ctx_->options.target_fps));
+    if (ctx_->options.bench_seconds > 0.0f) {
         value.vsync = false;
         value.fps_limit = 0;
     }
@@ -100,14 +101,14 @@ core::GraphicsSettings EditorApp::effectiveGraphics() const {
     return value;
 }
 
-void EditorApp::setAntialiasEnabled(bool enabled) {
-    options_.antialias = -1;
+void EditorPreferences::setAntialiasEnabled(bool enabled) {
+    ctx_->options.antialias = -1;
     if (!enabled) graphics_.aa = core::AntiAliasing::Off;
     else if (graphics_.aa == core::AntiAliasing::Off) graphics_.aa = core::AntiAliasing::Msaa4;
     saveSettings();
 }
 
-void EditorApp::loadSettings() {
+void EditorPreferences::loadSettings() {
     std::ifstream in(settingsFilePath());
     if (!in.is_open()) in.open(legacySettingsFilePath());
     if (!in.is_open()) return;
@@ -225,7 +226,7 @@ void EditorApp::loadSettings() {
     settings_ = s;
 }
 
-void EditorApp::saveSettings() const {
+void EditorPreferences::saveSettings() const {
     const std::filesystem::path path = settingsFilePath();
     std::error_code ec;
     std::filesystem::create_directories(path.parent_path(), ec);
@@ -238,50 +239,50 @@ void EditorApp::saveSettings() const {
     out << "maximized " << (window_maximized_ ? 1 : 0) << "\n";
     out << "window_width " << window_normal_width_ << "\n";
     out << "window_height " << window_normal_height_ << "\n";
-    out << "tool " << static_cast<int>(tool_) << "\n";
-    out << "object_category " << static_cast<int>(object_category_) << "\n";
-    out << "primitives_geometry_expanded " << (basic_geometry_expanded_ ? 1 : 0) << "\n";
-    out << "primitives_physics_expanded " << (basic_physics_expanded_ ? 1 : 0) << "\n";
+    out << "tool " << static_cast<int>(ctx_->tool.tool_) << "\n";
+    out << "object_category " << static_cast<int>(ctx_->tool.object_category_) << "\n";
+    out << "primitives_geometry_expanded " << (settings_.primitives_geometry_expanded ? 1 : 0) << "\n";
+    out << "primitives_physics_expanded " << (settings_.primitives_physics_expanded ? 1 : 0) << "\n";
     out << "lang " << std::quoted(languageCode(language())) << "\n";
-    out << "show_regions " << (show_regions_ ? 1 : 0) << "\n";
-    out << "show_contours " << (show_contours_ ? 1 : 0) << "\n";
-    out << "show_light_gizmos " << (show_light_gizmos_ ? 1 : 0) << "\n";
-    out << "show_colliders " << (show_colliders_ ? 1 : 0) << "\n";
-    out << "show_object_outlines " << (show_object_outlines_ ? 1 : 0) << "\n";
-    out << "param_panel_open " << (dock_open_[3] ? 1 : 0) << "\n";
+    out << "show_regions " << (ctx_->view.show_regions_ ? 1 : 0) << "\n";
+    out << "show_contours " << (ctx_->view.show_contours_ ? 1 : 0) << "\n";
+    out << "show_light_gizmos " << (ctx_->view.show_light_gizmos_ ? 1 : 0) << "\n";
+    out << "show_colliders " << (ctx_->view.show_colliders_ ? 1 : 0) << "\n";
+    out << "show_object_outlines " << (ctx_->view.show_object_outlines_ ? 1 : 0) << "\n";
+    out << "param_panel_open " << (ctx_->dock.dock_open_[3] ? 1 : 0) << "\n";
     out << "material_editor_graph_ratio " << settings_.material_editor_graph_ratio << "\n";
-    out << "overview_expanded " << (scene_overview_expanded_ ? 1 : 0) << "\n";
-    out << "dock_terrain " << (dock_open_[static_cast<int>(ToolMode::Terrain)] ? 1 : 0) << "\n";
-    out << "dock_region " << (dock_open_[static_cast<int>(ToolMode::Region)] ? 1 : 0) << "\n";
-    out << "dock_object " << (dock_open_[static_cast<int>(ToolMode::Object)] ? 1 : 0) << "\n";
-    out << "dock_material_browser " << (dock_open_[4] ? 1 : 0) << "\n";
-    out << "left_panel_width " << left_panel_width_ << "\n";
-    out << "right_panel_collapsed " << (right_panel_collapsed_ ? 1 : 0) << "\n";
+    out << "overview_expanded " << (settings_.overview_expanded ? 1 : 0) << "\n";
+    out << "dock_terrain " << (ctx_->dock.dock_open_[static_cast<int>(ToolMode::Terrain)] ? 1 : 0) << "\n";
+    out << "dock_region " << (ctx_->dock.dock_open_[static_cast<int>(ToolMode::Region)] ? 1 : 0) << "\n";
+    out << "dock_object " << (ctx_->dock.dock_open_[static_cast<int>(ToolMode::Object)] ? 1 : 0) << "\n";
+    out << "dock_material_browser " << (ctx_->dock.dock_open_[4] ? 1 : 0) << "\n";
+    out << "left_panel_width " << ctx_->dock.left_panel_width_ << "\n";
+    out << "right_panel_collapsed " << (ctx_->dock.right_panel_collapsed_ ? 1 : 0) << "\n";
     out << "theme " << theme::id(theme::currentIndex()) << "\n";
-    out << "last_project " << std::quoted(project_path_) << "\n";
+    out << "last_project " << std::quoted(ctx_->document.project_path_) << "\n";
     std::string active_map_name;
-    if (!project_.maps().empty()) {
-        int active = project_.activeMap();
+    if (!ctx_->document.project_.maps().empty()) {
+        int active = ctx_->document.project_.activeMap();
         if (active < 0) active = 0;
-        if (active >= static_cast<int>(project_.maps().size())) active = static_cast<int>(project_.maps().size()) - 1;
-        active_map_name = project_.maps()[static_cast<size_t>(active)].name;
+        if (active >= static_cast<int>(ctx_->document.project_.maps().size())) active = static_cast<int>(ctx_->document.project_.maps().size()) - 1;
+        active_map_name = ctx_->document.project_.maps()[static_cast<size_t>(active)].name;
     }
     out << "last_map " << std::quoted(active_map_name) << "\n";
     out << std::setprecision(9);
-    out << "camera_x " << camera_.target.x << "\n";
-    out << "camera_y " << camera_.target.y << "\n";
-    out << "camera_z " << camera_.target.z << "\n";
-    out << "camera_distance " << camera_.distance << "\n";
-    out << "camera_yaw " << camera_.yaw << "\n";
-    out << "camera_pitch " << camera_.pitch << "\n";
-    out << "camera_speed " << camera_move_speed_ << "\n";
-    out << "class_editor_camera_speed " << class_editor_camera_speed_ << "\n";
-    out << "screen_log_lifetime " << screen_log_lifetime_ << "\n";
+    out << "camera_x " << ctx_->view.camera_.target.x << "\n";
+    out << "camera_y " << ctx_->view.camera_.target.y << "\n";
+    out << "camera_z " << ctx_->view.camera_.target.z << "\n";
+    out << "camera_distance " << ctx_->view.camera_.distance << "\n";
+    out << "camera_yaw " << ctx_->view.camera_.yaw << "\n";
+    out << "camera_pitch " << ctx_->view.camera_.pitch << "\n";
+    out << "camera_speed " << ctx_->view.camera_move_speed_ << "\n";
+    out << "class_editor_camera_speed " << ctx_->workbenches.classEditorCameraSpeed() << "\n";
+    out << "screen_log_lifetime " << ctx_->session.screen_log_lifetime_ << "\n";
     const char* color_keys[4] = {"screen_log_color_debug", "screen_log_color_info", "screen_log_color_warn",
                                  "screen_log_color_error"};
     for (int i = 0; i < 4; ++i) {
-        out << color_keys[i] << ' ' << screen_log_colors_[i].x << ' ' << screen_log_colors_[i].y << ' '
-            << screen_log_colors_[i].z << "\n";
+        out << color_keys[i] << ' ' << ctx_->session.screen_log_colors_[i].x << ' ' << ctx_->session.screen_log_colors_[i].y << ' '
+            << ctx_->session.screen_log_colors_[i].z << "\n";
     }
     for (int i = 0; i < static_cast<int>(ShortcutAction::Count); ++i) {
         const ShortcutAction action = static_cast<ShortcutAction>(i);
@@ -289,6 +290,13 @@ void EditorApp::saveSettings() const {
     }
     out.flush();
     if (out.good()) LOG_FILE_INFO("editor preferences saved to {}", path.u8string());
+}
+
+void EditorPreferences::applyLanguage() {
+    ctx_->window.setTitle(tr(Str::AppTitle));
+    ctx_->status.status_ = tr(Str::StatusReady);
+    ctx_->ui.setColorPickerRandomLabel(pick("随机取色", "Random color"));
+    LOG_FILE_INFO("language switched to {}", languageCode(language()));
 }
 
 }  // namespace editor

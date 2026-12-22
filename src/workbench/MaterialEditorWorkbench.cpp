@@ -6,7 +6,7 @@
 #include <memory>
 #include <set>
 
-#include "app/EditorApp.h"
+#include "editor/EditorContext.h"
 #include "editor/ViewportGrid.h"
 #include "i18n/I18n.h"
 #include "render/MaterialLibrary.h"
@@ -162,12 +162,12 @@ core::MaterialNode makeMaterialNode(const char* type, int id, float x, float y) 
 }  // namespace detail_material_editor
 using namespace detail_material_editor;
 
-MaterialEditorWorkbench::MaterialEditorWorkbench(EditorApp* app) : Workbench(app) {
+MaterialEditorWorkbench::MaterialEditorWorkbench(EditorContext& ctx) : Workbench(ctx) {
     preview_meshes_[0] = core::MeshBuilder::sphere(28, 18);
     preview_meshes_[1] = core::MeshBuilder::cube();
     preview_meshes_[2] = core::MeshBuilder::cylinder(64);
-    if (app_) {
-        const float saved = app_->settings_.material_editor_graph_ratio;
+    {
+        const float saved = ctx_.preferences.settings_.material_editor_graph_ratio;
         if (std::isfinite(saved)) graph_ratio_ = std::clamp(saved, 0.50f, 0.80f);
     }
 }
@@ -175,7 +175,7 @@ MaterialEditorWorkbench::MaterialEditorWorkbench(EditorApp* app) : Workbench(app
 bool MaterialEditorWorkbench::splitterHot() const {
     if (!visible) return false;
     if (resizing_splitter_) return true;
-    const core::MouseState& mouse = app_->input_.mouse;
+    const core::MouseState& mouse = ctx_.input.mouse;
     return mouse.x >= splitter_rect_.x - 2 && mouse.x < splitter_rect_.x + splitter_rect_.w + 2 &&
            mouse.y >= splitter_rect_.y && mouse.y < splitter_rect_.y + splitter_rect_.h;
 }
@@ -202,12 +202,12 @@ void MaterialEditorWorkbench::resetMaterial() {
 }
 
 int MaterialEditorWorkbench::openForMaterial(const std::string& material_id) {
-    if (!app_) return -1;
-    const core::MaterialAsset* found = app_->materials_.find(material_id);
+    
+    const core::MaterialAsset* found = ctx_.materials.materials_.find(material_id);
     if (!found) return -1;
     material_ = *found;
     material_id_ = material_.id;
-    read_only_ = app_->materials_.isReadOnly(material_id_);
+    read_only_ = ctx_.materials.materials_.isReadOnly(material_id_);
     dirty_ = false;
     selected_node_ = -1;
     drag_node_ = -1;
@@ -236,9 +236,9 @@ int MaterialEditorWorkbench::openForMaterial(const std::string& material_id) {
 void MaterialEditorWorkbench::persistMaterialData() {
     if (read_only_ || material_id_.rfind("project:", 0) != 0) return;
     if (material_id_.empty()) return;
-    const std::string resource_dir = app_ ? app_->materialResourceDir() : std::string();
+    const std::string resource_dir = ctx_.materials.materialResourceDir();
     if (resource_dir.empty()) return;
-    if (app_->materials_.saveProjectMaterial(material_, resource_dir) == 0) dirty_ = false;
+    if (ctx_.materials.materials_.saveProjectMaterial(material_, resource_dir) == 0) dirty_ = false;
 }
 
 int MaterialEditorWorkbench::nextNodeId() const {
@@ -258,9 +258,9 @@ void MaterialEditorWorkbench::commitMaterial(bool save_file) {
     std::string error;
     if (core::generateMaterialPixelShader(material_, &error).empty()) compile_error_ = error;
     if (save_file && !read_only_ && material_id_.rfind("project:", 0) == 0) {
-        const std::string resource_dir = app_ ? app_->materialResourceDir() : std::string();
+        const std::string resource_dir = ctx_.materials.materialResourceDir();
         if (!resource_dir.empty() &&
-            app_->materials_.saveProjectMaterial(material_, resource_dir) == 0) {
+            ctx_.materials.materials_.saveProjectMaterial(material_, resource_dir) == 0) {
             dirty_ = false;
             status_text_ = pick("已保存", "Saved");
         } else {
@@ -280,7 +280,7 @@ void MaterialEditorWorkbench::addNodeOfType(const char* type) {
 }
 
 void MaterialEditorWorkbench::layoutWorkbench(int width, int height) {
-    const int top_h = (app_ && app_->top_bar_.h > 0) ? app_->top_bar_.h : 46;
+    const int top_h = (ctx_.layout.top_bar_.h > 0) ? ctx_.layout.top_bar_.h : 46;
     const int header_h = 46;
     header_rect_ = WorkbenchRect{0, top_h, width, header_h};
     const int body_y = top_h + header_h;
@@ -308,22 +308,22 @@ void MaterialEditorWorkbench::layoutWorkbench(int width, int height) {
 
 void MaterialEditorWorkbench::handleInput() {
     if (!visible || material_id_.empty()) return;
-    const core::InputState& input = app_->input_;
+    const core::InputState& input = ctx_.input;
     const core::MouseState& mouse = input.mouse;
-    const bool typing = app_->ui_.isEditingText();
-    if (!typing && app_->shortcuts_.pressed(ShortcutAction::BackToMainWorkbench, input)) {
-        if (app_->ui_.popupOpen()) {
-            app_->ui_.closePopup();
-            app_->ui_.cancelEditing();
+    const bool typing = ctx_.ui.isEditingText();
+    if (!typing && ctx_.preferences.shortcuts_.pressed(ShortcutAction::BackToMainWorkbench, input)) {
+        if (ctx_.ui.popupOpen()) {
+            ctx_.ui.closePopup();
+            ctx_.ui.cancelEditing();
             return;
         }
         persistMaterialData();
         viewport_camera_.reset();
-        app_->returnToMainWorkbench();
+        ctx_.workbenches.returnToMainWorkbench();
         return;
     }
     if (typing) return;
-    const bool over_popup = app_->ui_.popupOpen() && app_->ui_.popupContains(mouse.x, mouse.y);
+    const bool over_popup = ctx_.ui.popupOpen() && ctx_.ui.popupContains(mouse.x, mouse.y);
     const bool over_splitter = !over_popup && mouse.x >= splitter_rect_.x - 2 &&
                                mouse.x < splitter_rect_.x + splitter_rect_.w + 2 &&
                                mouse.y >= splitter_rect_.y && mouse.y < splitter_rect_.y + splitter_rect_.h;
@@ -332,24 +332,24 @@ void MaterialEditorWorkbench::handleInput() {
     if (!mouse.left) resizing_splitter_ = false;
     if (resizing_splitter_) {
         const int margin = 8;
-        const int avail_w = std::max(200, app_->window_.width() - margin * 2);
+        const int avail_w = std::max(200, ctx_.window.width() - margin * 2);
         const int left_w = std::max(0, mouse.x - margin);
         const float ratio = static_cast<float>(avail_w - left_w - margin) / static_cast<float>(avail_w);
         const float clamped = std::clamp(ratio, 0.50f, 0.80f);
         if (std::fabs(clamped - graph_ratio_) > 1e-4f) {
             graph_ratio_ = clamped;
-            app_->settings_.material_editor_graph_ratio = graph_ratio_;
-            layoutWorkbench(app_->window_.width(), app_->bottom_bar_.y);
+            ctx_.preferences.settings_.material_editor_graph_ratio = graph_ratio_;
+            layoutWorkbench(ctx_.window.width(), ctx_.layout.bottom_bar_.y);
         }
     } else if (was_resizing) {
-        app_->saveSettings();
+        ctx_.preferences.saveSettings();
     }
     const bool inside_viewport = !over_popup && !resizing_splitter_ && mouse.x >= viewport_rect_.x &&
                                  mouse.y >= viewport_rect_.y && mouse.x < viewport_rect_.x + viewport_rect_.w &&
                                  mouse.y < viewport_rect_.y + viewport_rect_.h;
     ViewportCameraControl control;
     control.pointer_in_viewport = inside_viewport;
-    control.allow_keyboard = inside_viewport && !app_->ui_.popupOpen();
+    control.allow_keyboard = inside_viewport && !ctx_.ui.popupOpen();
     control.dt = input.delta_time;
     control.speed = 0.6f;
     viewport_camera_.update(preview_camera_, input, control);
@@ -377,8 +377,8 @@ void MaterialEditorWorkbench::renderViewport() {
     env.graphics = gfx;
     env.mode = core::RenderMode::Lit;
     env.eye = preview_camera_.position();
-    env.material_library = &app_->materials_;
-    env.asset_root = app_->world_.asset_root;
+    env.material_library = &ctx_.materials.materials_;
+    env.asset_root = ctx_.document.world_.asset_root;
     env.sun.enabled = true;
     env.sun.direction = core::normalize(core::Vec3(-0.45f, -0.85f, -0.35f));
     env.sun.color = core::Vec3(1.0f, 0.98f, 0.95f);
@@ -399,7 +399,7 @@ void MaterialEditorWorkbench::renderViewport() {
     env.debug_light = -1;
     preview_rasterizer_.begin(preview_frame_, env, preview_camera_.view(), preview_camera_.projection());
     drawInfiniteViewportGrid(preview_rasterizer_, preview_camera_);
-    const std::string preview_id = app_->materials_.find(material_.id) ? material_.id : material_id_;
+    const std::string preview_id = ctx_.materials.materials_.find(material_.id) ? material_.id : material_id_;
     core::MeshInstance inst;
     inst.position = core::Vec3(0.0f, 0.85f, 0.0f);
     inst.scale = core::Vec3(1.6f);
@@ -408,9 +408,9 @@ void MaterialEditorWorkbench::renderViewport() {
     preview_rasterizer_.drawInstancedMesh(preview_meshes_[std::clamp(preview_shape_, 0, 2)],
                                            std::vector<core::MeshInstance>{inst});
     preview_rasterizer_.end();
-    unsigned char* surface = app_->window_.surface();
-    const int surface_w = app_->window_.width();
-    const int surface_h = app_->window_.height();
+    unsigned char* surface = ctx_.window.surface();
+    const int surface_w = ctx_.window.width();
+    const int surface_h = ctx_.window.height();
     const bool gpu_canvas = preview_rasterizer_.usingGpu();
     if (!gpu_canvas || !preview_rasterizer_.copyGpuCanvasTo(surface, surface_w, surface_h, viewport_rect_.x,
                                                             viewport_rect_.y)) {
@@ -443,12 +443,12 @@ void MaterialEditorWorkbench::drawHeader(core::Ui& ui) {
             11, false, std::max(100, r.w - 260));
     const std::string back_label =
         std::string(tr(Str::WorkbenchClassEditorBack)) + "  [" +
-        app_->shortcuts_.get(ShortcutAction::BackToMainWorkbench).toString() + "]";
+        ctx_.preferences.shortcuts_.get(ShortcutAction::BackToMainWorkbench).toString() + "]";
     const int bw = std::max(150, ui.textWidth(back_label.c_str(), 13) + 28);
     if (ui.button(kIdBack, r.x + r.w - bw - 12, r.y + (r.h - 28) / 2, bw, 28, back_label.c_str(), false)) {
         persistMaterialData();
         viewport_camera_.reset();
-        app_->returnToMainWorkbench();
+        ctx_.workbenches.returnToMainWorkbench();
     }
 }
 
@@ -468,11 +468,11 @@ void MaterialEditorWorkbench::drawProperties(core::Ui& ui) {
             if (!name_edit_.empty() && name_edit_ != material_.name) {
                 const std::string old_id = material_id_;
                 const std::string new_id = "project:" + name_edit_;
-                if (app_->materials_.renameProjectMaterial(material_.name, name_edit_, app_->materialResourceDir()) == 0) {
+                if (ctx_.materials.materials_.renameProjectMaterial(material_.name, name_edit_, ctx_.materials.materialResourceDir()) == 0) {
                     material_.name = name_edit_;
                     material_.id = new_id;
                     material_id_ = new_id;
-                    app_->renameMaterialReferences(old_id, new_id);
+                    ctx_.materials.renameMaterialReferences(old_id, new_id);
                     commitMaterial(true);
                 } else {
                     name_edit_ = material_.name;
@@ -532,8 +532,8 @@ void MaterialEditorWorkbench::drawProperties(core::Ui& ui) {
         cy += 30;
     } else {
         if (ui.button(kIdCopyBuiltin, cx, cy, cw, 26, pick("复制为项目材质", "Duplicate as Project Material"), false)) {
-            const std::string new_id = app_->duplicateMaterialToProject(material_id_);
-            if (!new_id.empty()) app_->openMaterialEditor(new_id);
+            const std::string new_id = ctx_.materials.duplicateMaterialToProject(material_id_);
+            if (!new_id.empty()) ctx_.workbenches.openMaterialEditor(new_id);
             return;
         }
         cy += 32;
@@ -736,9 +736,9 @@ void MaterialEditorWorkbench::drawNodeGraph(core::Ui& ui) {
         return;
     }
 
-    const core::MouseState& mouse = app_->input_.mouse;
+    const core::MouseState& mouse = ctx_.input.mouse;
     const bool over_canvas = mouse.x >= canvas_x && mouse.y >= canvas_y && mouse.x < canvas_x + canvas_w &&
-                             mouse.y < canvas_y + canvas_h && !app_->ui_.popupOpen();
+                             mouse.y < canvas_y + canvas_h && !ctx_.ui.popupOpen();
     if (over_canvas && mouse.wheel != 0) {
         zoom_ = std::clamp(zoom_ + static_cast<float>(mouse.wheel) * 0.1f, 0.6f, 1.8f);
     }
@@ -1472,8 +1472,8 @@ void MaterialEditorWorkbench::drawViewportOverlay(core::Ui& ui) {
 
 void MaterialEditorWorkbench::drawSelf(core::Ui& ui) {
     if (material_id_.empty()) return;
-    const int screen_w = app_->window_.width();
-    const int screen_h = app_->window_.height();
+    const int screen_w = ctx_.window.width();
+    const int screen_h = ctx_.window.height();
     const int body_y = header_rect_.y + header_rect_.h;
     const int vp_left = viewport_rect_.x;
     const int vp_right = viewport_rect_.x + viewport_rect_.w;
@@ -1489,7 +1489,7 @@ void MaterialEditorWorkbench::drawSelf(core::Ui& ui) {
     drawProperties(ui);
     drawNodeGraph(ui);
     drawViewportOverlay(ui);
-    const core::MouseState& mouse = app_->input_.mouse;
+    const core::MouseState& mouse = ctx_.input.mouse;
     const bool splitter_hot = resizing_splitter_ ||
                               (mouse.x >= splitter_rect_.x - 2 && mouse.x < splitter_rect_.x + splitter_rect_.w + 2 &&
                                mouse.y >= splitter_rect_.y && mouse.y < splitter_rect_.y + splitter_rect_.h);

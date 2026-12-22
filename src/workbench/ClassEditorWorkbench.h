@@ -20,13 +20,15 @@ class Component;
 }  // namespace core
 namespace editor {
 
+struct EditorContext;
+struct ClassEditorSnapshot;
+
 // 类编辑器工作台：编辑类的默认参数与组件父子层级，并在独立视口中可视化类成员（网格体、碰撞体等）。
 // 当前由 Actor 参数面板入口打开，以选中 Actor 的类型与组件层级作为类模版；
 // 后续开放给脚本的其它类可以复用同一工作台，只需换用对应的类模版来源。
 class ClassEditorWorkbench : public Workbench {
-    friend class EditorApp;
 public:
-    explicit ClassEditorWorkbench(EditorApp* app);
+    explicit ClassEditorWorkbench(EditorContext& ctx);
     ~ClassEditorWorkbench() override;
 
     WorkbenchKind kind() const override { return WorkbenchKind::ClassEditor; }
@@ -36,6 +38,13 @@ public:
     int openForActor(const core::Actor& actor);
     // 清理当前类模板（项目模块/脚本重载前调用）。
     void resetTemplate();
+    // 记录/恢复类编辑器快照状态（供共享撤销栈使用）。
+    bool captureClassEditorSnapshot(ClassEditorSnapshot* out) const;
+    bool restoreClassEditorSnapshot(const ClassEditorSnapshot& snapshot);
+    float classEditorCameraSpeed() const { return class_editor_camera_speed_; }
+    void setClassEditorCameraSpeed(float speed) { class_editor_camera_speed_ = speed; }
+    // 将类模板与覆盖参数持久化到项目（无当前类模板时为空操作）。
+    void persistData() { persistClassData(); }
     // 按窗口尺寸计算工作台内部区域：标题条、组件视图、基本参数面板、预览视口与组件参数面板。
     void layoutWorkbench(int width, int height) override;
     // 处理类编辑器输入：返回主工作台快捷键、预览视口相机的旋转/平移/缩放。
@@ -133,6 +142,7 @@ private:
     void drawComponentTransformGizmo();
 
     std::shared_ptr<core::Actor> template_actor_;
+    float class_editor_camera_speed_ = 1.0f;
     core::FrameBuffer preview_frame_;
     core::Rasterizer preview_rasterizer_;
     core::OrbitCamera preview_camera_;

@@ -8,18 +8,18 @@
 namespace cec {
 namespace editor {
 
-class EditorApp;
+struct EditorContext;
 
 // 地形面板（对象化控件树）：标题、雕刻模式按钮、笔刷滑块、操作按钮、显示开关与状态文本。
 class TerrainSectionPanel : public core::UiNode {
 public:
-    explicit TerrainSectionPanel(EditorApp* app);
+    explicit TerrainSectionPanel(EditorContext& ctx);
 
 protected:
     void drawSelf(core::Ui& ui) override;
 
 private:
-    EditorApp* app_ = nullptr;
+    EditorContext& ctx_;
     core::UiHeader* header_ = nullptr;
     core::UiButton* sculpt_buttons_[5] = {};
     core::UiSlider* radius_slider_ = nullptr;

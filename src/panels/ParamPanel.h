@@ -17,7 +17,7 @@ class ColliderComponent;
 }  // namespace core
 namespace editor {
 
-class EditorApp;
+struct EditorContext;
 class LightSectionPanel;
 
 // 独立“参数面板”：统一承载各类参数的子面板（选中物体属性、物理、区域属性），
@@ -25,7 +25,7 @@ class LightSectionPanel;
 // 选中 Actor 后，组件参数按对象所属类的组件层级递归展开。
 class ParamPanel : public core::UiNode {
 public:
-    explicit ParamPanel(EditorApp* app);
+    explicit ParamPanel(EditorContext& ctx);
 
 protected:
     void drawSelf(core::Ui& ui) override;
@@ -59,7 +59,7 @@ private:
     void drawComponentTree(core::Ui& ui, core::Actor* actor, int cx, int& cy, int cw, int scroll_top,
                            int panel_bottom);
 
-    EditorApp* app_ = nullptr;
+    EditorContext& ctx_;
     LightSectionPanel* light_panel_ = nullptr;
     core::UiLabel* empty_hint_ = nullptr;
 

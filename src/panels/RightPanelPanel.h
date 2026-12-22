@@ -1,6 +1,7 @@
 #pragma once
 
 #include <string>
+#include <vector>
 
 #include "math/Math.h"
 #include "ui/UiNode.h"
@@ -8,12 +9,12 @@
 namespace cec {
 namespace editor {
 
-class EditorApp;
+struct EditorContext;
 
 // 右侧栏面板（对象化控件树）：项目地图选择、场景概览、实体与行政区列表、操作提示。
 class RightPanelPanel : public core::UiNode {
 public:
-    explicit RightPanelPanel(EditorApp* app);
+    explicit RightPanelPanel(EditorContext& ctx);
 
 protected:
     void drawSelf(core::Ui& ui) override;
@@ -22,7 +23,10 @@ private:
     static constexpr int kMaxEntityRows = 64;
     static constexpr int kMaxRegionRows = 32;
 
-    EditorApp* app_ = nullptr;
+    EditorContext& ctx_;
+    std::vector<std::string> map_label_storage_;
+    std::vector<const char*> map_label_ptrs_;
+    int map_selector_index_ = 0;
 
     core::UiNode* content_group_ = nullptr;
     core::UiNode* overview_group_ = nullptr;

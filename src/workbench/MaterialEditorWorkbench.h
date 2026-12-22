@@ -13,14 +13,13 @@
 namespace cec {
 namespace editor {
 
-class EditorApp;
+struct EditorContext;
 
 // 材质编辑器工作台：左侧材质属性、右上预览视口（无限灰白网格 + 预览网格体）、
 // 右下节点连线图；项目材质可编辑并落盘，内置材质只读（可复制为项目材质）。
 class MaterialEditorWorkbench : public Workbench {
-    friend class EditorApp;
 public:
-    explicit MaterialEditorWorkbench(EditorApp* app);
+    explicit MaterialEditorWorkbench(EditorContext& ctx);
     ~MaterialEditorWorkbench() override;
 
     WorkbenchKind kind() const override { return WorkbenchKind::MaterialEditor; }

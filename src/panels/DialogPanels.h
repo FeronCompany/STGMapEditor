@@ -1,25 +1,37 @@
 #pragma once
 
+#include <filesystem>
 #include <string>
+#include <utility>
 #include <vector>
 
+#include "editor/EditorPorts.h"
 #include "ui/UiNode.h"
 
 namespace cec {
 namespace editor {
 
-class EditorApp;
+struct EditorContext;
 
 // 确认删除对话框（对象化控件树）。
 class ConfirmDialogPanel : public core::UiModalPanel {
 public:
-    explicit ConfirmDialogPanel(EditorApp* app);
+    explicit ConfirmDialogPanel(EditorContext& ctx);
+
+    // 设置本次确认请求并重置递归删除勾选。
+    void open(ConfirmRequest request);
+    // 清空当前请求。
+    void close();
+    // 处理确认框键盘输入（ESC 取消 / ENTER 确认）。
+    void handleModalInput();
 
 protected:
     void drawSelf(core::Ui& ui) override;
 
 private:
-    EditorApp* app_ = nullptr;
+    EditorContext& ctx_;
+    ConfirmRequest request_;
+    bool recursive_ = false;
     core::UiLabel* title_label_ = nullptr;
     core::UiLabel* message_label_ = nullptr;
     core::UiLabel* hint_label_ = nullptr;
@@ -31,13 +43,19 @@ private:
 // 读取失败错误对话框（对象化控件树）。
 class ErrorDialogPanel : public core::UiModalPanel {
 public:
-    explicit ErrorDialogPanel(EditorApp* app);
+    explicit ErrorDialogPanel(EditorContext& ctx);
+
+    // 设置错误路径与原因。
+    void open(const std::string& path, const std::string& reason);
+    void handleModalInput();
 
 protected:
     void drawSelf(core::Ui& ui) override;
 
 private:
-    EditorApp* app_ = nullptr;
+    EditorContext& ctx_;
+    std::string path_;
+    std::string reason_;
     core::UiLabel* title_label_ = nullptr;
     core::UiLabel* path_label_ = nullptr;
     core::UiLabel* hint_label_ = nullptr;
@@ -48,13 +66,14 @@ private:
 // 关于对话框（对象化控件树）。
 class AboutDialogPanel : public core::UiModalPanel {
 public:
-    explicit AboutDialogPanel(EditorApp* app);
+    explicit AboutDialogPanel(EditorContext& ctx);
+    void handleModalInput();
 
 protected:
     void drawSelf(core::Ui& ui) override;
 
 private:
-    EditorApp* app_ = nullptr;
+    EditorContext& ctx_;
     core::UiPaint* logo_paint_ = nullptr;
     core::UiLabel* title_label_ = nullptr;
     core::UiSeparator* sep_ = nullptr;
@@ -69,7 +88,12 @@ private:
 // 设置对话框（对象化控件树）：左侧页面列表 + 常规/快捷键页 + 底栏按钮。
 class SettingsDialogPanel : public core::UiModalPanel {
 public:
-    explicit SettingsDialogPanel(EditorApp* app);
+    explicit SettingsDialogPanel(EditorContext& ctx);
+
+    // 打开时回到第一页并重置滚动与按键捕获状态。
+    void open();
+    void close();
+    void handleModalInput();
 
 protected:
     void drawSelf(core::Ui& ui) override;
@@ -77,7 +101,13 @@ protected:
 private:
     static constexpr int kMaxActions = 20;
 
-    EditorApp* app_ = nullptr;
+    EditorContext& ctx_;
+    int settings_page_ = 0;
+    int capture_action_ = -1;
+    int axis_mode_index_ = 0;
+    int default_map_index_ = 0;
+    float settings_nav_scroll_ = 0.0f;
+    float settings_shortcut_scroll_ = 0.0f;
     core::UiLabel* title_label_ = nullptr;
     core::UiSeparator* sep_ = nullptr;
     core::UiButton* nav_btns_[5] = {};
@@ -117,7 +147,15 @@ private:
 // 项目文件对话框（对象化控件树）：保存/读取共用的目录与文件浏览器。
 class ProjectDialogPanel : public core::UiModalPanel {
 public:
-    explicit ProjectDialogPanel(EditorApp* app);
+    explicit ProjectDialogPanel(EditorContext& ctx);
+
+    // 以给定模式、初始目录与默认项目名打开对话框。
+    void open(ProjectDialogMode mode, const std::filesystem::path& initial_dir, const std::string& default_name);
+    // 重新枚举当前目录条目。
+    void refreshEntries();
+    // 确认当前选择（保存到目录或加载选中项目）。
+    void confirm();
+    void handleModalInput();
 
 protected:
     void drawSelf(core::Ui& ui) override;
@@ -125,7 +163,14 @@ protected:
 private:
     static constexpr int kMaxRows = 64;
 
-    EditorApp* app_ = nullptr;
+    EditorContext& ctx_;
+    ProjectDialogMode mode_ = ProjectDialogMode::None;
+    std::filesystem::path dir_;
+    std::vector<std::pair<std::string, bool>> entries_;
+    int selected_ = -1;
+    float scroll_ = 0.0f;
+    std::string name_;
+    std::string path_input_;
     core::UiLabel* title_label_ = nullptr;
     core::UiSeparator* sep_ = nullptr;
     core::UiButton* thispc_btn_ = nullptr;

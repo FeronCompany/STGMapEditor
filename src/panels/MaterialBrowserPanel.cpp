@@ -6,7 +6,7 @@
 #include <fstream>
 #include <memory>
 
-#include "app/EditorApp.h"
+#include "editor/EditorContext.h"
 #include "editor/ProjectModule.h"
 #include "i18n/I18n.h"
 #include "render/MaterialLibrary.h"
@@ -101,12 +101,12 @@ std::string propertyKindLabel(core::MaterialNodePropertyKind kind) {
 }  // namespace detail_material_browser
 using namespace detail_material_browser;
 
-MaterialBrowserPanel::MaterialBrowserPanel(EditorApp* app) : app_(app) {}
+MaterialBrowserPanel::MaterialBrowserPanel(EditorContext& ctx) : ctx_(ctx) {}
 
 void MaterialBrowserPanel::refreshRows() {
     rows_.clear();
-    std::vector<const core::MaterialAsset*> builtins = app_->materials_.builtinMaterials();
-    std::vector<const core::MaterialAsset*> projects = app_->materials_.projectMaterials();
+    std::vector<const core::MaterialAsset*> builtins = ctx_.materials.materials_.builtinMaterials();
+    std::vector<const core::MaterialAsset*> projects = ctx_.materials.materials_.projectMaterials();
     rows_.reserve(builtins.size() + projects.size());
     const std::string builtin_tag = pick("内置", "Built-in");
     const std::string project_tag = pick("项目", "Project");
@@ -122,7 +122,7 @@ void MaterialBrowserPanel::refreshRows() {
 
 bool MaterialBrowserPanel::drawTaggedRow(core::Ui& ui, int id, int x, int y, int w, int h, const std::string& label,
                                          const std::string& tag, bool custom, bool active) {
-    const core::MouseState& mouse = app_->input_.mouse;
+    const core::MouseState& mouse = ctx_.input.mouse;
     const bool inside = mouse.x >= x && mouse.y >= y && mouse.x < x + w && mouse.y < y + h;
     if (inside) {
         ui.blockRect(x, y, w, h);
@@ -185,7 +185,7 @@ void MaterialBrowserPanel::buildNodeBaseOptions() {
 }
 
 bool MaterialBrowserPanel::createCustomNodeScript() {
-    if (app_->project_path_.empty()) {
+    if (ctx_.document.project_path_.empty()) {
         node_status_ = pick("请先保存项目后再添加材质节点", "Save the project before adding material nodes");
         return false;
     }
@@ -207,9 +207,9 @@ bool MaterialBrowserPanel::createCustomNodeScript() {
     if (display_name.empty()) display_name = class_name;
 
     namespace fs = std::filesystem;
-    const fs::path project_dir = fs::u8path(app_->project_path_).parent_path();
-    const std::string script_rel = app_->project_.scriptDirectory().empty() ? std::string("script")
-                                                                             : app_->project_.scriptDirectory();
+    const fs::path project_dir = fs::u8path(ctx_.document.project_path_).parent_path();
+    const std::string script_rel = ctx_.document.project_.scriptDirectory().empty() ? std::string("script")
+                                                                             : ctx_.document.project_.scriptDirectory();
     const fs::path dir = project_dir / fs::u8path(script_rel) / "material_nodes";
     const fs::path file = dir / fs::u8path(class_name + ".pdscript");
     std::error_code ec;
@@ -240,7 +240,7 @@ bool MaterialBrowserPanel::createCustomNodeScript() {
     }
     out.close();
     std::string error;
-    if (!loadProjectMaterialNodeScripts(project_dir, app_->project_, &error) || !error.empty()) {
+    if (!loadProjectMaterialNodeScripts(project_dir, ctx_.document.project_, &error) || !error.empty()) {
         node_status_ = std::string(pick("材质节点加载失败：", "Material node load failed: ")) + error;
         return false;
     }
@@ -254,24 +254,24 @@ bool MaterialBrowserPanel::createCustomNodeScript() {
 
 void MaterialBrowserPanel::drawMaterialsTab(core::Ui& ui, int cx, int cy, int cw, int bottom) {
     if (ui.button(kIdNew, cx, cy, cw, 24, pick("新建材质", "New Material"), false)) {
-        app_->createProjectMaterial();
+        ctx_.materials.createProjectMaterial();
     }
     cy += 30;
 
-    const core::MouseState& mouse = app_->input_.mouse;
-    if (app_->materials_.revision() != seen_revision_) {
-        seen_revision_ = app_->materials_.revision();
+    const core::MouseState& mouse = ctx_.input.mouse;
+    if (ctx_.materials.materials_.revision() != seen_revision_) {
+        seen_revision_ = ctx_.materials.materials_.revision();
         refreshRows();
     }
     if (rows_.empty()) refreshRows();
-    if (!menu_material_id_.empty() && !app_->materials_.find(menu_material_id_)) menu_material_id_.clear();
+    if (!menu_material_id_.empty() && !ctx_.materials.materials_.find(menu_material_id_)) menu_material_id_.clear();
 
     const int view_h = std::max(20, bottom - cy);
     const int row_h = 26;
     const int row_gap = 3;
     const int row_step = row_h + row_gap;
     const int total = static_cast<int>(rows_.size());
-    scroll_ = core::UiScroll::update(app_->input_, cx, cy, cw, view_h, scroll_,
+    scroll_ = core::UiScroll::update(ctx_.input, cx, cy, cw, view_h, scroll_,
                                      static_cast<float>(total * row_step), static_cast<float>(view_h),
                                      static_cast<float>(row_step));
     for (int i = 0; i < total; ++i) {
@@ -282,10 +282,10 @@ void MaterialBrowserPanel::drawMaterialsTab(core::Ui& ui, int cx, int cy, int cw
         row.w = cw;
         row.h = row_h;
         if (ry + row_h <= cy || ry >= bottom) continue;
-        const bool active = app_->editing_material_id() == row.id;
+        const bool active = ctx_.workbenches.editingMaterialId() == row.id;
         if (drawTaggedRow(ui, kRowIdBase + i, cx, ry, cw, row_h, row.label, row.tag, !row.builtin, active) &&
             menu_material_id_.empty()) {
-            app_->openMaterialEditor(row.id);
+            ctx_.workbenches.openMaterialEditor(row.id);
         }
         if (mouse.right_pressed && mouse.x >= cx && mouse.y >= ry && mouse.x < cx + cw && mouse.y < ry + row_h) {
             menu_material_id_ = row.id;
@@ -297,7 +297,7 @@ void MaterialBrowserPanel::drawMaterialsTab(core::Ui& ui, int cx, int cy, int cw
                             static_cast<float>(view_h));
 
     if (!menu_material_id_.empty()) {
-        const bool builtin = app_->materials_.isBuiltin(menu_material_id_);
+        const bool builtin = ctx_.materials.materials_.isBuiltin(menu_material_id_);
         const int menu_w = 170;
         const int items = builtin ? 1 : 2;
         const int menu_h = items * 28 + 8;
@@ -317,15 +317,15 @@ void MaterialBrowserPanel::drawMaterialsTab(core::Ui& ui, int cx, int cy, int cw
                       false)) {
             const std::string source = menu_material_id_;
             menu_material_id_.clear();
-            const std::string created = app_->duplicateMaterialToProject(source);
-            if (!created.empty()) app_->openMaterialEditor(created);
+            const std::string created = ctx_.materials.duplicateMaterialToProject(source);
+            if (!created.empty()) ctx_.workbenches.openMaterialEditor(created);
         }
         item_y += 28;
         if (!builtin &&
             ui.button(kIdDelete, mx + 4, item_y, menu_w - 8, 24, pick("删除材质", "Delete Material"), false)) {
             const std::string target = menu_material_id_;
             menu_material_id_.clear();
-            app_->deleteProjectMaterial(target);
+            ctx_.materials.deleteProjectMaterial(target);
         }
         const bool inside_menu = mouse.x >= mx && mouse.x < mx + menu_w && mouse.y >= my && mouse.y < my + menu_h;
         if (mouse.left_pressed && !inside_menu) menu_material_id_.clear();
@@ -404,10 +404,10 @@ void MaterialBrowserPanel::drawCustomNodesTab(core::Ui& ui, int cx, int cy, int 
                                 "No custom material node classes yet. Use the button above to add a script-derived class."),
                 theme::palette().text_faint, 11, false, cw);
     } else {
-        node_scroll_ = core::UiScroll::update(app_->input_, cx, cy, cw, view_h, node_scroll_,
+        node_scroll_ = core::UiScroll::update(ctx_.input, cx, cy, cw, view_h, node_scroll_,
                                               static_cast<float>(total * row_step), static_cast<float>(view_h),
                                               static_cast<float>(row_step));
-        const core::MouseState& mouse = app_->input_.mouse;
+        const core::MouseState& mouse = ctx_.input.mouse;
         for (int i = 0; i < total; ++i) {
             const core::MaterialNodeClassInfo& info = custom_classes[static_cast<size_t>(i)];
             const int ry = cy + i * row_step - static_cast<int>(node_scroll_);
@@ -458,9 +458,9 @@ void MaterialBrowserPanel::drawCustomNodesTab(core::Ui& ui, int cx, int cy, int 
 }
 
 void MaterialBrowserPanel::drawSelf(core::Ui& ui) {
-    const int cx = app_->left_panel_.x + 14;
-    const int cw = app_->left_panel_.w - 28;
-    int cy = app_->docker_content_y_;
+    const int cx = ctx_.layout.left_panel_.x + 14;
+    const int cw = ctx_.layout.left_panel_.w - 28;
+    int cy = ctx_.dock.docker_content_y_;
 
     ui.header(cx, cy, cw, pick("材质浏览器", "Material Browser"));
     cy += 22;
@@ -478,7 +478,7 @@ void MaterialBrowserPanel::drawSelf(core::Ui& ui) {
     }
     cy += 30;
 
-    const int bottom = app_->left_panel_.y + app_->left_panel_.h - 8;
+    const int bottom = ctx_.layout.left_panel_.y + ctx_.layout.left_panel_.h - 8;
     if (active_tab_ == 0) {
         drawMaterialsTab(ui, cx, cy, cw, bottom);
     } else {

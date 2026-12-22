@@ -6,7 +6,7 @@
 #include <memory>
 #include <string>
 
-#include "app/EditorApp.h"
+#include "editor/EditorContext.h"
 #include "app/EditorFormat.h"
 #include "scene/ColliderComponent.h"
 #include "ui/Theme.h"
@@ -45,59 +45,59 @@ void paintEndIcon(core::Ui& ui, int cx, int cy, core::Rgba color) {
 }  // namespace detail_rightpanel
 using namespace detail_rightpanel;
 
-RightPanelPanel::RightPanelPanel(EditorApp* app) : app_(app) {
+RightPanelPanel::RightPanelPanel(EditorContext& ctx) : ctx_(ctx) {
     expand_btn_ = static_cast<core::UiArrowButton*>(addChild(std::make_unique<core::UiArrowButton>(true)));
-    expand_btn_->setOnClick([this]() { app_->right_panel_collapsed_ = false; });
+    expand_btn_->setOnClick([this]() { ctx_.dock.right_panel_collapsed_ = false; });
     collapse_btn_ = static_cast<core::UiArrowButton*>(addChild(std::make_unique<core::UiArrowButton>(false)));
-    collapse_btn_->setOnClick([this]() { app_->right_panel_collapsed_ = true; });
+    collapse_btn_->setOnClick([this]() { ctx_.dock.right_panel_collapsed_ = true; });
 
     content_group_ = addChild(std::make_unique<core::UiGroupNode>());
 
     header_maps_ = static_cast<core::UiHeader*>(content_group_->addChild(std::make_unique<core::UiHeader>("")));
     map_dropdown_ = static_cast<core::UiDropdown*>(content_group_->addChild(std::make_unique<core::UiDropdown>(nullptr)));
     new_map_btn_ = static_cast<core::UiButton*>(content_group_->addChild(std::make_unique<core::UiButton>("")));
-    new_map_btn_->setOnClick([this]() { app_->createNewMap(); });
+    new_map_btn_->setOnClick([this]() { ctx_.document.createNewMap(); });
     delete_map_btn_ = static_cast<core::UiButton*>(content_group_->addChild(std::make_unique<core::UiButton>("")));
-    delete_map_btn_->setOnClick([this]() { app_->requestDeleteMap(); });
+    delete_map_btn_->setOnClick([this]() { ctx_.dialogs.requestDeleteMap(); });
     header_map_name_ = static_cast<core::UiHeader*>(content_group_->addChild(std::make_unique<core::UiHeader>("")));
     map_name_field_ = static_cast<core::UiTextField*>(
         content_group_->addChild(std::make_unique<core::UiTextField>(&map_name_edit_)));
-    map_name_field_->setOnChange([this](const std::string& value) { app_->renameActiveMap(value); });
+    map_name_field_->setOnChange([this](const std::string& value) { ctx_.document.renameActiveMap(value); });
 
     play_btn_ = static_cast<core::UiIconButton*>(content_group_->addChild(std::make_unique<core::UiIconButton>(
         [this](core::Ui& ui, int cx, int cy, int /*w*/, int /*h*/) {
-            const bool active = app_->run_mode_ == EditorApp::RunMode::Play;
+            const bool active = ctx_.session.run_mode_ == RunMode::Play;
             paintPlayIcon(ui, cx, cy, active ? theme::palette().accent : theme::palette().text);
         })));
-    play_btn_->setOnClick([this]() { app_->startPlaySession(); });
+    play_btn_->setOnClick([this]() { ctx_.session.startPlaySession(); });
     test_btn_ = static_cast<core::UiIconButton*>(content_group_->addChild(std::make_unique<core::UiIconButton>(
         [this](core::Ui& ui, int cx, int cy, int /*w*/, int /*h*/) {
-            const bool active = app_->run_mode_ == EditorApp::RunMode::Test;
+            const bool active = ctx_.session.run_mode_ == RunMode::Test;
             paintTestIcon(ui, cx, cy, active ? theme::palette().accent : theme::palette().text);
         })));
-    test_btn_->setOnClick([this]() { app_->startTestSession(); });
+    test_btn_->setOnClick([this]() { ctx_.session.startTestSession(); });
     pause_btn_ = static_cast<core::UiIconButton*>(content_group_->addChild(std::make_unique<core::UiIconButton>(
         [this](core::Ui& ui, int cx, int cy, int /*w*/, int /*h*/) {
-            const bool active_session = app_->run_mode_ != EditorApp::RunMode::None;
-            const core::Rgba color = app_->session_paused_
+            const bool active_session = ctx_.session.run_mode_ != RunMode::None;
+            const core::Rgba color = ctx_.session.session_paused_
                                          ? theme::palette().warning
                                          : (active_session ? theme::palette().text : theme::palette().text_faint);
             paintPauseIcon(ui, cx, cy, color);
         })));
-    pause_btn_->setOnClick([this]() { app_->togglePauseSession(); });
+    pause_btn_->setOnClick([this]() { ctx_.session.togglePauseSession(); });
     end_btn_ = static_cast<core::UiIconButton*>(content_group_->addChild(std::make_unique<core::UiIconButton>(
         [this](core::Ui& ui, int cx, int cy, int /*w*/, int /*h*/) {
-            const bool active_session = app_->run_mode_ != EditorApp::RunMode::None;
+            const bool active_session = ctx_.session.run_mode_ != RunMode::None;
             const core::Rgba color = active_session ? theme::palette().warning : theme::palette().text_faint;
             paintEndIcon(ui, cx, cy, color);
         })));
-    end_btn_->setOnClick([this]() { app_->endRunSession(); });
+    end_btn_->setOnClick([this]() { ctx_.session.endRunSession(); });
 
     sep1_ = static_cast<core::UiSeparator*>(content_group_->addChild(std::make_unique<core::UiSeparator>()));
 
     overview_header_ = static_cast<core::UiCollapseHeader*>(
         content_group_->addChild(std::make_unique<core::UiCollapseHeader>("", true)));
-    overview_header_->setOnToggle([this](bool expanded) { app_->scene_overview_expanded_ = expanded; });
+    overview_header_->setOnToggle([this](bool expanded) { ctx_.preferences.settings_.overview_expanded = expanded; });
 
     overview_group_ = content_group_->addChild(std::make_unique<core::UiGroupNode>());
     scene_grid_label_ =
@@ -117,35 +117,35 @@ RightPanelPanel::RightPanelPanel(EditorApp* app) : app_(app) {
         row->setOnClick([this, i]() {
             if (entity_kind_[i] == 1) {
                 const int actor_id = entity_actor_id_[i];
-                app_->selected_object_id_ = actor_id;
-                app_->selected_light_ = -1;
-                app_->sun_selected_ = false;
-                app_->sky_selected_ = false;
-                app_->light_axes_hidden_ = false;
-                app_->sun_direction_active_ = false;
-                app_->sun_drag_ring_ = -1;
-                app_->sun_hover_ring_ = -1;
-                app_->tool_ = ToolMode::Object;
-                app_->dock_open_[static_cast<int>(ToolMode::Object)] = true;
-                app_->openParamPanel();
-                app_->object_category_ = ObjectCategory::Basic;
-                app_->setStatus(trf(Str::StatusObjectSelected, actor_id));
+                ctx_.selection.selected_object_id_ = actor_id;
+                ctx_.selection.selected_light_ = -1;
+                ctx_.selection.sun_selected_ = false;
+                ctx_.selection.sky_selected_ = false;
+                ctx_.interaction.light_axes_hidden_ = false;
+                ctx_.sun_sky.sun_direction_active_ = false;
+                ctx_.sun_sky.sun_drag_ring_ = -1;
+                ctx_.sun_sky.sun_hover_ring_ = -1;
+                ctx_.tool.tool_ = ToolMode::Object;
+                ctx_.dock.dock_open_[static_cast<int>(ToolMode::Object)] = true;
+                ctx_.dock.openParamPanel();
+                ctx_.tool.object_category_ = ObjectCategory::Basic;
+                ctx_.status.setStatus(trf(Str::StatusObjectSelected, actor_id));
             } else if (entity_kind_[i] == 2) {
                 const int light_index = entity_light_index_[i];
-                app_->selected_light_ = light_index;
-                app_->selected_object_id_ = 0;
-                app_->sun_selected_ = false;
-                app_->sky_selected_ = false;
-                app_->light_axes_hidden_ = false;
-                app_->sun_direction_active_ = false;
-                app_->sun_drag_ring_ = -1;
-                app_->sun_hover_ring_ = -1;
-                app_->tool_ = ToolMode::Object;
-                app_->dock_open_[static_cast<int>(ToolMode::Object)] = true;
-                app_->openParamPanel();
-                app_->object_category_ = ObjectCategory::Light;
-                if (app_->transform_mode_ == TransformMode::Scale) app_->transform_mode_ = TransformMode::Move;
-                app_->setStatus(trf(Str::StatusLightSelected, light_index + 1));
+                ctx_.selection.selected_light_ = light_index;
+                ctx_.selection.selected_object_id_ = 0;
+                ctx_.selection.sun_selected_ = false;
+                ctx_.selection.sky_selected_ = false;
+                ctx_.interaction.light_axes_hidden_ = false;
+                ctx_.sun_sky.sun_direction_active_ = false;
+                ctx_.sun_sky.sun_drag_ring_ = -1;
+                ctx_.sun_sky.sun_hover_ring_ = -1;
+                ctx_.tool.tool_ = ToolMode::Object;
+                ctx_.dock.dock_open_[static_cast<int>(ToolMode::Object)] = true;
+                ctx_.dock.openParamPanel();
+                ctx_.tool.object_category_ = ObjectCategory::Light;
+                if (ctx_.tool.transform_mode_ == TransformMode::Scale) ctx_.tool.transform_mode_ = TransformMode::Move;
+                ctx_.status.setStatus(trf(Str::StatusLightSelected, light_index + 1));
             }
         });
         core::UiPaint* icon = static_cast<core::UiPaint*>(
@@ -186,8 +186,8 @@ RightPanelPanel::RightPanelPanel(EditorApp* app) : app_(app) {
         tip_labels_[i] = static_cast<core::UiLabel*>(content_group_->addChild(std::make_unique<core::UiLabel>("", 12)));
     }
     tooltip_paint_ = static_cast<core::UiPaint*>(addChild(std::make_unique<core::UiPaint>([this](core::Ui& ui) {
-        if (app_->right_panel_collapsed_ || content_group_ == nullptr || !content_group_->visible) return;
-        const core::MouseState& mouse = app_->input_.mouse;
+        if (ctx_.dock.right_panel_collapsed_ || content_group_ == nullptr || !content_group_->visible) return;
+        const core::MouseState& mouse = ctx_.input.mouse;
         auto hovered = [&mouse](const core::UiWidget* widget) {
             if (!widget || !widget->visible) return false;
             return mouse.x >= widget->x() && mouse.x < widget->x() + widget->width() && mouse.y >= widget->y() &&
@@ -199,7 +199,7 @@ RightPanelPanel::RightPanelPanel(EditorApp* app) : app_(app) {
         } else if (hovered(test_btn_)) {
             text = tr(Str::TooltipTest);
         } else if (hovered(pause_btn_)) {
-            text = tr(app_->session_paused_ ? Str::TooltipResume : Str::TooltipPause);
+            text = tr(ctx_.session.session_paused_ ? Str::TooltipResume : Str::TooltipPause);
         } else if (hovered(end_btn_)) {
             text = tr(Str::TooltipEnd);
         }
@@ -209,8 +209,8 @@ RightPanelPanel::RightPanelPanel(EditorApp* app) : app_(app) {
         const int box_h = 24;
         int bx = play_btn_->x();
         int by = play_btn_->y() + play_btn_->height() + 6;
-        bx = std::max(4, std::min(bx, app_->window_.width() - box_w - 4));
-        if (by + box_h > app_->window_.height() - 4) by = play_btn_->y() - box_h - 6;
+        bx = std::max(4, std::min(bx, ctx_.window.width() - box_w - 4));
+        if (by + box_h > ctx_.window.height() - 4) by = play_btn_->y() - box_h - 6;
         ui.fill(bx + 2, by + 2, box_w, box_h, core::rgba(0, 0, 0, 90));
         ui.fill(bx, by, box_w, box_h, theme::palette().panel_bg_soft);
         ui.stroke(bx, by, box_w, box_h, theme::palette().panel_border);
@@ -219,13 +219,13 @@ RightPanelPanel::RightPanelPanel(EditorApp* app) : app_(app) {
 }
 
 void RightPanelPanel::drawSelf(core::Ui& ui) {
-    const int rx = app_->right_panel_.x;
-    const int ry = app_->right_panel_.y;
-    const int rw = app_->right_panel_.w;
-    const int rh = app_->right_panel_.h;
+    const int rx = ctx_.layout.right_panel_.x;
+    const int ry = ctx_.layout.right_panel_.y;
+    const int rw = ctx_.layout.right_panel_.w;
+    const int rh = ctx_.layout.right_panel_.h;
     ui.panel(rx, ry, rw, rh);
 
-    const bool collapsed = app_->right_panel_collapsed_;
+    const bool collapsed = ctx_.dock.right_panel_collapsed_;
     expand_btn_->visible = collapsed;
     collapse_btn_->visible = !collapsed;
     content_group_->visible = !collapsed;
@@ -241,17 +241,26 @@ void RightPanelPanel::drawSelf(core::Ui& ui) {
     int cw = rw - 28;
     int cy = ry + 12;
 
-    if (app_->map_selector_index_ != app_->project_.activeMap() && app_->map_selector_index_ >= 0 &&
-        app_->map_selector_index_ < static_cast<int>(app_->project_.maps().size())) {
-        app_->switchMap(app_->map_selector_index_);
+    if (map_selector_index_ != ctx_.document.project_.activeMap() && map_selector_index_ >= 0 &&
+        map_selector_index_ < static_cast<int>(ctx_.document.project_.maps().size())) {
+        ctx_.document.switchMap(map_selector_index_);
     }
-    const int map_count = static_cast<int>(app_->project_.maps().size());
+    const auto& maps = ctx_.document.project_.maps();
+    map_label_storage_.resize(maps.size());
+    for (size_t i = 0; i < maps.size(); ++i) map_label_storage_[i] = maps[i].name;
+    map_label_ptrs_.resize(maps.size());
+    for (size_t i = 0; i < maps.size(); ++i) map_label_ptrs_[i] = map_label_storage_[i].c_str();
+    if (map_label_ptrs_.empty()) map_label_ptrs_.push_back("");
+    const int map_count = static_cast<int>(maps.size());
+    if (map_selector_index_ < 0 || map_selector_index_ >= map_count) {
+        map_selector_index_ = ctx_.document.project_.activeMap();
+    }
     header_maps_->setBounds(cx, cy, cw - 30, 0);
     header_maps_->setText(trf(Str::HeaderProjectMaps, map_count));
     cy += 18;
     map_dropdown_->setBounds(cx, cy, cw, 24);
-    map_dropdown_->setRawItems(app_->map_label_ptrs_.data(), map_count);
-    map_dropdown_->setSelected(&app_->map_selector_index_);
+    map_dropdown_->setRawItems(map_label_ptrs_.data(), map_count);
+    map_dropdown_->setSelected(&map_selector_index_);
     cy += 30;
     const int map_btn_w = cw / 2 - 4;
     new_map_btn_->setBounds(cx, cy, map_btn_w, 22);
@@ -259,16 +268,16 @@ void RightPanelPanel::drawSelf(core::Ui& ui) {
     delete_map_btn_->setBounds(cx + map_btn_w + 8, cy, map_btn_w, 22);
     delete_map_btn_->setLabel(tr(Str::ButtonDeleteMap));
     cy += 28;
-    const bool has_maps = !app_->project_.maps().empty();
+    const bool has_maps = !ctx_.document.project_.maps().empty();
     header_map_name_->visible = has_maps;
     map_name_field_->visible = has_maps;
     if (has_maps) {
         const int active = std::max(
-            0, std::min(app_->project_.activeMap(), static_cast<int>(app_->project_.maps().size()) - 1));
+            0, std::min(ctx_.document.project_.activeMap(), static_cast<int>(ctx_.document.project_.maps().size()) - 1));
         header_map_name_->setBounds(cx, cy, cw, 0);
         header_map_name_->setText(tr(Str::HeaderMapName));
         cy += 16;
-        map_name_edit_ = app_->project_.maps()[static_cast<size_t>(active)].name;
+        map_name_edit_ = ctx_.document.project_.maps()[static_cast<size_t>(active)].name;
         map_name_field_->setBounds(cx, cy, cw, 20);
         cy += 26;
     }
@@ -278,9 +287,9 @@ void RightPanelPanel::drawSelf(core::Ui& ui) {
         test_btn_->setBounds(cx + action_w + 6, cy, action_w, 24);
         pause_btn_->setBounds(cx + (action_w + 6) * 2, cy, action_w, 24);
         end_btn_->setBounds(cx + (action_w + 6) * 3, cy, action_w, 24);
-        play_btn_->setActive(app_->run_mode_ == EditorApp::RunMode::Play);
-        test_btn_->setActive(app_->run_mode_ == EditorApp::RunMode::Test);
-        pause_btn_->setActive(app_->session_paused_);
+        play_btn_->setActive(ctx_.session.run_mode_ == RunMode::Play);
+        test_btn_->setActive(ctx_.session.run_mode_ == RunMode::Test);
+        pause_btn_->setActive(ctx_.session.session_paused_);
         end_btn_->setActive(false);
         cy += 30;
     }
@@ -289,17 +298,17 @@ void RightPanelPanel::drawSelf(core::Ui& ui) {
 
     const int help_y = ry + rh - 132;
     const int content_bottom = help_y - 12;
-    const core::Terrain& terrain = app_->world_.terrain();
-    const auto& regions = app_->world_.regions().regions();
-    const auto& lights = app_->world_.lights();
+    const core::Terrain& terrain = ctx_.document.world_.terrain();
+    const auto& regions = ctx_.document.world_.regions().regions();
+    const auto& lights = ctx_.document.world_.lights();
 
     overview_header_->setBounds(cx, cy, cw, 18);
     overview_header_->setLabel(tr(Str::HeaderScene));
-    overview_header_->setExpanded(app_->scene_overview_expanded_);
+    overview_header_->setExpanded(ctx_.preferences.settings_.overview_expanded);
     cy += 20;
 
-    overview_group_->visible = app_->scene_overview_expanded_;
-    if (app_->scene_overview_expanded_) {
+    overview_group_->visible = ctx_.preferences.settings_.overview_expanded;
+    if (ctx_.preferences.settings_.overview_expanded) {
         scene_grid_label_->setBounds(cx, cy, cw, 0);
         scene_grid_label_->setText(trf(Str::SceneGrid, terrain.cellsX(), terrain.cellsZ(),
                                       static_cast<double>(terrain.cellSize())));
@@ -311,13 +320,13 @@ void RightPanelPanel::drawSelf(core::Ui& ui) {
         scene_verts_label_->setColorOverride(false, core::Rgba{});
         cy += 18;
         scene_counts_label_->setBounds(cx, cy, cw, 0);
-        scene_counts_label_->setText(trf(Str::SceneCounts, static_cast<int>(app_->world_.actors().size()),
+        scene_counts_label_->setText(trf(Str::SceneCounts, static_cast<int>(ctx_.document.world_.actors().size()),
                                         static_cast<int>(regions.size()) - 1,
                                         static_cast<int>(lights.size())));
         scene_counts_label_->setColorOverride(false, core::Rgba{});
         cy += 22;
 
-        const auto& actors = app_->world_.actors();
+        const auto& actors = ctx_.document.world_.actors();
         const int entity_count = static_cast<int>(actors.size() + lights.size());
         header_objects_->setBounds(cx, cy, cw, 0);
         header_objects_->setText(trf(Str::HeaderObjectList, entity_count));
@@ -348,7 +357,7 @@ void RightPanelPanel::drawSelf(core::Ui& ui) {
             entity_rows_[slot]->visible = true;
             entity_rows_[slot]->setBounds(cx, cy, cw, 20);
             entity_rows_[slot]->setLabel(entity_label_storage_[slot].c_str());
-            entity_rows_[slot]->setActive(obj.id() == app_->selected_object_id_);
+            entity_rows_[slot]->setActive(obj.id() == ctx_.selection.selected_object_id_);
             entity_icons_[slot]->visible = true;
             cy += 22;
             ++shown;
@@ -369,8 +378,8 @@ void RightPanelPanel::drawSelf(core::Ui& ui) {
             entity_rows_[slot]->visible = true;
             entity_rows_[slot]->setBounds(cx, cy, cw, 20);
             entity_rows_[slot]->setLabel(entity_label_storage_[slot].c_str());
-            entity_rows_[slot]->setActive(app_->selected_object_id_ == 0 &&
-                                          app_->selected_light_ == static_cast<int>(i));
+            entity_rows_[slot]->setActive(ctx_.selection.selected_object_id_ == 0 &&
+                                          ctx_.selection.selected_light_ == static_cast<int>(i));
             entity_icons_[slot]->visible = true;
             cy += 22;
             ++shown;
@@ -410,7 +419,7 @@ void RightPanelPanel::drawSelf(core::Ui& ui) {
         region_names_[slot]->setBounds(cx + 22, cy, cw - 22, 0);
         region_names_[slot]->setText(info.name.c_str());
         region_names_[slot]->setColorOverride(true, info.visible ? theme::palette().text : theme::palette().text_faint);
-        float area = app_->world_.regions().areaOf(terrain, info.id);
+        float area = ctx_.document.world_.regions().areaOf(terrain, info.id);
         region_area_storage_[slot] = formatString("%.0f m²", static_cast<double>(area));
         const int area_w = ui.textWidth(region_area_storage_[slot].c_str(), 12);
         region_areas_[slot]->visible = true;

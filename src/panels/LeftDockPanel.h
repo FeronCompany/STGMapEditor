@@ -1,23 +1,30 @@
 #pragma once
 
+#include <functional>
+
 #include "ui/UiNode.h"
 
 namespace cec {
 namespace editor {
 
-class EditorApp;
+struct EditorContext;
 
 // 左侧 docker 面板（对象化控件树）：面板背景/拖拽手柄、页签、空提示，并承载当前工具子面板。
 class LeftDockPanel : public core::UiNode {
 public:
-    explicit LeftDockPanel(EditorApp* app);
+    explicit LeftDockPanel(EditorContext& ctx);
+    // 设置当前激活内容页的绘制回调，由主工作台注入。
+    void setDockContentCallback(std::function<void(core::Ui&, int)> callback) {
+        dock_content_callback_ = std::move(callback);
+    }
 
 protected:
     void drawSelf(core::Ui& ui) override;
     void postDraw() override;
 
 private:
-    EditorApp* app_ = nullptr;
+    EditorContext& ctx_;
+    std::function<void(core::Ui&, int)> dock_content_callback_;
     core::UiSeparator* separator_ = nullptr;
     core::UiLabel* empty_label_ = nullptr;
     bool has_section_ = false;

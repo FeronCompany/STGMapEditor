@@ -8,7 +8,7 @@
 #include <set>
 #include <string>
 
-#include "app/EditorApp.h"
+#include "editor/EditorContext.h"
 #include "app/EditorFormat.h"
 #include "panels/EditorSectionShared.h"
 #include "panels/LightSectionPanel.h"
@@ -52,26 +52,26 @@ constexpr int kCompRevertRestitution = 29;
 }  // namespace detail_parampanel
 using namespace detail_parampanel;
 
-ParamPanel::ParamPanel(EditorApp* app) : app_(app) {
+ParamPanel::ParamPanel(EditorContext& ctx) : ctx_(ctx) {
     empty_hint_ = static_cast<core::UiLabel*>(addChild(std::make_unique<core::UiLabel>("", 12)));
-    light_panel_ = static_cast<LightSectionPanel*>(addChild(std::make_unique<LightSectionPanel>(app_)));
+    light_panel_ = static_cast<LightSectionPanel*>(addChild(std::make_unique<LightSectionPanel>(ctx_)));
 
     // ---- 选中物体基础参数子面板 ----
     header_selected_ = static_cast<core::UiHeader*>(addChild(std::make_unique<core::UiHeader>("")));
     header_obj_name_ = static_cast<core::UiHeader*>(addChild(std::make_unique<core::UiHeader>("")));
     obj_name_field_ = static_cast<core::UiTextField*>(addChild(std::make_unique<core::UiTextField>(&obj_name_edit_)));
     obj_name_field_->setOnChange([this](const std::string& value) {
-        core::Actor* obj = app_->world_.findActor(app_->selected_object_id_);
+        core::Actor* obj = ctx_.document.world_.findActor(ctx_.selection.selected_object_id_);
         if (!obj) return;
         const std::string trimmed = trimName(value);
         if (trimmed.empty()) {
-            app_->setStatus(tr(Str::StatusNameEmpty));
-        } else if (app_->world_.isNameTaken(trimmed, obj->id(), -1)) {
-            app_->setStatus(trf(Str::StatusNameDuplicate, trimmed.c_str()));
+            ctx_.status.setStatus(tr(Str::StatusNameEmpty));
+        } else if (ctx_.document.world_.isNameTaken(trimmed, obj->id(), -1)) {
+            ctx_.status.setStatus(trf(Str::StatusNameDuplicate, trimmed.c_str()));
         } else if (trimmed != obj->name()) {
-            app_->pushUndo(Str::UndoRenameObject);
+            ctx_.history.pushUndo(Str::UndoRenameObject);
             obj->setName(trimmed);
-            app_->setStatus(trf(Str::StatusRenamed, trimmed.c_str()));
+            ctx_.status.setStatus(trf(Str::StatusRenamed, trimmed.c_str()));
         }
     });
 
@@ -81,7 +81,7 @@ ParamPanel::ParamPanel(EditorApp* app) : app_(app) {
         core::UiButton* button = static_cast<core::UiButton*>(addChild(std::make_unique<core::UiButton>("")));
         transform_btns_[i] = button;
         button->setLabel(tr(transform_labels[i]));
-        button->setOnClick([this, i]() { app_->transform_mode_ = static_cast<TransformMode>(i); });
+        button->setOnClick([this, i]() { ctx_.tool.transform_mode_ = static_cast<TransformMode>(i); });
     }
 
     header_position_ = static_cast<core::UiHeader*>(addChild(std::make_unique<core::UiHeader>("")));
@@ -90,10 +90,10 @@ ParamPanel::ParamPanel(EditorApp* app) : app_(app) {
             addChild(std::make_unique<core::UiNumberField>(&obj_pos_value_[i], -2048.0f, 2048.0f)));
         pos_fields_[i] = field;
         field->setOnChange([this](float) {
-            core::Actor* actor = app_->world_.findActor(app_->selected_object_id_);
+            core::Actor* actor = ctx_.document.world_.findActor(ctx_.selection.selected_object_id_);
             if (!actor) return;
             actor->setPosition(core::axisVectorToInternal(
-                app_->axisMode(), core::Vec3(obj_pos_value_[0], obj_pos_value_[1], obj_pos_value_[2])));
+                ctx_.document.axisMode(), core::Vec3(obj_pos_value_[0], obj_pos_value_[1], obj_pos_value_[2])));
         });
     }
 
@@ -103,11 +103,11 @@ ParamPanel::ParamPanel(EditorApp* app) : app_(app) {
             addChild(std::make_unique<core::UiNumberField>(&rot_deg_[i], -720.0f, 720.0f)));
         rot_fields_[i] = field;
         field->setOnChange([this](float) {
-            core::Actor* actor = app_->world_.findActor(app_->selected_object_id_);
+            core::Actor* actor = ctx_.document.world_.findActor(ctx_.selection.selected_object_id_);
             if (!actor) return;
             const core::Vec3 user_rot(rot_deg_[0] * core::kDegToRad, rot_deg_[1] * core::kDegToRad,
                                       rot_deg_[2] * core::kDegToRad);
-            actor->setRotation(core::axisRotationToInternal(app_->axisMode(), user_rot));
+            actor->setRotation(core::axisRotationToInternal(ctx_.document.axisMode(), user_rot));
         });
     }
 
@@ -117,10 +117,10 @@ ParamPanel::ParamPanel(EditorApp* app) : app_(app) {
             addChild(std::make_unique<core::UiNumberField>(&obj_scale_value_[i], 0.05f, 200.0f)));
         scale_fields_[i] = field;
         field->setOnChange([this](float) {
-            core::Actor* actor = app_->world_.findActor(app_->selected_object_id_);
+            core::Actor* actor = ctx_.document.world_.findActor(ctx_.selection.selected_object_id_);
             if (!actor) return;
             actor->setScale(core::axisScaleToInternal(
-                app_->axisMode(), core::Vec3(obj_scale_value_[0], obj_scale_value_[1], obj_scale_value_[2])));
+                ctx_.document.axisMode(), core::Vec3(obj_scale_value_[0], obj_scale_value_[1], obj_scale_value_[2])));
         });
     }
 
@@ -197,7 +197,7 @@ ParamPanel::ParamPanel(EditorApp* app) : app_(app) {
             core::Actor* actor = selectedActor();
             if (actor) {
                 actor->physics().initial_velocity = core::axisVectorToInternal(
-                    app_->axisMode(), core::Vec3(phys_iv_value_[0], phys_iv_value_[1], phys_iv_value_[2]));
+                    ctx_.document.axisMode(), core::Vec3(phys_iv_value_[0], phys_iv_value_[1], phys_iv_value_[2]));
             }
         });
         phys_iav_[i] = static_cast<core::UiNumberField*>(
@@ -206,16 +206,16 @@ ParamPanel::ParamPanel(EditorApp* app) : app_(app) {
             core::Actor* actor = selectedActor();
             if (actor) {
                 actor->physics().initial_angular_velocity = core::axisVectorToInternal(
-                    app_->axisMode(), core::Vec3(phys_iav_value_[0], phys_iav_value_[1], phys_iav_value_[2]));
+                    ctx_.document.axisMode(), core::Vec3(phys_iav_value_[0], phys_iav_value_[1], phys_iav_value_[2]));
             }
         });
     }
 
     delete_btn_ = static_cast<core::UiButton*>(addChild(std::make_unique<core::UiButton>("")));
-    delete_btn_->setOnClick([this]() { app_->deleteSelectedObject(); });
+    delete_btn_->setOnClick([this]() { ctx_.interaction.deleteSelectedObject(); });
 
     class_editor_btn_ = static_cast<core::UiButton*>(addChild(std::make_unique<core::UiButton>("")));
-    class_editor_btn_->setOnClick([this]() { app_->openClassEditorForSelectedActor(); });
+    class_editor_btn_->setOnClick([this]() { ctx_.workbenches.openClassEditorForSelectedActor(); });
 
     // ---- 行政区参数子面板 ----
     header_region_name_ = static_cast<core::UiHeader*>(addChild(std::make_unique<core::UiHeader>("")));
@@ -234,12 +234,12 @@ ParamPanel::ParamPanel(EditorApp* app) : app_(app) {
     }
     delete_region_button_ = static_cast<core::UiButton*>(addChild(std::make_unique<core::UiButton>("")));
     delete_region_button_->setOnClick([this]() {
-        const int region_id = app_->active_region_id_;
+        const int region_id = ctx_.tool.active_region_id_;
         if (region_id == 0) return;
-        if (!app_->world_.regions().removeRegion(region_id)) return;
-        const auto& regions = app_->world_.regions().regions();
-        app_->active_region_id_ = regions.size() > 1 ? regions[1].id : 0;
-        app_->setStatus(tr(Str::StatusRegionDeleted));
+        if (!ctx_.document.world_.regions().removeRegion(region_id)) return;
+        const auto& regions = ctx_.document.world_.regions().regions();
+        ctx_.tool.active_region_id_ = regions.size() > 1 ? regions[1].id : 0;
+        ctx_.status.setStatus(tr(Str::StatusRegionDeleted));
     });
 
     refreshMeshItems();
@@ -247,7 +247,7 @@ ParamPanel::ParamPanel(EditorApp* app) : app_(app) {
 }
 
 core::Actor* ParamPanel::selectedActor() const {
-    return app_->world_.findActor(app_->selected_object_id_);
+    return ctx_.document.world_.findActor(ctx_.selection.selected_object_id_);
 }
 
 float ParamPanel::computeAutoMass(core::Actor* actor) {
@@ -280,7 +280,7 @@ float ParamPanel::computeTotalVolume(core::Actor* actor) {
 void ParamPanel::finishScroll(core::Ui& ui, int content_end, int scroll_top, int panel_bottom) {
     const int viewport_h = std::max(1, panel_bottom - scroll_top);
     content_height_ = std::max(0, (content_end + static_cast<int>(scroll_)) - scroll_top);
-    core::UiScroll::drawBar(ui, app_->left_panel_.x + app_->left_panel_.w - 10, scroll_top, 4, viewport_h, scroll_,
+    core::UiScroll::drawBar(ui, ctx_.layout.left_panel_.x + ctx_.layout.left_panel_.w - 10, scroll_top, 4, viewport_h, scroll_,
                             static_cast<float>(content_height_), static_cast<float>(viewport_h));
     for (const std::unique_ptr<core::UiNode>& child : children()) {
         if (!child || !child->visible) continue;
@@ -332,10 +332,10 @@ void ParamPanel::hideRegionWidgets() {
 }
 
 core::RegionInfo* ParamPanel::findActiveRegion() {
-    if (app_->active_region_id_ == 0) return nullptr;
-    auto& regions = app_->world_.regions().regions();
+    if (ctx_.tool.active_region_id_ == 0) return nullptr;
+    auto& regions = ctx_.document.world_.regions().regions();
     for (core::RegionInfo& info : regions) {
-        if (info.id == app_->active_region_id_) return &info;
+        if (info.id == ctx_.tool.active_region_id_) return &info;
     }
     return nullptr;
 }
@@ -345,12 +345,12 @@ void ParamPanel::applyRegionName(const std::string& name) {
     if (!info) return;
     const std::string trimmed = trimName(name);
     if (trimmed.empty()) {
-        app_->setStatus(tr(Str::StatusNameEmpty));
+        ctx_.status.setStatus(tr(Str::StatusNameEmpty));
         return;
     }
     const std::string key = lowerAscii(trimmed);
     bool duplicate = false;
-    for (const core::RegionInfo& r : app_->world_.regions().regions()) {
+    for (const core::RegionInfo& r : ctx_.document.world_.regions().regions()) {
         if (r.id == info->id) continue;
         if (lowerAscii(trimName(r.name)) == key) {
             duplicate = true;
@@ -358,10 +358,10 @@ void ParamPanel::applyRegionName(const std::string& name) {
         }
     }
     if (duplicate) {
-        app_->setStatus(trf(Str::StatusNameDuplicate, trimmed.c_str()));
+        ctx_.status.setStatus(trf(Str::StatusNameDuplicate, trimmed.c_str()));
     } else if (trimmed != info->name) {
         info->name = trimmed;
-        app_->setStatus(trf(Str::StatusRenamed, trimmed.c_str()));
+        ctx_.status.setStatus(trf(Str::StatusRenamed, trimmed.c_str()));
     }
 }
 
@@ -371,17 +371,17 @@ void ParamPanel::applyRegionColorFromRgb() {
     info->color = core::Vec3(core::clampf(rgb_[0] / 255.0f, 0.0f, 1.0f),
                              core::clampf(rgb_[1] / 255.0f, 0.0f, 1.0f),
                              core::clampf(rgb_[2] / 255.0f, 0.0f, 1.0f));
-    app_->world_.regions().markDirty();
+    ctx_.document.world_.regions().markDirty();
 }
 
 void ParamPanel::postDraw() {
     if (picker_region_id_ == 0) return;
-    auto& regions = app_->world_.regions().regions();
+    auto& regions = ctx_.document.world_.regions().regions();
     for (core::RegionInfo& info : regions) {
         if (info.id != picker_region_id_) continue;
         if (info.color.x != picker_color_.x || info.color.y != picker_color_.y || info.color.z != picker_color_.z) {
             info.color = picker_color_;
-            app_->world_.regions().markDirty();
+            ctx_.document.world_.regions().markDirty();
         }
         return;
     }
@@ -400,17 +400,17 @@ void ParamPanel::refreshMeshItems() {
 }
 
 void ParamPanel::rebuildMaterialItems() {
-    if (mat_list_revision_ == app_->materials_.revision() && !mat_item_ids_.empty()) return;
-    mat_list_revision_ = app_->materials_.revision();
+    if (mat_list_revision_ == ctx_.materials.materials_.revision() && !mat_item_ids_.empty()) return;
+    mat_list_revision_ = ctx_.materials.materials_.revision();
     mat_item_labels_.clear();
     mat_item_ids_.clear();
     const std::string builtin_tag = std::string(" [") + pick("内置", "Built-in") + "]";
-    for (const core::MaterialAsset* material : app_->materials_.builtinMaterials()) {
+    for (const core::MaterialAsset* material : ctx_.materials.materials_.builtinMaterials()) {
         if (!material) continue;
         mat_item_labels_.push_back(material->name + builtin_tag);
         mat_item_ids_.push_back(material->id);
     }
-    for (const core::MaterialAsset* material : app_->materials_.projectMaterials()) {
+    for (const core::MaterialAsset* material : ctx_.materials.materials_.projectMaterials()) {
         if (!material) continue;
         mat_item_labels_.push_back(material->name);
         mat_item_ids_.push_back(material->id);
@@ -429,7 +429,7 @@ void ParamPanel::refreshClassDefaults(const core::Actor* actor) {
         return;
     }
     const std::string type_key = actor->effectiveTypeKey();
-    const unsigned long long revision = app_->class_definition_revision_;
+    const unsigned long long revision = ctx_.document.class_definition_revision_;
     if (class_default_actor_id_ == actor->id() && class_default_type_key_ == type_key &&
         class_default_revision_ == revision) {
         return;
@@ -440,7 +440,7 @@ void ParamPanel::refreshClassDefaults(const core::Actor* actor) {
     class_default_actor_.reset();
     class_default_components_.clear();
     if (type_key.empty()) return;
-    class_default_actor_ = app_->createActorForClassImpl(type_key, true);
+    class_default_actor_ = ctx_.document.createActorForClassImpl(type_key, true);
     if (!class_default_actor_) return;
     std::set<const core::Component*> visited;
     std::function<void(const core::Component*)> collect = [&](const core::Component* comp) {
@@ -513,7 +513,7 @@ void ParamPanel::drawComponentTree(core::Ui& ui, core::Actor* actor, int cx, int
         if (!differs) return;
         if (!visible(y, 18)) return;
         if (ui.button(id, right_x, y, 18, 18, "", false)) {
-            app_->pushUndo(Str::UndoClassComponentParam);
+            ctx_.history.pushUndo(Str::UndoClassComponentParam);
             reset();
         }
         const core::Rgba color = theme::palette().accent;
@@ -572,7 +572,7 @@ void ParamPanel::drawComponentTree(core::Ui& ui, core::Actor* actor, int cx, int
                     }
                 }
                 if (changed) {
-                    app_->pushUndo(Str::UndoClassComponentParam);
+                    ctx_.history.pushUndo(Str::UndoClassComponentParam);
                     const core::Vec3 input(values[0], values[1], values[2]);
                     apply(transform ? transform(input) : input);
                 }
@@ -628,7 +628,7 @@ void ParamPanel::drawComponentTree(core::Ui& ui, core::Actor* actor, int cx, int
                             static_cast<int>(component_mesh_ptrs_.size()), &state.mesh_index);
                 if (state.mesh_index >= 0 && state.mesh_index < core::primitiveKindCount() &&
                     state.mesh_index != static_cast<int>(mesh->mesh())) {
-                    app_->pushUndo(Str::UndoClassComponentParam);
+                    ctx_.history.pushUndo(Str::UndoClassComponentParam);
                     mesh->setMesh(static_cast<core::PrimitiveKind>(state.mesh_index));
                     state.mesh_synced = state.mesh_index;
                 }
@@ -666,10 +666,10 @@ void ParamPanel::drawComponentTree(core::Ui& ui, core::Actor* actor, int cx, int
                         state.material_index < static_cast<int>(mat_item_ids_.size())) {
                         const std::string& chosen = mat_item_ids_[static_cast<size_t>(state.material_index)];
                         if (chosen != slot.material_id) {
-                            app_->pushUndo(Str::UndoClassComponentParam);
+                            ctx_.history.pushUndo(Str::UndoClassComponentParam);
                             mesh->material.material_id = chosen;
                             mesh->material.clearOverrides();
-                            app_->materials_.touch();
+                            ctx_.materials.materials_.touch();
                             state.material_synced_id = chosen;
                         }
                     }
@@ -687,7 +687,7 @@ void ParamPanel::drawComponentTree(core::Ui& ui, core::Actor* actor, int cx, int
                                 [&, mesh, state_ptr, default_material, default_surface]() {
                                     mesh->material = default_material;
                                     mesh->surface = default_surface;
-                                    app_->materials_.touch();
+                                    ctx_.materials.materials_.touch();
                                     // 用不可能存在的同步标记强制下一帧重新匹配下拉框选项。
                                     state_ptr->material_synced_id = "\x01";
                                     state_ptr->material_index = -1;
@@ -709,7 +709,7 @@ void ParamPanel::drawComponentTree(core::Ui& ui, core::Actor* actor, int cx, int
             if (visible(cy, 18)) {
                 bool trigger = collider->trigger();
                 if (ui.checkbox(id_base + kCompTrigger, row_x, cy, row_w, tr(Str::ColliderTrigger), &trigger)) {
-                    app_->pushUndo(Str::UndoClassComponentParam);
+                    ctx_.history.pushUndo(Str::UndoClassComponentParam);
                     collider->setTrigger(trigger);
                 }
                 const bool trigger_differs = default_collider && trigger != default_collider->trigger();
@@ -773,10 +773,10 @@ void ParamPanel::drawComponentTree(core::Ui& ui, core::Actor* actor, int cx, int
 
 void ParamPanel::drawSelf(core::Ui& ui) {
     // 与物体/地形/行政区面板平级：绘制在左侧停靠面板内容区（背景与页签由 LeftDockPanel 提供）。
-    const int x = app_->left_panel_.x;
-    const int y = app_->left_panel_.y;
-    const int w = app_->left_panel_.w;
-    const int h = app_->left_panel_.h;
+    const int x = ctx_.layout.left_panel_.x;
+    const int y = ctx_.layout.left_panel_.y;
+    const int w = ctx_.layout.left_panel_.w;
+    const int h = ctx_.layout.left_panel_.h;
     if (w <= 0 || h <= 0) {
         hideObjectWidgets();
         hideRegionWidgets();
@@ -787,14 +787,14 @@ void ParamPanel::drawSelf(core::Ui& ui) {
 
     const int cx = x + 14;
     const int cw = w - 28;
-    const int content_top = app_->docker_content_y_;
+    const int content_top = ctx_.dock.docker_content_y_;
     const int panel_bottom = y + h - 8;
 
-    core::Actor* obj = app_->world_.findActor(app_->selected_object_id_);
-    const bool light_ctx = app_->sun_selected_ || app_->sky_selected_ || app_->selected_light_ >= 0 ||
-                           app_->object_category_ == ObjectCategory::Light;
+    core::Actor* obj = ctx_.document.world_.findActor(ctx_.selection.selected_object_id_);
+    const bool light_ctx = ctx_.selection.sun_selected_ || ctx_.selection.sky_selected_ || ctx_.selection.selected_light_ >= 0 ||
+                           ctx_.tool.object_category_ == ObjectCategory::Light;
     Mode mode = Mode::Empty;
-    if (app_->tool_ == ToolMode::Region && app_->active_region_id_ != 0) mode = Mode::Region;
+    if (ctx_.tool.tool_ == ToolMode::Region && ctx_.tool.active_region_id_ != 0) mode = Mode::Region;
     else if (light_ctx) mode = Mode::Light;
     else if (obj != nullptr) mode = Mode::Object;
 
@@ -854,16 +854,16 @@ void ParamPanel::drawSelf(core::Ui& ui) {
     // ---- 选中物体参数（可滚动） ----
     const int scroll_top = content_top;
     const int viewport_h = std::max(1, panel_bottom - scroll_top);
-    const int scroll_key = app_->selected_object_id_ ^ 0x5f3a;
+    const int scroll_key = ctx_.selection.selected_object_id_ ^ 0x5f3a;
     if (scroll_key != scroll_key_) {
         scroll_key_ = scroll_key;
         scroll_ = 0.0f;
     }
-    if (component_state_actor_id_ != app_->selected_object_id_ && !app_->ui_.popupOpen()) {
-        component_state_actor_id_ = app_->selected_object_id_;
+    if (component_state_actor_id_ != ctx_.selection.selected_object_id_ && !ctx_.ui.popupOpen()) {
+        component_state_actor_id_ = ctx_.selection.selected_object_id_;
         component_states_.clear();
     }
-    scroll_ = core::UiScroll::update(app_->input_, x, scroll_top, w, viewport_h, scroll_,
+    scroll_ = core::UiScroll::update(ctx_.input, x, scroll_top, w, viewport_h, scroll_,
                                      static_cast<float>(content_height_), static_cast<float>(viewport_h), 48.0f);
     int cy = scroll_top - static_cast<int>(scroll_);
     auto label = [&](int lx, int ly, const char* text) {
@@ -903,13 +903,13 @@ void ParamPanel::drawSelf(core::Ui& ui) {
             transform_btns_[i]->visible = true;
             transform_btns_[i]->setBounds(cx + i * (bw + 6), cy, bw, 24);
             transform_btns_[i]->setLabel(tr(labels[i]));
-            transform_btns_[i]->setActive(static_cast<int>(app_->transform_mode_) == i);
+            transform_btns_[i]->setActive(static_cast<int>(ctx_.tool.transform_mode_) == i);
         }
     }
     cy += 32;
 
     const int fw = (cw - 12) / 3;
-    const core::AxisMode axis_mode = app_->axisMode();
+    const core::AxisMode axis_mode = ctx_.document.axisMode();
     header_position_->visible = true;
     header_position_->setBounds(cx, cy, cw, 0);
     header_position_->setText(tr(Str::HeaderPosition));

@@ -8,14 +8,14 @@
 namespace cec {
 namespace editor {
 
-class EditorApp;
+struct EditorContext;
 
 // 材质浏览器面板：分“材质”和“自定义材质节点”两个标签页。
 // 材质页签：内置只读材质与项目材质；左键点击进入材质编辑器，右键可复制/删除。
 // 自定义材质节点页签：查看已注册的自定义节点类，并可通过脚本方式新建衍生节点类。
 class MaterialBrowserPanel : public core::UiNode {
 public:
-    explicit MaterialBrowserPanel(EditorApp* app);
+    explicit MaterialBrowserPanel(EditorContext& ctx);
 
 protected:
     void drawSelf(core::Ui& ui) override;
@@ -37,7 +37,7 @@ private:
     void buildNodeBaseOptions();
     bool createCustomNodeScript();
 
-    EditorApp* app_ = nullptr;
+    EditorContext& ctx_;
     unsigned long long seen_revision_ = 0;
     std::vector<Row> rows_;
     std::string menu_material_id_;

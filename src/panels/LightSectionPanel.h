@@ -9,12 +9,12 @@
 namespace cec {
 namespace editor {
 
-class EditorApp;
+struct EditorContext;
 
 // 光源面板（对象化控件树）：太阳方向/强度/色温、光源列表、选中光源属性编辑。
 class LightSectionPanel : public core::UiNode {
 public:
-    explicit LightSectionPanel(EditorApp* app);
+    explicit LightSectionPanel(EditorContext& ctx);
 
 protected:
     void drawSelf(core::Ui& ui) override;
@@ -24,7 +24,7 @@ private:
     void applyLightName(const std::string& value);
     void applyDirection();
 
-    EditorApp* app_ = nullptr;
+    EditorContext& ctx_;
     core::UiHeader* header_sun_ = nullptr;
     core::UiButton* place_sun_button_ = nullptr;
     core::UiButton* delete_sun_button_ = nullptr;

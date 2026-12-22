@@ -1,0 +1,71 @@
+#pragma once
+
+#include <functional>
+#include <string>
+
+#include "editor/EditorTypes.h"
+
+namespace cec {
+namespace core {
+class Actor;
+}
+namespace editor {
+
+class ClassEditorWorkbench;
+
+struct ConfirmRequest {
+    std::string message;
+    bool allow_recursive = false;
+    int subclass_count = 0;
+    std::function<void(bool recursive)> on_confirm;
+};
+
+// 工作台导航端口：由 WorkbenchHost 实现，面板只依赖该接口。
+class IWorkbenchHost {
+public:
+    virtual ~IWorkbenchHost() = default;
+    virtual void openClassEditorForSelectedActor() = 0;
+    virtual void openClassEditorForActor(const core::Actor& actor) = 0;
+    virtual void openClassEditorForClass(const std::string& type_key) = 0;
+    virtual void openMaterialEditor(const std::string& material_id) = 0;
+    virtual void openMaterialBrowser() = 0;
+    virtual void resetMaterialEditorForDeletedMaterial(const std::string& material_id) = 0;
+    virtual void returnToMainWorkbench() = 0;
+    virtual void switchToPreviousWorkbench() = 0;
+    virtual WorkbenchKind activeWorkbench() const = 0;
+    virtual std::string editingMaterialId() const = 0;
+    virtual void persistClassEditorData() = 0;
+    virtual void persistWorkbenchDataBeforeSave() = 0;
+    virtual void resetClassEditorTemplate() = 0;
+    virtual ClassEditorWorkbench* classEditorWorkbench() = 0;
+    virtual float classEditorCameraSpeed() const = 0;
+    virtual void setClassEditorCameraSpeed(float speed) = 0;
+    virtual void layoutWorkbenches(int width, int height) = 0;
+    virtual void handleActiveWorkbenchInput() = 0;
+    virtual bool renderActiveWorkbenchViewport() = 0;
+    virtual bool splitterHot() const = 0;
+};
+
+// 模态对话框端口：由 DialogRouter 实现，统一管理模态路由与确认流程。
+class IDialogHost {
+public:
+    virtual ~IDialogHost() = default;
+    virtual void openSettings() = 0;
+    virtual void openAbout() = 0;
+    virtual void openCreateClass() = 0;
+    virtual void openProject(ProjectDialogMode mode) = 0;
+    virtual void showError(const std::string& path, const std::string& reason) = 0;
+    virtual void requestDeleteMap() = 0;
+    virtual void requestDeleteClass(const std::string& type_key) = 0;
+    virtual void requestConfirm(ConfirmRequest request) = 0;
+    virtual bool modalOpen() const = 0;
+    virtual ModalKind activeModal() const = 0;
+    virtual void closeActive() = 0;
+    virtual void handleModalInput() = 0;
+};
+
+// 共享编辑状态：工具栏选项。
+class SelectionState;
+
+}  // namespace editor
+}  // namespace cec

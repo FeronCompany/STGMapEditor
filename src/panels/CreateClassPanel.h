@@ -12,18 +12,20 @@
 namespace cec {
 namespace editor {
 
-class EditorApp;
+struct EditorContext;
 
 // “创建自定义类”模态窗口：选择脚本类/C++ 类、继承已有类或从头开发，展示继承树并支持搜索，
 // C++ 类创建后后台自动构建项目运行库并重新加载。
 class CreateClassDialogPanel : public core::UiModalPanel {
 public:
-    explicit CreateClassDialogPanel(EditorApp* app);
+    explicit CreateClassDialogPanel(EditorContext& ctx);
     ~CreateClassDialogPanel() override;
 
     // 打开前重置输入/状态（不打断正在进行的构建）。
     void prepareOpen();
     bool isBusy() const { return busy(); }
+    // 处理模态键盘输入（ESC 且不忙时关闭对话框）。
+    void handleModalInput();
 
 protected:
     void drawSelf(core::Ui& ui) override;
@@ -61,7 +63,7 @@ private:
     bool busy() const;
     std::string selectedBaseName() const;
 
-    EditorApp* app_ = nullptr;
+    EditorContext& ctx_;
     core::UiLabel* title_label_ = nullptr;
     core::UiSeparator* sep_ = nullptr;
     core::UiLabel* name_label_ = nullptr;

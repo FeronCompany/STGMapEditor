@@ -1,4 +1,4 @@
-#include "app/EditorApp.h"
+#include "editor/EditorContext.h"
 #include "editor/ProjectModule.h"
 #include "editor/ProjectScaffold.h"
 #include "editor/EditorActors.h"
@@ -336,34 +336,21 @@ void removeMapScriptFile(const std::filesystem::path& project_dir, const core::P
                          const core::ProjectMap& map);
 }  // namespace detail_editorproject
 
-void EditorApp::initDefaultProject() {
+void EditorDocument::initDefaultProject() {
     project_.clear();
     project_.setName(tr(Str::DefaultProjectName));
     // PD 编辑器默认使用 Z 轴向上（项目设置项，随项目文件保存）。
     project_.setAxisMode(core::AxisMode::ZUp);
-    axis_mode_index_ = static_cast<int>(core::AxisMode::ZUp);
+
     project_.addMap(tr(Str::DefaultMapName), world_.saveSceneToString());
     project_.setActiveMap(0);
     project_.setDefaultMap(project_.maps()[0].name);
-    default_map_index_ = 0;
+
     project_path_.clear();
-    map_selector_index_ = 0;
-    refreshMapLabels();
+
 }
 
-void EditorApp::refreshMapLabels() {
-    const auto& maps = project_.maps();
-    map_label_storage_.resize(maps.size());
-    for (size_t i = 0; i < maps.size(); ++i) map_label_storage_[i] = maps[i].name;
-    map_label_ptrs_.resize(maps.size());
-    for (size_t i = 0; i < maps.size(); ++i) map_label_ptrs_[i] = map_label_storage_[i].c_str();
-    if (map_label_ptrs_.empty()) map_label_ptrs_.push_back("");
-    if (map_selector_index_ < 0 || map_selector_index_ >= static_cast<int>(maps.size())) {
-        map_selector_index_ = project_.activeMap();
-    }
-}
-
-void EditorApp::syncActiveMap() {
+void EditorDocument::syncActiveMap() {
     if (project_.maps().empty()) return;
     int index = project_.activeMap();
     if (index < 0) index = 0;
@@ -371,82 +358,82 @@ void EditorApp::syncActiveMap() {
     project_.maps()[static_cast<size_t>(index)].scene_text = world_.saveSceneToString();
 }
 
-void EditorApp::resetAfterWorldLoaded() {
+void EditorDocument::resetAfterWorldLoaded() {
     world_.asset_root = project_path_.empty() ? std::string()
         : std::filesystem::u8path(project_path_).parent_path().u8string();
     world_.probes.validate(world_);
-    syncSunAngles();
-    sun_last_state_ = world_.sun();
-    sun_change_active_ = false;
-    sky_last_state_ = world_.sky();
-    sky_change_active_ = false;
-    sky_selected_ = false;
-    sky_icon_hover_ = false;
+    ctx_->sun_sky.syncSunAngles();
+    ctx_->sun_sky.sun_last_state_ = world_.sun();
+    ctx_->sun_sky.sun_change_active_ = false;
+    ctx_->sun_sky.sky_last_state_ = world_.sky();
+    ctx_->sun_sky.sky_change_active_ = false;
+    ctx_->selection.sky_selected_ = false;
+    ctx_->interaction.sky_icon_hover_ = false;
     const auto& regions = world_.regions().regions();
-    active_region_id_ = regions.size() > 1 ? regions[1].id : 0;
-    selected_object_id_ = 0;
-    selected_light_ = -1;
-    sun_selected_ = false;
-    undo_stack_.clear();
-    redo_stack_.clear();
-    dragging_object_ = false;
-    dragging_light_ = false;
-    light_drag_active_ = false;
-    light_drag_undo_ = false;
-    dragging_light_radius_ = false;
-    light_radius_undo_ = false;
-    light_direction_drag_ = false;
-    light_direction_drag_moved_ = false;
-    light_direction_drag_undo_ = false;
-    light_axes_hidden_ = false;
-    gizmo_drag_direction_ = false;
-    sun_direction_active_ = false;
-    sun_drag_ring_ = -1;
-    sun_hover_ring_ = -1;
-    sun_drag_angle_valid_ = false;
-    gizmo_drag_axis_ = -1;
-    place_enabled_ = false;
-    place_collision_volume_ = false;
-    place_custom_class_key_.clear();
-    camera_.focus(core::Vec3(0.0f, 20.0f, 0.0f), 305.0f);
-    camera_.yaw = -2.35f;
-    camera_.pitch = 0.34f;
-    camera_.fov_y_deg = 52.0f;
+    ctx_->tool.active_region_id_ = regions.size() > 1 ? regions[1].id : 0;
+    ctx_->selection.selected_object_id_ = 0;
+    ctx_->selection.selected_light_ = -1;
+    ctx_->selection.sun_selected_ = false;
+    ctx_->history.clear();
+    ctx_->history.clear();
+    ctx_->interaction.dragging_object_ = false;
+    ctx_->interaction.dragging_light_ = false;
+    ctx_->interaction.light_drag_active_ = false;
+    ctx_->interaction.light_drag_undo_ = false;
+    ctx_->interaction.dragging_light_radius_ = false;
+    ctx_->interaction.light_radius_undo_ = false;
+    ctx_->interaction.light_direction_drag_ = false;
+    ctx_->interaction.light_direction_drag_moved_ = false;
+    ctx_->interaction.light_direction_drag_undo_ = false;
+    ctx_->interaction.light_axes_hidden_ = false;
+    ctx_->interaction.gizmo_drag_direction_ = false;
+    ctx_->sun_sky.sun_direction_active_ = false;
+    ctx_->sun_sky.sun_drag_ring_ = -1;
+    ctx_->sun_sky.sun_hover_ring_ = -1;
+    ctx_->sun_sky.sun_drag_angle_valid_ = false;
+    ctx_->interaction.gizmo_drag_axis_ = -1;
+    ctx_->placement.place_enabled_ = false;
+    ctx_->placement.place_collision_volume_ = false;
+    ctx_->placement.place_custom_class_key_.clear();
+    ctx_->view.camera_.focus(core::Vec3(0.0f, 20.0f, 0.0f), 305.0f);
+    ctx_->view.camera_.yaw = -2.35f;
+    ctx_->view.camera_.pitch = 0.34f;
+    ctx_->view.camera_.fov_y_deg = 52.0f;
 }
 
-bool EditorApp::loadMapIntoWorld(int index) {
+bool EditorDocument::loadMapIntoWorld(int index) {
     if (index < 0 || index >= static_cast<int>(project_.maps().size())) return false;
-    endRunSession();
+    ctx_->session.endRunSession();
     if (world_.loadSceneFromString(project_.maps()[static_cast<size_t>(index)].scene_text) != 0) return false;
     project_.setActiveMap(index);
-    map_selector_index_ = index;
+
     resetAfterWorldLoaded();
     return true;
 }
 
-void EditorApp::switchMap(int index) {
+void EditorDocument::switchMap(int index) {
     if (index < 0 || index >= static_cast<int>(project_.maps().size())) {
-        map_selector_index_ = project_.activeMap();
+
         return;
     }
     if (index == project_.activeMap()) {
-        map_selector_index_ = index;
+    
         return;
     }
     syncActiveMap();
     const std::string target_name = project_.maps()[static_cast<size_t>(index)].name;
     if (loadMapIntoWorld(index)) {
-        setStatusTransient(trf(Str::StatusMapSwitched, target_name.c_str()), 3.0f);
+        ctx_->status.setStatusTransient(trf(Str::StatusMapSwitched, target_name.c_str()), 3.0f);
     } else {
-        map_selector_index_ = project_.activeMap();
+
     }
 }
 
-void EditorApp::createNewMap() {
+void EditorDocument::createNewMap() {
     syncActiveMap();
     core::World fresh;
     if (fresh.init(world_.terrain().cellsX(), world_.terrain().cellsZ(), world_.terrain().cellSize()) != 0) {
-        setStatusTransient(trf(Str::StatusProjectSaveFailed, "new map"), 3.0f);
+        ctx_->status.setStatusTransient(trf(Str::StatusProjectSaveFailed, "new map"), 3.0f);
         return;
     }
     const std::string scene_text = fresh.saveSceneToString();
@@ -454,7 +441,7 @@ void EditorApp::createNewMap() {
                              std::to_string(project_.maps().size() + 1);
     const std::string name = project_.makeUniqueMapName(base);
     const int index = project_.addMap(name, scene_text);
-    default_map_index_ = project_.defaultMapIndex();
+
     if (!project_path_.empty()) {
         // 地图脚本与地图文件绑定：新建地图时同步创建默认地图脚本。
         std::string script_error;
@@ -464,19 +451,18 @@ void EditorApp::createNewMap() {
         }
     }
     if (loadMapIntoWorld(index)) {
-        refreshMapLabels();
-        setStatusTransient(trf(Str::StatusMapCreated, name.c_str()), 3.0f);
+            ctx_->status.setStatusTransient(trf(Str::StatusMapCreated, name.c_str()), 3.0f);
     }
 }
 
-void EditorApp::deleteActiveMap() {
+void EditorDocument::deleteActiveMap() {
     if (project_.maps().size() <= 1) {
-        setStatus(tr(Str::StatusLastMapNotDeletable));
+        ctx_->status.setStatus(tr(Str::StatusLastMapNotDeletable));
         return;
     }
     const int index = project_.activeMap();
     const core::ProjectMap removed_map = project_.maps()[static_cast<size_t>(index)];
-    endRunSession();
+    ctx_->session.endRunSession();
     if (!project_path_.empty()) {
         // 地图脚本与地图文件绑定：删除地图时同步清理对应的 map_xxxx.pdscript。
         removeMapScriptFile(std::filesystem::u8path(project_path_).parent_path(), project_, removed_map);
@@ -486,36 +472,34 @@ void EditorApp::deleteActiveMap() {
         const int fallback = project_.defaultMapIndex();
         project_.setDefaultMap(project_.maps()[static_cast<size_t>(fallback)].name);
     }
-    default_map_index_ = project_.defaultMapIndex();
+
     const int next = std::min(index, static_cast<int>(project_.maps().size()) - 1);
     if (loadMapIntoWorld(next)) {
-        refreshMapLabels();
-        setStatusTransient(tr(Str::StatusMapDeleted), 3.0f);
+            ctx_->status.setStatusTransient(tr(Str::StatusMapDeleted), 3.0f);
     }
 }
 
-void EditorApp::renameActiveMap(const std::string& name) {
+void EditorDocument::renameActiveMap(const std::string& name) {
     if (project_.maps().empty()) return;
     const int index = project_.activeMap();
     const std::string trimmed = trimText(name);
     if (trimmed.empty()) {
-        setStatus(tr(Str::StatusNameEmpty));
+        ctx_->status.setStatus(tr(Str::StatusNameEmpty));
         return;
     }
     if (project_.hasMapName(trimmed, index)) {
-        setStatus(trf(Str::StatusNameDuplicate, trimmed.c_str()));
+        ctx_->status.setStatus(trf(Str::StatusNameDuplicate, trimmed.c_str()));
         return;
     }
     const std::string old_name = project_.maps()[static_cast<size_t>(index)].name;
     if (old_name == trimmed) return;
     project_.maps()[static_cast<size_t>(index)].name = trimmed;
     if (project_.defaultMap() == old_name) project_.setDefaultMap(trimmed);
-    default_map_index_ = project_.defaultMapIndex();
-    refreshMapLabels();
-    setStatus(trf(Str::StatusRenamed, trimmed.c_str()));
+
+    ctx_->status.setStatus(trf(Str::StatusRenamed, trimmed.c_str()));
 }
 
-bool EditorApp::saveProjectToFile(const std::string& path) {
+bool EditorDocument::saveProjectToFile(const std::string& path) {
     syncActiveMap();
     if (!project_.maps().empty() && project_.defaultMap().empty()) {
         project_.setDefaultMap(project_.maps()[static_cast<size_t>(project_.defaultMapIndex())].name);
@@ -548,14 +532,14 @@ bool EditorApp::saveProjectToFile(const std::string& path) {
                 LOG_FILE_WARN("failed to create map script for '{}': {}", map.name, script_error);
             }
         }
-        setStatusTransient(trf(Str::StatusProjectSaved, path.c_str()), 3.0f);
+        ctx_->status.setStatusTransient(trf(Str::StatusProjectSaved, path.c_str()), 3.0f);
         return true;
     }
-    setStatusTransient(trf(Str::StatusProjectSaveFailed, path.c_str()), 3.0f);
+    ctx_->status.setStatusTransient(trf(Str::StatusProjectSaveFailed, path.c_str()), 3.0f);
     return false;
 }
 
-void EditorApp::loadProjectResourcesFor(const std::filesystem::path& project_dir, const core::Project& project,
+void EditorDocument::loadProjectResourcesFor(const std::filesystem::path& project_dir, const core::Project& project,
                                         std::string* out_error) {
     clearProjectScriptClasses();
     std::string module_error;
@@ -581,7 +565,7 @@ void EditorApp::loadProjectResourcesFor(const std::filesystem::path& project_dir
     if (out_error) *out_error = combined;
 }
 
-std::shared_ptr<core::Actor> EditorApp::createActorForClass(const std::string& type_key) {
+std::shared_ptr<core::Actor> EditorDocument::createActorForClass(const std::string& type_key) {
     return createActorForClassImpl(type_key, true);
 }
 
@@ -937,7 +921,7 @@ std::filesystem::path resolvePackagedRuntimeModule(const std::filesystem::path& 
 }  // namespace detail_editorproject
 using namespace detail_editorproject;
 
-void EditorApp::applyClassTemplateToInstances(const std::string& type_key, const core::Actor& class_template,
+void EditorDocument::applyClassTemplateToInstances(const std::string& type_key, const core::Actor& class_template,
                                               bool apply_defaults) {
     if (type_key.empty() || project_.maps().empty()) return;
     syncActiveMap();
@@ -965,7 +949,7 @@ void EditorApp::applyClassTemplateToInstances(const std::string& type_key, const
     }
 }
 
-std::shared_ptr<core::Actor> EditorApp::createActorForClassImpl(const std::string& type_key, bool legacy_actor_mapping) {
+std::shared_ptr<core::Actor> EditorDocument::createActorForClassImpl(const std::string& type_key, bool legacy_actor_mapping) {
     std::shared_ptr<core::Actor> actor;
     if (legacy_actor_mapping && type_key == "actor") {
         actor = createEditorActorForType(type_key);
@@ -1033,7 +1017,7 @@ std::shared_ptr<core::Actor> EditorApp::createActorForClassImpl(const std::strin
     return actor;
 }
 
-void EditorApp::syncProjectClassOverridesToInstances(const std::filesystem::path& project_dir, bool apply_defaults) {
+void EditorDocument::syncProjectClassOverridesToInstances(const std::filesystem::path& project_dir, bool apply_defaults) {
     (void)project_dir;
     core::ensureBuiltinActorClasses();
     const std::vector<core::ActorClassInfo> classes = core::listActorClasses();
@@ -1050,7 +1034,7 @@ void EditorApp::syncProjectClassOverridesToInstances(const std::filesystem::path
     ++class_definition_revision_;
 }
 
-std::vector<std::string> EditorApp::collectClassSubclasses(const std::string& type_key) const {
+std::vector<std::string> EditorDocument::collectClassSubclasses(const std::string& type_key) const {
     std::vector<std::string> result;
     core::ensureBuiltinActorClasses();
     const core::ActorClassInfo* target = core::findActorClass(type_key);
@@ -1089,7 +1073,7 @@ std::vector<std::string> EditorApp::collectClassSubclasses(const std::string& ty
     return result;
 }
 
-void EditorApp::deleteClassesByTypeKeys(const std::vector<std::string>& type_keys) {
+void EditorDocument::deleteClassesByTypeKeys(const std::vector<std::string>& type_keys) {
     core::ensureBuiltinActorClasses();
     if (type_keys.empty()) return;
     const std::filesystem::path project_dir =
@@ -1171,25 +1155,23 @@ void EditorApp::deleteClassesByTypeKeys(const std::vector<std::string>& type_key
     }
 
     if (removed_any && error.empty()) {
-        setStatusTransient(trf(Str::StatusClassDeleted, primary_display.c_str()), 3.0f);
+        ctx_->status.setStatusTransient(trf(Str::StatusClassDeleted, primary_display.c_str()), 3.0f);
     } else {
-        setStatusTransient(trf(Str::StatusClassDeleteFailed, error.empty() ? "unknown error" : error.c_str()), 5.0f);
+        ctx_->status.setStatusTransient(trf(Str::StatusClassDeleteFailed, error.empty() ? "unknown error" : error.c_str()), 5.0f);
     }
 }
 
-void EditorApp::packageProject() {
+void EditorDocument::packageProject() {
     auto fail = [this](const std::string& message) {
         LOG_FILE_WARN("package project failed: {}", message);
-        setStatusTransient(trf(Str::StatusPackageFailed, message.c_str()), 6.0f);
+        ctx_->status.setStatusTransient(trf(Str::StatusPackageFailed, message.c_str()), 6.0f);
     };
     if (project_path_.empty()) {
-        setStatusTransient(tr(Str::StatusPackageNoProject), 4.0f);
-        return;
-    }
-    if (active_workbench_ == WorkbenchKind::ClassEditor && class_editor_workbench_) {
-        class_editor_workbench_->persistClassData();
-    }
-    if (!saveProjectToFile(project_path_)) {
+            ctx_->status.setStatusTransient(tr(Str::StatusPackageNoProject), 4.0f);
+            return;
+        }
+        ctx_->workbenches.persistWorkbenchDataBeforeSave();
+        if (!saveProjectToFile(project_path_)) {
         fail("failed to save project");
         return;
     }
@@ -1356,20 +1338,20 @@ void EditorApp::packageProject() {
     }
 
     LOG_FILE_INFO("project packaged to {}", out_dir.u8string());
-    setStatusTransient(trf(Str::StatusPackageComplete, out_dir.u8string().c_str()), 6.0f);
+    ctx_->status.setStatusTransient(trf(Str::StatusPackageComplete, out_dir.u8string().c_str()), 6.0f);
 }
 
-void EditorApp::reloadProjectResources() {
+void EditorDocument::reloadProjectResources() {
     if (project_path_.empty()) {
-        setStatus(tr(Str::StatusReloadNoProject));
+        ctx_->status.setStatus(tr(Str::StatusReloadNoProject));
         return;
     }
     syncActiveMap();
     const std::string scene_snapshot = world_.saveSceneToString();
     const std::filesystem::path project_dir = std::filesystem::u8path(project_path_).parent_path();
-    endRunSession();
-    if (class_editor_workbench_) class_editor_workbench_->resetTemplate();
-    if (active_workbench_ != WorkbenchKind::Main) switchWorkbench(WorkbenchKind::Main);
+    ctx_->session.endRunSession();
+    ctx_->workbenches.resetClassEditorTemplate();
+    ctx_->workbenches.returnToMainWorkbench();
     // 卸载旧 DLL 前必须销毁可能引用其 vtable/代码的所有 Actor 实例。
     world_.actors().clear();
     project_module_.unload();
@@ -1381,23 +1363,22 @@ void EditorApp::reloadProjectResources() {
     }
     syncProjectClassOverridesToInstances(project_dir, true);
     resetAfterWorldLoaded();
-    reloadMaterials();
-    refreshMapLabels();
+    ctx_->materials.reloadMaterials();
     if (error.empty()) {
-        setStatusTransient(tr(Str::StatusReloaded), 4.0f);
+        ctx_->status.setStatusTransient(tr(Str::StatusReloaded), 4.0f);
     } else {
-        setStatusTransient(trf(Str::StatusReloadFailed, error.c_str()), 6.0f);
+        ctx_->status.setStatusTransient(trf(Str::StatusReloadFailed, error.c_str()), 6.0f);
     }
 }
 
-bool EditorApp::loadProjectFromFile(const std::string& path, const std::string& preferred_map) {
+bool EditorDocument::loadProjectFromFile(const std::string& path, const std::string& preferred_map) {
     core::Project loaded;
     std::string load_error;
     if (loaded.loadFromFile(path, &load_error) != 0) {
         if (load_error.empty()) load_error = "invalid project file: " + path;
         LOG_FILE_ERROR("project load failed: {} ({})", path, load_error);
-        setStatusTransient(trf(Str::StatusProjectLoadFailed, load_error.c_str()), 5.0f);
-        showErrorDialog(path, load_error);
+        ctx_->status.setStatusTransient(trf(Str::StatusProjectLoadFailed, load_error.c_str()), 5.0f);
+        ctx_->dialogs.showError(path, load_error);
         return false;
     }
     int active = loaded.activeMap();
@@ -1411,9 +1392,9 @@ bool EditorApp::loadProjectFromFile(const std::string& path, const std::string& 
             }
         }
     }
-    endRunSession();
-    if (class_editor_workbench_) class_editor_workbench_->resetTemplate();
-    if (active_workbench_ != WorkbenchKind::Main) switchWorkbench(WorkbenchKind::Main);
+    ctx_->session.endRunSession();
+    ctx_->workbenches.resetClassEditorTemplate();
+    ctx_->workbenches.returnToMainWorkbench();
     // 卸载/切换项目动态库前先清空旧场景 Actor，避免旧实例引用旧 DLL 代码。
     world_.actors().clear();
     project_module_.unload();
@@ -1432,43 +1413,39 @@ bool EditorApp::loadProjectFromFile(const std::string& path, const std::string& 
         std::string reason = "active map scene data is incomplete: " + active_map.name;
         if (!active_map.resource_path.empty()) reason += " (" + active_map.resource_path + ")";
         LOG_FILE_ERROR("project active map load failed: {} ({})", path, reason);
-        setStatusTransient(trf(Str::StatusProjectLoadFailed, reason.c_str()), 5.0f);
-        showErrorDialog(path, reason);
+        ctx_->status.setStatusTransient(trf(Str::StatusProjectLoadFailed, reason.c_str()), 5.0f);
+        ctx_->dialogs.showError(path, reason);
         return false;
     }
     syncProjectClassOverridesToInstances(project_dir, false);
-    axis_mode_index_ = static_cast<int>(project_.axisMode());
-    default_map_index_ = project_.defaultMapIndex();
-    map_selector_index_ = active;
+
+
+
     resetAfterWorldLoaded();
-    reloadMaterials();
-    refreshMapLabels();
+    ctx_->materials.reloadMaterials();
     if (!resource_error.empty()) {
-        setStatusTransient(trf(Str::StatusProjectLoadedWithWarning, path.c_str(), resource_error.c_str()), 5.0f);
+        ctx_->status.setStatusTransient(trf(Str::StatusProjectLoadedWithWarning, path.c_str(), resource_error.c_str()), 5.0f);
     } else {
-        setStatusTransient(trf(Str::StatusProjectLoaded, path.c_str()), 3.0f);
+        ctx_->status.setStatusTransient(trf(Str::StatusProjectLoaded, path.c_str()), 3.0f);
     }
     return true;
 }
 
-void EditorApp::saveProject() {
-    if (active_workbench_ == WorkbenchKind::ClassEditor && class_editor_workbench_) {
-        class_editor_workbench_->persistClassData();
-    }
-    if (material_editor_workbench_) material_editor_workbench_->persistMaterialData();
+void EditorDocument::saveProject() {
+    ctx_->workbenches.persistWorkbenchDataBeforeSave();
     if (!project_path_.empty()) {
         saveProjectToFile(project_path_);
         return;
     }
-    saveProjectWithDialog();
+    ctx_->dialogs.openProject(ProjectDialogMode::Save);
 }
 
-void EditorApp::saveProjectWithDialog() { openProjectDialog(ProjectDialogMode::Save); }
 
-bool EditorApp::saveProjectAsName(const std::string& parent_dir, const std::string& name) {
+
+bool EditorDocument::saveProjectAsName(const std::string& parent_dir, const std::string& name) {
     const std::string trimmed = trimText(name);
     if (trimmed.empty()) {
-        setStatus(tr(Str::StatusNameEmpty));
+        ctx_->status.setStatus(tr(Str::StatusNameEmpty));
         return false;
     }
     if (parent_dir.empty()) return false;
@@ -1481,46 +1458,63 @@ bool EditorApp::saveProjectAsName(const std::string& parent_dir, const std::stri
     std::filesystem::create_directories(project_dir, ec);
     const std::string path = project_file.u8string();
     if (ec) {
-        setStatusTransient(trf(Str::StatusProjectSaveFailed, path.c_str()), 3.0f);
+        ctx_->status.setStatusTransient(trf(Str::StatusProjectSaveFailed, path.c_str()), 3.0f);
         return false;
     }
     return saveProjectToFile(path);
 }
 
-void EditorApp::newProject() {
-    endRunSession();
-    if (class_editor_workbench_) class_editor_workbench_->resetTemplate();
-    if (active_workbench_ != WorkbenchKind::Main) switchWorkbench(WorkbenchKind::Main);
+void EditorDocument::newProject() {
+    ctx_->session.endRunSession();
+    ctx_->workbenches.resetClassEditorTemplate();
+    ctx_->workbenches.returnToMainWorkbench();
     world_.actors().clear();
     project_module_.unload();
     clearProjectScriptClasses();
     core::World fresh;
     if (fresh.init(world_.terrain().cellsX(), world_.terrain().cellsZ(), world_.terrain().cellSize()) != 0) {
-        setStatusTransient(trf(Str::StatusProjectSaveFailed, "new project"), 3.0f);
+        ctx_->status.setStatusTransient(trf(Str::StatusProjectSaveFailed, "new project"), 3.0f);
         return;
     }
     const std::string scene_text = fresh.saveSceneToString();
     project_.clear();
     project_.setName(tr(Str::DefaultProjectName));
     project_.setAxisMode(core::AxisMode::ZUp);
-    axis_mode_index_ = static_cast<int>(core::AxisMode::ZUp);
+
     project_.addMap(tr(Str::DefaultMapName), scene_text);
     project_.setActiveMap(0);
     project_.setDefaultMap(project_.maps()[0].name);
-    default_map_index_ = 0;
+
     project_path_.clear();
-    map_selector_index_ = 0;
-    reloadMaterials();
+
+    ctx_->materials.reloadMaterials();
     if (world_.loadSceneFromString(scene_text) != 0) {
-        setStatusTransient(trf(Str::StatusProjectLoadFailed, "new project"), 3.0f);
+        ctx_->status.setStatusTransient(trf(Str::StatusProjectLoadFailed, "new project"), 3.0f);
         return;
     }
     resetAfterWorldLoaded();
-    refreshMapLabels();
-    setStatusTransient(tr(Str::StatusProjectCreated), 3.0f);
+    ctx_->status.setStatusTransient(tr(Str::StatusProjectCreated), 3.0f);
 }
 
-void EditorApp::loadProjectWithDialog() { openProjectDialog(ProjectDialogMode::Load); }
 
+
+
+void EditorDocument::setAxisModeIndex(int index) {
+    index = std::clamp(index, 0, 1);
+    const core::AxisMode mode = static_cast<core::AxisMode>(index);
+    project_.setAxisMode(mode);
+    if (!project_path_.empty()) saveProjectToFile(project_path_);
+    const char* mode_name = tr(mode == core::AxisMode::ZUp ? Str::AxisModeZUp : Str::AxisModeYUp);
+    ctx_->status.setStatus(trf(Str::StatusAxisModeChanged, mode_name));
+}
+
+void EditorDocument::setDefaultMapIndex(int index) {
+    if (project_.maps().empty()) return;
+    index = std::clamp(index, 0, static_cast<int>(project_.maps().size()) - 1);
+    const std::string& map_name = project_.maps()[static_cast<size_t>(index)].name;
+    project_.setDefaultMap(map_name);
+    if (!project_path_.empty()) saveProjectToFile(project_path_);
+    ctx_->status.setStatus(trf(Str::StatusDefaultSceneChanged, map_name.c_str()));
+}
 }  // namespace editor
 }  // namespace cec

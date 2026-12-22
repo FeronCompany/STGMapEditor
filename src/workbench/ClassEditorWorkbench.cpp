@@ -1,4 +1,6 @@
 #include "workbench/ClassEditorWorkbench.h"
+#include "editor/EditorContext.h"
+#include "editor/EditorHistory.h"
 
 #include <algorithm>
 #include <cmath>
@@ -7,7 +9,7 @@
 #include <memory>
 #include <system_error>
 
-#include "app/EditorApp.h"
+#include "editor/EditorContext.h"
 #include "app/KeyBindings.h"
 #include "diagnostics/Log.h"
 #include "editor/ProjectModule.h"
@@ -329,7 +331,7 @@ WorkbenchRect contextSubmenuRect(int screen_w, int screen_h, const WorkbenchRect
 }  // namespace detail_classeditor
 using namespace detail_classeditor;
 
-ClassEditorWorkbench::ClassEditorWorkbench(EditorApp* app) : Workbench(app) {
+ClassEditorWorkbench::ClassEditorWorkbench(EditorContext& ctx) : Workbench(ctx) {
     refreshMeshItems();
     initPreviewMeshes();
 }
@@ -352,7 +354,7 @@ int ClassEditorWorkbench::openForActor(const core::Actor& actor) {
     std::shared_ptr<core::Actor> source_actor;
     if (class_info && class_info->source != ActorClassSource::EngineCpp &&
         class_info->source != ActorClassSource::EditorCpp) {
-        source_actor = app_->createActorForClass(actor_key);
+        source_actor = ctx_.document.createActorForClass(actor_key);
     }
     if (!source_actor) source_actor = actor.clone();
     template_actor_ = source_actor;
@@ -374,7 +376,7 @@ int ClassEditorWorkbench::openForActor(const core::Actor& actor) {
             }
             if (base_class_display_.empty()) base_class_display_ = class_info->base_type_key;
             if (std::shared_ptr<core::Actor> base_actor =
-                    app_->createActorForClassImpl(class_info->base_type_key, false)) {
+                    ctx_.document.createActorForClassImpl(class_info->base_type_key, false)) {
                 collectInheritedComponents(*base_actor);
             } else {
                 // 父类默认实例无法构造时保守锁定当前全部组件，避免误改父类组件。
@@ -467,7 +469,7 @@ void ClassEditorWorkbench::updatePreviewBounds(bool reset_camera, bool ground_ac
 }
 
 void ClassEditorWorkbench::layoutWorkbench(int width, int height) {
-    const int top_h = (app_ && app_->top_bar_.h > 0) ? app_->top_bar_.h : 46;
+    const int top_h = (ctx_.layout.top_bar_.h > 0) ? ctx_.layout.top_bar_.h : 46;
     const int header_h = 46;
     header_rect_ = WorkbenchRect{0, top_h, width, header_h};
     const int body_y = top_h + header_h;
@@ -531,16 +533,16 @@ void ClassEditorWorkbench::layoutWorkbench(int width, int height) {
 
 void ClassEditorWorkbench::handleInput() {
     if (!visible || !template_actor_) return;
-    const core::InputState& input = app_->input_;
+    const core::InputState& input = ctx_.input;
     const core::MouseState& mouse = input.mouse;
     if (context_menu_open_ && mouse.left_pressed) {
-        const WorkbenchRect menu = contextMenuRect(app_->window_.width(), app_->window_.height(), context_menu_x_,
+        const WorkbenchRect menu = contextMenuRect(ctx_.window.width(), ctx_.window.height(), context_menu_x_,
                                                    context_menu_y_, context_root_ ? 1 : kContextMenuItems);
         const bool inside_menu =
             mouse.x >= menu.x && mouse.y >= menu.y && mouse.x < menu.x + menu.w && mouse.y < menu.y + menu.h;
         bool inside_submenu = false;
         if (context_submenu_open_) {
-            const WorkbenchRect submenu = contextSubmenuRect(app_->window_.width(), app_->window_.height(), menu,
+            const WorkbenchRect submenu = contextSubmenuRect(ctx_.window.width(), ctx_.window.height(), menu,
                                                               menu.y + 6, kSearchCatalogCount);
             inside_submenu = mouse.x >= submenu.x && mouse.y >= submenu.y && mouse.x < submenu.x + submenu.w &&
                              mouse.y < submenu.y + submenu.h;
@@ -552,11 +554,11 @@ void ClassEditorWorkbench::handleInput() {
             context_component_ = nullptr;
         }
     }
-    const bool typing = app_->ui_.isEditingText();
-    if (!typing && app_->shortcuts_.pressed(ShortcutAction::BackToMainWorkbench, input)) {
-        if (app_->ui_.popupOpen()) {
-            app_->ui_.closePopup();
-            app_->ui_.cancelEditing();
+    const bool typing = ctx_.ui.isEditingText();
+    if (!typing && ctx_.preferences.shortcuts_.pressed(ShortcutAction::BackToMainWorkbench, input)) {
+        if (ctx_.ui.popupOpen()) {
+            ctx_.ui.closePopup();
+            ctx_.ui.cancelEditing();
             return;
         }
         context_menu_open_ = false;
@@ -568,11 +570,11 @@ void ClassEditorWorkbench::handleInput() {
         component_drag_active_ = false;
         viewport_camera_.reset();
         persistClassData();
-        app_->returnToMainWorkbench();
+        ctx_.workbenches.returnToMainWorkbench();
         return;
     }
     if (typing) return;
-    const bool over_popup = app_->ui_.popupOpen() && app_->ui_.popupContains(mouse.x, mouse.y);
+    const bool over_popup = ctx_.ui.popupOpen() && ctx_.ui.popupContains(mouse.x, mouse.y);
     const bool over_speed = viewport_speed_rect_.w > 0 && mouse.x >= viewport_speed_rect_.x &&
                             mouse.y >= viewport_speed_rect_.y &&
                             mouse.x < viewport_speed_rect_.x + viewport_speed_rect_.w &&
@@ -621,7 +623,7 @@ void ClassEditorWorkbench::handleInput() {
     control.pointer_in_viewport = inside_viewport && !component_drag_active_;
     control.allow_keyboard = !context_menu_open_ && !over_popup;
     control.dt = input.delta_time;
-    control.speed = app_->class_editor_camera_speed_;
+    control.speed = class_editor_camera_speed_;
     viewport_camera_.update(preview_camera_, input, control);
 }
 
@@ -650,8 +652,8 @@ void ClassEditorWorkbench::renderViewport() {
     env.graphics = gfx;
     env.mode = core::RenderMode::Lit;
     env.eye = preview_camera_.position();
-    env.material_library = &app_->materials_;
-    env.asset_root = app_->world_.asset_root;
+    env.material_library = &ctx_.materials.materials_;
+    env.asset_root = ctx_.document.world_.asset_root;
     env.sun.enabled = true;
     env.sun.direction = core::normalize(core::Vec3(-0.45f, -0.85f, -0.35f));
     env.sun.color = core::Vec3(1.0f, 0.98f, 0.95f);
@@ -684,9 +686,9 @@ void ClassEditorWorkbench::renderViewport() {
     drawPreviewOverlay();
     preview_rasterizer_.end();
 
-    unsigned char* surface = app_->window_.surface();
-    const int surface_w = app_->window_.width();
-    const int surface_h = app_->window_.height();
+    unsigned char* surface = ctx_.window.surface();
+    const int surface_w = ctx_.window.width();
+    const int surface_h = ctx_.window.height();
     const bool gpu_canvas = preview_rasterizer_.usingGpu();
     if (!gpu_canvas || !preview_rasterizer_.copyGpuCanvasTo(surface, surface_w, surface_h, viewport_rect_.x,
                                                             viewport_rect_.y)) {
@@ -697,8 +699,8 @@ void ClassEditorWorkbench::renderViewport() {
 
 void ClassEditorWorkbench::drawSelf(core::Ui& ui) {
     if (!template_actor_) return;
-    const int screen_w = app_->window_.width();
-    const int screen_h = app_->window_.height();
+    const int screen_w = ctx_.window.width();
+    const int screen_h = ctx_.window.height();
     const int body_y = header_rect_.y + header_rect_.h;
     // 只填充预览视口以外的工作台底色，避免盖住已经渲染到表面的预览画面。
     const int vp_left = viewport_rect_.x;
@@ -742,21 +744,21 @@ void ClassEditorWorkbench::drawHeaderBar(core::Ui& ui, const WorkbenchRect& r) {
     ui.text(r.x + 17, r.y + 24, subtitle.c_str(), theme::palette().text_faint, 11);
 
     const std::string back_label = std::string(tr(Str::WorkbenchClassEditorBack)) + "  [" +
-                                   app_->shortcuts_.get(ShortcutAction::BackToMainWorkbench).toString() + "]";
+                                   ctx_.preferences.shortcuts_.get(ShortcutAction::BackToMainWorkbench).toString() + "]";
     const int bw = std::max(150, ui.textWidth(back_label.c_str(), 13) + 28);
     if (ui.button(kIdBack, r.x + r.w - bw - 12, r.y + (r.h - 28) / 2, bw, 28, back_label.c_str(), false)) {
         persistClassData();
-        app_->returnToMainWorkbench();
+        ctx_.workbenches.returnToMainWorkbench();
     }
 }
 
 void ClassEditorWorkbench::pushUndo(Str label) {
     if (!template_actor_ || classReadOnly()) return;
-    app_->pushClassEditorUndo(label);
+    ctx_.history.pushClassEditorUndo(label);
 }
 
 void ClassEditorWorkbench::persistClassData() {
-    if (!template_actor_ || class_type_key_.empty() || classReadOnly() || app_->project_path_.empty()) return;
+    if (!template_actor_ || class_type_key_.empty() || classReadOnly() || ctx_.document.project_path_.empty()) return;
     // pdclass 数据直接保存在脚本类文件 .pdscript 的 class 内；C++ 类结构/实现以 cpp_source 为准。
     if (class_source_ != ActorClassSource::PdScript) return;
     const ActorClassInfo* info = findActorClass(class_type_key_);
@@ -769,20 +771,20 @@ void ClassEditorWorkbench::persistClassData() {
     if (saved) {
         // 脚本类新语法（组件参数字段等）以常驻脚本解释器中的类定义为准，写盘后必须重新加载脚本类，
         // 否则重新进入类编辑器或参数面板比较类默认值时仍会读到旧的材质/参数值。
-        const std::filesystem::path project_dir = std::filesystem::u8path(app_->project_path_).parent_path();
+        const std::filesystem::path project_dir = std::filesystem::u8path(ctx_.document.project_path_).parent_path();
         std::string script_error;
-        if (!loadProjectScriptClasses(project_dir, app_->project_, &script_error) && !script_error.empty()) {
+        if (!loadProjectScriptClasses(project_dir, ctx_.document.project_, &script_error) && !script_error.empty()) {
             LOG_FILE_WARN("reload project script classes after class save: {}", script_error);
         }
         std::string material_node_error;
-        if (!loadProjectMaterialNodeScripts(project_dir, app_->project_, &material_node_error) &&
+        if (!loadProjectMaterialNodeScripts(project_dir, ctx_.document.project_, &material_node_error) &&
             !material_node_error.empty()) {
             LOG_FILE_WARN("reload project material node scripts after class save: {}", material_node_error);
         }
         // 同步类组件结构到已放置实例，但保留实例已有参数值：
         // 修改类默认参数不会立刻覆盖地图中的对象，需在参数面板点击撤回箭头手动恢复默认值。
-        app_->applyClassTemplateToInstances(class_type_key_, *template_actor_, false);
-        ++app_->class_definition_revision_;
+        ctx_.document.applyClassTemplateToInstances(class_type_key_, *template_actor_, false);
+        ++ctx_.document.class_definition_revision_;
     }
 }
 
@@ -898,7 +900,7 @@ int ClassEditorWorkbench::pickComponentGizmoHandle(int mouse_x, int mouse_y) con
         return kGizmoHandleNone;
     }
     return pickTransformGizmoHandle(preview_camera_, gizmoViewport(), selectedComponentGizmoFrame(),
-                                    component_transform_mode_, app_->axisMode(), mouse_x, mouse_y);
+                                    component_transform_mode_, ctx_.document.axisMode(), mouse_x, mouse_y);
 }
 
 core::Component* ClassEditorWorkbench::pickComponentAtViewport(int mouse_x, int mouse_y) const {
@@ -999,7 +1001,7 @@ void ClassEditorWorkbench::beginComponentDrag(int handle) {
 
     const TransformGizmoFrame frame = selectedComponentGizmoFrame();
     if (!beginTransformGizmoDrag(preview_camera_, gizmoViewport(), frame, component_transform_mode_, handle,
-                                 app_->input_.mouse.x, app_->input_.mouse.y, &component_gizmo_drag_)) {
+                                 ctx_.input.mouse.x, ctx_.input.mouse.y, &component_gizmo_drag_)) {
         return;
     }
     component_drag_active_ = true;
@@ -1016,7 +1018,7 @@ void ClassEditorWorkbench::updateComponentDrag(int mouse_x, int mouse_y) {
     }
     TransformGizmoDelta delta;
     if (!updateTransformGizmoDrag(preview_camera_, gizmoViewport(), component_gizmo_drag_, mouse_x, mouse_y,
-                                  app_->input_.shift, &delta)) {
+                                  ctx_.input.shift, &delta)) {
         return;
     }
     if (component_transform_mode_ == TransformMode::Move) {
@@ -1334,7 +1336,7 @@ void ClassEditorWorkbench::drawComponentGraph(core::Ui& ui, const WorkbenchRect&
     } else {
         if (cy + 24 <= bottom) {
             ui.textField(kIdComponentSearch, cx, cy, cw, 24, &component_search_);
-            if (component_search_.empty() && !app_->ui_.isEditingText()) {
+            if (component_search_.empty() && !ctx_.ui.isEditingText()) {
                 ui.text(cx + 6, cy + 5, tr(Str::ClassEditorSearchHint), theme::palette().text_faint, 11);
             }
         }
@@ -1385,11 +1387,11 @@ void ClassEditorWorkbench::drawComponentGraph(core::Ui& ui, const WorkbenchRect&
             // 空类显示 root 节点占位：右键可快速添加组件，添加后由新组件覆盖 root。
             ui.listRow(kIdGraphRoot, cx, cy, cw, root_row_h, tr(Str::ClassEditorRootNode), false);
             ui.stroke(cx + 10, cy + 6, 12, 12, theme::palette().text_dim);
-            const core::MouseState& mouse = app_->input_.mouse;
+            const core::MouseState& mouse = ctx_.input.mouse;
             const bool root_hovered =
                 mouse.x >= cx && mouse.y >= cy && mouse.x < cx + cw && mouse.y < cy + root_row_h;
             if (mouse.right_pressed) {
-                if (root_hovered && !classReadOnly() && !app_->ui_.popupOpen()) {
+                if (root_hovered && !classReadOnly() && !ctx_.ui.popupOpen()) {
                     selected_component_ = nullptr;
                     context_component_ = nullptr;
                     context_root_ = true;
@@ -1454,7 +1456,7 @@ void ClassEditorWorkbench::drawComponentGraph(core::Ui& ui, const WorkbenchRect&
         cy += row_h + 3;
     }
 
-    const core::MouseState& mouse = app_->input_.mouse;
+    const core::MouseState& mouse = ctx_.input.mouse;
     core::Component* hovered = nullptr;
     RowHit hovered_hit;
     for (const RowHit& hit : row_hits_) {
@@ -1468,7 +1470,7 @@ void ClassEditorWorkbench::drawComponentGraph(core::Ui& ui, const WorkbenchRect&
     // 右键组件弹出上下文菜单：只读类不弹菜单；脚本类继承的父组件允许打开菜单并添加子组件，
     // 但不提供删除/修改父组件本身的选项。
     if (mouse.right_pressed) {
-        if (hovered && !app_->ui_.popupOpen()) {
+        if (hovered && !ctx_.ui.popupOpen()) {
             if (selected_component_ != hovered) {
                 selected_component_ = hovered;
                 syncComponentEditor();
@@ -1565,14 +1567,14 @@ void ClassEditorWorkbench::drawContextMenu(core::Ui& ui) {
     auto pointInside = [](const WorkbenchRect& rect, int x, int y) {
         return x >= rect.x && y >= rect.y && x < rect.x + rect.w && y < rect.y + rect.h;
     };
-    const int screen_w = app_->window_.width();
-    const int screen_h = app_->window_.height();
+    const int screen_w = ctx_.window.width();
+    const int screen_h = ctx_.window.height();
     const bool root_target = context_root_;
     core::Component* target = context_component_;
     const bool target_locked = !root_target && target != nullptr && isComponentLocked(target);
     const int item_count = root_target ? 1 : (target_locked ? 1 : kContextMenuItems);
     const WorkbenchRect menu = contextMenuRect(screen_w, screen_h, context_menu_x_, context_menu_y_, item_count);
-    const core::MouseState& mouse = app_->input_.mouse;
+    const core::MouseState& mouse = ctx_.input.mouse;
     const bool menu_hovered = pointInside(menu, mouse.x, mouse.y);
 
     ui.fill(menu.x + 2, menu.y + 2, menu.w, menu.h, theme::palette().popup_shadow);
@@ -1663,7 +1665,7 @@ void ClassEditorWorkbench::drawBasicParams(core::Ui& ui, const WorkbenchRect& r)
 
     const int view_h = bottom - top;
     const int inner_w = std::max(60, r.w - 38);
-    basic_scroll_ = core::UiScroll::update(app_->input_, r.x, top, r.w, view_h, basic_scroll_,
+    basic_scroll_ = core::UiScroll::update(ctx_.input, r.x, top, r.w, view_h, basic_scroll_,
                                            static_cast<float>(std::max(basic_content_height_, view_h)),
                                            static_cast<float>(view_h), 40.0f);
     int cy = top - static_cast<int>(basic_scroll_);
@@ -1697,7 +1699,7 @@ void ClassEditorWorkbench::drawBasicParams(core::Ui& ui, const WorkbenchRect& r)
     cy += 16;
     const int fw = std::max(24, (inner_w - 12) / 3);
     if (visible(cy, 18)) {
-        const core::Vec3 user_scale = core::axisScaleFromInternal(app_->axisMode(), template_actor_->scale());
+        const core::Vec3 user_scale = core::axisScaleFromInternal(ctx_.document.axisMode(), template_actor_->scale());
         if (defaults_editable) {
             basic_scale_[0] = user_scale.x;
             basic_scale_[1] = user_scale.y;
@@ -1710,7 +1712,7 @@ void ClassEditorWorkbench::drawBasicParams(core::Ui& ui, const WorkbenchRect& r)
             }
             if (changed) {
                 const core::Vec3 target_scale = core::axisScaleToInternal(
-                    app_->axisMode(), core::Vec3(basic_scale_[0], basic_scale_[1], basic_scale_[2]));
+                    ctx_.document.axisMode(), core::Vec3(basic_scale_[0], basic_scale_[1], basic_scale_[2]));
                 if (core::length(target_scale - template_actor_->scale()) > 1e-6f) {
                     pushUndo(Str::UndoClassDefaultParam);
                     template_actor_->setScale(target_scale);
@@ -1869,17 +1871,17 @@ void ClassEditorWorkbench::drawLockedComponentParams(core::Ui& ui, const Workben
 }
 
 void ClassEditorWorkbench::refreshMaterialItems(const std::string& current_id) {
-    if (material_items_revision_ != app_->materials_.revision() || material_items_ids_.empty()) {
-        material_items_revision_ = app_->materials_.revision();
+    if (material_items_revision_ != ctx_.materials.materials_.revision() || material_items_ids_.empty()) {
+        material_items_revision_ = ctx_.materials.materials_.revision();
         material_items_storage_.clear();
         material_items_ids_.clear();
         const std::string builtin_tag = std::string(" [") + pick("内置", "Built-in") + "]";
-        for (const core::MaterialAsset* material : app_->materials_.builtinMaterials()) {
+        for (const core::MaterialAsset* material : ctx_.materials.materials_.builtinMaterials()) {
             if (!material) continue;
             material_items_storage_.push_back(material->name + builtin_tag);
             material_items_ids_.push_back(material->id);
         }
-        for (const core::MaterialAsset* material : app_->materials_.projectMaterials()) {
+        for (const core::MaterialAsset* material : ctx_.materials.materials_.projectMaterials()) {
             if (!material) continue;
             material_items_storage_.push_back(material->name);
             material_items_ids_.push_back(material->id);
@@ -1918,7 +1920,7 @@ void ClassEditorWorkbench::drawComponentParams(core::Ui& ui, const WorkbenchRect
 
     const int view_h = bottom - top;
     const int inner_w = std::max(60, r.w - 38);
-    component_scroll_ = core::UiScroll::update(app_->input_, r.x, top, r.w, view_h, component_scroll_,
+    component_scroll_ = core::UiScroll::update(ctx_.input, r.x, top, r.w, view_h, component_scroll_,
                                                static_cast<float>(std::max(component_content_height_, view_h)),
                                                static_cast<float>(view_h), 40.0f);
     int cy = top - static_cast<int>(component_scroll_);
@@ -1985,7 +1987,7 @@ void ClassEditorWorkbench::drawComponentParams(core::Ui& ui, const WorkbenchRect
     cy += 6;
 
     if (auto* mesh = dynamic_cast<core::StaticMeshComponent*>(selected_component_)) {
-        if (!app_->ui_.popupOpen()) refreshMeshItems();
+        if (!ctx_.ui.popupOpen()) refreshMeshItems();
         label(cy + 2, tr(Str::ClassEditorMesh));
         cy += 16;
         if (visible(cy, 24)) {
@@ -2015,14 +2017,14 @@ void ClassEditorWorkbench::drawComponentParams(core::Ui& ui, const WorkbenchRect
                     mesh->material.clearOverrides();
                     mesh->surface = core::Surface();
                     material_synced_id_ = chosen;
-                    app_->materials_.touch();
+                    ctx_.materials.materials_.touch();
                 }
             }
         }
         cy += 30;
         if (visible(cy, 24)) {
             if (ui.button(2035501, cx, cy, inner_w, 24, pick("编辑材质", "Edit Material"), false)) {
-                app_->openMaterialEditor(slot.material_id);
+                ctx_.workbenches.openMaterialEditor(slot.material_id);
             }
         }
         cy += 30;
@@ -2095,7 +2097,7 @@ void ClassEditorWorkbench::drawViewportFrame(core::Ui& ui, const WorkbenchRect& 
     // 视口顶部右侧的相机速度滑条（共用 HUD 控件，绑定并记录到编辑器设置）。
     if (viewport_speed_rect_.w > 0 && viewport_speed_rect_.h > 0) {
         const WorkbenchRect& sr = viewport_speed_rect_;
-        drawCameraSpeedControl(ui, kIdViewportSpeed, sr.x, sr.y, sr.w, sr.h, &app_->class_editor_camera_speed_,
+        drawCameraSpeedControl(ui, kIdViewportSpeed, sr.x, sr.y, sr.w, sr.h, &class_editor_camera_speed_,
                                tr(Str::SliderCameraSpeed));
     }
 
@@ -2132,7 +2134,7 @@ void ClassEditorWorkbench::drawViewportFrame(core::Ui& ui, const WorkbenchRect& 
 
     // 视口左下角 XYZ 轴向指示器（共用绘制函数）。
     if (r.w >= 200 && r.h >= 180) {
-        drawViewportAxisIndicator(ui, preview_camera_.view(), app_->axisMode(), r.x + 54, r.y + r.h - 56, 40, 22.0f,
+        drawViewportAxisIndicator(ui, preview_camera_.view(), ctx_.document.axisMode(), r.x + 54, r.y + r.h - 56, 40, 22.0f,
                                   29.0f);
     }
 
@@ -2232,7 +2234,7 @@ void ClassEditorWorkbench::drawComponentTransformGizmo() {
     const int hot = (component_drag_active_ && component_drag_handle_ >= 0) ? component_drag_handle_
                                                                             : component_gizmo_hover_;
     drawTransformGizmoHandles(preview_rasterizer_, selectedComponentGizmoFrame(), component_transform_mode_, hot,
-                              app_->axisMode());
+                              ctx_.document.axisMode());
 }
 void ClassEditorWorkbench::drawComponentWires(core::Component* component) {
     if (!component) return;
@@ -2259,5 +2261,69 @@ void ClassEditorWorkbench::drawPreviewOverlay() {
     }
 }
 
+bool ClassEditorWorkbench::captureClassEditorSnapshot(ClassEditorSnapshot* out) const {
+    if (!out || !template_actor_) return false;
+    out->type_key = class_type_key_;
+    out->class_name = class_name_;
+    out->source = class_source_;
+    out->read_only = editor_read_only_;
+    out->base_display = base_class_display_;
+    out->template_actor = template_actor_->clone();
+    const std::vector<std::shared_ptr<core::Component>>& components = template_actor_->components();
+    for (size_t i = 0; i < components.size(); ++i) {
+        if (std::find(inherited_components_.begin(), inherited_components_.end(), components[i].get()) !=
+            inherited_components_.end()) {
+            out->inherited_indices.push_back(static_cast<int>(i));
+        }
+        if (components[i].get() == selected_component_) {
+            out->selected_index = static_cast<int>(i);
+        }
+    }
+    return true;
+}
+
+bool ClassEditorWorkbench::restoreClassEditorSnapshot(const ClassEditorSnapshot& snapshot) {
+    if (!snapshot.template_actor) return false;
+    template_actor_ = snapshot.template_actor->clone();
+    if (template_actor_) {
+        template_actor_->setId(0);
+        template_actor_->setRotation(core::Vec3(0.0f));
+    }
+    class_type_key_ = snapshot.type_key;
+    class_name_ = snapshot.class_name;
+    class_source_ = snapshot.source;
+    editor_read_only_ = snapshot.read_only;
+    base_class_display_ = snapshot.base_display;
+    inherited_components_.clear();
+    scroll_component_ = nullptr;
+    component_scroll_ = 0.0f;
+    basic_scroll_ = 0.0f;
+    context_menu_open_ = false;
+    context_submenu_open_ = false;
+    context_root_ = false;
+    context_component_ = nullptr;
+    drag_source_ = nullptr;
+    drag_active_ = false;
+    component_drag_active_ = false;
+    component_drag_undo_recorded_ = false;
+    component_drag_handle_ = kGizmoHandleNone;
+    component_gizmo_hover_ = -1;
+    component_gizmo_drag_ = TransformGizmoDragState();
+    const std::vector<std::shared_ptr<core::Component>>& components =
+        template_actor_ ? template_actor_->components() : std::vector<std::shared_ptr<core::Component>>();
+    for (int index : snapshot.inherited_indices) {
+        if (index >= 0 && index < static_cast<int>(components.size()) && components[static_cast<size_t>(index)]) {
+            inherited_components_.push_back(components[static_cast<size_t>(index)].get());
+        }
+    }
+    selected_component_ = nullptr;
+    if (snapshot.selected_index >= 0 && snapshot.selected_index < static_cast<int>(components.size())) {
+        selected_component_ = components[static_cast<size_t>(snapshot.selected_index)].get();
+    }
+    component_drag_parent_inverse_linear_ = core::Mat4();
+    syncComponentEditor();
+    updatePreviewBounds(false);
+    return true;
+}
 }  // namespace editor
 }  // namespace cec
