@@ -1,0 +1,83 @@
+#pragma once
+
+#include <string>
+
+#include "app/KeyBindings.h"
+#include "render/GraphicsSettings.h"
+#include "math/Math.h"
+
+namespace cec {
+namespace editor {
+
+struct EditorContext;
+
+// 编辑器偏好设置、图形设置、快捷键与语言主题偏好。
+class EditorPreferences {
+public:
+    struct UserSettings {
+        bool loaded = false;
+        bool maximized = false;
+        int window_width = 0;
+        int window_height = 0;
+        bool has_tool = false;
+        int tool = 2;
+        int object_category = 0;
+        bool primitives_geometry_expanded = true;
+        bool primitives_physics_expanded = true;
+        bool has_lang = false;
+        std::string lang = "zh";
+        bool show_regions = true;
+        bool show_contours = true;
+        bool show_light_gizmos = true;
+        bool show_colliders = false;
+        bool show_object_outlines = false;
+        bool param_panel_open = true;
+        float material_editor_graph_ratio = 0.66f;
+        bool overview_expanded = true;
+        bool dock_terrain = true;
+        bool dock_region = true;
+        bool dock_object = true;
+        bool dock_material_browser = true;
+        int left_panel_width = 272;
+        bool right_panel_collapsed = false;
+        std::string theme_id = "dark";
+        std::string last_project;
+        std::string last_map;
+        bool has_camera = false;
+        float camera_x = 0.0f;
+        float camera_y = 20.0f;
+        float camera_z = 0.0f;
+        float camera_distance = 305.0f;
+        float camera_yaw = -2.35f;
+        float camera_pitch = 0.34f;
+        float camera_speed = 1.0f;
+        float class_editor_camera_speed = 1.0f;
+        float screen_log_lifetime = 3.0f;
+        core::Vec3 screen_log_colors[4] = {
+            core::Vec3(146.0f / 255.0f, 166.0f / 255.0f, 190.0f / 255.0f),
+            core::Vec3(112.0f / 255.0f, 214.0f / 255.0f, 255.0f / 255.0f),
+            core::Vec3(255.0f / 255.0f, 204.0f / 255.0f, 102.0f / 255.0f),
+            core::Vec3(255.0f / 255.0f, 104.0f / 255.0f, 104.0f / 255.0f),
+        };
+    };
+
+    UserSettings settings_;
+    core::GraphicsSettings graphics_;
+    ShortcutBindings shortcuts_;
+    bool window_maximized_ = false;
+    int window_normal_width_ = 1440;
+    int window_normal_height_ = 860;
+
+    void bindContext(EditorContext& ctx) { ctx_ = &ctx; }
+    core::GraphicsSettings effectiveGraphics() const;
+    void setAntialiasEnabled(bool enabled);
+    void loadSettings();
+    void saveSettings() const;
+    void applyLanguage();
+
+private:
+    EditorContext* ctx_ = nullptr;
+};
+
+}  // namespace editor
+}  // namespace cec

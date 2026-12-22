@@ -10,6 +10,7 @@ namespace core {
 
 class World;
 class Actor;
+class MaterialLibrary;
 
 struct RenderView {
     const OrbitCamera& camera;
@@ -28,6 +29,7 @@ struct RenderSettings {
     bool force_shadow_redraw = false;
     bool regions = true;
     int highlight_region = 0;
+    const MaterialLibrary* materials = nullptr;
     std::function<void(const Actor&, MeshInstance&)> style_instance;
     std::function<void()> draw_terrain_overlay;
     std::function<void()> draw_overlay;

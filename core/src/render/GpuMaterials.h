@@ -7,6 +7,7 @@
 #include <unordered_map>
 
 #include "render/Lighting.h"
+#include "scene/MaterialSlot.h"
 #include "diagnostics/Log.h"
 
 namespace cec {
@@ -18,6 +19,8 @@ class GpuMaterials {
     using View = Ptr<ID3D11ShaderResourceView>;
     std::unordered_map<std::string, View> textures_;
     Ptr<ID3D11SamplerState> sampler_;
+    View white_;
+    View flat_normal_;
     View probes_;
     unsigned long long revision_ = 0;
     std::string root_;
@@ -65,9 +68,58 @@ class GpuMaterials {
         ctx->GenerateMips(it->second.Get());
         return it->second.Get();
     }
+    void createSolid(ID3D11Device* dev, ID3D11DeviceContext* ctx, View* view, unsigned char r, unsigned char g,
+                     unsigned char b, unsigned char a) {
+        if (*view) return;
+        D3D11_TEXTURE2D_DESC desc = {};
+        desc.Width = desc.Height = 1;
+        desc.MipLevels = desc.ArraySize = 1;
+        desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+        desc.SampleDesc.Count = 1;
+        desc.Usage = D3D11_USAGE_DEFAULT;
+        desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+        unsigned char pixel[4] = {r, g, b, a};
+        D3D11_SUBRESOURCE_DATA data{pixel, 4, 0};
+        Ptr<ID3D11Texture2D> tex;
+        if (SUCCEEDED(dev->CreateTexture2D(&desc, &data, &tex))) {
+            dev->CreateShaderResourceView(tex.Get(), nullptr, view->GetAddressOf());
+        }
+    }
 public:
     int missing() const { return missing_; }
     void clear() { textures_.clear(); root_.clear(); revision_ = 0; probes_.Reset(); missing_ = 0; }
+    // 绑定材质槽贴图到 t16..t23；缺失或空路径绑定默认白图/默认法线图。
+    int bindMaterialTextures(ID3D11Device* dev, ID3D11DeviceContext* ctx,
+                             const std::vector<MaterialTextureBinding>& slots) {
+        if (!sampler_) {
+            D3D11_SAMPLER_DESC s = {};
+            s.Filter = D3D11_FILTER_ANISOTROPIC;
+            s.MaxAnisotropy = 8; s.MaxLOD = D3D11_FLOAT32_MAX;
+            s.AddressU = s.AddressV = s.AddressW = D3D11_TEXTURE_ADDRESS_WRAP;
+            s.ComparisonFunc = D3D11_COMPARISON_NEVER;
+            dev->CreateSamplerState(&s, &sampler_);
+        }
+        createSolid(dev, ctx, &white_, 255, 255, 255, 255);
+        createSolid(dev, ctx, &flat_normal_, 128, 128, 255, 255);
+        ID3D11ShaderResourceView* views[kMaxMaterialTextures] = {};
+        int bound = 0;
+        for (int i = 0; i < kMaxMaterialTextures; ++i) {
+            ID3D11ShaderResourceView* view = nullptr;
+            if (i < static_cast<int>(slots.size()) && !slots[static_cast<size_t>(i)].path.empty()) {
+                const MaterialTextureBinding& slot = slots[static_cast<size_t>(i)];
+                view = texture(dev, ctx, slot.path, slot.srgb);
+                if (view) ++bound;
+            }
+            if (!view) {
+                const bool flat = i < static_cast<int>(slots.size()) && slots[static_cast<size_t>(i)].normal_map;
+                view = flat ? flat_normal_.Get() : white_.Get();
+            }
+            views[i] = view;
+        }
+        ctx->PSSetShaderResources(16, kMaxMaterialTextures, views);
+        ctx->PSSetSamplers(3, 1, sampler_.GetAddressOf());
+        return bound;
+    }
     void prepare(ID3D11Device* dev, ID3D11DeviceContext* ctx, const std::string& root) {
         if (root_ != root) { clear(); root_ = root; }
         if (!sampler_) {

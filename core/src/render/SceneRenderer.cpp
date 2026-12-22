@@ -6,6 +6,8 @@
 #include <cmath>
 
 #include "scene/World.h"
+#include "render/MaterialLibrary.h"
+#include "scene/MaterialSlot.h"
 #include "ShadowManager.h"
 
 namespace cec {
@@ -31,9 +33,11 @@ struct RenderScene {
                 instance.scale = actor->scale();
                 instance.model_matrix = component->worldTransformMatrix(*actor);
                 instance.use_model_matrix = true;
+                // 主视口通过材质槽渲染材质；actor.color 仅作为兼容参数供 actor_color 节点使用。
                 instance.albedo = decodeColor(actor->color());
                 instance.actor_id = actor->id();
                 instance.surface = component->surface;
+                instance.material = effectiveMaterialSlot(component->material, component->surface);
                 if (settings.style_instance) settings.style_instance(*actor, instance);
                 ++result.instances;
             }
@@ -50,13 +54,9 @@ struct RenderScene {
                 else rasterizer.drawInstancedMesh(mesh, instances);
             };
             for (size_t first = 0; first < batch.size();) {
-                const auto& a = batch[first].surface;
+                const std::string key = materialSlotKey(batch[first].material);
                 size_t end = first + 1;
-                while (end < batch.size()) {
-                    const auto& b = batch[end].surface;
-                    if (a.color_map != b.color_map || a.normal_map != b.normal_map || a.orm_map != b.orm_map) break;
-                    ++end;
-                }
+                while (end < batch.size() && materialSlotKey(batch[end].material) == key) ++end;
                 if (first == 0 && end == batch.size()) submit(batch);
                 else submit(std::vector<MeshInstance>(batch.begin() + first, batch.begin() + end));
                 first = end;
@@ -72,7 +72,7 @@ void fillSoftwareSky(const World& world, const RenderView& view, const ShadeEnv&
     const Vec3 up(m[1][0], m[1][1], m[1][2]);
     const Vec3 forward(-m[2][0], -m[2][1], -m[2][2]);
     view.frame.fillSkyDome(world.skyZenith(), world.skyHorizon(), world.skyGround(), forward, right, up,
-                           tan_half, aspect);
+                           tan_half, aspect, env.sky_night);
     view.frame.drawSkySun(forward, right, up, tan_half, aspect, -env.sun.direction, env.sun_disc_color,
                           env.sun_halo_color, env.sun_brightness, env.sun_disc_scale, env.sun_halo_scale,
                           env.sun_halo_alpha, env.sun_rays, env.sun_ray_length, env.sun_ray_density);
@@ -116,6 +116,7 @@ SceneRenderResult SceneRenderer::render(World& world, const RenderView& view, co
     world.regions().rebuildIfDirty(world.terrain());
     world.probes.validate(world);
     ShadeEnv env = world.makeShadeEnv(eye);
+    env.material_library = settings.materials;
     env.mode = settings.mode;
     env.graphics = result.effective;
     env.effect_view = settings.mode == RenderMode::Lit ? std::clamp(settings.effect_view, 0, 5) : 0;
@@ -157,7 +158,7 @@ SceneRenderResult SceneRenderer::render(World& world, const RenderView& view, co
     shadows.finishCasters();
     auto drawCasters = [&]() {
         if (shadows.reused()) return;
-        rasterizer.drawShadowMesh(world.terrain().renderMesh());
+        rasterizer.drawShadowMesh(world.terrain().renderMesh(), world.terrainMaterial());
         scene.drawBatches(world, rasterizer, true);
         rasterizer.endShadow();
     };
@@ -216,7 +217,10 @@ SceneRenderResult SceneRenderer::render(World& world, const RenderView& view, co
     terrain.use_vertex_color = true;
     terrain.ground_overlay = settings.regions;
     terrain.receive_ground_shadow = true;
+    terrain.terrain_verts_x = world.terrain().vertsX();
     terrain.double_sided = false;
+    terrain.slot = world.terrainMaterial();
+    if (terrain.slot.material_id.empty()) terrain.slot.material_id = "builtin:terrain";
     rasterizer.drawMesh(world.terrain().renderMesh(), terrain);
     if (settings.draw_terrain_overlay) settings.draw_terrain_overlay();
     scene.drawBatches(world, rasterizer, false);

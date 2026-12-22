@@ -242,6 +242,7 @@ bool ensureProjectLayout(const std::filesystem::path& project_dir, const std::st
         project_dir / "cpp_source" / "include",
         project_dir / "cpp_source" / "src",
         project_dir / "script" / "classes",
+        project_dir / "script" / "material_nodes",
         project_dir / "data" / "maps",
         project_dir / "build",
     };

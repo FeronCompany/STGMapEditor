@@ -23,6 +23,7 @@ CEC_CORE_API Light defaultLight(LightType type);
 // The editable document: terrain + administrative regions + placed actors + lighting.
 class CEC_CORE_API World {
 public:
+    World();
     int init(int cells_x, int cells_z, float cell_size);
     int destroy();
 
@@ -33,6 +34,8 @@ public:
 
     Terrain& terrain() { return terrain_; }
     const Terrain& terrain() const { return terrain_; }
+    MaterialSlot& terrainMaterial() { return terrain_material_; }
+    const MaterialSlot& terrainMaterial() const { return terrain_material_; }
 
     // 暂停/恢复场景：同步设置 World 与所有 Actor 的暂停状态，并冻结场景动态推进。
     void setPaused(bool paused);
@@ -124,6 +127,7 @@ private:
 
     unsigned long long scene_generation_ = nextRenderId();
     Terrain terrain_;
+    MaterialSlot terrain_material_;
     RegionMap region_map_;
     bool paused_ = false;
     std::vector<ActorMoveState> movers_;

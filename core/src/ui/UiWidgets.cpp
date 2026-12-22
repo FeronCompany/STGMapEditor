@@ -151,6 +151,81 @@ bool Ui::dockTab(int id, int x, int y, int w, int h, const char* label, bool act
     return clicked;
 }
 
+bool Ui::dockTabClipped(int id, int x, int y, int w, int h, const char* label, bool active, bool* closed,
+                        int clip_x, int clip_w) {
+    if (closed) *closed = false;
+    const int clip_right = clip_x + clip_w;
+    auto in_clip_x = [&](int px) { return px >= clip_x && px < clip_right; };
+    auto fill_clipped = [&](int fx, int fy, int fw, int fh, Rgba color) {
+        const int x0 = std::max(fx, clip_x);
+        const int x1 = std::min(fx + fw, clip_right);
+        if (x1 > x0 && fh > 0) fill(x0, fy, x1 - x0, fh, color);
+    };
+    const bool show_close = closed != nullptr;
+    const int close_id = id + 500000;
+    const int close_size = 14;
+    const int close_x = x + w - close_size - 2;
+    const int close_y = y + (h - close_size) / 2;
+    const bool inside = mouse_.x >= x && mouse_.y >= y && mouse_.x < x + w && mouse_.y < y + h && in_clip_x(mouse_.x);
+    const bool close_inside = show_close && mouse_.x >= close_x && mouse_.y >= close_y &&
+                              mouse_.x < close_x + close_size && mouse_.y < close_y + close_size &&
+                              in_clip_x(mouse_.x);
+    if (inside) {
+        hot_id_ = id;
+        over_ui_ = true;
+        setCursorHand(true);
+        if (press_) active_id_ = close_inside ? close_id : id;
+    }
+    bool clicked = false;
+    if (active_id_ == id && mouse_released_) {
+        if (inside && !close_inside) clicked = true;
+        active_id_ = 0;
+    }
+    if (show_close && active_id_ == close_id && mouse_released_) {
+        if (close_inside && closed) *closed = true;
+        active_id_ = 0;
+    }
+
+    const bool pressing = (active_id_ == id || active_id_ == close_id) && inside;
+    Rgba background = active ? style().tab_bg_active : style().tab_bg;
+    if (inside && !pressing) background = active ? style().tab_hover : style().button_hover;
+    if (pressing && active_id_ == id) background = style().tab_pressed;
+    const Rgba border = active ? style().tab_active_border : style().tab_border;
+    fill_clipped(x, y, w, h, background);
+    fill_clipped(x, y, w, 1, border);
+    fill_clipped(x, y + h - 1, w, 1, border);
+    if (x >= clip_x) fill(x, y, 1, h, border);
+    if (x + w <= clip_right) fill(x + w - 1, y, 1, h, border);
+    if (active) fill_clipped(x, y, w, 2, style().accent);
+
+    const int label_w = textWidth(label, 12, active);
+    const int label_area = w - (show_close ? (close_size + 8) : 0);
+    const int tx = x + std::max(show_close ? 4 : 1, (label_area - label_w) / 2);
+    const int ty = y + (h - 17) / 2;
+    const int visible_left = std::max(tx, clip_x);
+    const int visible_right = std::min(tx + label_w, clip_right);
+    if (visible_right > visible_left) {
+        text(visible_left, ty, label, active ? style().text_bright : style().text_dim, 12, active,
+             visible_right - visible_left);
+    }
+
+    const bool close_visible = show_close && close_x >= clip_x && close_x + close_size <= clip_right;
+    if (close_visible) {
+        if (close_inside) {
+            fill(close_x, close_y, close_size, close_size,
+                 active_id_ == close_id ? style().tab_pressed : style().button_hover);
+            stroke(close_x, close_y, close_size, close_size, style().tab_border);
+        }
+        const Rgba glyph = close_inside ? style().text_bright : style().text_dim;
+        const int gx = close_x + 5;
+        const int gy = close_y + 5;
+        line(gx, gy, gx + 4, gy + 4, glyph);
+        line(gx + 4, gy, gx, gy + 4, glyph);
+    }
+    if (inside) setCursorHand(true);
+    return clicked;
+}
+
 bool Ui::listRow(int id, int x, int y, int w, int h, const char* label, bool active) {
     const bool inside = mouse_.x >= x && mouse_.y >= y && mouse_.x < x + w && mouse_.y < y + h;
     if (inside) {

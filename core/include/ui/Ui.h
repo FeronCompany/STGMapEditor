@@ -67,6 +67,10 @@ public:
     bool tab(int id, int x, int y, int w, int h, const char* label, bool active = false);
     // 可关闭的 docker 页签；返回值表示页签被点击，closed 置 true 表示点击了关闭按钮。
     bool dockTab(int id, int x, int y, int w, int h, const char* label, bool active, bool* closed);
+    // 带水平裁剪矩形的 docker 页签：超出 [clip_x, clip_x + clip_w) 的部分不绘制也不响应点击，
+    // 用于可左右卷动的页签栏。
+    bool dockTabClipped(int id, int x, int y, int w, int h, const char* label, bool active, bool* closed, int clip_x,
+                        int clip_w);
     // 顶部菜单按钮；items 为菜单项，checked 为勾选状态（可空），返回本帧被点击的条目下标（无则 -1）。
     int menu(int id, int x, int y, int w, int h, const char* label, const char* const* items, const bool* checked,
              int count);
@@ -207,6 +211,8 @@ private:
     bool key_escape_ = false;
     bool key_copy_ = false;
     bool key_select_all_ = false;
+    float key_backspace_repeat_timer_ = 0.0f;
+    float key_delete_repeat_timer_ = 0.0f;
 
     MouseState saved_mouse_;
     bool saved_mouse_down_ = false;

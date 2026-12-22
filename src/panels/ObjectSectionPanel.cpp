@@ -5,7 +5,14 @@
 #include <string>
 #include <vector>
 
-#include "app/EditorApp.h"
+#include "editor/EditorContext.h"
+#include "editor/EditorPreferences.h"
+#include "editor/EditorStatus.h"
+#include "editor/EditorTypes.h"
+#include "editor/ToolState.h"
+#include "editor/PlacementState.h"
+#include "editor/DockState.h"
+#include "editor/PlacementController.h"
 #include "app/EditorFormat.h"
 #include "panels/EditorSectionShared.h"
 #include "scene/ActorClasses.h"
@@ -22,7 +29,7 @@ constexpr int kIdClassMenuDelete = 2070001;
 
 }  // namespace
 
-ObjectSectionPanel::ObjectSectionPanel(EditorApp* app) : app_(app) {
+ObjectSectionPanel::ObjectSectionPanel(EditorContext& ctx) : ctx_(ctx) {
     const Str tab_labels[2] = {Str::HeaderPrimitives, Str::CategoryCustom};
     for (int i = 0; i < 2; ++i) {
         core::UiTab* tab = static_cast<core::UiTab*>(addChild(std::make_unique<core::UiTab>("")));
@@ -30,19 +37,19 @@ ObjectSectionPanel::ObjectSectionPanel(EditorApp* app) : app_(app) {
         tab->setLabel(tr(tab_labels[i]));
         tab->setOnClick([this, i]() {
             if (i == 0) {
-                if (app_->object_category_ == ObjectCategory::Custom) {
-                    app_->place_enabled_ = false;
-                    app_->place_collision_volume_ = false;
-                    app_->place_custom_class_key_.clear();
-                    app_->object_category_ = ObjectCategory::Basic;
+                if (ctx_.tool.object_category_ == ObjectCategory::Custom) {
+                    ctx_.placement.place_enabled_ = false;
+                    ctx_.placement.place_collision_volume_ = false;
+                    ctx_.placement.place_custom_class_key_.clear();
+                    ctx_.tool.object_category_ = ObjectCategory::Basic;
                 }
                 return;
             }
-            if (app_->object_category_ != ObjectCategory::Custom) {
-                app_->place_enabled_ = false;
-                app_->place_collision_volume_ = false;
-                app_->place_custom_class_key_.clear();
-                app_->object_category_ = ObjectCategory::Custom;
+            if (ctx_.tool.object_category_ != ObjectCategory::Custom) {
+                ctx_.placement.place_enabled_ = false;
+                ctx_.placement.place_collision_volume_ = false;
+                ctx_.placement.place_custom_class_key_.clear();
+                ctx_.tool.object_category_ = ObjectCategory::Custom;
             }
         });
     }
@@ -51,9 +58,7 @@ ObjectSectionPanel::ObjectSectionPanel(EditorApp* app) : app_(app) {
 
     custom_header_ = static_cast<core::UiHeader*>(addChild(std::make_unique<core::UiHeader>("")));
     create_class_btn_ = static_cast<core::UiButton*>(addChild(std::make_unique<core::UiButton>("")));
-    create_class_btn_->setOnClick([this]() { app_->openCreateClassDialog(); });
-    reload_project_btn_ = static_cast<core::UiButton*>(addChild(std::make_unique<core::UiButton>("")));
-    reload_project_btn_->setOnClick([this]() { app_->reloadProjectResources(); });
+    create_class_btn_->setOnClick([this]() { ctx_.dialogs.openCreateClass(); });
     custom_hint_ = static_cast<core::UiLabel*>(addChild(std::make_unique<core::UiLabel>("", 12)));
     for (int i = 0; i < kCustomRows; ++i) {
         core::UiListRow* row = static_cast<core::UiListRow*>(addChild(std::make_unique<core::UiListRow>("")));
@@ -62,18 +67,18 @@ ObjectSectionPanel::ObjectSectionPanel(EditorApp* app) : app_(app) {
             if (class_menu_open_) return;
             const std::string key = custom_row_keys_[i];
             if (key.empty()) return;
-            const bool active = app_->place_enabled_ && app_->object_category_ == ObjectCategory::Custom &&
-                                app_->place_custom_class_key_ == key;
+            const bool active = ctx_.placement.place_enabled_ && ctx_.tool.object_category_ == ObjectCategory::Custom &&
+                                ctx_.placement.place_custom_class_key_ == key;
             if (active) {
-                app_->place_enabled_ = false;
-                app_->place_custom_class_key_.clear();
-                app_->setStatus(tr(Str::StatusReady));
+                ctx_.placement.place_enabled_ = false;
+                ctx_.placement.place_custom_class_key_.clear();
+                ctx_.status.setStatus(tr(Str::StatusReady));
             } else {
-                app_->place_enabled_ = true;
-                app_->place_collision_volume_ = false;
-                app_->object_category_ = ObjectCategory::Custom;
-                app_->place_custom_class_key_ = key;
-                app_->setStatus(tr(Str::HintPlaceCustomClass));
+                ctx_.placement.place_enabled_ = true;
+                ctx_.placement.place_collision_volume_ = false;
+                ctx_.tool.object_category_ = ObjectCategory::Custom;
+                ctx_.placement.place_custom_class_key_ = key;
+                ctx_.status.setStatus(tr(Str::HintPlaceCustomClass));
             }
         });
     }
@@ -87,16 +92,16 @@ ObjectSectionPanel::ObjectSectionPanel(EditorApp* app) : app_(app) {
         light_type_rows_[i] = row;
         row->setOnClick([this, i]() {
             const core::LightType type = static_cast<core::LightType>(i);
-            const bool add_placing = app_->place_enabled_ && app_->object_category_ == ObjectCategory::Light;
-            if (add_placing && app_->place_light_type_ == type) {
-                app_->place_enabled_ = false;
-                app_->setStatus(tr(Str::StatusReady));
+            const bool add_placing = ctx_.placement.place_enabled_ && ctx_.tool.object_category_ == ObjectCategory::Light;
+            if (add_placing && ctx_.placement.place_light_type_ == type) {
+                ctx_.placement.place_enabled_ = false;
+                ctx_.status.setStatus(tr(Str::StatusReady));
             } else {
-                app_->place_enabled_ = true;
-                app_->place_collision_volume_ = false;
-                app_->object_category_ = ObjectCategory::Light;
-                app_->place_light_type_ = type;
-                app_->setStatus(tr(Str::HintPlaceLight));
+                ctx_.placement.place_enabled_ = true;
+                ctx_.placement.place_collision_volume_ = false;
+                ctx_.tool.object_category_ = ObjectCategory::Light;
+                ctx_.placement.place_light_type_ = type;
+                ctx_.status.setStatus(tr(Str::HintPlaceLight));
             }
         });
         core::UiPaint* icon = static_cast<core::UiPaint*>(
@@ -109,16 +114,16 @@ ObjectSectionPanel::ObjectSectionPanel(EditorApp* app) : app_(app) {
 
     // 基础物体分类折叠标题：几何体（原有基础图元）与物理（碰撞体积/空气墙）。
     cat_geometry_ = static_cast<core::UiCollapseHeader*>(
-        addChild(std::make_unique<core::UiCollapseHeader>("", app_->basic_geometry_expanded_)));
+        addChild(std::make_unique<core::UiCollapseHeader>("", ctx_.preferences.settings_.primitives_geometry_expanded)));
     cat_geometry_->setOnToggle([this](bool expanded) {
-        app_->basic_geometry_expanded_ = expanded;
-        app_->saveSettings();
+        ctx_.preferences.settings_.primitives_geometry_expanded = expanded;
+        ctx_.preferences.saveSettings();
     });
     cat_physics_ = static_cast<core::UiCollapseHeader*>(
-        addChild(std::make_unique<core::UiCollapseHeader>("", app_->basic_physics_expanded_)));
+        addChild(std::make_unique<core::UiCollapseHeader>("", ctx_.preferences.settings_.primitives_physics_expanded)));
     cat_physics_->setOnToggle([this](bool expanded) {
-        app_->basic_physics_expanded_ = expanded;
-        app_->saveSettings();
+        ctx_.preferences.settings_.primitives_physics_expanded = expanded;
+        ctx_.preferences.saveSettings();
     });
 
     for (int i = 0; i < 6; ++i) {
@@ -126,15 +131,15 @@ ObjectSectionPanel::ObjectSectionPanel(EditorApp* app) : app_(app) {
         primitive_rows_[i] = row;
         row->setOnClick([this, i]() {
             const core::PrimitiveKind kind = static_cast<core::PrimitiveKind>(i);
-            const bool active = app_->place_enabled_ && app_->object_category_ == ObjectCategory::Basic &&
-                                !app_->place_collision_volume_ && app_->place_kind_ == kind;
+            const bool active = ctx_.placement.place_enabled_ && ctx_.tool.object_category_ == ObjectCategory::Basic &&
+                                !ctx_.placement.place_collision_volume_ && ctx_.placement.place_kind_ == kind;
             if (active) {
-                app_->place_enabled_ = false;
+                ctx_.placement.place_enabled_ = false;
             } else {
-                app_->place_kind_ = kind;
-                app_->place_collision_volume_ = false;
-                app_->object_category_ = ObjectCategory::Basic;
-                app_->place_enabled_ = true;
+                ctx_.placement.place_kind_ = kind;
+                ctx_.placement.place_collision_volume_ = false;
+                ctx_.tool.object_category_ = ObjectCategory::Basic;
+                ctx_.placement.place_enabled_ = true;
             }
         });
         core::UiPaint* icon = static_cast<core::UiPaint*>(
@@ -147,15 +152,15 @@ ObjectSectionPanel::ObjectSectionPanel(EditorApp* app) : app_(app) {
     // 物理分类：碰撞体积（空气墙）。
     collision_volume_row_ = static_cast<core::UiListRow*>(addChild(std::make_unique<core::UiListRow>("")));
     collision_volume_row_->setOnClick([this]() {
-        const bool active = app_->place_enabled_ && app_->object_category_ == ObjectCategory::Basic &&
-                            app_->place_collision_volume_;
+        const bool active = ctx_.placement.place_enabled_ && ctx_.tool.object_category_ == ObjectCategory::Basic &&
+                            ctx_.placement.place_collision_volume_;
         if (active) {
-            app_->place_enabled_ = false;
-            app_->place_collision_volume_ = false;
+            ctx_.placement.place_enabled_ = false;
+            ctx_.placement.place_collision_volume_ = false;
         } else {
-            app_->place_collision_volume_ = true;
-            app_->object_category_ = ObjectCategory::Basic;
-            app_->place_enabled_ = true;
+            ctx_.placement.place_collision_volume_ = true;
+            ctx_.tool.object_category_ = ObjectCategory::Basic;
+            ctx_.placement.place_enabled_ = true;
         }
     });
     collision_volume_icon_ = static_cast<core::UiPaint*>(
@@ -165,43 +170,42 @@ ObjectSectionPanel::ObjectSectionPanel(EditorApp* app) : app_(app) {
 
     no_placement_btn_ = static_cast<core::UiButton*>(addChild(std::make_unique<core::UiButton>("")));
     no_placement_btn_->setOnClick([this]() {
-        app_->place_enabled_ = false;
-        app_->place_collision_volume_ = false;
-        app_->place_custom_class_key_.clear();
-        app_->object_category_ = ObjectCategory::Basic;
+        ctx_.placement.place_enabled_ = false;
+        ctx_.placement.place_collision_volume_ = false;
+        ctx_.placement.place_custom_class_key_.clear();
+        ctx_.tool.object_category_ = ObjectCategory::Basic;
     });
 
     place_size_slider_ = static_cast<core::UiSlider*>(
-        addChild(std::make_unique<core::UiSlider>(&app_->place_size_, 1.0f, 24.0f)));
+        addChild(std::make_unique<core::UiSlider>(&ctx_.placement.place_size_, 1.0f, 24.0f)));
 
     sep_sel_ = static_cast<core::UiSeparator*>(addChild(std::make_unique<core::UiSeparator>()));
 }
 
 void ObjectSectionPanel::drawSelf(core::Ui& ui) {
     (void)ui;
-    const int cx = app_->left_panel_.x + 14;
-    const int cw = app_->left_panel_.w - 28;
-    int cy = app_->docker_content_y_;
+    const int cx = ctx_.layout.left_panel_.x + 14;
+    const int cw = ctx_.layout.left_panel_.w - 28;
+    int cy = ctx_.dock.docker_content_y_;
 
     const int tab_w = cw / 2 - 4;
     const Str tab_labels[2] = {Str::HeaderPrimitives, Str::CategoryCustom};
     for (int i = 0; i < 2; ++i) {
         tabs_[i]->setBounds(cx + i * (tab_w + 6), cy, tab_w, 24);
         tabs_[i]->setLabel(tr(tab_labels[i]));
-        tabs_[i]->setActive(i == 0 ? app_->object_category_ != ObjectCategory::Custom
-                                   : app_->object_category_ == ObjectCategory::Custom);
+        tabs_[i]->setActive(i == 0 ? ctx_.tool.object_category_ != ObjectCategory::Custom
+                                   : ctx_.tool.object_category_ == ObjectCategory::Custom);
     }
     cy += 32;
     sep_top_->setBounds(cx, cy - 8, cw, 1);
 
-    const bool is_custom = app_->object_category_ == ObjectCategory::Custom;
+    const bool is_custom = ctx_.tool.object_category_ == ObjectCategory::Custom;
     const bool is_basic = !is_custom;
     if (!is_custom) class_menu_open_ = false;
 
     custom_header_->visible = is_custom;
     custom_hint_->visible = is_custom;
     create_class_btn_->visible = is_custom;
-    reload_project_btn_->visible = is_custom;
     for (int i = 0; i < kCustomRows; ++i) custom_rows_[i]->visible = false;
     cat_lights_->visible = is_basic;
     for (int i = 0; i < 3; ++i) {
@@ -211,8 +215,8 @@ void ObjectSectionPanel::drawSelf(core::Ui& ui) {
     }
 
     // 基础物体区可见性（受分类展开/折叠状态控制）
-    const bool geometry_open = is_basic && app_->basic_geometry_expanded_;
-    const bool physics_open = is_basic && app_->basic_physics_expanded_;
+    const bool geometry_open = is_basic && ctx_.preferences.settings_.primitives_geometry_expanded;
+    const bool physics_open = is_basic && ctx_.preferences.settings_.primitives_physics_expanded;
     for (int i = 0; i < 6; ++i) {
         primitive_rows_[i]->visible = geometry_open;
         primitive_icons_[i]->visible = geometry_open;
@@ -231,12 +235,9 @@ void ObjectSectionPanel::drawSelf(core::Ui& ui) {
         cy += 20;
         create_class_btn_->setBounds(cx, cy, cw, 24);
         create_class_btn_->setLabel(tr(Str::CreateCustomClass));
-        cy += 28;
-        reload_project_btn_->setBounds(cx, cy, cw, 24);
-        reload_project_btn_->setLabel(tr(Str::ReloadProjectResources));
-        cy += 32;
+        cy += 30;
 
-        const core::MouseState& mouse = app_->input_.mouse;
+        const core::MouseState& mouse = ctx_.input.mouse;
         if (mouse.right_pressed) class_menu_open_ = false;
 
         core::ensureBuiltinActorClasses();
@@ -263,20 +264,20 @@ void ObjectSectionPanel::drawSelf(core::Ui& ui) {
         }
         custom_hint_->visible = false;
 
-        const int list_bottom = app_->left_panel_.y + app_->left_panel_.h - 8;
+        const int list_bottom = ctx_.layout.left_panel_.y + ctx_.layout.left_panel_.h - 8;
         const int view_h = std::max(20, list_bottom - cy);
         const int row_h = 26;
         const int row_step = row_h + 2;
         const int total = std::min(static_cast<int>(classes.size()), kCustomRows);
-        custom_scroll_ = core::UiScroll::update(app_->input_, cx, cy, cw, view_h, custom_scroll_,
+        custom_scroll_ = core::UiScroll::update(ctx_.input, cx, cy, cw, view_h, custom_scroll_,
                                                 static_cast<float>(total * row_step), static_cast<float>(view_h),
                                                 static_cast<float>(row_step));
-        const bool placing = app_->place_enabled_ && app_->object_category_ == ObjectCategory::Custom;
+        const bool placing = ctx_.placement.place_enabled_ && ctx_.tool.object_category_ == ObjectCategory::Custom;
         for (int i = 0; i < total; ++i) {
             const int ry = cy + 2 + i * row_step - static_cast<int>(custom_scroll_);
             if (ry + row_h <= cy || ry >= list_bottom) continue;
             const core::ActorClassInfo& info = classes[static_cast<size_t>(i)];
-            const bool active = placing && app_->place_custom_class_key_ == info.type_key;
+            const bool active = placing && ctx_.placement.place_custom_class_key_ == info.type_key;
             std::string label = info.display_name;
             label += "  [";
             if (info.source == core::ActorClassSource::PdScript) {
@@ -310,14 +311,14 @@ void ObjectSectionPanel::drawSelf(core::Ui& ui) {
     // 几何体分类：原有 6 种基础图元
     cat_geometry_->setBounds(cx, cy, cw, 22);
     cat_geometry_->setLabel(tr(Str::CategoryGeometry));
-    cat_geometry_->setExpanded(app_->basic_geometry_expanded_);
+    cat_geometry_->setExpanded(ctx_.preferences.settings_.primitives_geometry_expanded);
     cy += 26;
-    if (app_->basic_geometry_expanded_) {
+    if (ctx_.preferences.settings_.primitives_geometry_expanded) {
         for (int i = 0; i < 6; ++i) {
             const int ry = cy + i * (row_h + 3);
             const core::PrimitiveKind kind = static_cast<core::PrimitiveKind>(i);
-            const bool active = app_->place_enabled_ && app_->object_category_ == ObjectCategory::Basic &&
-                                !app_->place_collision_volume_ && app_->place_kind_ == kind;
+            const bool active = ctx_.placement.place_enabled_ && ctx_.tool.object_category_ == ObjectCategory::Basic &&
+                                !ctx_.placement.place_collision_volume_ && ctx_.placement.place_kind_ == kind;
             primitive_rows_[i]->setBounds(cx, ry, cw, row_h);
             primitive_rows_[i]->setLabel(primitiveLabel(i));
             primitive_rows_[i]->setActive(active);
@@ -330,12 +331,12 @@ void ObjectSectionPanel::drawSelf(core::Ui& ui) {
     // 物理分类：碰撞体积（空气墙）
     cat_physics_->setBounds(cx, cy, cw, 22);
     cat_physics_->setLabel(tr(Str::CategoryPhysics));
-    cat_physics_->setExpanded(app_->basic_physics_expanded_);
+    cat_physics_->setExpanded(ctx_.preferences.settings_.primitives_physics_expanded);
     cy += 26;
-    if (app_->basic_physics_expanded_) {
+    if (ctx_.preferences.settings_.primitives_physics_expanded) {
         const int ry = cy;
-        const bool active = app_->place_enabled_ && app_->object_category_ == ObjectCategory::Basic &&
-                            app_->place_collision_volume_;
+        const bool active = ctx_.placement.place_enabled_ && ctx_.tool.object_category_ == ObjectCategory::Basic &&
+                            ctx_.placement.place_collision_volume_;
         collision_volume_row_->setBounds(cx, ry, cw, row_h);
         collision_volume_row_->setLabel(tr(Str::PrimitiveCollisionVolume));
         collision_volume_row_->setActive(active);
@@ -350,11 +351,11 @@ void ObjectSectionPanel::drawSelf(core::Ui& ui) {
     cat_lights_->setExpanded(light_expanded_);
     cy += 26;
     if (light_expanded_) {
-        const bool light_placing = app_->place_enabled_ && app_->object_category_ == ObjectCategory::Light;
+        const bool light_placing = ctx_.placement.place_enabled_ && ctx_.tool.object_category_ == ObjectCategory::Light;
         const Str light_labels[3] = {Str::LightTypePoint, Str::LightTypeSpot, Str::LightTypeDirectional};
         for (int i = 0; i < 3; ++i) {
             const core::LightType type = static_cast<core::LightType>(i);
-            const bool active = light_placing && app_->place_light_type_ == type;
+            const bool active = light_placing && ctx_.placement.place_light_type_ == type;
             light_type_rows_[i]->setBounds(cx, cy, cw, row_h);
             light_type_rows_[i]->setLabel(tr(light_labels[i]));
             light_type_rows_[i]->setActive(active);
@@ -366,7 +367,7 @@ void ObjectSectionPanel::drawSelf(core::Ui& ui) {
     }
     no_placement_btn_->setBounds(cx, cy, cw, 24);
     no_placement_btn_->setLabel(tr(Str::ButtonNoPlacement));
-    no_placement_btn_->setActive(!app_->place_enabled_);
+    no_placement_btn_->setActive(!ctx_.placement.place_enabled_);
     cy += 34;
     place_size_slider_->setBounds(cx, cy, cw, 30);
     place_size_slider_->setLabel(tr(Str::SliderPlaceSize));
@@ -376,27 +377,27 @@ void ObjectSectionPanel::drawSelf(core::Ui& ui) {
 }
 
 void ObjectSectionPanel::postDraw() {
-    if (!class_menu_open_ || !app_) return;
-    core::Ui& ui = app_->ui_;
+    if (!class_menu_open_) return;
+    core::Ui& ui = ctx_.ui;
     core::ensureBuiltinActorClasses();
-    if (app_->object_category_ != ObjectCategory::Custom || !core::findActorClass(class_menu_key_)) {
+    if (ctx_.tool.object_category_ != ObjectCategory::Custom || !core::findActorClass(class_menu_key_)) {
         class_menu_open_ = false;
         class_menu_key_.clear();
         return;
     }
-    const core::MouseState& mouse = app_->input_.mouse;
+    const core::MouseState& mouse = ctx_.input.mouse;
     const int item_h = 24;
     const int pad = 6;
     const int gap = 2;
     const char* edit_label = tr(Str::ClassContextEdit);
     const char* delete_label = tr(Str::ClassContextDelete);
     const int text_w = std::max(ui.textWidth(edit_label, 12), ui.textWidth(delete_label, 12));
-    const int menu_w = std::min(std::max(140, text_w + 32), std::max(80, app_->left_panel_.w - 8));
+    const int menu_w = std::min(std::max(140, text_w + 32), std::max(80, ctx_.layout.left_panel_.w - 8));
     const int menu_h = pad * 2 + item_h * 2 + gap;
-    const int panel_x = app_->left_panel_.x;
-    const int panel_w = app_->left_panel_.w;
+    const int panel_x = ctx_.layout.left_panel_.x;
+    const int panel_w = ctx_.layout.left_panel_.w;
     const int x = std::clamp(class_menu_x_, panel_x + 4, std::max(panel_x + 4, panel_x + panel_w - menu_w - 4));
-    const int y = std::clamp(class_menu_y_, 4, std::max(4, app_->window_.height() - menu_h - 4));
+    const int y = std::clamp(class_menu_y_, 4, std::max(4, ctx_.window.height() - menu_h - 4));
 
     ui.fill(x + 2, y + 3, menu_w, menu_h, theme::palette().popup_shadow);
     ui.fill(x, y, menu_w, menu_h, theme::palette().panel_bg_soft);
@@ -414,12 +415,12 @@ void ObjectSectionPanel::postDraw() {
         const std::string key = class_menu_key_;
         class_menu_open_ = false;
         class_menu_key_.clear();
-        app_->openClassEditorForClass(key);
+        ctx_.workbenches.openClassEditorForClass(key);
     } else if (action == 2) {
         const std::string key = class_menu_key_;
         class_menu_open_ = false;
         class_menu_key_.clear();
-        app_->requestDeleteClass(key);
+        ctx_.dialogs.requestDeleteClass(key);
     } else if (mouse.left_pressed && !inside) {
         class_menu_open_ = false;
         class_menu_key_.clear();

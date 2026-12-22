@@ -1,0 +1,54 @@
+#pragma once
+
+#include <string>
+#include <vector>
+
+#include "Export.h"
+#include "render/Material.h"
+
+namespace cec {
+namespace core {
+
+// 材质库：内置只读材质（随 DLL 内嵌）+ 项目材质（<资源目录>/materials/*.mat）。
+class CEC_CORE_API MaterialLibrary {
+public:
+    MaterialLibrary();
+
+    void ensureBuiltins();
+    void clearProject();
+    // 扫描并加载项目材质目录；缺失目录视为空库并返回 0。
+    int loadProject(const std::string& resource_dir);
+    // 保存/创建项目材质文本文件；成功返回 0。
+    int saveProjectMaterial(const MaterialAsset& material, const std::string& resource_dir);
+    int deleteProjectMaterial(const std::string& name, const std::string& resource_dir);
+    int renameProjectMaterial(const std::string& old_name, const std::string& new_name,
+                              const std::string& resource_dir);
+
+    const MaterialAsset* find(const std::string& id) const;
+    const MaterialAsset* findBuiltin(const std::string& key) const;
+    const MaterialAsset* findProject(const std::string& name) const;
+    MaterialAsset* findMutable(const std::string& id);
+    std::vector<const MaterialAsset*> builtinMaterials() const;
+    std::vector<const MaterialAsset*> projectMaterials() const;
+    std::vector<std::string> projectMaterialNames() const;
+
+    bool isBuiltin(const std::string& id) const;
+    bool isReadOnly(const std::string& id) const;
+    // 材质内容编辑后调用，通知依赖方（渲染缓存/浏览器）刷新。
+    void touch() { ++revision_; }
+    unsigned long long revision() const { return revision_; }
+    const std::string& resourceDir() const { return resource_dir_; }
+    static std::string materialsDir(const std::string& resource_dir);
+
+private:
+    std::vector<MaterialAsset> builtins_;
+    std::vector<MaterialAsset> project_;
+    std::string resource_dir_;
+    unsigned long long revision_ = 1;
+};
+
+// 内置材质常量单例（无项目库时渲染器回退使用）。
+CEC_CORE_API const MaterialLibrary& builtinMaterialLibrary();
+
+}  // namespace core
+}  // namespace cec

@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstring>
 
+#include "render/MaterialLibrary.h"
 #include "scene/World.h"
 
 namespace cec {
@@ -127,12 +128,25 @@ void ShadowManager::begin(const World& world, const OrbitCamera& camera, ShadeEn
     force_ = force;
     count_ = 0;
     select(camera, env);
+    const auto* library = env.material_library ? env.material_library : &builtinMaterialLibrary();
+    const bool materials_changed = library_ != library || library_revision_ != library->revision() ||
+                                   asset_root_ != env.asset_root;
+    library_ = library;
+    library_revision_ = library->revision();
+    asset_root_ = env.asset_root;
+    const auto mask = maskKey(world.terrainMaterial());
+    const bool terrain_changed = mask != terrain_mask_ || (materials_changed && !mask.empty());
+    terrain_mask_ = mask;
     for (auto& entry : entries_) {
         entry.touched = false;
-        entry.dirty = false;
-        entry.terrain_dirty = false;
+        entry.dirty = terrain_changed;
+        entry.terrain_dirty = terrain_changed;
+    }
+    if (materials_changed) {
+        for (const auto& caster : casters_) if (!caster.mask.empty()) dirty(caster.bounds);
     }
     const auto& terrain = world.terrain();
+    terrain_mesh_ = &terrain.renderMesh();
     const auto& heights = terrain.heights();
     const bool same_grid = terrain.vertsX() == grid_width_ && terrain.cellSize() == cell_size_ && heights_.size() == heights.size();
     if (same_grid && terrain.version() == terrain_version_ && terrain.renderMesh().revision == terrain_revision_) return;
@@ -176,6 +190,17 @@ void ShadowManager::dirty(const Aabb& bounds) {
     }
 }
 
+bool ShadowManager::usesCutout(const MaterialAsset* material, const MaterialSlot& slot) {
+    if (!material || material->blend != MaterialBlend::Cutout) return false;
+    if (material->id != "builtin:classic" && material->id != "builtin:pbr") return true;
+    const auto* cutoff = slot.findParam("cutoff");
+    return cutoff && cutoff->value.x > 0.0f;
+}
+
+std::string ShadowManager::maskKey(const MaterialSlot& slot) const {
+    return usesCutout(library_->find(slot.material_id), slot) ? materialSlotKey(slot) : std::string();
+}
+
 void ShadowManager::track(const Mesh& mesh, const std::vector<MeshInstance>& instances) {
     Aabb local;
     bool have_bounds = false;
@@ -190,11 +215,11 @@ void ShadowManager::track(const Mesh& mesh, const std::vector<MeshInstance>& ins
                 ? inst.model_matrix
                 : (Mat4::translation(inst.position) * Mat4::rotationEuler(inst.rotation) *
                    Mat4::scaling(inst.scale));
+        const std::string mask = maskKey(inst.material);
         if (i < casters_.size()) {
             const auto& old = casters_[i];
             if (old.mesh == &mesh && old.revision == mesh.revision && sameMatrix(old.model, model) &&
-                old.cutoff == inst.surface.cutoff &&
-                (old.cutoff <= 0 || old.mask == inst.surface.color_map)) {
+                old.mask == mask && (mask.empty() || detail_shadow::same(old.color, inst.albedo))) {
                 continue;
             }
             dirty(old.bounds);
@@ -211,7 +236,7 @@ void ShadowManager::track(const Mesh& mesh, const std::vector<MeshInstance>& ins
             box.grow(model.transformPoint(Vec3(k & 1 ? local.max.x : local.min.x, k & 2 ? local.max.y : local.min.y,
                                               k & 4 ? local.max.z : local.min.z)));
         }
-        casters_[i] = {&mesh, mesh.revision, model, box, inst.surface.cutoff, inst.surface.color_map};
+        casters_[i] = {&mesh, mesh.revision, model, box, mask, inst.albedo};
         dirty(box);
     }
 }

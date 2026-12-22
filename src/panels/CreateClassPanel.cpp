@@ -1,5 +1,9 @@
 #include "panels/CreateClassPanel.h"
 
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+
 #include <algorithm>
 #include <cctype>
 #include <cstdlib>
@@ -11,7 +15,10 @@
 #include <sstream>
 #include <system_error>
 
-#include "app/EditorApp.h"
+#include "editor/EditorContext.h"
+#include "editor/EditorDocument.h"
+#include "editor/ProjectWorkflow.h"
+#include "editor/EditorStatus.h"
 #include "editor/ProjectModule.h"
 #include "editor/ProjectScaffold.h"
 #include "i18n/I18n.h"
@@ -101,7 +108,7 @@ std::string readFileTail(const std::filesystem::path& path, size_t max_chars) {
 }  // namespace detail_createclass
 using namespace detail_createclass;
 
-CreateClassDialogPanel::CreateClassDialogPanel(EditorApp* app) : app_(app) {
+CreateClassDialogPanel::CreateClassDialogPanel(EditorContext& ctx) : ctx_(ctx) {
     setDialogSize(720, 640);
     title_label_ = static_cast<core::UiLabel*>(addChild(std::make_unique<core::UiLabel>("", 16, true)));
     sep_ = static_cast<core::UiSeparator*>(addChild(std::make_unique<core::UiSeparator>()));
@@ -156,8 +163,8 @@ CreateClassDialogPanel::CreateClassDialogPanel(EditorApp* app) : app_(app) {
     cancel_btn_ = static_cast<core::UiButton*>(addChild(std::make_unique<core::UiButton>("")));
     cancel_btn_->setOnClick([this]() {
         if (busy()) return;
-        app_->create_class_open_ = false;
-        app_->ui_.cancelEditing();
+        ctx_.dialogs.closeActive();
+        ctx_.ui.cancelEditing();
     });
 }
 
@@ -282,8 +289,8 @@ std::string CreateClassDialogPanel::selectedBaseName() const {
 void CreateClassDialogPanel::refreshSelectedLabel() {}
 
 bool CreateClassDialogPanel::createScriptClass(const std::filesystem::path& project_dir) {
-    const std::string script_rel = app_->project_.scriptDirectory().empty() ? std::string("script")
-                                                                           : app_->project_.scriptDirectory();
+    const std::string script_rel = ctx_.document.project_.scriptDirectory().empty() ? std::string("script")
+                                                                           : ctx_.document.project_.scriptDirectory();
     const std::string class_name = trimText(class_name_edit_);
     const std::string base_name = inherit_mode_ ? selectedBaseName() : std::string();
     const std::filesystem::path file =
@@ -318,8 +325,8 @@ bool CreateClassDialogPanel::createScriptClass(const std::filesystem::path& proj
 bool CreateClassDialogPanel::createCppClassFiles(const std::filesystem::path& project_dir, std::string* out_error) {
     const std::string class_name = trimText(class_name_edit_);
     const std::string type_key = projectTypeKeyFromName(class_name);
-    const std::string project_name = app_->project_.name().empty() ? project_dir.filename().u8string()
-                                                                   : app_->project_.name();
+    const std::string project_name = ctx_.document.project_.name().empty() ? project_dir.filename().u8string()
+                                                                   : ctx_.document.project_.name();
     if (!ensureProjectLayout(project_dir, project_name, out_error)) return false;
 
     const TreeNode* base_node = nullptr;
@@ -485,14 +492,14 @@ void CreateClassDialogPanel::pollWorker() {
             status_text_ = tr(Str::CreateClassWorkingLoad);
             status_is_error_ = false;
             status_is_success_ = false;
-            app_->reloadProjectResources();
+            ctx_.project_workflow.reloadProjectResources();
             stage_ = Stage::Done;
             status_text_ = tr(Str::CreateClassDone);
             status_is_error_ = false;
             status_is_success_ = true;
-            app_->setStatusTransient(tr(Str::CreateClassDone), 3.0f);
-            app_->create_class_open_ = false;
-            app_->ui_.cancelEditing();
+            ctx_.status.setStatusTransient(tr(Str::CreateClassDone), 3.0f);
+            ctx_.dialogs.closeActive();
+            ctx_.ui.cancelEditing();
         } else {
             std::string error;
             {
@@ -510,7 +517,7 @@ void CreateClassDialogPanel::pollWorker() {
 
 void CreateClassDialogPanel::submitCreate() {
     if (busy()) return;
-    if (app_->project_path_.empty()) {
+    if (ctx_.document.project_path_.empty()) {
         stage_ = Stage::Failed;
         status_text_ = trf(Str::CreateClassFailed, tr(Str::CreateClassErrNoProject));
         status_is_error_ = true;
@@ -575,7 +582,7 @@ void CreateClassDialogPanel::submitCreate() {
             }
         }
     }
-    const std::filesystem::path project_dir = std::filesystem::u8path(app_->project_path_).parent_path();
+    const std::filesystem::path project_dir = std::filesystem::u8path(ctx_.document.project_path_).parent_path();
     if (duplicate) {
         stage_ = Stage::Failed;
         status_text_ = trf(Str::CreateClassFailed, tr(Str::CreateClassErrDuplicate));
@@ -592,7 +599,9 @@ void CreateClassDialogPanel::submitCreate() {
     if (script_type_) {
         if (!createScriptClass(project_dir)) return;
         std::string script_error;
-        loadProjectScriptClasses(project_dir, app_->project_, &script_error);
+        loadProjectScriptClasses(project_dir, ctx_.document.project_, &script_error);
+        std::string material_node_error;
+        loadProjectMaterialNodeScripts(project_dir, ctx_.document.project_, &material_node_error);
         if (!script_error.empty()) {
             stage_ = Stage::Failed;
             status_text_ = trf(Str::CreateClassFailed, script_error.c_str());
@@ -604,9 +613,9 @@ void CreateClassDialogPanel::submitCreate() {
         status_text_ = tr(Str::CreateClassDone);
         status_is_error_ = false;
         status_is_success_ = true;
-        app_->setStatusTransient(tr(Str::CreateClassDone), 3.0f);
-        app_->create_class_open_ = false;
-        app_->ui_.cancelEditing();
+        ctx_.status.setStatusTransient(tr(Str::CreateClassDone), 3.0f);
+        ctx_.dialogs.closeActive();
+        ctx_.ui.cancelEditing();
         return;
     }
 
@@ -668,7 +677,7 @@ void CreateClassDialogPanel::drawSelf(core::Ui& ui) {
     scratch_btn_->setActive(!inherit_mode_);
 
     search_field_->setBounds(bx + 24, by + 170, box_w - 48, 26);
-    if (search_edit_.empty() && !app_->ui_.isEditingText()) {
+    if (search_edit_.empty() && !ctx_.ui.isEditingText()) {
         // 搜索框为空时由下方提示标签承担标题说明，无需额外占位控件。
     }
 
@@ -707,7 +716,7 @@ void CreateClassDialogPanel::drawSelf(core::Ui& ui) {
     const int row_h = 26;
     const int inner_h = std::max(20, tree_h - 8);
     const int total = static_cast<int>(visible_rows_.size());
-    tree_scroll_ = core::UiScroll::update(app_->input_, tree_x, tree_y, tree_w, tree_h, tree_scroll_,
+    tree_scroll_ = core::UiScroll::update(ctx_.input, tree_x, tree_y, tree_w, tree_h, tree_scroll_,
                                           static_cast<float>(total * row_h), static_cast<float>(inner_h),
                                           static_cast<float>(row_h));
     const int max_draw = std::min(total, kMaxRows);
@@ -775,5 +784,12 @@ void CreateClassDialogPanel::drawSelf(core::Ui& ui) {
     (void)working;
 }
 
+void CreateClassDialogPanel::handleModalInput() {
+    const core::InputState& input = ctx_.input;
+    if (input.key_pressed[VK_ESCAPE] && !ctx_.ui.isEditingText() && !isBusy()) {
+        ctx_.ui.cancelEditing();
+        ctx_.dialogs.closeActive();
+    }
+}
 }  // namespace editor
 }  // namespace cec

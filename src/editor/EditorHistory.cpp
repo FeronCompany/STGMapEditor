@@ -1,0 +1,182 @@
+#include "editor/EditorHistory.h"
+#include "editor/EditorContext.h"
+#include "editor/EditorDocument.h"
+#include "editor/EditorStatus.h"
+#include "editor/EditorTypes.h"
+#include "editor/SelectionState.h"
+#include "editor/SunSkyController.h"
+#include "editor/InteractionController.h"
+
+#include <utility>
+
+#include "diagnostics/Log.h"
+#include "workbench/ClassEditorWorkbench.h"
+
+namespace cec {
+namespace editor {
+
+namespace detail_history {
+constexpr size_t kUndoHistoryLimit = 20;
+}  // namespace detail_history
+using namespace detail_history;
+
+void EditorHistory::clear() {
+    undo_stack_.clear();
+    redo_stack_.clear();
+}
+
+WorldSnapshot EditorHistory::captureWorldSnapshot(Str label) const {
+    WorldSnapshot snapshot;
+    const core::World& world = ctx_->document.world_;
+    snapshot.heights = world.terrain().heights();
+    snapshot.cells = world.regions().cells();
+    snapshot.actors = world.cloneActors();
+    snapshot.lights = world.lights();
+    snapshot.sun = world.sun();
+    snapshot.sky = world.sky();
+    snapshot.label = label;
+    return snapshot;
+}
+
+void EditorHistory::pushSnapshot(HistorySnapshot snapshot) {
+    redo_stack_.clear();
+    undo_stack_.push_back(std::move(snapshot));
+    if (undo_stack_.size() > kUndoHistoryLimit) undo_stack_.erase(undo_stack_.begin());
+}
+
+void EditorHistory::pushUndo(Str label) {
+    pushSnapshot(captureWorldSnapshot(label));
+}
+
+void EditorHistory::pushUndoWithSun(Str label, const core::DirectionalLight& sun) {
+    WorldSnapshot snapshot = captureWorldSnapshot(label);
+    snapshot.sun = sun;
+    pushSnapshot(std::move(snapshot));
+}
+
+void EditorHistory::pushUndoWithSky(Str label, const core::SkyEffect& sky) {
+    WorldSnapshot snapshot = captureWorldSnapshot(label);
+    snapshot.sky = sky;
+    pushSnapshot(std::move(snapshot));
+}
+
+void EditorHistory::pushClassEditorUndo(Str label) {
+    ClassEditorWorkbench* wb = ctx_->workbench_runtime.classEditorWorkbench();
+    if (!wb) return;
+    ClassEditorSnapshot snapshot;
+    snapshot.label = label;
+    if (!wb->captureClassEditorSnapshot(&snapshot)) return;
+    const bool pointer_down = ctx_->input.mouse.left;
+    const unsigned long long gesture = pointer_down ? class_undo_gesture_ : 0;
+    if (gesture != 0 && !undo_stack_.empty()) {
+        const ClassEditorSnapshot* last = std::get_if<ClassEditorSnapshot>(&undo_stack_.back());
+        if (last && last->label == label && last->gesture == gesture && last->type_key == snapshot.type_key) {
+            return;
+        }
+    }
+    snapshot.gesture = gesture;
+    pushSnapshot(std::move(snapshot));
+}
+
+bool EditorHistory::restoreWorldSnapshot(const WorldSnapshot& snapshot) {
+    core::World& world = ctx_->document.world_;
+    world.terrain().setHeights(snapshot.heights);
+    world.regions().setCells(snapshot.cells);
+    world.actors() = snapshot.actors;
+    world.lights() = snapshot.lights;
+    if (ctx_->selection.selected_object_id_ != 0 &&
+        world.findActor(ctx_->selection.selected_object_id_) == nullptr) {
+        ctx_->selection.selected_object_id_ = 0;
+    }
+    if (ctx_->selection.selected_light_ >= static_cast<int>(world.lights().size())) {
+        ctx_->selection.selected_light_ = -1;
+    }
+    ctx_->interaction.light_axes_hidden_ = false;
+    world.sun() = snapshot.sun;
+    ctx_->sun_sky.syncSunAngles();
+    ctx_->sun_sky.sun_last_state_ = world.sun();
+    ctx_->sun_sky.sun_change_active_ = false;
+    world.sky() = snapshot.sky;
+    ctx_->sun_sky.sky_last_state_ = world.sky();
+    ctx_->sun_sky.sky_change_active_ = false;
+    return true;
+}
+
+bool EditorHistory::restoreClassEditorSnapshot(const ClassEditorSnapshot& snapshot) {
+    ClassEditorWorkbench* wb = ctx_->workbench_runtime.classEditorWorkbenchForClass(snapshot.type_key);
+    if (!wb) return false;
+    return wb->restoreClassEditorSnapshot(snapshot);
+}
+
+bool EditorHistory::restoreHistorySnapshot(const HistorySnapshot& snapshot) {
+    if (const WorldSnapshot* world_snapshot = std::get_if<WorldSnapshot>(&snapshot)) {
+        return restoreWorldSnapshot(*world_snapshot);
+    }
+    if (const ClassEditorSnapshot* class_snapshot = std::get_if<ClassEditorSnapshot>(&snapshot)) {
+        return restoreClassEditorSnapshot(*class_snapshot);
+    }
+    return false;
+}
+
+void EditorHistory::undo() {
+    if (undo_stack_.empty()) {
+        ctx_->status.setStatus(tr(Str::StatusNothingToUndo));
+        return;
+    }
+    HistorySnapshot snapshot = std::move(undo_stack_.back());
+    undo_stack_.pop_back();
+    Str label = Str::UndoSculpt;
+    bool class_snapshot = false;
+    if (const WorldSnapshot* ws = std::get_if<WorldSnapshot>(&snapshot)) {
+        label = ws->label;
+        redo_stack_.push_back(captureWorldSnapshot(label));
+    } else if (const ClassEditorSnapshot* cs = std::get_if<ClassEditorSnapshot>(&snapshot)) {
+        label = cs->label;
+        ClassEditorWorkbench* wb = ctx_->workbench_runtime.classEditorWorkbenchForClass(cs->type_key);
+        ClassEditorSnapshot redo;
+        redo.label = label;
+        if (wb && wb->captureClassEditorSnapshot(&redo)) redo_stack_.push_back(std::move(redo));
+        class_snapshot = true;
+    }
+    if (redo_stack_.size() > kUndoHistoryLimit) redo_stack_.erase(redo_stack_.begin());
+    const bool restored_class = restoreHistorySnapshot(snapshot);
+    ctx_->status.setStatus(trf(Str::StatusUndone, tr(label)));
+    LOG_FILE_INFO("undo {}", tr(label));
+    if (restored_class && class_snapshot &&
+        ctx_->workbenches.activeWorkbench() != WorkbenchKind::ClassEditor) {
+        ctx_->workbench_runtime.persistClassEditorData();
+    }
+}
+
+void EditorHistory::redo() {
+    if (redo_stack_.empty()) {
+        ctx_->status.setStatus(tr(Str::StatusNothingToRedo));
+        return;
+    }
+    HistorySnapshot snapshot = std::move(redo_stack_.back());
+    redo_stack_.pop_back();
+    Str label = Str::UndoSculpt;
+    bool class_snapshot = false;
+    if (const WorldSnapshot* ws = std::get_if<WorldSnapshot>(&snapshot)) {
+        label = ws->label;
+        undo_stack_.push_back(captureWorldSnapshot(label));
+    } else if (const ClassEditorSnapshot* cs = std::get_if<ClassEditorSnapshot>(&snapshot)) {
+        label = cs->label;
+        ClassEditorWorkbench* wb = ctx_->workbench_runtime.classEditorWorkbenchForClass(cs->type_key);
+        ClassEditorSnapshot undo_snapshot;
+        undo_snapshot.label = label;
+        if (wb && wb->captureClassEditorSnapshot(&undo_snapshot)) undo_stack_.push_back(std::move(undo_snapshot));
+        class_snapshot = true;
+    }
+    if (undo_stack_.size() > kUndoHistoryLimit) undo_stack_.erase(undo_stack_.begin());
+    const bool restored_class = restoreHistorySnapshot(snapshot);
+    ctx_->status.setStatus(trf(Str::StatusRedone, tr(label)));
+    LOG_FILE_INFO("redo {}", tr(label));
+    if (restored_class && class_snapshot &&
+        ctx_->workbenches.activeWorkbench() != WorkbenchKind::ClassEditor) {
+        ctx_->workbench_runtime.persistClassEditorData();
+    }
+}
+
+}  // namespace editor
+}  // namespace cec

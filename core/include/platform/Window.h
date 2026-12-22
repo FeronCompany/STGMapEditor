@@ -57,8 +57,11 @@ CEC_CORE_API bool setClipboardTextUtf8(const std::string& text);
 // Thin Win32 window with a 32bpp top-down DIB surface (also used as the GDI overlay target).
 class CEC_CORE_API Win32Window {
 public:
-    int init(const char* title_utf8, int width, int height, void* shared_device = nullptr);
+    int init(const char* title_utf8, int width, int height, void* shared_device = nullptr,
+             bool show_window = true);
     int destroy();
+    // 显示窗口，可按保存的窗口状态直接最大化显示。
+    void show(bool maximized = false);
 
     bool pump(InputState* io);
     // direct 表示场景已画到本窗口后台；capture 仅在需要截图时回读合成后的窗口。

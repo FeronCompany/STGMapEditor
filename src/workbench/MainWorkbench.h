@@ -12,6 +12,7 @@ namespace editor {
 
 class CanvasOverlayPanel;
 class LeftDockPanel;
+class MaterialBrowserPanel;
 class ObjectSectionPanel;
 class ParamPanel;
 class RegionSectionPanel;
@@ -22,7 +23,7 @@ class TerrainSectionPanel;
 // 打包为一个整体，由 EditorApp 统一控制显示与切换；底部状态栏独立于工作台存在。
 class MainWorkbench : public Workbench {
 public:
-    explicit MainWorkbench(EditorApp* app);
+    explicit MainWorkbench(EditorContext& ctx);
     ~MainWorkbench() override;
 
     WorkbenchKind kind() const override { return WorkbenchKind::Main; }
@@ -39,6 +40,7 @@ private:
     std::unique_ptr<RegionSectionPanel> region_panel_;
     std::unique_ptr<ObjectSectionPanel> object_panel_;
     std::unique_ptr<ParamPanel> param_panel_;
+    std::unique_ptr<MaterialBrowserPanel> material_browser_panel_;
 };
 
 }  // namespace editor

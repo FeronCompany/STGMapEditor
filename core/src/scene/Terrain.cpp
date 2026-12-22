@@ -190,8 +190,7 @@ Vec3 Terrain::normalAt(int vx, int vz) const {
     return normalize(Vec3(hl - hr, 2.0f * cell_size_, hd - hu));
 }
 
-// 任意位置的法线：对顶点法线做双线性插值（渲染网格正是这样逐像素插值的）。
-// 直接用最近的网格顶点法线会让贴地物体出现 4 m 见方的明暗块，看起来像折纸。
+// 贴地与物理查询保留双线性插值，不受渲染端的法线滤波影响。
 Vec3 Terrain::normalAtWorld(float wx, float wz) const {
     const float gx = (wx + sizeX() * 0.5f) / cell_size_;
     const float gz = (wz + sizeZ() * 0.5f) / cell_size_;

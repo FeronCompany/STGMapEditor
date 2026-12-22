@@ -13,6 +13,8 @@ include/                     对外头文件（命名空间 cec::core，目录�
   math/Math.h                Vec2/Vec3/Vec4/Mat4/AABB/Ray，sRGB<->线性色彩辅助
   diagnostics/Log.h          轻量日志：{} 占位符格式化 + LOG_SCREEN_* / LOG_FILE_* 宏
   render/Mesh.h              Vertex/Mesh + 程序化几何体（立方体/球/圆柱/圆锥/棱锥/圆环/平面）
+  render/Material.h          材质资产/节点图/HLSL 生成与材质槽数据模型
+  render/MaterialLibrary.h   内置只读材质与项目 data/materials/*.mat 材质库
   scene/Terrain.h            高度场地形：雕刻笔刷、双线性采样、射线拾取、法线与地形着色
   scene/RegionMap.h          行政区划图层：格子 ID、笔刷涂绘、边界缎带、面积统计
   scene/World.h              可编辑文档：地形 + 行政区 + 几何体 + 光照 + 存读档

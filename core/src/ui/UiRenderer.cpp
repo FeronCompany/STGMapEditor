@@ -793,16 +793,32 @@ float UiRenderer::text(float x, float y, const std::string& utf8, unsigned int a
     size_t count = cps.size();
     bool truncated_field = false;
     if (max_width > 0) {
-        float width = 0.0f;
-        for (size_t i = 0; i < cps.size(); ++i) {
-            const size_t index = glyphIndex(static_cast<int>(cps[i]), size, bold);
+        std::vector<float> advances;
+        advances.reserve(cps.size());
+        float full_width = 0.0f;
+        for (int cp : cps) {
+            const size_t index = glyphIndex(cp, size, bold);
             const float advance = static_cast<float>(index < glyphs_.size() ? glyphs_[index].second.advance : size / 2);
-            if (width + advance > static_cast<float>(max_width) - 14.0f) {
-                count = i;
-                truncated_field = true;
-                break;
+            advances.push_back(advance);
+            full_width += advance;
+        }
+        // 只在完整文本确实超出 max_width 时才省略；留 0.5px 容差避免取整误差误判。
+        if (full_width > static_cast<float>(max_width) + 0.5f) {
+            truncated_field = true;
+            float ellipsis_width = 0.0f;
+            for (int k = 0; k < 2; ++k) {
+                const size_t dot_index = glyphIndex(static_cast<int>('.'), size, bold);
+                ellipsis_width +=
+                    static_cast<float>(dot_index < glyphs_.size() ? glyphs_[dot_index].second.advance : size / 2);
             }
-            width += advance;
+            const float limit = std::max(0.0f, static_cast<float>(max_width) - ellipsis_width);
+            float width = 0.0f;
+            count = 0;
+            for (size_t i = 0; i < cps.size(); ++i) {
+                if (width + advances[i] > limit + 0.5f) break;
+                width += advances[i];
+                count = i + 1;
+            }
         }
     }
 

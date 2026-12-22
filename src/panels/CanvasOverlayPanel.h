@@ -5,23 +5,25 @@
 namespace cec {
 namespace editor {
 
-class EditorApp;
+struct EditorContext;
 
 // 画布浮层节点（对象化）：工具提示徽标、光标坐标、提示文案，以及光源手柄与坐标轴指示器。
 class CanvasOverlayPanel : public core::UiNode {
 public:
-    explicit CanvasOverlayPanel(EditorApp* app);
+    explicit CanvasOverlayPanel(EditorContext& ctx);
 
 protected:
     void drawSelf(core::Ui& ui) override;
 
 private:
-    EditorApp* app_ = nullptr;
+    EditorContext& ctx_;
     core::UiPaint* screen_log_paint_ = nullptr;
     core::UiPaint* hint_badge_ = nullptr;
     core::UiLabel* hint_label_ = nullptr;
     core::UiLabel* cursor_label_ = nullptr;
     core::UiLabel* warning_label_ = nullptr;
+    core::UiPaint* sun_icon_paint_ = nullptr;
+    core::UiPaint* light_icon_paint_ = nullptr;
     core::UiPaint* gizmo_paint_ = nullptr;
     core::UiMenu* viewport_menu_ = nullptr;
     std::string viewport_menu_items_[3];

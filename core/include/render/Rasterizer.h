@@ -8,6 +8,7 @@
 #include "math/Math.h"
 #include "render/Mesh.h"
 #include "render/GraphicsSettings.h"
+#include "scene/MaterialSlot.h"
 #include "concurrency/TaskPool.h"
 
 namespace cec {
@@ -113,6 +114,8 @@ struct RenderOutput {
 };
 
 struct ProbeVolume;
+struct MaterialAsset;
+class MaterialLibrary;
 struct ShadeEnv {
     GraphicsSettings graphics;
     int effect_view = 0;
@@ -161,7 +164,9 @@ struct ShadeEnv {
     float cloud_thickness = 0.55f;
     float cloud_clarity = 0.55f;
     float cloud_light = 0.0f;  // 云层受光强度（有太阳取太阳强度，仅天空时用默认日光）
+    float sky_night = 0.0f;    // 夜空/星空强度 0..1：由太阳高度与光强共同决定
     GroundOverlay overlay;
+    const MaterialLibrary* material_library = nullptr;
 };
 
 struct Material {
@@ -180,6 +185,9 @@ struct Material {
     // false 时不做深度测试也不写深度，用于始终压在最上层的 gizmo 交互区域。
     bool depth_test = true;
     bool receive_ground_shadow = false;
+    int terrain_verts_x = 0;  // 规则高度场每行顶点数，普通网格为 0。
+    // 非空时使用材质资产管线绘制（地形的 builtin:terrain、预览等）；为空保持内置 PS_Mesh 路径。
+    MaterialSlot slot;
 };
 
 // 实例化网格的单个实例：共享一份基础网格，用逐实例变换与材质参数绘制。
@@ -196,6 +204,7 @@ struct CEC_CORE_API MeshInstance {
     bool unlit = false;
     int actor_id = 0;
     Surface surface;
+    MaterialSlot material;
 };
 
 // CPU framebuffer: float RGB + 1/z depth buffer.
@@ -213,7 +222,8 @@ struct CEC_CORE_API FrameBuffer {
     // 天穹渐变：按相机视线仰角着色（抬头为天顶色、地平线处为地平线色、低头为地面色），
     // 同时清空深度缓冲，供天空与云层在同一穹顶上绘制。
     void fillSkyDome(const Vec3& zenith_srgb, const Vec3& horizon_srgb, const Vec3& ground_srgb,
-                     const Vec3& forward, const Vec3& right, const Vec3& up, float tan_half_fov_y, float aspect);
+                     const Vec3& forward, const Vec3& right, const Vec3& up, float tan_half_fov_y, float aspect,
+                     float night = 0.0f);
     // 在已填充的天空上叠加太阳圆盘与散射光晕（CPU 渲染路径）。
     // forward/right/up 为相机世界空间基向量；tan_half_fov_y 与 aspect 对应投影；
     // to_sun 为指向太阳的单位方向。
@@ -277,6 +287,15 @@ public:
     ~Rasterizer();
     Rasterizer(const Rasterizer&) = delete;
     Rasterizer& operator=(const Rasterizer&) = delete;
+    // 复用外部 D3D11 设备/上下文（应在首次渲染前调用）；为空时回退到内部自建设备。
+    void setSharedDevice(void* device, void* context);
+    // 编辑器预览模式：使用轻量预览材质着色器（单目标、无阴影/地形前导），避免首次编译阻塞。
+    void setMaterialPreviewMode(bool preview);
+    // 预览自动画质：完整 PS_Mesh 管线可用时优先使用完整效果；缺失时先用轻量预览并后台编译，
+    // 完成后下一帧自动升级为完整画质。
+    void setMaterialAutoQuality(bool enabled);
+    // 在共享设备上预先创建材质完整管线（从磁盘/内存缓存加载已编译字节码），不执行绘制。
+    void prewarmMaterial(const MaterialAsset& material);
     void begin(FrameBuffer& fb, const ShadeEnv& env, const Mat4& view, const Mat4& projection);
     void end();
 
@@ -292,6 +311,7 @@ public:
     // 局部光源阴影预通道：light_index 为 env.lights 下标，shadow_slot 为阴影槽位，face 为点光源立方体面（其他类型传 0）。
     bool beginLocalShadow(const ShadeEnv& env, int light_index, int shadow_slot, int face);
     void drawShadowMesh(const Mesh& mesh);
+    void drawShadowMesh(const Mesh& mesh, const MaterialSlot& slot);
     void drawShadowInstancedMesh(const Mesh& base_mesh, const std::vector<MeshInstance>& instances);
     void endShadow();
 

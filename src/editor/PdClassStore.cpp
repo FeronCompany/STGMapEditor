@@ -294,6 +294,9 @@ bool applyComponentField(PdComponentData& comp, const std::string& key, const st
     if (comp.kind == "static_mesh") {
         if (key == "mesh") {
             return parseNumberInt(value, &comp.mesh);
+        } else if (key == "material_id" || key == "material") {
+            comp.material_id = parseStringValue(value);
+            return true;
         } else if (key == "pbr") {
             int v = 0;
             if (!parseNumberInt(value, &v)) return false;
@@ -431,9 +434,6 @@ bool parsePdClassBlock(const std::string& block, PdClassData* out_data) {
         if (key == "default_scale") {
             if (!parseVec3Value(value, &data.scale)) return false;
             data.has_scale = true;
-        } else if (key == "default_color") {
-            if (!parseVec3Value(value, &data.color)) return false;
-            data.has_color = true;
         } else if (key == "physics") {
             std::istringstream in(value);
             int enabled = 0;
@@ -473,7 +473,6 @@ std::string buildPdClassBlock(const PdClassData& data, const std::string& class_
     std::ostringstream out;
     out << indent << "pdclass {\n";
     if (data.has_scale) out << inner << "default_scale = " << formatVec3(data.scale) << ";\n";
-    if (data.has_color) out << inner << "default_color = " << formatVec3(data.color) << ";\n";
     if (data.has_physics) {
         out << inner << "physics = " << (data.physics_enabled ? 1 : 0) << ' '
             << core::actorMotionTypeKey(data.motion) << ' ' << (data.manual_mass ? 1 : 0) << ' '
@@ -485,6 +484,7 @@ std::string buildPdClassBlock(const PdClassData& data, const std::string& class_
         out << field << "parent = " << comp.parent_index << ";\n";
         if (comp.kind == "static_mesh") {
             out << field << "mesh = " << comp.mesh << ";\n";
+            out << field << "material_id = " << std::quoted(comp.material_id) << ";\n";
             out << field << "pbr = " << (comp.pbr ? 1 : 0) << ";\n";
             out << field << "metallic = " << formatFloat(comp.metallic) << ";\n";
             out << field << "roughness = " << formatFloat(comp.roughness) << ";\n";
@@ -596,6 +596,12 @@ namespace {
 
 std::string formatBracedVec3(const core::Vec3& v) {
     return "{ " + formatFloat(v.x) + ", " + formatFloat(v.y) + ", " + formatFloat(v.z) + " }";
+}
+
+std::string formatScriptString(const std::string& text) {
+    std::ostringstream out;
+    out << std::quoted(text);
+    return out.str();
 }
 
 struct ScriptFieldValue {
@@ -1096,7 +1102,6 @@ bool saveScriptComponentParamsToScript(const std::filesystem::path& script_path,
     std::vector<ScriptFieldValue> fields;
     std::map<std::string, std::string> legacy_to_new;
     fields.push_back({"default_scale", formatBracedVec3(actor.scale())});
-    fields.push_back({"default_color", formatBracedVec3(actor.color())});
     for (const std::shared_ptr<core::Component>& component_ptr : actor.components()) {
         const core::Component* component = component_ptr.get();
         if (!component || component->name().empty()) continue;
@@ -1113,6 +1118,9 @@ bool saveScriptComponentParamsToScript(const std::filesystem::path& script_path,
         if (const auto* mesh = dynamic_cast<const core::StaticMeshComponent*>(component)) {
             fields.push_back({name + ".mesh", std::to_string(static_cast<int>(mesh->mesh()))});
             legacy_to_new[name + "_mesh"] = name + ".mesh";
+            // 保存组件材质槽中的材质名，供重新加载脚本类时恢复。
+            fields.push_back({name + ".material", formatScriptString(mesh->material.material_id)});
+            legacy_to_new[name + "_material"] = name + ".material";
         }
     }
 
@@ -1472,8 +1480,6 @@ bool savePdClassToScript(const std::filesystem::path& script_path, const std::st
     PdClassData data;
     data.has_scale = true;
     data.scale = actor.scale();
-    data.has_color = true;
-    data.color = actor.color();
     data.has_physics = true;
     data.physics_enabled = actor.physics().enabled;
     data.motion = actor.physics().motion;
@@ -1495,6 +1501,7 @@ bool savePdClassToScript(const std::filesystem::path& script_path, const std::st
         if (auto* mesh = dynamic_cast<core::StaticMeshComponent*>(component.get())) {
             comp.kind = "static_mesh";
             comp.mesh = static_cast<int>(mesh->mesh());
+            comp.material_id = mesh->material.material_id;
             const core::Surface& surface = mesh->surface;
             comp.pbr = surface.pbr;
             comp.metallic = surface.metallic;
@@ -1541,7 +1548,6 @@ bool savePdClassToScript(const std::filesystem::path& script_path, const std::st
 
 void applyPdClassToActor(core::Actor& actor, const PdClassData& data) {
     if (data.has_scale) actor.setScale(data.scale);
-    if (data.has_color) actor.setColor(data.color);
     if (data.has_physics) {
         core::ActorPhysics& physics = actor.physics();
         physics.enabled = data.physics_enabled;
@@ -1570,6 +1576,10 @@ void applyPdClassToActor(core::Actor& actor, const PdClassData& data) {
             surface.color_map = comp_data.color_map;
             surface.normal_map = comp_data.normal_map;
             surface.orm_map = comp_data.orm_map;
+            if (!comp_data.material_id.empty()) {
+                mesh->material.material_id = comp_data.material_id;
+                mesh->material.clearOverrides();
+            }
             component = mesh;
         } else if (comp_data.kind == "collider") {
             auto collider = std::make_shared<core::ColliderComponent>();

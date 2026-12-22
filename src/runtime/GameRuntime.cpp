@@ -19,6 +19,7 @@
 #include "platform/Window.h"
 #include "render/Camera.h"
 #include "render/GraphicsSettings.h"
+#include "render/MaterialLibrary.h"
 #include "render/Rasterizer.h"
 #include "render/SceneRenderer.h"
 #include "scene/ActorClasses.h"
@@ -183,6 +184,11 @@ int runGameRuntime() {
     if (!editor::loadProjectScriptClasses(exe_dir, project, &script_error) && !script_error.empty()) {
         LOG_FILE_WARN("runtime: script classes load warning: {}", script_error);
     }
+    std::string material_node_error;
+    if (!editor::loadProjectMaterialNodeScripts(exe_dir, project, &material_node_error) &&
+        !material_node_error.empty()) {
+        LOG_FILE_WARN("runtime: material node scripts load warning: {}", material_node_error);
+    }
 
     const std::filesystem::path data_root = exe_dir / std::filesystem::u8path(config.data_dir);
     const std::filesystem::path map_file = data_root / std::filesystem::u8path(config.map_path);
@@ -214,6 +220,8 @@ int runGameRuntime() {
         return 1;
     }
 
+    world.asset_root = data_root.u8string();
+
     constexpr int kWidth = 1280;
     constexpr int kHeight = 720;
     core::Win32Window window;
@@ -228,6 +236,7 @@ int runGameRuntime() {
     core::FrameBuffer frame;
     frame.resize(kWidth, kHeight);
     core::Rasterizer rasterizer;
+    rasterizer.setSharedDevice(window.d3dDevice(), window.d3dContext());
     core::Ui ui;
     ui.init();
     core::UiStyle style = core::defaultUiStyle();
@@ -279,6 +288,9 @@ int runGameRuntime() {
     render_settings.regions = true;
     render_settings.graphics = core::GraphicsSettings();
     render_settings.graphics.normalize();
+    core::MaterialLibrary runtime_materials;
+    runtime_materials.loadProject(data_root.u8string());
+    render_settings.materials = &runtime_materials;
 
     while (window.pump(&input)) {
         const float dt = std::clamp(input.delta_time, 0.0f, 0.1f);

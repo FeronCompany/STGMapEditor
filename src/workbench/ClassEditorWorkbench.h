@@ -20,13 +20,15 @@ class Component;
 }  // namespace core
 namespace editor {
 
+struct EditorContext;
+struct ClassEditorSnapshot;
+
 // 类编辑器工作台：编辑类的默认参数与组件父子层级，并在独立视口中可视化类成员（网格体、碰撞体等）。
 // 当前由 Actor 参数面板入口打开，以选中 Actor 的类型与组件层级作为类模版；
 // 后续开放给脚本的其它类可以复用同一工作台，只需换用对应的类模版来源。
 class ClassEditorWorkbench : public Workbench {
-    friend class EditorApp;
 public:
-    explicit ClassEditorWorkbench(EditorApp* app);
+    explicit ClassEditorWorkbench(EditorContext& ctx);
     ~ClassEditorWorkbench() override;
 
     WorkbenchKind kind() const override { return WorkbenchKind::ClassEditor; }
@@ -36,12 +38,25 @@ public:
     int openForActor(const core::Actor& actor);
     // 清理当前类模板（项目模块/脚本重载前调用）。
     void resetTemplate();
+    // 记录/恢复类编辑器快照状态（供共享撤销栈使用）。
+    bool captureClassEditorSnapshot(ClassEditorSnapshot* out) const;
+    bool restoreClassEditorSnapshot(const ClassEditorSnapshot& snapshot);
+    float classEditorCameraSpeed() const { return class_editor_camera_speed_; }
+    void setClassEditorCameraSpeed(float speed) { class_editor_camera_speed_ = speed; }
+    const std::string& className() const { return class_name_; }
+    bool modified() const { return modified_; }
+    // 将类模板与覆盖参数持久化到项目（无当前类模板时为空操作）。
+    void persistData() { persistClassData(); }
+    void onActivated() override;
+    void onDeactivated() override;
     // 按窗口尺寸计算工作台内部区域：标题条、组件视图、基本参数面板、预览视口与组件参数面板。
     void layoutWorkbench(int width, int height) override;
     // 处理类编辑器输入：返回主工作台快捷键、预览视口相机的旋转/平移/缩放。
     void handleInput();
     // 渲染独立的白底灰网格平台视口，递归绘制类组件并拷贝到窗口表面。
     void renderViewport();
+    // 在切换到本工作台前预先完成布局与预览渲染资源初始化。
+    void prepare();
 
 protected:
     void drawSelf(core::Ui& ui) override;
@@ -82,6 +97,10 @@ private:
     // 递归绘制所有组件的线框并高亮当前选中组件。
     void drawComponentWires(core::Component* component);
     void drawPreviewOverlay();
+    // 将类预览渲染到预览帧缓冲（不上屏）。
+    void renderPreviewFrame();
+    // 构造类预览渲染环境。
+    core::ShadeEnv previewEnv(const core::Vec3& background) const;
     // 选中组件；再次选中同一组件时取消选中，并同步组件参数面板状态。
     void selectComponent(core::Component* component);
     // 把当前选中组件的参数同步到组件参数编辑控件。
@@ -133,11 +152,12 @@ private:
     void drawComponentTransformGizmo();
 
     std::shared_ptr<core::Actor> template_actor_;
+    float class_editor_camera_speed_ = 1.0f;
     core::FrameBuffer preview_frame_;
     core::Rasterizer preview_rasterizer_;
     core::OrbitCamera preview_camera_;
     ViewportCameraController viewport_camera_;
-    core::Mesh preview_meshes_[6];
+    const core::Mesh* preview_meshes_[6] = {};
 
     WorkbenchRect header_rect_;
     WorkbenchRect graph_rect_;
@@ -151,6 +171,7 @@ private:
     std::string component_search_;
     ActorClassSource class_source_ = ActorClassSource::Custom;
     bool editor_read_only_ = false;
+    bool modified_ = false;
     std::string base_class_display_;
     std::vector<const core::Component*> inherited_components_;
     core::Component* selected_component_ = nullptr;
@@ -188,6 +209,13 @@ private:
     int mesh_dropdown_index_ = 0;
     std::string mesh_items_storage_[6];
     const char* mesh_items_ptrs_[6] = {};
+    std::vector<std::string> material_items_storage_;
+    std::vector<std::string> material_items_ids_;
+    std::vector<const char*> material_items_ptrs_;
+    int material_dropdown_index_ = 0;
+    std::string material_synced_id_;
+    unsigned long long material_items_revision_ = 0;
+    void refreshMaterialItems(const std::string& current_id);
     float component_scroll_ = 0.0f;
     int component_content_height_ = 0;
     float basic_scroll_ = 0.0f;

@@ -1,14 +1,12 @@
 #pragma once
 
+#include "editor/EditorTypes.h"
 #include "ui/UiNode.h"
 
 namespace cec {
 namespace editor {
 
-class EditorApp;
-
-// 工作台类型：主工作台（地图编辑）与类编辑器工作台（类参数/组件编辑）。
-enum class WorkbenchKind { Main = 0, ClassEditor };
+struct EditorContext;
 
 // 工作台内部区域矩形（窗口像素坐标）。
 struct WorkbenchRect {
@@ -21,7 +19,7 @@ struct WorkbenchRect {
 // 工作台基类：顶栏以下可整体切换的界面区域。
 class Workbench : public core::UiNode {
 public:
-    explicit Workbench(EditorApp* app) : app_(app) {}
+    explicit Workbench(EditorContext& ctx) : ctx_(ctx) {}
     ~Workbench() override = default;
 
     virtual WorkbenchKind kind() const = 0;
@@ -31,9 +29,12 @@ public:
         (void)width;
         (void)height;
     }
+    // 工作台被切换激活/离开时调用。
+    virtual void onActivated() {}
+    virtual void onDeactivated() {}
 
 protected:
-    EditorApp* app_ = nullptr;
+    EditorContext& ctx_;
 };
 
 }  // namespace editor

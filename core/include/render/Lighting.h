@@ -47,7 +47,7 @@ CEC_CORE_API Vec3 temperatureTint(float kelvin);
 CEC_CORE_API float physicalIlluminance(float candela, float distance, float radius, float source_radius);
 void applyLighting(const World& world, ShadeEnv& env);
 void writeLighting(std::ostream& out, const World& world);
-bool readLighting(std::istream& in, World& world);
+bool readLighting(std::istream& in, World& world, int version = 17);
 
 }  // namespace core
 }  // namespace cec

@@ -42,6 +42,7 @@ std::shared_ptr<Component> StaticMeshComponent::clone() const {
     auto copy = std::make_shared<StaticMeshComponent>(mesh_);
     copyBaseInto(*copy);
     copy->surface = surface;
+    copy->material = material;
     return copy;
 }
 
@@ -50,6 +51,7 @@ void StaticMeshComponent::inheritFromParent(const Component& parent) {
     if (!parent_mesh) return;
     mesh_ = parent_mesh->mesh();
     surface = parent_mesh->surface;
+    material = parent_mesh->material;
 }
 
 void StaticMeshComponent::setMesh(PrimitiveKind mesh) {

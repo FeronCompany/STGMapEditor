@@ -10,8 +10,7 @@ cbuffer Frame : register(b0)
     row_major float4x4 g_shadowVP;
     float4 g_shadowParams; // x=1/尺寸 y=每纹素的归一化深度 z=尺寸 w=启用
     row_major float4x4 g_localShadowVP[4];
-    float4 g_localShadowBias;
-    float4 g_localShadowGrad[4][3]; // 局部定向光阴影接收面深度梯度基
+    float4 g_localShadowParams[4]; // 尺寸、tan(半角) 或正交深度步长、透视深度 A、B
     row_major float4x4 g_shadowNearVP;
     float4 g_shadowNearParams;
     row_major float4x4 g_shadowGroundVP;
@@ -35,12 +34,20 @@ cbuffer Shadow : register(b2)
 {
     row_major float4x4 g_shadowPassVP;
 };
+struct DepthOut
+{
+    float4 pos : SV_POSITION;
+    float3 uvCut : TEXCOORD0;
+    float3 col : TEXCOORD1;
+    float3 instColor : TEXCOORD2;
+};
 cbuffer Draw : register(b1)
 {
     float4 g_albedo;   // rgb,a
     float4 g_draw;     // x=高光 y=光泽 z=unlit w=顶点色
-    float4 g_flags;    // x=覆盖层
+    float4 g_flags;    // x=覆盖层 y=实例 z=地表阴影 w=实例贴图掩码或地形格宽
 };
+Texture2DArray<float4> g_terrainGrid : register(t24); // 0=法线与高度，1=线性顶点色
 struct GpuLight
 {
     float4 posRadius;
@@ -49,6 +56,18 @@ struct GpuLight
     float4 params;
     float4 physical;
 };
+cbuffer MaterialParams : register(b4)
+{
+    float4 g_matParams[16];
+};
+Texture2D<float4> g_matTex0 : register(t16);
+Texture2D<float4> g_matTex1 : register(t17);
+Texture2D<float4> g_matTex2 : register(t18);
+Texture2D<float4> g_matTex3 : register(t19);
+Texture2D<float4> g_matTex4 : register(t20);
+Texture2D<float4> g_matTex5 : register(t21);
+Texture2D<float4> g_matTex6 : register(t22);
+Texture2D<float4> g_matTex7 : register(t23);
 Texture2D<float4> g_base : register(t10);
 Texture2D<float4> g_normal : register(t11);
 Texture2D<float4> g_orm : register(t12);
@@ -71,8 +90,6 @@ Texture2D<float> g_shadowNearTex : register(t8);
 Texture2D<float> g_shadowGroundTex : register(t9);
 Texture2DArray<float> g_localFaceTex : register(t15);
 SamplerState g_samp : register(s0);
-SamplerComparisonState g_shadowSamp : register(s1);
-SamplerComparisonState g_shadowSampPoint : register(s2);
 
 float3 toneMap(float3 c)
 {

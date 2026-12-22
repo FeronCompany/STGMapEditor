@@ -38,6 +38,31 @@ float CloudField(float2 p, float detailFade)
                          CloudFbm(p * 0.55 + float2(11.3, 2.4), 2, 1.0)) - 0.5;
     return CloudFbm(p + warp * 0.9, 5, detailFade);
 }
+float StarHash(float3 p)
+{
+    p = frac(p * float3(0.1031, 0.1030, 0.0973));
+    p += dot(p, p.yzx + 33.33);
+    return frac((p.x + p.y) * p.z);
+}
+float3 StarLayer(float3 ray, float scale, float threshold, float radius, float brightness)
+{
+    float3 q = ray * scale;
+    float3 cell = floor(q);
+    float3 f = frac(q) - 0.5;
+    float h = StarHash(cell);
+    if (h < threshold) return float3(0.0, 0.0, 0.0);
+    float3 jitter = float3(StarHash(cell + float3(1.7, 9.2, 3.4)),
+                           StarHash(cell + float3(8.3, 2.8, 5.1)),
+                           StarHash(cell + float3(4.6, 6.9, 7.7))) - 0.5;
+    float d = length(f - jitter * 0.65);
+    float shape = smoothstep(radius, 0.0, d);
+    float mag = 0.55 + 0.45 * StarHash(cell + float3(3.1, 1.3, 6.2));
+    return float3(0.82, 0.90, 1.0) * (shape * brightness * mag);
+}
+float3 StarField(float3 ray)
+{
+    return StarLayer(ray, 132.0, 0.978, 0.18, 2.2) + StarLayer(ray, 290.0, 0.964, 0.20, 1.5);
+}
 
 struct SkyOut { float4 pos : SV_POSITION; };
 SkyOut VS_Sky(uint id : SV_VertexID)
@@ -62,17 +87,18 @@ float4 PS_Sky(SkyOut i) : SV_Target
             depth = g_shadowGroundTex.Load(int3(uv * g_shadowGroundParams.z, 0));
         if (mode == 15 && g_fogParams.z >= 0.0)
         {
+            int slot = (int)g_fogParams.z;
+            float size = g_localShadowParams[slot].x;
             if (g_fogParams.w > 0.5)
             {
                 float2 grid = float2(3, 2);
                 float2 cell = floor(uv * grid);
                 int face = (int)(cell.y * 3 + cell.x);
-                int layer = (int)g_fogParams.z * 7 + face;
-                depth = g_localShadowTex.Load(int4(frac(uv * grid) * 1024.0, layer, 0));
+                depth = g_localShadowTex.Load(int4(frac(uv * grid) * size, slot * 7 + face, 0));
             }
             else
             {
-                depth = g_localFaceTex.Load(int4(uv * 4096.0, int(g_fogParams.z), 0));
+                depth = g_localFaceTex.Load(int4(uv * size, slot, 0));
             }
         }
         return float4(depth.xxx, 1.0);
@@ -94,6 +120,14 @@ float4 PS_Sky(SkyOut i) : SV_Target
         c = lerp(g_skyHorizon.rgb, g_skyGround.rgb, smoothstep(0.0, 0.28, -ray.y));
     }
     c += g_skyHorizon.rgb * (0.08 * (1.0 - smoothstep(0.0, 0.16, abs(ray.y))));
+
+    // 夜晚/低太阳光强：天空转为星空，星星在地平线附近淡出，随后由云层按透明度覆盖。
+    float night = saturate(g_skyZenith.w);
+    if (night > 0.001 && ray.y > 0.0)
+    {
+        float starFade = smoothstep(0.0, 0.14, ray.y);
+        c += StarField(ray) * (night * starFade);
+    }
 
     float3 toSun = -normalize(g_sunDir.xyz);
     float ang = acos(clamp(dot(ray, toSun), -1.0, 1.0));

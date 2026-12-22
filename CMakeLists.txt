@@ -45,21 +45,30 @@ add_executable(STGMapEditor WIN32
     src/app/main.cpp
     src/app/EditorApp.cpp
     src/app/EditorFormat.cpp
-    src/app/EditorSettings.cpp
     src/app/KeyBindings.cpp
     src/editor/EditorActors.cpp
     src/editor/ProjectModule.cpp
     src/editor/ProjectScaffold.cpp
     src/editor/PdClassStore.cpp
     src/editor/EditorCamera.cpp
-    src/editor/EditorAppTools.cpp
-    src/editor/EditorGizmo.cpp
+    src/editor/EditorDocument.cpp
+    src/editor/EditorHistory.cpp
+    src/editor/ProjectWorkflow.cpp
+    src/editor/EditorInputRouter.cpp
+    src/editor/EditorPreferences.cpp
+    src/editor/EditorSession.cpp
+    src/editor/EditorStatus.cpp
+    src/editor/InteractionController.cpp
+    src/editor/MaterialService.cpp
+    src/editor/SunSkyController.cpp
     src/editor/TransformGizmo.cpp
-    src/editor/EditorPlaySession.cpp
-    src/editor/EditorProject.cpp
-    src/editor/EditorScene.cpp
+    src/editor/EditorContext.cpp
+    src/editor/EditorDiagnostics.cpp
+    src/editor/PlacementController.cpp
+    src/editor/ScenePicker.cpp
+    src/editor/ViewportGizmoOverlay.cpp
+    src/editor/ViewportOverlayRenderer.cpp
     src/editor/ViewportGrid.cpp
-    src/panels/EditorOverlays.cpp
     src/panels/EditorSectionShared.cpp
     src/panels/TerrainSectionPanel.cpp
     src/panels/RegionSectionPanel.cpp
@@ -68,13 +77,18 @@ add_executable(STGMapEditor WIN32
     src/panels/LightSectionPanel.cpp
     src/panels/RightPanelPanel.cpp
     src/panels/TopBarPanel.cpp
+    src/panels/WorkbenchTabBarPanel.cpp
     src/panels/BottomBarPanel.cpp
     src/panels/CanvasOverlayPanel.cpp
     src/panels/LeftDockPanel.cpp
     src/panels/DialogPanels.cpp
     src/panels/CreateClassPanel.cpp
+    src/panels/MaterialBrowserPanel.cpp
     src/workbench/MainWorkbench.cpp
     src/workbench/ClassEditorWorkbench.cpp
+    src/workbench/MaterialEditorWorkbench.cpp
+    src/workbench/WorkbenchHost.cpp
+    src/workbench/DialogRouter.cpp
     src/workbench/ViewportCameraController.cpp
     src/ui/Theme.cpp
     src/ui/Logo.cpp
@@ -132,6 +146,11 @@ if(BUILD_TESTING)
     add_executable(stg_physics_check tests/PhysicsCheck.cpp)
     target_link_libraries(stg_physics_check PRIVATE cec::core)
     set_target_properties(stg_physics_check PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
+    add_executable(stg_editor_logic_check tests/EditorLogicCheck.cpp)
+    target_include_directories(stg_editor_logic_check PRIVATE src)
+    target_link_libraries(stg_editor_logic_check PRIVATE cec::core)
+    set_target_properties(stg_editor_logic_check PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
+    add_test(NAME editor_logic COMMAND stg_editor_logic_check)
     set(bad_shader_dir "${CMAKE_CURRENT_BINARY_DIR}/tests/invalid_shaders")
     configure_file(core/shaders/Output.hlsl "${bad_shader_dir}/Output.hlsl" COPYONLY)
     file(GENERATE OUTPUT "${bad_shader_dir}/Mesh.hlsl" CONTENT "#error expected_shader_reload_failure\n")

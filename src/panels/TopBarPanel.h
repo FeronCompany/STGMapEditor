@@ -7,26 +7,29 @@
 namespace cec {
 namespace editor {
 
-class EditorApp;
+struct EditorContext;
 
-// 顶栏面板（对象化控件树）：标题/副标题、文件/窗口菜单、语言/主题下拉、设置齿轮、截图/关于、帧率。
+// 顶栏面板（对象化控件树）：标题/副标题、文件/窗口菜单、设置齿轮、截图/关于、帧率。
 class TopBarPanel : public core::UiNode {
 public:
-    explicit TopBarPanel(EditorApp* app);
+    explicit TopBarPanel(EditorContext& ctx);
 
 protected:
     void drawSelf(core::Ui& ui) override;
 
 private:
-    EditorApp* app_ = nullptr;
+    EditorContext& ctx_;
     core::UiLabel* title_label_ = nullptr;
     core::UiLabel* subtitle_label_ = nullptr;
     core::UiMenu* file_menu_ = nullptr;
     core::UiMenu* edit_menu_ = nullptr;
     core::UiMenu* window_menu_ = nullptr;
     core::UiMenu* package_menu_ = nullptr;
-    core::UiDropdown* lang_dropdown_ = nullptr;
-    core::UiDropdown* theme_dropdown_ = nullptr;
+    const char* file_menu_items_[4] = {};
+    const char* edit_menu_items_[2] = {};
+    const char* window_menu_items_[5] = {};
+    bool window_menu_checked_[5] = {};
+    const char* package_menu_items_[2] = {};
     core::UiIconButton* gear_btn_ = nullptr;
     core::UiButton* shot_btn_ = nullptr;
     core::UiButton* about_btn_ = nullptr;

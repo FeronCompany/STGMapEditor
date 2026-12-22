@@ -120,8 +120,28 @@ void Ui::beginFrame(unsigned char* pixels, int width, int height, InputState& in
     // 本帧键盘输入（供数值输入框消费）
     typed_count_ = input.text_count;
     for (int i = 0; i < typed_count_ && i < static_cast<int>(sizeof(typed_) - 1); ++i) typed_[i] = input.text[i];
-    key_backspace_ = input.key_pressed[VK_BACK] || input.key_repeat[VK_BACK];
-    key_delete_ = input.key_pressed[VK_DELETE] || input.key_repeat[VK_DELETE];
+    // 退格/Delete 使用 UI 侧短延迟快速连发：按下立即生效，按住约 0.16s 后即以 30ms 间隔连续删除，
+    // 避免依赖系统约 500ms 的首次重复延迟导致删除响应慢。
+    const float dt = std::max(0.001f, input.delta_time);
+    auto repeatEditKey = [&](int vk, float* timer) -> bool {
+        if (input.key_pressed[vk]) {
+            *timer = 0.16f;
+            return true;
+        }
+        if (!input.key_down[vk]) {
+            *timer = 0.0f;
+            return false;
+        }
+        *timer -= dt;
+        bool fire = false;
+        while (*timer <= 0.0f) {
+            fire = true;
+            *timer += 0.03f;
+        }
+        return fire;
+    };
+    key_backspace_ = repeatEditKey(VK_BACK, &key_backspace_repeat_timer_);
+    key_delete_ = repeatEditKey(VK_DELETE, &key_delete_repeat_timer_);
     key_left_ = input.key_pressed[VK_LEFT] || input.key_repeat[VK_LEFT];
     key_right_ = input.key_pressed[VK_RIGHT] || input.key_repeat[VK_RIGHT];
     key_home_ = input.key_pressed[VK_HOME] || input.key_repeat[VK_HOME];
