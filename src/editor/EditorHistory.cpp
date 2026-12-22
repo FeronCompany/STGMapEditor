@@ -99,7 +99,7 @@ bool EditorHistory::restoreWorldSnapshot(const WorldSnapshot& snapshot) {
     world.sky() = snapshot.sky;
     ctx_->sun_sky.sky_last_state_ = world.sky();
     ctx_->sun_sky.sky_change_active_ = false;
-    return false;
+    return true;
 }
 
 bool EditorHistory::restoreClassEditorSnapshot(const ClassEditorSnapshot& snapshot) {

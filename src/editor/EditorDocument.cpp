@@ -1,4 +1,5 @@
 #include "editor/EditorDocument.h"
+#include "editor/EditorProjectDetail.h"
 #include "editor/EditorContext.h"
 #include "editor/ProjectWorkflow.h"
 #include "editor/EditorStatus.h"
@@ -1046,7 +1047,10 @@ void EditorDocument::setAxisModeIndex(int index) {
     index = std::clamp(index, 0, 1);
     const core::AxisMode mode = static_cast<core::AxisMode>(index);
     project_.setAxisMode(mode);
-    if (!project_path_.empty()) saveProjectToFile(project_path_);
+    if (!project_path_.empty() && !saveProjectToFile(project_path_)) {
+        ctx_->status.setStatusTransient(trf(Str::StatusProjectSaveFailed, project_path_.c_str()), 3.0f);
+        return;
+    }
     const char* mode_name = tr(mode == core::AxisMode::ZUp ? Str::AxisModeZUp : Str::AxisModeYUp);
     ctx_->status.setStatus(trf(Str::StatusAxisModeChanged, mode_name));
 }
@@ -1056,7 +1060,10 @@ void EditorDocument::setDefaultMapIndex(int index) {
     index = std::clamp(index, 0, static_cast<int>(project_.maps().size()) - 1);
     const std::string& map_name = project_.maps()[static_cast<size_t>(index)].name;
     project_.setDefaultMap(map_name);
-    if (!project_path_.empty()) saveProjectToFile(project_path_);
+    if (!project_path_.empty() && !saveProjectToFile(project_path_)) {
+        ctx_->status.setStatusTransient(trf(Str::StatusProjectSaveFailed, project_path_.c_str()), 3.0f);
+        return;
+    }
     ctx_->status.setStatus(trf(Str::StatusDefaultSceneChanged, map_name.c_str()));
 }
 }  // namespace editor

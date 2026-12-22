@@ -155,6 +155,7 @@ int EditorApp::initWindowAndUi() {
         LOG_FILE_ERROR("failed to create editor window");
         return -1;
     }
+    window_created_ = true;
     const auto& loaded = preferences_->settings_;
     if (options_.hidden) {
         ShowWindow(static_cast<HWND>(window_.handle()), SW_HIDE);
@@ -164,6 +165,7 @@ int EditorApp::initWindowAndUi() {
     }
     window_.setVSync(options_.bench_seconds <= 0.0f);
     ui_.init();
+    ui_created_ = true;
     ui_.setColorPickerRandomLabel(pick("随机取色", "Random color"));
     buildUiTree();
     if (!options_.ui_gdi && options_.screenshot_path.empty() && window_.backbufferView() &&
@@ -176,6 +178,7 @@ int EditorApp::initWindowAndUi() {
 
 int EditorApp::initWorldAndProject() {
     if (document_->world_.init(128, 128, 4.0f) != 0) return -1;
+    world_initialized_ = true;
     document_->world_.setActorFactory([this](const std::string& type_key) {
         return document_->createActorForClass(type_key);
     });
@@ -307,20 +310,31 @@ int EditorApp::init(const AppOptions& options) {
 }
 
 int EditorApp::destroy() {
-    workbench_host_->persistWorkbenchDataBeforeSave();
-    if (interactive_mode_ && !options_.packaged) preferences_->saveSettings();
-    status_->cancelStatusTimer();
-    session_->endRunSession();
-    session_->clearScreenLogs();
-    ui_.setGpuRenderer(nullptr);
-    window_.setUiOverlay(nullptr);
-    ui_renderer_.shutdown();
-    ui_.destroy();
+    if (workbench_host_) workbench_host_->persistWorkbenchDataBeforeSave();
+    if (interactive_mode_ && !options_.packaged && preferences_ && context_) preferences_->saveSettings();
+    if (status_) status_->cancelStatusTimer();
+    if (session_) {
+        session_->endRunSession();
+        session_->clearScreenLogs();
+    }
     ui_background_.reset();
     ui_popups_.reset();
     ui_modal_.reset();
-    document_->world_.destroy();
-    window_.destroy();
+    if (ui_created_) {
+        ui_.setGpuRenderer(nullptr);
+        ui_renderer_.shutdown();
+        ui_.destroy();
+        ui_created_ = false;
+    }
+    if (world_initialized_) {
+        document_->world_.destroy();
+        world_initialized_ = false;
+    }
+    if (window_created_) {
+        window_.setUiOverlay(nullptr);
+        window_.destroy();
+        window_created_ = false;
+    }
     return 0;
 }
 

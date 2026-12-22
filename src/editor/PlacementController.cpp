@@ -5,6 +5,7 @@
 #include "editor/EditorStatus.h"
 #include "editor/EditorTypes.h"
 #include "editor/SelectionState.h"
+#include "editor/SunSkyController.h"
 #include "editor/ToolState.h"
 #include "editor/PlacementState.h"
 #include "editor/InteractionController.h"
@@ -24,6 +25,7 @@ namespace editor {
 bool PlacementController::placeAtHover(int hover_object_kind, bool hover_valid) {
     (void)hover_object_kind;
     if (!ctx_ || !place_enabled_ || !hover_valid) return false;
+    ctx_->sun_sky.sun_direction_active_ = false;
     core::World& world = ctx_->document.world_;
     if (!place_custom_class_key_.empty()) {
         ctx_->history.pushUndo(Str::UndoPlaceObject);

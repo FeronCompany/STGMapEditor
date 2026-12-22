@@ -26,15 +26,15 @@ void WorkbenchHost::registerWorkbenches(MainWorkbench* main_workbench, ClassEdit
 }
 
 void WorkbenchHost::switchWorkbench(WorkbenchKind kind) {
-    if (kind != active_workbench_) {
-        if (active_workbench_ == WorkbenchKind::ClassEditor && class_editor_workbench_) {
+    const WorkbenchKind old_kind = active_workbench_;
+    const bool changed = kind != old_kind;
+    if (changed) {
+        if (old_kind == WorkbenchKind::ClassEditor && class_editor_workbench_) {
             class_editor_workbench_->onDeactivated();
-        } else if (active_workbench_ == WorkbenchKind::MaterialEditor && material_editor_workbench_) {
+        } else if (old_kind == WorkbenchKind::MaterialEditor && material_editor_workbench_) {
             material_editor_workbench_->onDeactivated();
         }
-    }
-    if (kind != active_workbench_) {
-        previous_workbench_ = active_workbench_;
+        previous_workbench_ = old_kind;
         has_previous_workbench_ = true;
     }
     active_workbench_ = kind;
@@ -45,8 +45,10 @@ void WorkbenchHost::switchWorkbench(WorkbenchKind kind) {
     if (main_workbench_) main_workbench_->visible = (kind == WorkbenchKind::Main);
     if (class_editor_workbench_) class_editor_workbench_->visible = (kind == WorkbenchKind::ClassEditor);
     if (material_editor_workbench_) material_editor_workbench_->visible = (kind == WorkbenchKind::MaterialEditor);
-    if (kind == WorkbenchKind::ClassEditor && class_editor_workbench_) class_editor_workbench_->onActivated();
-    if (kind == WorkbenchKind::MaterialEditor && material_editor_workbench_) material_editor_workbench_->onActivated();
+    if (changed) {
+        if (kind == WorkbenchKind::ClassEditor && class_editor_workbench_) class_editor_workbench_->onActivated();
+        if (kind == WorkbenchKind::MaterialEditor && material_editor_workbench_) material_editor_workbench_->onActivated();
+    }
 }
 
 void WorkbenchHost::openClassEditorForSelectedActor() {

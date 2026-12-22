@@ -75,6 +75,9 @@ private:
     core::InputState input_;
     int frames_drawn_ = 0;
     bool interactive_mode_ = false;
+    bool window_created_ = false;
+    bool ui_created_ = false;
+    bool world_initialized_ = false;
     EditorLayout layout_;
     FrameStats stats_;
 

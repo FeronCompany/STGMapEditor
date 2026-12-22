@@ -12,6 +12,7 @@
 #include "editor/InteractionController.h"
 #include "editor/EditorSession.h"
 #include "editor/ProjectWorkflow.h"
+#include "editor/EditorProjectDetail.h"
 
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
@@ -61,36 +62,40 @@ using namespace detail_editorproject;
 
 bool ProjectWorkflow::loadMapIntoWorld(int index) {
     if (index < 0 || index >= static_cast<int>(ctx_->document.project_.maps().size())) return false;
+    const std::string previous_scene = ctx_->document.world_.saveSceneToString();
     ctx_->session.endRunSession();
-    if (ctx_->document.world_.loadSceneFromString(ctx_->document.project_.maps()[static_cast<size_t>(index)].scene_text) != 0) return false;
+    if (ctx_->document.world_.loadSceneFromString(
+            ctx_->document.project_.maps()[static_cast<size_t>(index)].scene_text) != 0) {
+        if (!previous_scene.empty() && ctx_->document.world_.loadSceneFromString(previous_scene) != 0) {
+            LOG_FILE_ERROR("failed to restore previous world after map load failure");
+        }
+        return false;
+    }
     ctx_->document.project_.setActiveMap(index);
-
     resetAfterWorldLoaded();
     return true;
 }
 
 void ProjectWorkflow::switchMap(int index) {
     if (index < 0 || index >= static_cast<int>(ctx_->document.project_.maps().size())) {
-
+        ctx_->status.setStatusTransient(trf(Str::StatusProjectLoadFailed, "invalid map index"), 3.0f);
         return;
     }
-    if (index == ctx_->document.project_.activeMap()) {
-    
-        return;
-    }
+    if (index == ctx_->document.project_.activeMap()) return;
     ctx_->document.syncActiveMap();
     const std::string target_name = ctx_->document.project_.maps()[static_cast<size_t>(index)].name;
     if (loadMapIntoWorld(index)) {
         ctx_->status.setStatusTransient(trf(Str::StatusMapSwitched, target_name.c_str()), 3.0f);
     } else {
-
+        ctx_->status.setStatusTransient(trf(Str::StatusProjectLoadFailed, target_name.c_str()), 4.0f);
     }
 }
 
 void ProjectWorkflow::createNewMap() {
     ctx_->document.syncActiveMap();
     core::World fresh;
-    if (fresh.init(ctx_->document.world_.terrain().cellsX(), ctx_->document.world_.terrain().cellsZ(), ctx_->document.world_.terrain().cellSize()) != 0) {
+    if (fresh.init(ctx_->document.world_.terrain().cellsX(), ctx_->document.world_.terrain().cellsZ(),
+                   ctx_->document.world_.terrain().cellSize()) != 0) {
         ctx_->status.setStatusTransient(trf(Str::StatusProjectSaveFailed, "new map"), 3.0f);
         return;
     }
@@ -99,17 +104,18 @@ void ProjectWorkflow::createNewMap() {
                              std::to_string(ctx_->document.project_.maps().size() + 1);
     const std::string name = ctx_->document.project_.makeUniqueMapName(base);
     const int index = ctx_->document.project_.addMap(name, scene_text);
-
     if (!ctx_->document.project_path_.empty()) {
-        // 地图脚本与地图文件绑定：新建地图时同步创建默认地图脚本。
         std::string script_error;
-        if (!ensureMapScriptFile(std::filesystem::u8path(ctx_->document.project_path_).parent_path(), ctx_->document.project_,
+        if (!ensureMapScriptFile(std::filesystem::u8path(ctx_->document.project_path_).parent_path(),
+                                 ctx_->document.project_,
                                  ctx_->document.project_.maps()[static_cast<size_t>(index)], &script_error)) {
             LOG_FILE_WARN("failed to create map script for '{}': {}", name, script_error);
         }
     }
     if (loadMapIntoWorld(index)) {
-            ctx_->status.setStatusTransient(trf(Str::StatusMapCreated, name.c_str()), 3.0f);
+        ctx_->status.setStatusTransient(trf(Str::StatusMapCreated, name.c_str()), 3.0f);
+    } else {
+        ctx_->status.setStatusTransient(trf(Str::StatusProjectLoadFailed, name.c_str()), 4.0f);
     }
 }
 
@@ -122,18 +128,20 @@ void ProjectWorkflow::deleteActiveMap() {
     const core::ProjectMap removed_map = ctx_->document.project_.maps()[static_cast<size_t>(index)];
     ctx_->session.endRunSession();
     if (!ctx_->document.project_path_.empty()) {
-        // 地图脚本与地图文件绑定：删除地图时同步清理对应的 map_xxxx.pdscript。
-        removeMapScriptFile(std::filesystem::u8path(ctx_->document.project_path_).parent_path(), ctx_->document.project_, removed_map);
+        removeMapScriptFile(std::filesystem::u8path(ctx_->document.project_path_).parent_path(),
+                            ctx_->document.project_, removed_map);
     }
     ctx_->document.project_.removeMap(index);
     if (!ctx_->document.project_.maps().empty() && ctx_->document.project_.defaultMap().empty()) {
         const int fallback = ctx_->document.project_.defaultMapIndex();
         ctx_->document.project_.setDefaultMap(ctx_->document.project_.maps()[static_cast<size_t>(fallback)].name);
     }
-
     const int next = std::min(index, static_cast<int>(ctx_->document.project_.maps().size()) - 1);
+    const std::string next_name = ctx_->document.project_.maps()[static_cast<size_t>(next)].name;
     if (loadMapIntoWorld(next)) {
-            ctx_->status.setStatusTransient(tr(Str::StatusMapDeleted), 3.0f);
+        ctx_->status.setStatusTransient(tr(Str::StatusMapDeleted), 3.0f);
+    } else {
+        ctx_->status.setStatusTransient(trf(Str::StatusProjectLoadFailed, next_name.c_str()), 4.0f);
     }
 }
 
@@ -482,6 +490,13 @@ bool ProjectWorkflow::loadProjectFromFile(const std::string& path, const std::st
         ctx_->dialogs.showError(path, load_error);
         return false;
     }
+    if (loaded.maps().empty()) {
+        const std::string reason = "project has no maps";
+        LOG_FILE_ERROR("project load failed: {} ({})", path, reason);
+        ctx_->status.setStatusTransient(trf(Str::StatusProjectLoadFailed, reason.c_str()), 5.0f);
+        ctx_->dialogs.showError(path, reason);
+        return false;
+    }
     int active = loaded.activeMap();
     if (active < 0) active = 0;
     if (active >= static_cast<int>(loaded.maps().size())) active = static_cast<int>(loaded.maps().size()) - 1;
@@ -493,10 +508,34 @@ bool ProjectWorkflow::loadProjectFromFile(const std::string& path, const std::st
             }
         }
     }
+    const core::Project previous_project = ctx_->document.project_;
+    const std::string previous_project_path = ctx_->document.project_path_;
+    const std::string previous_scene = ctx_->document.world_.saveSceneToString();
+    const auto rollback_previous = [&]() {
+        ctx_->document.world_.actors().clear();
+        ctx_->document.project_module_.unload();
+        clearProjectScriptClasses();
+        ctx_->document.project_ = previous_project;
+        ctx_->document.project_path_ = previous_project_path;
+        const std::filesystem::path prev_dir =
+            previous_project_path.empty() ? std::filesystem::path()
+                                          : std::filesystem::u8path(previous_project_path).parent_path();
+        std::string prev_error;
+        if (!previous_project_path.empty()) {
+            ctx_->document.loadProjectResourcesFor(prev_dir, ctx_->document.project_, &prev_error);
+        }
+        if (!previous_scene.empty() && ctx_->document.world_.loadSceneFromString(previous_scene) != 0) {
+            LOG_FILE_ERROR("failed to restore previous scene after project load failure");
+        }
+        if (!previous_project_path.empty()) {
+            ctx_->document.syncProjectClassOverridesToInstances(prev_dir, true);
+        }
+        resetAfterWorldLoaded();
+        ctx_->materials.reloadMaterials();
+    };
     ctx_->session.endRunSession();
     ctx_->workbench_runtime.resetClassEditorTemplate();
     ctx_->workbenches.returnToMainWorkbench();
-    // 卸载/切换项目动态库前先清空旧场景 Actor，避免旧实例引用旧 DLL 代码。
     ctx_->document.world_.actors().clear();
     ctx_->document.project_module_.unload();
     clearProjectScriptClasses();
@@ -508,24 +547,24 @@ bool ProjectWorkflow::loadProjectFromFile(const std::string& path, const std::st
     ctx_->document.project_path_ = path;
     const std::filesystem::path project_dir = std::filesystem::u8path(path).parent_path();
     std::string resource_error;
-    ctx_->document.loadProjectResourcesFor(project_dir, loaded, &resource_error);
-    if (ctx_->document.world_.loadSceneFromString(ctx_->document.project_.maps()[static_cast<size_t>(active)].scene_text) != 0) {
+    ctx_->document.loadProjectResourcesFor(project_dir, ctx_->document.project_, &resource_error);
+    if (ctx_->document.world_.loadSceneFromString(
+            ctx_->document.project_.maps()[static_cast<size_t>(active)].scene_text) != 0) {
         const core::ProjectMap& active_map = ctx_->document.project_.maps()[static_cast<size_t>(active)];
         std::string reason = "active map scene data is incomplete: " + active_map.name;
         if (!active_map.resource_path.empty()) reason += " (" + active_map.resource_path + ")";
         LOG_FILE_ERROR("project active map load failed: {} ({})", path, reason);
+        rollback_previous();
         ctx_->status.setStatusTransient(trf(Str::StatusProjectLoadFailed, reason.c_str()), 5.0f);
         ctx_->dialogs.showError(path, reason);
         return false;
     }
     ctx_->document.syncProjectClassOverridesToInstances(project_dir, false);
-
-
-
     resetAfterWorldLoaded();
     ctx_->materials.reloadMaterials();
     if (!resource_error.empty()) {
-        ctx_->status.setStatusTransient(trf(Str::StatusProjectLoadedWithWarning, path.c_str(), resource_error.c_str()), 5.0f);
+        ctx_->status.setStatusTransient(trf(Str::StatusProjectLoadedWithWarning, path.c_str(), resource_error.c_str()),
+                                        5.0f);
     } else {
         ctx_->status.setStatusTransient(trf(Str::StatusProjectLoaded, path.c_str()), 3.0f);
     }
