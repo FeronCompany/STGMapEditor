@@ -51,6 +51,7 @@ private:
     void showLoadingScreen(const std::string& message, float progress);
     int initWindowAndUi();
     int initWorldAndProject();
+    void prewarmMaterialShaders();
     void initCameraState();
     void initToolAndDockState();
     void initLayoutAndStartupModes();

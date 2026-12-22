@@ -134,6 +134,14 @@ bool searchEntryMatches(const SearchCatalogEntry& entry, const std::string& quer
 
 const char* searchEntryLabel(const SearchCatalogEntry& entry) { return tr(entry.label); }
 
+const core::Mesh& sharedPreviewMesh(int kind) {
+    static const core::Mesh meshes[6] = {
+        core::MeshBuilder::cube(),      core::MeshBuilder::sphere(28, 18), core::MeshBuilder::cylinder(64),
+        core::MeshBuilder::cone(64),    core::MeshBuilder::pyramid(),      core::MeshBuilder::torus(32, 14),
+    };
+    return meshes[std::clamp(kind, 0, 5)];
+}
+
 void collectSubtreeRows(core::Component* component, int depth, std::vector<core::Component*>* out_components,
                         std::vector<int>* out_depths) {
     if (!component) return;
@@ -338,6 +346,7 @@ WorkbenchRect contextSubmenuRect(int screen_w, int screen_h, const WorkbenchRect
 using namespace detail_classeditor;
 
 ClassEditorWorkbench::ClassEditorWorkbench(EditorContext& ctx) : Workbench(ctx) {
+    preview_rasterizer_.setSharedDevice(ctx.window.d3dDevice(), ctx.window.d3dContext());
     refreshMeshItems();
     initPreviewMeshes();
 }
@@ -345,12 +354,7 @@ ClassEditorWorkbench::ClassEditorWorkbench(EditorContext& ctx) : Workbench(ctx) 
 ClassEditorWorkbench::~ClassEditorWorkbench() = default;
 
 void ClassEditorWorkbench::initPreviewMeshes() {
-    preview_meshes_[static_cast<int>(core::PrimitiveKind::Cube)] = core::MeshBuilder::cube();
-    preview_meshes_[static_cast<int>(core::PrimitiveKind::Sphere)] = core::MeshBuilder::sphere(28, 18);
-    preview_meshes_[static_cast<int>(core::PrimitiveKind::Cylinder)] = core::MeshBuilder::cylinder(64);
-    preview_meshes_[static_cast<int>(core::PrimitiveKind::Cone)] = core::MeshBuilder::cone(64);
-    preview_meshes_[static_cast<int>(core::PrimitiveKind::Pyramid)] = core::MeshBuilder::pyramid();
-    preview_meshes_[static_cast<int>(core::PrimitiveKind::Torus)] = core::MeshBuilder::torus(32, 14);
+    for (int i = 0; i < kMeshes; ++i) preview_meshes_[i] = &sharedPreviewMesh(i);
 }
 
 int ClassEditorWorkbench::openForActor(const core::Actor& actor) {
@@ -637,14 +641,7 @@ void ClassEditorWorkbench::handleInput() {
     viewport_camera_.update(preview_camera_, input, control);
 }
 
-void ClassEditorWorkbench::renderPreviewFrame() {
-    if (!template_actor_ || viewport_rect_.w <= 0 || viewport_rect_.h <= 0) return;
-    preview_frame_.resize(viewport_rect_.w, viewport_rect_.h);
-    preview_camera_.setViewport(viewport_rect_.w, viewport_rect_.h);
-
-    const core::Vec3 background(0.075f, 0.085f, 0.10f);
-    preview_frame_.clear(background);
-
+core::ShadeEnv ClassEditorWorkbench::previewEnv(const core::Vec3& background) const {
     core::GraphicsSettings gfx;
     gfx.scale_percent = 100;
     gfx.aa = core::AntiAliasing::Fxaa;
@@ -682,7 +679,17 @@ void ClassEditorWorkbench::renderPreviewFrame() {
     env.sun_rays = 0.0f;
     env.cloud_density = 0.0f;
     env.debug_light = -1;
+    return env;
+}
 
+void ClassEditorWorkbench::renderPreviewFrame() {
+    if (!template_actor_ || viewport_rect_.w <= 0 || viewport_rect_.h <= 0) return;
+    preview_frame_.resize(viewport_rect_.w, viewport_rect_.h);
+    preview_camera_.setViewport(viewport_rect_.w, viewport_rect_.h);
+
+    const core::Vec3 background(0.075f, 0.085f, 0.10f);
+    preview_frame_.clear(background);
+    core::ShadeEnv env = previewEnv(background);
     preview_rasterizer_.begin(preview_frame_, env, preview_camera_.view(), preview_camera_.projection());
 
     // 无限延伸灰白网格与原点 XYZ 轴线（抽离为可复用的视口网格绘制工具）。
@@ -702,7 +709,23 @@ void ClassEditorWorkbench::prepare() {
     if (viewport_rect_.w <= 0 || viewport_rect_.h <= 0) {
         layoutWorkbench(ctx_.window.width(), ctx_.layout.bottom_bar_.y);
     }
-    renderPreviewFrame();
+    constexpr int kWarmSize = 64;
+    const core::Vec3 background(0.075f, 0.085f, 0.10f);
+    core::FrameBuffer warm_frame;
+    warm_frame.resize(kWarmSize, kWarmSize);
+    warm_frame.clear(background);
+    core::OrbitCamera warm_camera = preview_camera_;
+    warm_camera.setViewport(kWarmSize, kWarmSize);
+    core::ShadeEnv env = previewEnv(background);
+    env.eye = warm_camera.position();
+    preview_rasterizer_.begin(warm_frame, env, warm_camera.view(), warm_camera.projection());
+    if (preview_rasterizer_.usingGpu()) {
+        for (const std::shared_ptr<core::Component>& component : template_actor_->components()) {
+            if (!component || component->parent() != nullptr) continue;
+            drawComponentSolid(component.get());
+        }
+    }
+    preview_rasterizer_.end();
 }
 
 void ClassEditorWorkbench::renderViewport() {
@@ -851,7 +874,7 @@ core::Aabb ClassEditorWorkbench::computeTemplateBounds() const {
             if (auto* mesh = dynamic_cast<core::StaticMeshComponent*>(component.get())) {
                 const int kind = static_cast<int>(mesh->mesh());
                 if (kind < 0 || kind >= kMeshes) continue;
-                const core::Aabb mesh_box = preview_meshes_[kind].bounds();
+                const core::Aabb mesh_box = preview_meshes_[kind]->bounds();
                 core::Aabb scaled_box;
                 scaled_box.min =
                     core::Vec3(mesh_box.min.x * scale.x, mesh_box.min.y * scale.y, mesh_box.min.z * scale.z);
@@ -940,8 +963,8 @@ core::Component* ClassEditorWorkbench::pickComponentAtViewport(int mouse_x, int 
     auto collectWorldBounds = [&](core::Component* component, core::Aabb* out_box) -> bool {
         if (auto* mesh = dynamic_cast<core::StaticMeshComponent*>(component)) {
             const int kind = static_cast<int>(mesh->mesh());
-            if (kind < 0 || kind >= kMeshes || preview_meshes_[kind].empty()) return false;
-            const core::Aabb local = preview_meshes_[kind].bounds();
+            if (kind < 0 || kind >= kMeshes || preview_meshes_[kind]->empty()) return false;
+            const core::Aabb local = preview_meshes_[kind]->bounds();
             const core::Mat4 matrix = componentWorldMatrix(component);
             core::Aabb box;
             box.min = core::Vec3(1.0e30f);
@@ -2203,7 +2226,7 @@ void ClassEditorWorkbench::drawComponentSolid(core::Component* component) {
     if (!component || !template_actor_) return;
     if (auto* mesh = dynamic_cast<core::StaticMeshComponent*>(component)) {
         const int kind = static_cast<int>(mesh->mesh());
-        if (kind >= 0 && kind < kMeshes && !preview_meshes_[kind].empty()) {
+        if (kind >= 0 && kind < kMeshes && !preview_meshes_[kind]->empty()) {
             // 类编辑器视口按组件材质槽渲染（不再使用基础颜色字段）。
             core::MeshInstance instance;
             instance.position = template_actor_->position();
@@ -2214,7 +2237,7 @@ void ClassEditorWorkbench::drawComponentSolid(core::Component* component) {
             instance.albedo = core::Vec3(1.0f);
             instance.surface = mesh->surface;
             instance.material = core::effectiveMaterialSlot(mesh->material, mesh->surface);
-            preview_rasterizer_.drawInstancedMesh(preview_meshes_[kind], std::vector<core::MeshInstance>{instance});
+            preview_rasterizer_.drawInstancedMesh(*preview_meshes_[kind], std::vector<core::MeshInstance>{instance});
         }
     }
     for (core::Component* child : component->children()) drawComponentSolid(child);
@@ -2227,7 +2250,7 @@ void ClassEditorWorkbench::drawComponentWire(core::Component* component, const c
     if (auto* mesh = dynamic_cast<core::StaticMeshComponent*>(component)) {
         const int kind = static_cast<int>(mesh->mesh());
         if (kind < 0 || kind >= kMeshes) return;
-        const core::Aabb local = preview_meshes_[kind].bounds();
+        const core::Aabb local = preview_meshes_[kind]->bounds();
         const core::Mat4 matrix = componentWorldMatrix(component);
         for (int i = 0; i < 8; ++i) {
             const core::Vec3 p(((i & 1) ? local.max.x : local.min.x), ((i & 2) ? local.max.y : local.min.y),

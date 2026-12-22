@@ -114,6 +114,7 @@ struct RenderOutput {
 };
 
 struct ProbeVolume;
+struct MaterialAsset;
 class MaterialLibrary;
 struct ShadeEnv {
     GraphicsSettings graphics;
@@ -286,6 +287,15 @@ public:
     ~Rasterizer();
     Rasterizer(const Rasterizer&) = delete;
     Rasterizer& operator=(const Rasterizer&) = delete;
+    // 复用外部 D3D11 设备/上下文（应在首次渲染前调用）；为空时回退到内部自建设备。
+    void setSharedDevice(void* device, void* context);
+    // 编辑器预览模式：使用轻量预览材质着色器（单目标、无阴影/地形前导），避免首次编译阻塞。
+    void setMaterialPreviewMode(bool preview);
+    // 预览自动画质：完整 PS_Mesh 管线可用时优先使用完整效果；缺失时先用轻量预览并后台编译，
+    // 完成后下一帧自动升级为完整画质。
+    void setMaterialAutoQuality(bool enabled);
+    // 在共享设备上预先创建材质完整管线（从磁盘/内存缓存加载已编译字节码），不执行绘制。
+    void prewarmMaterial(const MaterialAsset& material);
     void begin(FrameBuffer& fb, const ShadeEnv& env, const Mat4& view, const Mat4& projection);
     void end();
 

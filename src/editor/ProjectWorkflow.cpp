@@ -19,6 +19,7 @@
 #include <windows.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -31,6 +32,7 @@
 #include <system_error>
 #include <vector>
 
+#include "app/EditorFormat.h"
 #include "diagnostics/Log.h"
 #include "editor/EditorActors.h"
 #include "editor/PdClassStore.h"
@@ -57,6 +59,11 @@ void removeMapScriptFile(const std::filesystem::path& project_dir, const core::P
                          const core::ProjectMap& map);
 std::filesystem::path resolvePackagedRuntimeModule(const std::filesystem::path& project_dir,
                                                    const core::Project& project, const std::string& project_stem);
+double elapsedMs(std::chrono::steady_clock::time_point since) {
+    return static_cast<double>(
+               std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - since).count()) /
+           1000.0;
+}
 }  // namespace detail_editorproject
 using namespace detail_editorproject;
 
@@ -484,8 +491,10 @@ void ProjectWorkflow::reloadProjectResources() {
 }
 
 bool ProjectWorkflow::loadProjectFromFile(const std::string& path, const std::string& preferred_map) {
+    const auto t_total = std::chrono::steady_clock::now();
     core::Project loaded;
     std::string load_error;
+    auto t_stage = std::chrono::steady_clock::now();
     if (loaded.loadFromFile(path, &load_error) != 0) {
         if (load_error.empty()) load_error = "invalid project file: " + path;
         LOG_FILE_ERROR("project load failed: {} ({})", path, load_error);
@@ -493,6 +502,7 @@ bool ProjectWorkflow::loadProjectFromFile(const std::string& path, const std::st
         ctx_->dialogs.showError(path, load_error);
         return false;
     }
+    LOG_FILE_INFO("project load timing: project_file {} ms", formatString("%.1f", elapsedMs(t_stage)));
     if (loaded.maps().empty()) {
         const std::string reason = "project has no maps";
         LOG_FILE_ERROR("project load failed: {} ({})", path, reason);
@@ -551,7 +561,10 @@ bool ProjectWorkflow::loadProjectFromFile(const std::string& path, const std::st
     ctx_->document.project_path_ = path;
     const std::filesystem::path project_dir = std::filesystem::u8path(path).parent_path();
     std::string resource_error;
+    t_stage = std::chrono::steady_clock::now();
     ctx_->document.loadProjectResourcesFor(project_dir, ctx_->document.project_, &resource_error);
+    LOG_FILE_INFO("project load timing: load_resources {} ms", formatString("%.1f", elapsedMs(t_stage)));
+    t_stage = std::chrono::steady_clock::now();
     if (ctx_->document.world_.loadSceneFromString(
             ctx_->document.project_.maps()[static_cast<size_t>(active)].scene_text) != 0) {
         const core::ProjectMap& active_map = ctx_->document.project_.maps()[static_cast<size_t>(active)];
@@ -563,10 +576,20 @@ bool ProjectWorkflow::loadProjectFromFile(const std::string& path, const std::st
         ctx_->dialogs.showError(path, reason);
         return false;
     }
+    LOG_FILE_INFO("project load timing: load_scene {} ms", formatString("%.1f", elapsedMs(t_stage)));
+    t_stage = std::chrono::steady_clock::now();
     ctx_->document.syncProjectClassOverridesToInstances(project_dir, false);
+    LOG_FILE_INFO("project load timing: sync_classes {} ms", formatString("%.1f", elapsedMs(t_stage)));
+    t_stage = std::chrono::steady_clock::now();
     resetAfterWorldLoaded();
+    LOG_FILE_INFO("project load timing: reset_world {} ms", formatString("%.1f", elapsedMs(t_stage)));
+    t_stage = std::chrono::steady_clock::now();
     ctx_->materials.reloadMaterials();
+    LOG_FILE_INFO("project load timing: materials {} ms", formatString("%.1f", elapsedMs(t_stage)));
+    t_stage = std::chrono::steady_clock::now();
     ctx_->workbench_runtime.restoreWorkbenchTabs(loaded.openedTabs(), loaded.focusedTab());
+    LOG_FILE_INFO("project load timing: restore_tabs {} ms", formatString("%.1f", elapsedMs(t_stage)));
+    LOG_FILE_INFO("project load timing: total {} ms", formatString("%.1f", elapsedMs(t_total)));
     if (!resource_error.empty()) {
         ctx_->status.setStatusTransient(trf(Str::StatusProjectLoadedWithWarning, path.c_str(), resource_error.c_str()),
                                         5.0f);

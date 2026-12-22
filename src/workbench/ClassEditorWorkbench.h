@@ -99,6 +99,8 @@ private:
     void drawPreviewOverlay();
     // 将类预览渲染到预览帧缓冲（不上屏）。
     void renderPreviewFrame();
+    // 构造类预览渲染环境。
+    core::ShadeEnv previewEnv(const core::Vec3& background) const;
     // 选中组件；再次选中同一组件时取消选中，并同步组件参数面板状态。
     void selectComponent(core::Component* component);
     // 把当前选中组件的参数同步到组件参数编辑控件。
@@ -155,7 +157,7 @@ private:
     core::Rasterizer preview_rasterizer_;
     core::OrbitCamera preview_camera_;
     ViewportCameraController viewport_camera_;
-    core::Mesh preview_meshes_[6];
+    const core::Mesh* preview_meshes_[6] = {};
 
     WorkbenchRect header_rect_;
     WorkbenchRect graph_rect_;

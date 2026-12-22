@@ -1,9 +1,11 @@
 #include "workbench/WorkbenchHost.h"
 
 #include <algorithm>
+#include <chrono>
 #include <string>
 #include <utility>
 
+#include "app/EditorFormat.h"
 #include "diagnostics/Log.h"
 #include "editor/DockState.h"
 #include "editor/EditorContext.h"
@@ -53,6 +55,12 @@ bool parseTabId(const std::string& tab_id, WorkbenchKind* kind, std::string* key
         return true;
     }
     return false;
+}
+
+double msSince(std::chrono::steady_clock::time_point since) {
+    return static_cast<double>(
+               std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - since).count()) /
+           1000.0;
 }
 
 }  // namespace detail_workbenchhost
@@ -118,9 +126,13 @@ void WorkbenchHost::prepareTab(int index) {
     if (!ctx_ || index < 0 || index >= static_cast<int>(tabs_.size())) return;
     TabEntry& tab = tabs_[static_cast<size_t>(index)];
     if (tab.kind == WorkbenchKind::Main || !tab.workbench) return;
+    const auto t_prepare = std::chrono::steady_clock::now();
     tab.workbench->layoutWorkbench(ctx_->window.width(), ctx_->layout.bottom_bar_.y);
     if (tab.class_editor) tab.class_editor->prepare();
     else if (tab.material_editor) tab.material_editor->prepare();
+    LOG_FILE_INFO("workbench prepare timing: {} {} {} ms",
+                  tab.kind == WorkbenchKind::ClassEditor ? "class" : "material", tab.key,
+                  formatString("%.1f", msSince(t_prepare)));
 }
 
 void WorkbenchHost::activateTabIndex(int index) {
@@ -179,6 +191,7 @@ int WorkbenchHost::createClassEditorTab(const core::Actor& actor) {
     const std::string tab_id = classTabId(type_key);
     const int existing = findTabIndex(tab_id);
     if (existing >= 0) return existing;
+    const auto t_create = std::chrono::steady_clock::now();
     std::unique_ptr<ClassEditorWorkbench> workbench = std::make_unique<ClassEditorWorkbench>(*ctx_);
     if (workbench->openForActor(actor) != 0) return -1;
     workbench->setClassEditorCameraSpeed(class_editor_camera_speed_);
@@ -192,6 +205,7 @@ int WorkbenchHost::createClassEditorTab(const core::Actor& actor) {
     tab.class_editor = raw;
     tab.owned = std::move(workbench);
     tabs_.push_back(std::move(tab));
+    LOG_FILE_INFO("workbench create timing: class {} {} ms", type_key, formatString("%.1f", msSince(t_create)));
     return static_cast<int>(tabs_.size()) - 1;
 }
 
@@ -200,6 +214,7 @@ int WorkbenchHost::createMaterialEditorTab(const std::string& material_id) {
     const std::string tab_id = materialTabId(material_id);
     const int existing = findTabIndex(tab_id);
     if (existing >= 0) return existing;
+    const auto t_create = std::chrono::steady_clock::now();
     std::unique_ptr<MaterialEditorWorkbench> workbench = std::make_unique<MaterialEditorWorkbench>(*ctx_);
     if (workbench->openForMaterial(material_id) != 0) {
         LOG_FILE_WARN("material editor open failed: {}", material_id);
@@ -216,6 +231,7 @@ int WorkbenchHost::createMaterialEditorTab(const std::string& material_id) {
     tab.material_editor = raw;
     tab.owned = std::move(workbench);
     tabs_.push_back(std::move(tab));
+    LOG_FILE_INFO("workbench create timing: material {} {} ms", material_id, formatString("%.1f", msSince(t_create)));
     return static_cast<int>(tabs_.size()) - 1;
 }
 
@@ -316,6 +332,7 @@ void WorkbenchHost::openMaterialEditor(const std::string& material_id) {
     if (!ctx_ || material_id.empty()) return;
     const int existing = findTabIndex(materialTabId(material_id));
     if (existing >= 0) {
+        prepareTab(existing);
         activateTabIndex(existing);
         return;
     }

@@ -236,6 +236,7 @@ int runGameRuntime() {
     core::FrameBuffer frame;
     frame.resize(kWidth, kHeight);
     core::Rasterizer rasterizer;
+    rasterizer.setSharedDevice(window.d3dDevice(), window.d3dContext());
     core::Ui ui;
     ui.init();
     core::UiStyle style = core::defaultUiStyle();

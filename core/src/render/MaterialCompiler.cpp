@@ -16,6 +16,94 @@ namespace detail_material_compiler {
 
 #include "MaterialPrelude.inc"
 
+// 编辑器材质预览专用轻量前导：只保留节点求值与基础光照所需的最小定义。
+// 完整 PS_Mesh 依赖 53KB 的完整渲染前导，首次 D3DCompile 耗时接近 1 秒；预览着色器可避免该成本。
+static const char kMaterialPreviewPrelude[] = R"MATPREVIEW(
+cbuffer Frame : register(b0)
+{
+    row_major float4x4 g_viewProj;
+    float4 g_eye; float4 g_sunDir; float4 g_sunColor;
+    float4 g_ambSky; float4 g_ambGround; float4 g_fogColor; float4 g_fogParams;
+    float4 g_ovOrigin; float4 g_ovDim;
+    float4 g_skyZenith; float4 g_skyHorizon; float4 g_skyGround; float4 g_screen;
+    float4 g_hiColor;
+    float4 g_tileParams;
+    row_major float4x4 g_shadowVP;
+    float4 g_shadowParams;
+    row_major float4x4 g_localShadowVP[4];
+    float4 g_localShadowParams[4];
+    row_major float4x4 g_shadowNearVP;
+    float4 g_shadowNearParams;
+    row_major float4x4 g_shadowGroundVP;
+    float4 g_shadowGroundParams;
+    float4 g_camRight;
+    float4 g_camUp;
+    float4 g_camFwd;
+    float4 g_sunDisc;
+    float4 g_sunHalo;
+    float4 g_sunVisual;
+    float4 g_sunRays;
+    float4 g_cloudColor;
+    float4 g_cloudShape;
+    row_major float4x4 g_previousVP;
+    float4 g_environment;
+    float4 g_probeOrigin;
+    float4 g_probeStep;
+    float4 g_effects;
+};
+cbuffer Draw : register(b1)
+{
+    float4 g_albedo;
+    float4 g_draw;
+    float4 g_flags;
+};
+cbuffer MaterialParams : register(b4)
+{
+    float4 g_matParams[16];
+};
+Texture2D<float4> g_matTex0 : register(t16);
+Texture2D<float4> g_matTex1 : register(t17);
+Texture2D<float4> g_matTex2 : register(t18);
+Texture2D<float4> g_matTex3 : register(t19);
+Texture2D<float4> g_matTex4 : register(t20);
+Texture2D<float4> g_matTex5 : register(t21);
+Texture2D<float4> g_matTex6 : register(t22);
+Texture2D<float4> g_matTex7 : register(t23);
+SamplerState g_materialSampler : register(s3);
+
+struct VSOut
+{
+    float4 pos : SV_POSITION;
+    float3 wpos : TEXCOORD0;
+    float3 nrm : TEXCOORD1;
+    float3 col : TEXCOORD2;
+    float4 instColor : TEXCOORD3;
+    float4 instDraw : TEXCOORD4;
+    float4 material : TEXCOORD5;
+    float4 previous : TEXCOORD6;
+    float2 uv : TEXCOORD7;
+    float4 tangent : TEXCOORD8;
+};
+
+struct MaterialSurface
+{
+    float3 albedo;
+    float3 emission;
+    float3 normal_ts;
+    float metallic;
+    float roughness;
+    float occlusion;
+    float opacity_mask;
+    float cutoff;
+    float cutout;
+    float alpha;
+    float unlit;
+    float pbr;
+    float specular;
+    float shininess;
+};
+)MATPREVIEW";
+
 std::string floatText(float value) {
     if (!std::isfinite(value)) value = 0.0f;
     std::ostringstream out;
@@ -87,7 +175,8 @@ const char* defaultValueForOutput(int pin) {
     }
 }
 
-std::string emitShader(const MaterialAsset& material, bool shadow, std::string* error_out = nullptr) {
+std::string emitShader(const MaterialAsset& material, bool shadow, std::string* error_out = nullptr,
+                       bool preview = false) {
     std::string error;
     if (!validateMaterialGraph(material, &error)) return std::string();
     std::vector<const MaterialNode*> order;
@@ -161,7 +250,11 @@ std::string emitShader(const MaterialAsset& material, bool shadow, std::string* 
     const std::string opacity_expr = input_expr(output->id, 6, "float4(1.0, 1.0, 1.0, 1.0)");
 
     std::ostringstream out;
-    out << kMaterialPrelude << "\n";
+    if (preview) {
+        out << kMaterialPreviewPrelude << "\n";
+    } else {
+        out << kMaterialPrelude << "\n";
+    }
     if (shadow) {
         out << "float4 PS_Cutout(DepthOut i) : SV_Target\n{\n";
         out << body.str();
@@ -169,30 +262,59 @@ std::string emitShader(const MaterialAsset& material, bool shadow, std::string* 
         out << "    return 0;\n}\n";
         return out.str();
     }
-    out << "MaterialSurface EvaluateMaterial(VSOut i)\n{\n";
-    out << "    MaterialSurface s = (MaterialSurface)0;\n";
-    out << "    " << "s.albedo = float3(0.8, 0.8, 0.8); s.normal_ts = float3(0.0, 0.0, 1.0);\n";
-    out << "    s.opacity_mask = 1.0; s.occlusion = 1.0; s.roughness = 0.5; s.alpha = 1.0;\n";
-    out << body.str();
-    out << "    s.albedo = (" << input_expr(output->id, 0, defaultValueForOutput(0)) << ").xyz;\n";
-    out << "    s.metallic = (" << input_expr(output->id, 1, defaultValueForOutput(1)) << ").x;\n";
-    out << "    s.roughness = (" << input_expr(output->id, 2, defaultValueForOutput(2)) << ").x;\n";
-    out << "    s.occlusion = (" << input_expr(output->id, 3, defaultValueForOutput(3)) << ").x;\n";
-    out << "    s.emission = (" << input_expr(output->id, 4, defaultValueForOutput(4)) << ").xyz;\n";
-    out << "    s.normal_ts = (" << input_expr(output->id, 5, defaultValueForOutput(5)) << ").xyz;\n";
-    out << "    s.opacity_mask = (" << opacity_expr << ").x;\n";
-    out << "    s.pbr = " << (material.classic ? "0.0" : "1.0") << ";\n";
-    out << "    s.unlit = " << (material.shading == MaterialShading::Unlit ? "1.0" : "0.0") << ";\n";
-    if (material.classic && material.id == "builtin:terrain") {
-        out << "    s.specular = 0.0; s.shininess = 32.0;\n";
-    } else if (material.classic) {
-        out << "    s.specular = 0.35; s.shininess = 42.0;\n";
-    } else {
-        out << "    s.specular = 0.0; s.shininess = 32.0;\n";
+    auto write_evaluate = [&](std::ostringstream& stream) {
+        stream << "MaterialSurface EvaluateMaterial(VSOut i)\n{\n";
+        stream << "    MaterialSurface s = (MaterialSurface)0;\n";
+        stream << "    " << "s.albedo = float3(0.8, 0.8, 0.8); s.normal_ts = float3(0.0, 0.0, 1.0);\n";
+        stream << "    s.opacity_mask = 1.0; s.occlusion = 1.0; s.roughness = 0.5; s.alpha = 1.0;\n";
+        stream << body.str();
+        stream << "    s.albedo = (" << input_expr(output->id, 0, defaultValueForOutput(0)) << ").xyz;\n";
+        stream << "    s.metallic = (" << input_expr(output->id, 1, defaultValueForOutput(1)) << ").x;\n";
+        stream << "    s.roughness = (" << input_expr(output->id, 2, defaultValueForOutput(2)) << ").x;\n";
+        stream << "    s.occlusion = (" << input_expr(output->id, 3, defaultValueForOutput(3)) << ").x;\n";
+        stream << "    s.emission = (" << input_expr(output->id, 4, defaultValueForOutput(4)) << ").xyz;\n";
+        stream << "    s.normal_ts = (" << input_expr(output->id, 5, defaultValueForOutput(5)) << ").xyz;\n";
+        stream << "    s.opacity_mask = (" << opacity_expr << ").x;\n";
+        stream << "    s.pbr = " << (material.classic ? "0.0" : "1.0") << ";\n";
+        stream << "    s.unlit = " << (material.shading == MaterialShading::Unlit ? "1.0" : "0.0") << ";\n";
+        if (material.classic && material.id == "builtin:terrain") {
+            stream << "    s.specular = 0.0; s.shininess = 32.0;\n";
+        } else if (material.classic) {
+            stream << "    s.specular = 0.35; s.shininess = 42.0;\n";
+        } else {
+            stream << "    s.specular = 0.0; s.shininess = 32.0;\n";
+        }
+        stream << "    s.cutout = " << (material.blend == MaterialBlend::Cutout ? "1.0" : "0.0") << ";\n";
+        stream << "    s.cutoff = " << cutoff_expr << ";\n";
+        stream << "    return s;\n}\n";
+    };
+    write_evaluate(out);
+    if (preview) {
+        out << "float4 PS_Preview(VSOut i) : SV_Target0\n{\n";
+        out << "    MaterialSurface s = EvaluateMaterial(i);\n";
+        out << "    if (s.cutout > 0.5) clip(s.opacity_mask - s.cutoff);\n";
+        out << "    float3 N = normalize(i.nrm);\n";
+        out << "    float3 T = i.tangent.xyz;\n";
+        out << "    if (dot(T, T) > 1e-6 && dot(s.normal_ts, s.normal_ts) > 1e-8)\n    {\n";
+        out << "        T = normalize(T - dot(T, N) * N);\n";
+        out << "        N = normalize(T * s.normal_ts.x + cross(N, T) * i.tangent.w * s.normal_ts.y + N * s.normal_ts.z);\n";
+        out << "    }\n";
+        out << "    float3 V = normalize(g_eye.xyz - i.wpos);\n";
+        out << "    float3 L = normalize(-g_sunDir.xyz);\n";
+        out << "    float ndl = saturate(dot(N, L));\n";
+        out << "    float3 ambient = lerp(g_ambGround.rgb, g_ambSky.rgb, N.y * 0.5 + 0.5) * max(s.occlusion, 0.0);\n";
+        out << "    float3 color = s.albedo * (ambient + g_sunColor.rgb * (g_sunDir.w * ndl));\n";
+        out << "    float3 H = normalize(L + V);\n";
+        out << "    float spec_power = s.pbr > 0.5 ? lerp(64.0, 4.0, saturate(s.roughness)) : max(s.shininess, 1.0);\n";
+        out << "    float spec_strength = s.pbr > 0.5 ? lerp(0.04, 0.5, saturate(s.metallic)) * saturate(s.roughness) : s.specular;\n";
+        out << "    color += g_sunColor.rgb * (g_sunDir.w * spec_strength * pow(saturate(dot(N, H)), spec_power) * ndl);\n";
+        out << "    color = lerp(color, s.albedo, s.unlit) + s.emission;\n";
+        out << "    color *= g_screen.z;\n";
+        out << "    color = saturate((color * (2.51 * color + 0.03)) / (color * (2.43 * color + 0.59) + 0.14));\n";
+        out << "    color = sqrt(color);\n";
+        out << "    return float4(color, s.alpha);\n}\n";
+        return out.str();
     }
-    out << "    s.cutout = " << (material.blend == MaterialBlend::Cutout ? "1.0" : "0.0") << ";\n";
-    out << "    s.cutoff = " << cutoff_expr << ";\n";
-    out << "    return s;\n}\n";
     out << "float4 PS_Mesh(VSOut i, out float4 motion : SV_Target1, out float4 indirect : SV_Target2,\n";
     out << "               out float4 sunlight : SV_Target3) : SV_Target0\n{\n";
     out << "    SampleTerrainGrid(i);\n";
@@ -284,6 +406,15 @@ std::string generateMaterialPixelShader(const MaterialAsset& material, std::stri
     std::string emit_error;
     std::string source = emitShader(material, false, &emit_error);
     if (source.empty() && error) *error = emit_error.empty() ? "failed to generate material shader" : emit_error;
+    return source;
+}
+
+std::string generateMaterialPreviewPixelShader(const MaterialAsset& material, std::string* error) {
+    if (error) error->clear();
+    if (!validateMaterialGraph(material, error)) return std::string();
+    std::string emit_error;
+    std::string source = emitShader(material, false, &emit_error, true);
+    if (source.empty() && error) *error = emit_error.empty() ? "failed to generate preview material shader" : emit_error;
     return source;
 }
 

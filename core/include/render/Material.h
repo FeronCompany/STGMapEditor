@@ -91,9 +91,17 @@ CEC_CORE_API std::vector<MaterialTextureInfo> enumerateMaterialTextures(const Ma
 CEC_CORE_API bool validateMaterialGraph(const MaterialAsset& material, std::string* error);
 // 节点图翻译为运行时编译的像素着色器全文（含预置头）。失败返回空串并写 error。
 CEC_CORE_API std::string generateMaterialPixelShader(const MaterialAsset& material, std::string* error);
+// 生成编辑器预览用的轻量像素着色器（仅单目标表面着色，不包含完整 PBR/阴影/后期依赖）。
+CEC_CORE_API std::string generateMaterialPreviewPixelShader(const MaterialAsset& material, std::string* error);
 // 生成镂空材质的阴影裁切着色器（仅求值 OpacityMask）。
 CEC_CORE_API std::string generateMaterialShadowShader(const MaterialAsset& material, const std::string& cutoff_param,
-                                                      std::string* error);
+                                                     std::string* error);
+// 将完整 PS_Mesh 材质着色器字节码预编译到磁盘缓存；线程安全，可在加载阶段的并行工作线程中调用。
+CEC_CORE_API bool precompileMaterialFullShaderToDisk(const MaterialAsset& material, std::string* error);
+// 后台线程编译指定材质的完整 PS_Mesh 字节码到磁盘缓存（同一材质只保留最新任务，用于编辑期异步升级）。
+CEC_CORE_API void queueMaterialFullShaderCompile(const MaterialAsset& material);
+// 停止并回收后台材质预编译线程；编辑器退出前调用，避免工作线程访问已卸载的注册表。
+CEC_CORE_API void shutdownMaterialShaderCompileWorker();
 
 CEC_CORE_API std::string serializeMaterial(const MaterialAsset& material);
 CEC_CORE_API bool parseMaterial(const std::string& text, MaterialAsset* out, std::string* error);

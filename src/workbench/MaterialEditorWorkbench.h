@@ -63,6 +63,7 @@ private:
     void drawViewportOverlay(core::Ui& ui);
     void commitMaterial(bool save_file);
     void renderPreviewFrame();
+    core::ShadeEnv previewEnv(const core::Vec3& background) const;
     int nextNodeId() const;
     void addNodeOfType(const char* type);
     core::MaterialNode* selectedNode();
@@ -78,7 +79,7 @@ private:
     core::Rasterizer preview_rasterizer_;
     core::OrbitCamera preview_camera_;
     ViewportCameraController viewport_camera_;
-    core::Mesh preview_meshes_[3];
+    const core::Mesh* preview_meshes_[3] = {};
     int preview_shape_ = 0;
 
     WorkbenchRect header_rect_;

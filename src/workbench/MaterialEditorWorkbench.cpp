@@ -162,13 +162,22 @@ core::MaterialNode makeMaterialNode(const char* type, int id, float x, float y) 
     return node;
 }
 
+const core::Mesh& sharedPreviewMesh(int shape) {
+    static const core::Mesh meshes[3] = {
+        core::MeshBuilder::sphere(28, 18),
+        core::MeshBuilder::cube(),
+        core::MeshBuilder::cylinder(64),
+    };
+    return meshes[std::clamp(shape, 0, 2)];
+}
+
 }  // namespace detail_material_editor
 using namespace detail_material_editor;
 
 MaterialEditorWorkbench::MaterialEditorWorkbench(EditorContext& ctx) : Workbench(ctx) {
-    preview_meshes_[0] = core::MeshBuilder::sphere(28, 18);
-    preview_meshes_[1] = core::MeshBuilder::cube();
-    preview_meshes_[2] = core::MeshBuilder::cylinder(64);
+    preview_rasterizer_.setSharedDevice(ctx.window.d3dDevice(), ctx.window.d3dContext());
+    preview_rasterizer_.setMaterialAutoQuality(true);
+    for (int i = 0; i < 3; ++i) preview_meshes_[i] = &sharedPreviewMesh(i);
     {
         const float saved = ctx_.preferences.settings_.material_editor_graph_ratio;
         if (std::isfinite(saved)) graph_ratio_ = std::clamp(saved, 0.50f, 0.80f);
@@ -360,12 +369,7 @@ void MaterialEditorWorkbench::handleInput() {
     viewport_camera_.update(preview_camera_, input, control);
 }
 
-void MaterialEditorWorkbench::renderPreviewFrame() {
-    if (material_id_.empty() || viewport_rect_.w <= 0 || viewport_rect_.h <= 0) return;
-    preview_frame_.resize(viewport_rect_.w, viewport_rect_.h);
-    preview_camera_.setViewport(viewport_rect_.w, viewport_rect_.h);
-    const core::Vec3 background(0.075f, 0.085f, 0.10f);
-    preview_frame_.clear(background);
+core::ShadeEnv MaterialEditorWorkbench::previewEnv(const core::Vec3& background) const {
     core::GraphicsSettings gfx;
     gfx.scale_percent = 100;
     gfx.aa = core::AntiAliasing::Fxaa;
@@ -402,6 +406,16 @@ void MaterialEditorWorkbench::renderPreviewFrame() {
     env.sun_rays = 0.0f;
     env.cloud_density = 0.0f;
     env.debug_light = -1;
+    return env;
+}
+
+void MaterialEditorWorkbench::renderPreviewFrame() {
+    if (material_id_.empty() || viewport_rect_.w <= 0 || viewport_rect_.h <= 0) return;
+    preview_frame_.resize(viewport_rect_.w, viewport_rect_.h);
+    preview_camera_.setViewport(viewport_rect_.w, viewport_rect_.h);
+    const core::Vec3 background(0.075f, 0.085f, 0.10f);
+    preview_frame_.clear(background);
+    core::ShadeEnv env = previewEnv(background);
     preview_rasterizer_.begin(preview_frame_, env, preview_camera_.view(), preview_camera_.projection());
     drawInfiniteViewportGrid(preview_rasterizer_, preview_camera_);
     const std::string preview_id = ctx_.materials.materials_.find(material_.id) ? material_.id : material_id_;
@@ -410,7 +424,7 @@ void MaterialEditorWorkbench::renderPreviewFrame() {
     inst.scale = core::Vec3(1.6f);
     inst.albedo = core::Vec3(0.8f, 0.8f, 0.8f);
     inst.material.material_id = preview_id;
-    preview_rasterizer_.drawInstancedMesh(preview_meshes_[std::clamp(preview_shape_, 0, 2)],
+    preview_rasterizer_.drawInstancedMesh(*preview_meshes_[std::clamp(preview_shape_, 0, 2)],
                                            std::vector<core::MeshInstance>{inst});
     preview_rasterizer_.end();
 }
@@ -420,7 +434,27 @@ void MaterialEditorWorkbench::prepare() {
     if (viewport_rect_.w <= 0 || viewport_rect_.h <= 0) {
         layoutWorkbench(ctx_.window.width(), ctx_.layout.bottom_bar_.y);
     }
-    renderPreviewFrame();
+    constexpr int kWarmSize = 64;
+    const core::Vec3 background(0.075f, 0.085f, 0.10f);
+    core::FrameBuffer warm_frame;
+    warm_frame.resize(kWarmSize, kWarmSize);
+    warm_frame.clear(background);
+    core::OrbitCamera warm_camera = preview_camera_;
+    warm_camera.setViewport(kWarmSize, kWarmSize);
+    core::ShadeEnv env = previewEnv(background);
+    env.eye = warm_camera.position();
+    preview_rasterizer_.begin(warm_frame, env, warm_camera.view(), warm_camera.projection());
+    if (preview_rasterizer_.usingGpu()) {
+        const std::string preview_id = ctx_.materials.materials_.find(material_.id) ? material_.id : material_id_;
+        core::MeshInstance inst;
+        inst.position = core::Vec3(0.0f, 0.85f, 0.0f);
+        inst.scale = core::Vec3(1.6f);
+        inst.albedo = core::Vec3(0.8f, 0.8f, 0.8f);
+        inst.material.material_id = preview_id;
+        preview_rasterizer_.drawInstancedMesh(*preview_meshes_[std::clamp(preview_shape_, 0, 2)],
+                                               std::vector<core::MeshInstance>{inst});
+    }
+    preview_rasterizer_.end();
 }
 
 void MaterialEditorWorkbench::renderViewport() {

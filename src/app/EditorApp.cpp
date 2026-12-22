@@ -27,12 +27,14 @@
 #include <windows.h>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
 #include <string>
 #include <thread>
+#include <unordered_set>
 
 #include "app/EditorFormat.h"
 #include "diagnostics/Log.h"
@@ -50,6 +52,7 @@
 #include "panels/TopBarPanel.h"
 #include "panels/WorkbenchTabBarPanel.h"
 #include "scene/ActorClasses.h"
+#include "render/MaterialNodeClass.h"
 #include "ui/Theme.h"
 #include "workbench/ClassEditorWorkbench.h"
 #include "workbench/MainWorkbench.h"
@@ -162,6 +165,7 @@ int EditorApp::initWindowAndUi() {
         preferences_->window_maximized_ = true;
     }
     window_.setVSync(options_.bench_seconds <= 0.0f);
+    rasterizer_.setSharedDevice(window_.d3dDevice(), window_.d3dContext());
     ui_.init();
     ui_created_ = true;
     ui_.setColorPickerRandomLabel(pick("随机取色", "Random color"));
@@ -210,30 +214,116 @@ void EditorApp::showLoadingScreen(const std::string& message, float progress) {
 }
 
 int EditorApp::initWorldAndProject() {
+    const auto t_world = std::chrono::steady_clock::now();
     if (document_->world_.init(128, 128, 4.0f) != 0) return -1;
     world_initialized_ = true;
     document_->world_.setActorFactory([this](const std::string& type_key) {
         return document_->createActorForClass(type_key);
     });
-    document_->world_.buildDemoScene(options_.seed);
-    document_->initDefaultProject();
+    LOG_FILE_INFO("startup timing: world_init {} ms", formatString("%.1f", elapsedMs(t_world)));
+
     const auto& loaded = preferences_->settings_;
-    if (interactive_mode_ && loaded.loaded && !loaded.last_project.empty()) {
+    const bool try_last = interactive_mode_ && loaded.loaded && !loaded.last_project.empty();
+    const bool try_cli = !options_.project_path.empty();
+    bool project_loaded = false;
+    if (try_last) {
+        const auto t_load = std::chrono::steady_clock::now();
         if (project_workflow_->loadProjectFromFile(loaded.last_project, loaded.last_map)) {
+            project_loaded = true;
             LOG_FILE_INFO("auto-loaded last project {} (map {})", loaded.last_project, loaded.last_map);
         } else {
             LOG_FILE_WARN("failed to auto-load last project {}", loaded.last_project);
         }
+        LOG_FILE_INFO("startup timing: load_last_project {} ms", formatString("%.1f", elapsedMs(t_load)));
     }
-    if (!options_.project_path.empty()) {
+    if (try_cli) {
+        const auto t_load = std::chrono::steady_clock::now();
         if (project_workflow_->loadProjectFromFile(options_.project_path)) {
+            project_loaded = true;
             LOG_FILE_INFO("loaded project from command line: {}", options_.project_path);
         } else {
             LOG_FILE_WARN("failed to load project from command line: {}", options_.project_path);
         }
+        LOG_FILE_INFO("startup timing: load_cli_project {} ms", formatString("%.1f", elapsedMs(t_load)));
     }
-    materials_->reloadMaterials();
+    if (!project_loaded) {
+        const auto t_demo = std::chrono::steady_clock::now();
+        document_->world_.buildDemoScene(options_.seed);
+        LOG_FILE_INFO("startup timing: demo_scene {} ms", formatString("%.1f", elapsedMs(t_demo)));
+        const auto t_default = std::chrono::steady_clock::now();
+        document_->initDefaultProject();
+        LOG_FILE_INFO("startup timing: default_project {} ms", formatString("%.1f", elapsedMs(t_default)));
+        const auto t_materials = std::chrono::steady_clock::now();
+        materials_->reloadMaterials();
+        LOG_FILE_INFO("startup timing: materials_reload {} ms", formatString("%.1f", elapsedMs(t_materials)));
+    }
     return 0;
+}
+
+void EditorApp::prewarmMaterialShaders() {
+    if (!materials_) return;
+    if (!interactive_mode_ && !options_.material_editor) return;
+    std::vector<const core::MaterialAsset*> candidates;
+    const auto add_batch = [&](const std::vector<const core::MaterialAsset*>& list) {
+        for (const core::MaterialAsset* material : list) {
+            if (material && !material->id.empty()) candidates.push_back(material);
+        }
+    };
+    add_batch(materials_->materials_.builtinMaterials());
+    add_batch(materials_->materials_.projectMaterials());
+    std::vector<const core::MaterialAsset*> unique;
+    std::unordered_set<std::string> seen;
+    for (const core::MaterialAsset* material : candidates) {
+        const std::string key = material->id + ":" + core::materialGraphKey(*material);
+        if (seen.insert(key).second) unique.push_back(material);
+    }
+    if (unique.empty()) return;
+    core::ensureBuiltinMaterialNodeClasses();
+
+    const auto t_total = std::chrono::steady_clock::now();
+    const size_t count = unique.size();
+    showLoadingScreen(pick("正在预编译材质着色器...", "Compiling material shaders..."), 0.55f);
+    const unsigned hw = std::thread::hardware_concurrency();
+    const size_t worker_count = std::min(count, static_cast<size_t>(std::clamp<unsigned>(hw == 0 ? 4 : hw, 1, 8)));
+    std::atomic<size_t> next_index{0};
+    std::atomic<size_t> finished{0};
+    std::vector<std::thread> workers;
+    workers.reserve(worker_count);
+    for (size_t worker = 0; worker < worker_count; ++worker) {
+        workers.emplace_back([&]() {
+            for (;;) {
+                const size_t index = next_index.fetch_add(1);
+                if (index >= count) break;
+                std::string error;
+                if (!core::precompileMaterialFullShaderToDisk(*unique[index], &error)) {
+                    LOG_FILE_WARN("material shader precompile failed: {} ({})", unique[index]->id, error);
+                }
+                finished.fetch_add(1);
+            }
+        });
+    }
+    while (finished.load() < count) {
+        if (window_created_ && !options_.hidden) window_.pump(&input_);
+        const size_t done = finished.load();
+        const std::string message =
+            formatString(pick("正在预编译材质着色器 (%d/%d)...", "Compiling material shaders (%d/%d)..."),
+                         static_cast<int>(done), static_cast<int>(count));
+        const float progress = 0.55f + 0.24f * (static_cast<float>(done) / static_cast<float>(count));
+        showLoadingScreen(message, progress);
+        if (done < count) std::this_thread::sleep_for(std::chrono::milliseconds(16));
+    }
+    for (std::thread& worker : workers) {
+        if (worker.joinable()) worker.join();
+    }
+    LOG_FILE_INFO("startup timing: material_compile_cache {} ms", formatString("%.1f", elapsedMs(t_total)));
+    const auto t_pipeline = std::chrono::steady_clock::now();
+    for (size_t i = 0; i < count; ++i) {
+        showLoadingScreen(pick("正在准备材质预览...", "Preparing material previews..."),
+                          0.80f + 0.07f * (static_cast<float>(i) / static_cast<float>(count)));
+        rasterizer_.prewarmMaterial(*unique[i]);
+    }
+    LOG_FILE_INFO("startup timing: material_prewarm_pipelines {} ms", formatString("%.1f", elapsedMs(t_pipeline)));
+    LOG_FILE_INFO("startup timing: material_prewarm total {} ms", formatString("%.1f", elapsedMs(t_total)));
 }
 
 void EditorApp::initCameraState() {
@@ -330,21 +420,45 @@ void EditorApp::initLayoutAndStartupModes() {
 }
 
 int EditorApp::init(const AppOptions& options) {
+    const auto startup_begin = std::chrono::steady_clock::now();
     options_ = options;
     core::Logger::instance().setLogFile("stg_editor_log.txt");
+    auto stage_begin = std::chrono::steady_clock::now();
     bindServices();
+    LOG_FILE_INFO("startup timing: bind_services {} ms", formatString("%.1f", elapsedMs(stage_begin)));
+
+    stage_begin = std::chrono::steady_clock::now();
     applyLoadedPreferences();
+    LOG_FILE_INFO("startup timing: preferences {} ms", formatString("%.1f", elapsedMs(stage_begin)));
+
+    stage_begin = std::chrono::steady_clock::now();
     if (initWindowAndUi() != 0) return -1;
+    LOG_FILE_INFO("startup timing: window_and_ui {} ms", formatString("%.1f", elapsedMs(stage_begin)));
+
     showLoadingScreen(pick("正在加载世界与项目...", "Loading world and project..."), 0.35f);
+    stage_begin = std::chrono::steady_clock::now();
     if (initWorldAndProject() != 0) return -1;
+    LOG_FILE_INFO("startup timing: world_and_project {} ms", formatString("%.1f", elapsedMs(stage_begin)));
+
+    stage_begin = std::chrono::steady_clock::now();
+    prewarmMaterialShaders();
+    LOG_FILE_INFO("startup timing: material_prewarm {} ms", formatString("%.1f", elapsedMs(stage_begin)));
+
+    stage_begin = std::chrono::steady_clock::now();
     initCameraState();
     initToolAndDockState();
-    showLoadingScreen(pick("正在初始化编辑器界面...", "Preparing editor interface..."), 0.72f);
+    LOG_FILE_INFO("startup timing: camera_and_tool {} ms", formatString("%.1f", elapsedMs(stage_begin)));
+
+    showLoadingScreen(pick("正在初始化编辑器界面...", "Preparing editor interface..."), 0.90f);
+    stage_begin = std::chrono::steady_clock::now();
     initLayoutAndStartupModes();
+    LOG_FILE_INFO("startup timing: layout_and_startup_modes {} ms", formatString("%.1f", elapsedMs(stage_begin)));
+    LOG_FILE_INFO("startup timing: total {} ms", formatString("%.1f", elapsedMs(startup_begin)));
     return 0;
 }
 
 int EditorApp::destroy() {
+    core::shutdownMaterialShaderCompileWorker();
     if (workbench_host_) workbench_host_->persistWorkbenchDataBeforeSave();
     if (interactive_mode_ && !options_.packaged && preferences_ && context_) preferences_->saveSettings();
     if (status_) status_->cancelStatusTimer();
@@ -409,17 +523,27 @@ bool EditorApp::stepFrame(bool screenshot_mode, bool bench_mode) {
     updateWorldAndSession(frame_dt);
     updateWindowState();
     layoutViewportFrame();
+    const bool first_frame = frames_drawn_ == 0;
     auto t_stage = std::chrono::steady_clock::now();
     handleInput();
     updateCursor();
     renderActiveViewport();
     const bool rendered_direct = workbench_host_->activeWorkbench() == WorkbenchKind::Main && view_->render_result_.direct;
+    if (first_frame) {
+        LOG_FILE_INFO("frame timing: first_render {} ms", formatString("%.1f", elapsedMs(t_stage)));
+    }
     if (bench_mode) bench_ms_render_.push_back(static_cast<float>(elapsedMs(t_stage)));
+    t_stage = std::chrono::steady_clock::now();
     drawFrame(bench_mode);
     presentFrame(rendered_direct, bench_mode);
+    if (first_frame) {
+        LOG_FILE_INFO("frame timing: first_draw_present {} ms", formatString("%.1f", elapsedMs(t_stage)));
+    }
     updateFrameStats();
     if (screenshot_mode) {
+        t_stage = std::chrono::steady_clock::now();
         diagnostics_->exportScreenshot(options_.screenshot_path);
+        LOG_FILE_INFO("frame timing: screenshot_export {} ms", formatString("%.1f", elapsedMs(t_stage)));
         return false;
     }
     return true;

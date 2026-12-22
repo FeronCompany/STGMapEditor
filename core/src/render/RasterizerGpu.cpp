@@ -10,14 +10,25 @@
 #include <d3dcompiler.h>
 
 #include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <cmath>
+#include <condition_variable>
 #include <cstring>
+#include <deque>
+#include <filesystem>
+#include <fstream>
+#include <mutex>
+#include <string>
+#include <thread>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #include "diagnostics/Log.h"
 #include "render/Material.h"
 #include "render/MaterialLibrary.h"
+#include "render/MaterialNodeClass.h"
 #include "GpuProfiler.h"
 #include "GpuOutputPass.h"
 #include "ShadowManager.h"
@@ -394,6 +405,8 @@ struct Rasterizer::GpuBackend {
     Mat4 last_vp;
     bool init_attempted = false;
     bool ready = false;
+    bool material_preview = false;
+    bool material_prefer_full = false;
     GpuProfiler profiler;
     std::vector<LineVertex> pending_lines_;
     bool pending_line_depth_ = true;
@@ -433,12 +446,16 @@ struct Rasterizer::GpuBackend {
         Microsoft::WRL::ComPtr<ID3D11PixelShader> ps;
         Microsoft::WRL::ComPtr<ID3D11PixelShader> shadow_ps;
         bool cutout = false;
+        bool shadow_attempted = false;
         std::string key;
+        std::string base_key;
     };
-    std::unordered_map<std::string, MaterialPipeline> material_pipelines_;
+    std::unordered_map<std::string, std::shared_ptr<MaterialPipeline>> material_pipelines_;
+    std::unordered_set<std::string> pending_full_compile_keys_;
     ID3D11Buffer* cb_material = nullptr;
     const MaterialAsset* resolveMaterialAsset(const MaterialSlot& slot) const;
-    const MaterialPipeline* resolveMaterialPipeline(const MaterialAsset& material);
+    MaterialPipeline* resolveMaterialPipeline(const MaterialAsset& material);
+    void ensureShadowPipeline(MaterialPipeline* pipeline, const MaterialAsset& material);
     void bindShadowMaterial(const MaterialSlot& slot, const Surface* fallback = nullptr);
     void bindMaterial(const MaterialAsset& material, const MaterialSlot& slot);
     struct DrawCB {
@@ -483,16 +500,29 @@ struct Rasterizer::GpuBackend {
 };
 
 bool Rasterizer::GpuBackend::init() {
+    const auto t_init = std::chrono::steady_clock::now();
     D3D_FEATURE_LEVEL level = D3D_FEATURE_LEVEL_11_0;
     const UINT flags = D3D11_CREATE_DEVICE_BGRA_SUPPORT;
     if (!device && FAILED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, flags, nullptr, 0, D3D11_SDK_VERSION,
-                                            &device, &level, &context))) {
+                                           &device, &level, &context))) {
         LOG_FILE_INFO("GPU: device creation failed, using CPU rasterizer");
         return false;
     }
     level = device->GetFeatureLevel();
+    auto t_stage = std::chrono::steady_clock::now();
     if (!createShaders(ShaderManager{})) return false;
-    return createResources(level);
+    LOG_FILE_INFO("GPU init timing: shaders {} ms",
+                  static_cast<double>(std::chrono::duration_cast<std::chrono::microseconds>(
+                      std::chrono::steady_clock::now() - t_stage).count()) / 1000.0);
+    t_stage = std::chrono::steady_clock::now();
+    if (!createResources(level)) return false;
+    LOG_FILE_INFO("GPU init timing: resources {} ms",
+                  static_cast<double>(std::chrono::duration_cast<std::chrono::microseconds>(
+                      std::chrono::steady_clock::now() - t_stage).count()) / 1000.0);
+    LOG_FILE_INFO("GPU init timing: total {} ms",
+                  static_cast<double>(std::chrono::duration_cast<std::chrono::microseconds>(
+                      std::chrono::steady_clock::now() - t_init).count()) / 1000.0);
+    return true;
 }
 
 bool Rasterizer::GpuBackend::createShaders(const ShaderManager& shaders) {
@@ -1344,6 +1374,206 @@ bool Rasterizer::GpuBackend::ensureInstanceBuffer(UINT instance_count) {
     return true;
 }
 
+namespace detail_shadercache {
+
+unsigned long long fnv1a64(const std::string& text) {
+    unsigned long long hash = 1469598103934665603ull;
+    for (unsigned char c : text) {
+        hash ^= c;
+        hash *= 1099511628211ull;
+    }
+    return hash;
+}
+
+std::filesystem::path materialShaderCacheFile(const std::string& key, const char* entry) {
+    std::error_code ec;
+    std::filesystem::path dir = std::filesystem::temp_directory_path(ec);
+    if (ec) return {};
+    dir /= "PDCreatorShaderCache";
+    const std::string cache_key = key + "|" + entry + "|ps_5_0|v1";
+    return dir / (std::to_string(fnv1a64(cache_key)) + "_" + entry + ".cso");
+}
+
+bool loadCachedShaderBlob(const std::filesystem::path& path, ID3DBlob** out) {
+    if (path.empty() || !out) return false;
+    std::ifstream in(path, std::ios::binary | std::ios::ate);
+    if (!in.is_open()) return false;
+    const std::streamoff size = in.tellg();
+    if (size <= 0 || size > 64LL * 1024 * 1024) return false;
+    in.seekg(0, std::ios::beg);
+    ID3DBlob* blob = nullptr;
+    if (FAILED(D3DCreateBlob(static_cast<SIZE_T>(size), &blob)) || !blob) return false;
+    in.read(static_cast<char*>(blob->GetBufferPointer()), static_cast<std::streamsize>(size));
+    if (!in) {
+        blob->Release();
+        return false;
+    }
+    *out = blob;
+    return true;
+}
+
+void storeCachedShaderBlob(const std::filesystem::path& path, ID3DBlob* blob) {
+    if (path.empty() || !blob) return;
+    std::error_code ec;
+    std::filesystem::create_directories(path.parent_path(), ec);
+    if (ec) return;
+    std::filesystem::path temp_path = path;
+    temp_path += ".tmp";
+    {
+        std::ofstream out(temp_path, std::ios::binary | std::ios::trunc);
+        if (!out.is_open()) return;
+        out.write(static_cast<const char*>(blob->GetBufferPointer()),
+                  static_cast<std::streamsize>(blob->GetBufferSize()));
+        if (!out) {
+            out.close();
+            std::filesystem::remove(temp_path, ec);
+            return;
+        }
+    }
+    std::filesystem::rename(temp_path, path, ec);
+    if (ec) {
+        std::error_code remove_ec;
+        std::filesystem::remove(temp_path, remove_ec);
+    }
+}
+
+bool fullShaderCacheReady(const std::filesystem::path& path) {
+    std::error_code ec;
+    if (!std::filesystem::is_regular_file(path, ec)) return false;
+    const std::uintmax_t size = std::filesystem::file_size(path, ec);
+    return !ec && size > 0 && size < 64ull * 1024ull * 1024ull;
+}
+
+bool compileMaterialFullShaderToDiskImpl(const MaterialAsset& material, std::string* error) {
+    if (error) error->clear();
+    const std::string key = material.id + ":" + materialGraphKey(material) + ":mesh";
+    const std::filesystem::path cache_path = materialShaderCacheFile(key, "PS_Mesh");
+    if (fullShaderCacheReady(cache_path)) return true;
+    std::string gen_error;
+    const std::string source = generateMaterialPixelShader(material, &gen_error);
+    if (source.empty()) {
+        if (error) *error = gen_error.empty() ? "failed to generate material shader" : gen_error;
+        return false;
+    }
+    Microsoft::WRL::ComPtr<ID3DBlob> blob;
+    Microsoft::WRL::ComPtr<ID3DBlob> errors;
+    const HRESULT hr = D3DCompile(source.data(), source.size(), material.id.c_str(), nullptr, nullptr, "PS_Mesh",
+                                  "ps_5_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &blob, &errors);
+    if (FAILED(hr) || !blob) {
+        if (error) {
+            *error = errors ? static_cast<const char*>(errors->GetBufferPointer()) : "unknown shader compile error";
+        }
+        return false;
+    }
+    storeCachedShaderBlob(cache_path, blob.Get());
+    return true;
+}
+
+struct FullShaderJob {
+    std::string material_id;
+    MaterialAsset material;
+};
+
+struct FullShaderQueue {
+    std::mutex mutex;
+    std::condition_variable cv;
+    std::deque<FullShaderJob> jobs;
+    std::thread worker;
+    bool started = false;
+    bool stopping = false;
+
+    ~FullShaderQueue() {
+        std::thread join_thread;
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            stopping = true;
+            jobs.clear();
+            join_thread = std::move(worker);
+        }
+        cv.notify_all();
+        if (join_thread.joinable()) join_thread.join();
+    }
+};
+
+FullShaderQueue& fullShaderQueue() {
+    static FullShaderQueue queue;
+    return queue;
+}
+
+void fullShaderWorkerLoop(FullShaderQueue* queue) {
+    for (;;) {
+        FullShaderJob job;
+        {
+            std::unique_lock<std::mutex> lock(queue->mutex);
+            queue->cv.wait(lock, [queue] { return queue->stopping || !queue->jobs.empty(); });
+            if (queue->jobs.empty()) {
+                if (queue->stopping) return;
+                continue;
+            }
+            job = std::move(queue->jobs.front());
+            queue->jobs.pop_front();
+        }
+        std::string error;
+        if (!compileMaterialFullShaderToDiskImpl(job.material, &error)) {
+            LOG_FILE_WARN("material full shader background compile failed: {} ({})", job.material_id, error);
+        }
+    }
+}
+
+void queueMaterialFullShaderCompileImpl(const MaterialAsset& material) {
+    if (material.id.empty()) return;
+    ensureBuiltinMaterialNodeClasses();
+    const std::string full_key = material.id + ":" + materialGraphKey(material) + ":mesh";
+    const std::filesystem::path cache_path = materialShaderCacheFile(full_key, "PS_Mesh");
+    if (fullShaderCacheReady(cache_path)) return;
+    FullShaderQueue& queue = fullShaderQueue();
+    {
+        std::lock_guard<std::mutex> lock(queue.mutex);
+        for (FullShaderJob& queued : queue.jobs) {
+            if (queued.material_id == material.id) {
+                queued.material = material;
+                return;
+            }
+        }
+        if (!queue.started) {
+            queue.stopping = false;
+            queue.started = true;
+            queue.worker = std::thread(fullShaderWorkerLoop, &queue);
+        }
+        queue.jobs.push_back(FullShaderJob{material.id, material});
+    }
+    queue.cv.notify_one();
+}
+
+void shutdownMaterialShaderCompileWorkerImpl() {
+    FullShaderQueue& queue = fullShaderQueue();
+    std::thread join_thread;
+    {
+        std::lock_guard<std::mutex> lock(queue.mutex);
+        queue.stopping = true;
+        queue.jobs.clear();
+        join_thread = std::move(queue.worker);
+    }
+    queue.cv.notify_all();
+    if (join_thread.joinable()) join_thread.join();
+    std::lock_guard<std::mutex> lock(queue.mutex);
+    queue.started = false;
+    queue.stopping = false;
+}
+
+}  // namespace detail_shadercache
+using namespace detail_shadercache;
+
+bool precompileMaterialFullShaderToDisk(const MaterialAsset& material, std::string* error) {
+    return detail_shadercache::compileMaterialFullShaderToDiskImpl(material, error);
+}
+
+void queueMaterialFullShaderCompile(const MaterialAsset& material) {
+    detail_shadercache::queueMaterialFullShaderCompileImpl(material);
+}
+
+void shutdownMaterialShaderCompileWorker() { detail_shadercache::shutdownMaterialShaderCompileWorkerImpl(); }
+
 const MaterialAsset* Rasterizer::GpuBackend::resolveMaterialAsset(const MaterialSlot& slot) const {
     const MaterialLibrary& lib = material_library ? *material_library : builtinMaterialLibrary();
     const std::string id = slot.material_id.empty() ? std::string("builtin:default") : slot.material_id;
@@ -1352,51 +1582,123 @@ const MaterialAsset* Rasterizer::GpuBackend::resolveMaterialAsset(const Material
     return material;
 }
 
-const Rasterizer::GpuBackend::MaterialPipeline* Rasterizer::GpuBackend::resolveMaterialPipeline(const MaterialAsset& material) {
+Rasterizer::GpuBackend::MaterialPipeline* Rasterizer::GpuBackend::resolveMaterialPipeline(const MaterialAsset& material) {
     if (!device) return nullptr;
-    std::string key = material.id + ":" + materialGraphKey(material);
-    auto found = material_pipelines_.find(key);
-    if (found != material_pipelines_.end()) return &found->second;
+    static ID3D11Device* cached_device = nullptr;
+    static std::unordered_map<std::string, std::shared_ptr<MaterialPipeline>> global_pipelines;
+    if (cached_device != device) {
+        global_pipelines.clear();
+        cached_device = device;
+    }
+    const std::string base_key = material.id + ":" + materialGraphKey(material);
+    const bool auto_full = material_prefer_full && !material_preview;
+
+    auto make_pipeline = [&](const std::string& pipeline_key, ID3DBlob* blob) -> std::shared_ptr<MaterialPipeline> {
+        auto pipeline = std::make_shared<MaterialPipeline>();
+        pipeline->key = pipeline_key;
+        pipeline->base_key = base_key;
+        pipeline->cutout = material.blend == MaterialBlend::Cutout;
+        if (FAILED(device->CreatePixelShader(blob->GetBufferPointer(), blob->GetBufferSize(), nullptr, &pipeline->ps))) {
+            LOG_FILE_ERROR("Material {} pixel shader creation failed", material.id);
+            return nullptr;
+        }
+        return pipeline;
+    };
+    auto try_cached_or_disk = [&](const std::string& pipeline_key, const char* entry) -> MaterialPipeline* {
+        auto cached = material_pipelines_.find(pipeline_key);
+        if (cached != material_pipelines_.end()) return cached->second.get();
+        auto global_found = global_pipelines.find(pipeline_key);
+        if (global_found != global_pipelines.end()) {
+            material_pipelines_[pipeline_key] = global_found->second;
+            return global_found->second.get();
+        }
+        const std::filesystem::path cache_path = materialShaderCacheFile(pipeline_key, entry);
+        Microsoft::WRL::ComPtr<ID3DBlob> cached_blob;
+        if (!loadCachedShaderBlob(cache_path, cached_blob.GetAddressOf())) return nullptr;
+        std::shared_ptr<MaterialPipeline> pipeline = make_pipeline(pipeline_key, cached_blob.Get());
+        if (!pipeline) {
+            std::error_code remove_ec;
+            std::filesystem::remove(cache_path, remove_ec);
+            return nullptr;
+        }
+        global_pipelines[pipeline_key] = pipeline;
+        material_pipelines_[pipeline_key] = pipeline;
+        return pipeline.get();
+    };
+
+    if (auto_full) {
+        const std::string full_key = base_key + ":mesh";
+        if (MaterialPipeline* full = try_cached_or_disk(full_key, "PS_Mesh")) {
+            pending_full_compile_keys_.erase(full_key);
+            return full;
+        }
+        if (pending_full_compile_keys_.insert(full_key).second) {
+            queueMaterialFullShaderCompile(material);
+        }
+        // 完整管线尚未就绪：先返回轻量预览管线，后台编译完成后下一帧自动切换为完整画质。
+    }
+
+    const bool preview = material_preview || auto_full;
+    const char* entry = preview ? "PS_Preview" : "PS_Mesh";
+    const std::string key = base_key + (preview ? ":preview" : ":mesh");
+    if (MaterialPipeline* cached = try_cached_or_disk(key, entry)) return cached;
+
+    const auto t_compile = std::chrono::steady_clock::now();
     std::string error;
-    const std::string source = generateMaterialPixelShader(material, &error);
+    const std::string source = preview ? generateMaterialPreviewPixelShader(material, &error)
+                                       : generateMaterialPixelShader(material, &error);
     if (source.empty()) {
         LOG_FILE_ERROR("Material {} shader generation failed: {}", material.id, error);
         return nullptr;
     }
     Microsoft::WRL::ComPtr<ID3DBlob> blob;
     Microsoft::WRL::ComPtr<ID3DBlob> errors;
-    const HRESULT hr = D3DCompile(source.data(), source.size(), material.id.c_str(), nullptr, nullptr, "PS_Mesh", "ps_5_0",
-                                  D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &blob, &errors);
+    const UINT compile_flags = preview ? D3DCOMPILE_SKIP_OPTIMIZATION : D3DCOMPILE_OPTIMIZATION_LEVEL3;
+    const HRESULT hr = D3DCompile(source.data(), source.size(), material.id.c_str(), nullptr, nullptr, entry,
+                                  "ps_5_0", compile_flags, 0, &blob, &errors);
     if (FAILED(hr) || !blob) {
         LOG_FILE_ERROR("Material {} pixel shader compile failed: {}", material.id,
                        errors ? static_cast<const char*>(errors->GetBufferPointer()) : "unknown error");
         return nullptr;
     }
-    MaterialPipeline pipeline;
-    pipeline.key = key;
-    pipeline.cutout = material.blend == MaterialBlend::Cutout;
-    if (FAILED(device->CreatePixelShader(blob->GetBufferPointer(), blob->GetBufferSize(), nullptr, &pipeline.ps))) {
-        LOG_FILE_ERROR("Material {} pixel shader creation failed", material.id);
-        return nullptr;
-    }
-    if (pipeline.cutout) {
+    const std::filesystem::path cache_path = materialShaderCacheFile(key, entry);
+    storeCachedShaderBlob(cache_path, blob.Get());
+    LOG_FILE_INFO("Material shader compile timing: {} {} {} ms", material.id, entry,
+                  static_cast<double>(std::chrono::duration_cast<std::chrono::microseconds>(
+                      std::chrono::steady_clock::now() - t_compile).count()) / 1000.0);
+    std::shared_ptr<MaterialPipeline> pipeline = make_pipeline(key, blob.Get());
+    if (!pipeline) return nullptr;
+    global_pipelines[key] = pipeline;
+    material_pipelines_[key] = pipeline;
+    return pipeline.get();
+}
+
+void Rasterizer::GpuBackend::ensureShadowPipeline(MaterialPipeline* pipeline, const MaterialAsset& material) {
+    if (!pipeline || !pipeline->cutout || pipeline->shadow_attempted || !device) return;
+    pipeline->shadow_attempted = true;
+    if (pipeline->shadow_ps) return;
+    const std::string shadow_key = pipeline->base_key + ":shadow";
+    const std::filesystem::path cache_path = materialShaderCacheFile(shadow_key, "PS_Cutout");
+    Microsoft::WRL::ComPtr<ID3DBlob> shadow_blob;
+    if (!loadCachedShaderBlob(cache_path, shadow_blob.GetAddressOf())) {
+        std::string error;
         const std::string shadow_source = generateMaterialShadowShader(material, "cutoff", &error);
         if (!shadow_source.empty()) {
-            Microsoft::WRL::ComPtr<ID3DBlob> shadow_blob;
             Microsoft::WRL::ComPtr<ID3DBlob> shadow_errors;
-            if (SUCCEEDED(D3DCompile(shadow_source.data(), shadow_source.size(), material.id.c_str(), nullptr, nullptr,
-                                     "PS_Cutout", "ps_5_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &shadow_blob,
+            if (SUCCEEDED(D3DCompile(shadow_source.data(), shadow_source.size(), material.id.c_str(), nullptr,
+                                     nullptr, "PS_Cutout", "ps_5_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &shadow_blob,
                                      &shadow_errors))) {
-                device->CreatePixelShader(shadow_blob->GetBufferPointer(), shadow_blob->GetBufferSize(), nullptr,
-                                          &pipeline.shadow_ps);
+                storeCachedShaderBlob(cache_path, shadow_blob.Get());
             } else {
                 LOG_FILE_WARN("Material {} shadow shader compile failed: {}", material.id,
                               shadow_errors ? static_cast<const char*>(shadow_errors->GetBufferPointer()) : "unknown");
             }
         }
     }
-    auto inserted = material_pipelines_.emplace(key, std::move(pipeline));
-    return &inserted.first->second;
+    if (shadow_blob) {
+        device->CreatePixelShader(shadow_blob->GetBufferPointer(), shadow_blob->GetBufferSize(), nullptr,
+                                  &pipeline->shadow_ps);
+    }
 }
 
 void Rasterizer::GpuBackend::bindMaterial(const MaterialAsset& material, const MaterialSlot& slot) {
@@ -1544,7 +1846,8 @@ void Rasterizer::GpuBackend::bindShadowMaterial(const MaterialSlot& slot, const 
     if (slot.material_id.empty()) return;
     const MaterialAsset* asset = resolveMaterialAsset(slot);
     if (!ShadowManager::usesCutout(asset, slot)) return;
-    const auto* pipeline = resolveMaterialPipeline(*asset);
+    MaterialPipeline* pipeline = resolveMaterialPipeline(*asset);
+    if (pipeline) ensureShadowPipeline(pipeline, *asset);
     if (pipeline && pipeline->shadow_ps) {
         bindMaterial(*asset, slot);
         context->PSSetShader(pipeline->shadow_ps.Get(), nullptr, 0);
@@ -1918,6 +2221,54 @@ Rasterizer::~Rasterizer() {
         gpu_->shutdown();
         gpu_.reset();
     }
+}
+
+void Rasterizer::setSharedDevice(void* device, void* context) {
+    if (!gpu_ || !device || gpu_->init_attempted) return;
+    auto* new_device = static_cast<ID3D11Device*>(device);
+    if (gpu_->device == new_device) return;
+    if (gpu_->context) {
+        gpu_->context->Release();
+        gpu_->context = nullptr;
+    }
+    if (gpu_->device) {
+        gpu_->device->Release();
+        gpu_->device = nullptr;
+    }
+    gpu_->device = new_device;
+    gpu_->device->AddRef();
+    if (context) {
+        gpu_->context = static_cast<ID3D11DeviceContext*>(context);
+        gpu_->context->AddRef();
+    } else {
+        gpu_->device->GetImmediateContext(&gpu_->context);
+    }
+}
+
+void Rasterizer::setMaterialPreviewMode(bool preview) {
+    if (gpu_) gpu_->material_preview = preview;
+}
+
+void Rasterizer::setMaterialAutoQuality(bool enabled) {
+    if (!gpu_) return;
+    gpu_->material_prefer_full = enabled;
+    if (enabled) gpu_->material_preview = false;
+}
+
+void Rasterizer::prewarmMaterial(const MaterialAsset& material) {
+    if (!gpu_) return;
+    if (!gpu_->init_attempted) {
+        gpu_->init_attempted = true;
+        gpu_->ready = gpu_->init();
+    }
+    if (!gpu_->ready) return;
+    const bool saved_preview = gpu_->material_preview;
+    const bool saved_auto = gpu_->material_prefer_full;
+    gpu_->material_preview = false;
+    gpu_->material_prefer_full = false;
+    gpu_->resolveMaterialPipeline(material);
+    gpu_->material_preview = saved_preview;
+    gpu_->material_prefer_full = saved_auto;
 }
 
 ShadowManager& Rasterizer::shadowManager() { return gpu_->shadows; }
