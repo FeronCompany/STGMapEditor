@@ -275,6 +275,25 @@ SettingsDialogPanel::SettingsDialogPanel(EditorContext& ctx) : ctx_(ctx) {
     }
     antialias_check_ = static_cast<core::UiCheckbox*>(addChild(std::make_unique<core::UiCheckbox>("", false)));
     antialias_check_->setOnChange([this](bool value) { ctx_.preferences.setAntialiasEnabled(value); });
+    antialias_label_ = static_cast<core::UiLabel*>(addChild(std::make_unique<core::UiLabel>("", 12)));
+    lang_label_ = static_cast<core::UiLabel*>(addChild(std::make_unique<core::UiLabel>("", 12)));
+    lang_dropdown_ = static_cast<core::UiDropdown*>(addChild(std::make_unique<core::UiDropdown>(&lang_index_)));
+    lang_dropdown_->setOnChange([this](int index) {
+        if (index < 0 || index >= languageCount()) return;
+        const Lang target = languageId(index);
+        if (target != language()) {
+            setLanguage(target);
+            ctx_.preferences.applyLanguage();
+        }
+        ctx_.preferences.saveSettings();
+    });
+    theme_label_ = static_cast<core::UiLabel*>(addChild(std::make_unique<core::UiLabel>("", 12)));
+    theme_dropdown_ = static_cast<core::UiDropdown*>(addChild(std::make_unique<core::UiDropdown>(&theme_index_)));
+    theme_dropdown_->setOnChange([this](int index) {
+        if (index < 0 || index >= theme::count()) return;
+        theme::setIndex(index);
+        ctx_.preferences.saveSettings();
+    });
     axis_mode_label_ = static_cast<core::UiLabel*>(addChild(std::make_unique<core::UiLabel>("", 12)));
     axis_mode_dropdown_ =
         static_cast<core::UiDropdown*>(addChild(std::make_unique<core::UiDropdown>(&axis_mode_index_)));
@@ -368,6 +387,8 @@ void SettingsDialogPanel::open() {
     capture_action_ = -1;
     axis_mode_index_ = static_cast<int>(ctx_.document.axisMode());
     default_map_index_ = ctx_.document.project_.defaultMapIndex();
+    lang_index_ = currentLanguageIndex();
+    theme_index_ = theme::currentIndex();
 }
 
 void SettingsDialogPanel::close() {
@@ -581,6 +602,11 @@ void SettingsDialogPanel::drawSelf(core::Ui& ui) {
     const bool show_shortcuts = settings_page_ == 2;
     const bool show_debug = settings_page_ == 3;
     antialias_check_->visible = show_general;
+    antialias_label_->visible = show_general;
+    lang_label_->visible = show_general;
+    lang_dropdown_->visible = show_general;
+    theme_label_->visible = show_general;
+    theme_dropdown_->visible = show_general;
     axis_mode_label_->visible = show_project;
     axis_mode_dropdown_->visible = show_project;
     default_scene_label_->visible = show_project;
@@ -627,9 +653,40 @@ void SettingsDialogPanel::drawSelf(core::Ui& ui) {
     if (show_graphics) {
         layoutGraphics(ui, content_x, content_y, content_w, content_h);
     } else if (show_general) {
-        const int cb_w = ui.textWidth(tr(Str::SettingsAntialias), 12) + 26;
-        antialias_check_->setBounds(content_x + 4, content_y + 10, cb_w, 18);
-        antialias_check_->setLabel(tr(Str::SettingsAntialias));
+        lang_index_ = currentLanguageIndex();
+        theme_index_ = theme::currentIndex();
+        std::vector<std::string> lang_items;
+        const int lang_count = languageCount();
+        for (int i = 0; i < lang_count; ++i) lang_items.emplace_back(languageName(i));
+        if (lang_items != lang_items_) {
+            lang_items_ = lang_items;
+            lang_dropdown_->setItems(lang_items_);
+        }
+        std::vector<std::string> theme_items;
+        for (int i = 0; i < theme::count(); ++i) theme_items.emplace_back(theme::name(i));
+        if (theme_items != theme_items_) {
+            theme_items_ = theme_items;
+            theme_dropdown_->setItems(theme_items_);
+        }
+        const auto& palette = theme::palette();
+        const int row_x = content_x + 4;
+        const int row_w = content_w - 8;
+        const int row_h = 36;
+        const int field_w = std::clamp(row_w / 2 - 4, 140, 240);
+        const int control_x = row_x + row_w - field_w - 8;
+        lang_label_->setText(tr(Str::SettingsLanguage));
+        theme_label_->setText(tr(Str::SettingsTheme));
+        antialias_label_->setText(tr(Str::SettingsAntialias));
+        core::UiLabel* labels[3] = {lang_label_, theme_label_, antialias_label_};
+        for (int i = 0; i < 3; ++i) {
+            const int top = content_y + 8 + i * row_h;
+            ui.fill(row_x, top, row_w, row_h - 2, i % 2 ? palette.panel_bg_soft : palette.panel_bg);
+            labels[i]->setBounds(row_x + 12, top + (row_h - 2 - 16) / 2, row_w - field_w - 32, 0);
+            labels[i]->setColorOverride(true, palette.text);
+        }
+        lang_dropdown_->setBounds(control_x, content_y + 8 + (row_h - 2 - 22) / 2, field_w, 22);
+        theme_dropdown_->setBounds(control_x, content_y + 8 + row_h + (row_h - 2 - 22) / 2, field_w, 22);
+        antialias_check_->setBounds(control_x + field_w - 13, content_y + 8 + 2 * row_h + (row_h - 2 - 18) / 2, 20, 18);
         antialias_check_->setValue(ctx_.preferences.effectiveGraphics().aa != core::AntiAliasing::Off);
     } else if (show_project) {
         // 轴模式与默认场景属于项目设置，变更后写入项目文件。
@@ -643,10 +700,6 @@ void SettingsDialogPanel::drawSelf(core::Ui& ui) {
             axis_item_z_ = item_z;
             axis_mode_dropdown_->setItems({axis_item_y_, axis_item_z_});
         }
-        axis_mode_label_->setBounds(content_x + 4, content_y + 10, content_w - 8, 0);
-        axis_mode_label_->setText(tr(Str::SettingsAxisMode));
-        axis_mode_label_->setColorOverride(true, theme::palette().text);
-        axis_mode_dropdown_->setBounds(content_x + 4, content_y + 32, 200, 22);
 
         std::vector<std::string> map_names;
         for (const core::ProjectMap& map : ctx_.document.project_.maps()) map_names.push_back(map.name);
@@ -661,11 +714,23 @@ void SettingsDialogPanel::drawSelf(core::Ui& ui) {
                 ctx_.document.setDefaultMapIndex(default_map_index_);
             }
         }
-        default_scene_label_->setBounds(content_x + 4, content_y + 72, content_w - 8, 0);
+        const auto& palette = theme::palette();
+        const int row_x = content_x + 4;
+        const int row_w = content_w - 8;
+        const int row_h = 36;
+        const int field_w = std::clamp(row_w / 2 - 4, 140, 240);
+        const int control_x = row_x + row_w - field_w - 8;
+        axis_mode_label_->setText(tr(Str::SettingsAxisMode));
         default_scene_label_->setText(tr(Str::SettingsDefaultScene));
-        default_scene_label_->setColorOverride(true, theme::palette().text);
-        default_scene_dropdown_->setBounds(content_x + 4, content_y + 94, std::max(120, std::min(280, content_w - 8)),
-                                          22);
+        core::UiLabel* labels[2] = {axis_mode_label_, default_scene_label_};
+        for (int i = 0; i < 2; ++i) {
+            const int top = content_y + 8 + i * row_h;
+            ui.fill(row_x, top, row_w, row_h - 2, i % 2 ? palette.panel_bg_soft : palette.panel_bg);
+            labels[i]->setBounds(row_x + 12, top + (row_h - 2 - 16) / 2, row_w - field_w - 32, 0);
+            labels[i]->setColorOverride(true, palette.text);
+        }
+        axis_mode_dropdown_->setBounds(control_x, content_y + 8 + (row_h - 2 - 22) / 2, field_w, 22);
+        default_scene_dropdown_->setBounds(control_x, content_y + 8 + row_h + (row_h - 2 - 22) / 2, field_w, 22);
     } else if (show_debug) {
         const int lifetime_row_y = content_y + 10;
         screen_log_lifetime_label_->setBounds(content_x + 4, lifetime_row_y + 1, content_w - 150, 0);

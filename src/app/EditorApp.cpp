@@ -48,6 +48,7 @@
 #include "panels/RightPanelPanel.h"
 #include "panels/TerrainSectionPanel.h"
 #include "panels/TopBarPanel.h"
+#include "panels/WorkbenchTabBarPanel.h"
 #include "scene/ActorClasses.h"
 #include "ui/Theme.h"
 #include "workbench/ClassEditorWorkbench.h"
@@ -317,6 +318,7 @@ int EditorApp::destroy() {
         session_->endRunSession();
         session_->clearScreenLogs();
     }
+    if (workbench_host_) workbench_host_->releaseWorkbenches();
     ui_background_.reset();
     ui_popups_.reset();
     ui_modal_.reset();
@@ -514,6 +516,7 @@ void EditorApp::layout() {
     const int w = window_.width();
     const int h = window_.height();
     const int top_h = 46;
+    const int tabs_h = 30;
     const int bottom_h = 30;
     const int right_full_w = 296;
     const int right_w = dock_->right_panel_collapsed_ ? 28 : right_full_w;
@@ -521,12 +524,15 @@ void EditorApp::layout() {
     const int max_left_w = std::max(min_left_w, w / 2);
     dock_->left_panel_width_ = std::clamp(std::max(min_left_w, dock_->left_panel_width_), min_left_w, max_left_w);
     const int left_w = dock_->left_panel_width_;
+    const int content_top = top_h + tabs_h;
+    const int area_h = h - content_top - bottom_h;
     layout_.top_bar_ = EditorRect{0, 0, w, top_h};
+    layout_.workbench_tabs_ = EditorRect{0, top_h, w, tabs_h};
     layout_.bottom_bar_ = EditorRect{0, h - bottom_h, w, bottom_h};
-    layout_.left_panel_ = EditorRect{0, top_h, left_w, h - top_h - bottom_h};
-    layout_.right_panel_ = EditorRect{w - right_w, top_h, right_w, h - top_h - bottom_h};
+    layout_.left_panel_ = EditorRect{0, content_top, left_w, area_h};
+    layout_.right_panel_ = EditorRect{w - right_w, content_top, right_w, area_h};
     int cw = w - left_w - right_w;
-    layout_.canvas_ = EditorRect{left_w, top_h, cw > 40 ? cw : 40, h - top_h - bottom_h};
+    layout_.canvas_ = EditorRect{left_w, content_top, cw > 40 ? cw : 40, area_h};
     const int speed_w = 115;
     const int menu_w = 118;
     const int gap = 8;
@@ -542,16 +548,13 @@ void EditorApp::layout() {
 void EditorApp::buildUiTree() {
     ui_background_ = std::make_unique<core::UiGroupNode>();
     ui_background_->addChild(std::make_unique<TopBarPanel>(*context_));
+    ui_background_->addChild(std::make_unique<WorkbenchTabBarPanel>(*context_));
     MainWorkbench* main_workbench =
         static_cast<MainWorkbench*>(ui_background_->addChild(std::make_unique<MainWorkbench>(*context_)));
-    ClassEditorWorkbench* class_editor_workbench = static_cast<ClassEditorWorkbench*>(
-        ui_background_->addChild(std::make_unique<ClassEditorWorkbench>(*context_)));
-    class_editor_workbench->visible = false;
-    MaterialEditorWorkbench* material_editor_workbench = static_cast<MaterialEditorWorkbench*>(
-        ui_background_->addChild(std::make_unique<MaterialEditorWorkbench>(*context_)));
-    material_editor_workbench->visible = false;
+    ui_background_->addChild(std::make_unique<core::UiFunctionNode>(
+        [this](core::Ui& ui) { workbench_host_->drawActiveWorkbench(ui); }));
     ui_background_->addChild(std::make_unique<BottomBarPanel>(*context_));
-    workbench_host_->registerWorkbenches(main_workbench, class_editor_workbench, material_editor_workbench);
+    workbench_host_->registerMainWorkbench(main_workbench);
     ui_popups_ = std::make_unique<core::UiGroupNode>();
     ui_popups_->addChild(std::make_unique<core::UiFunctionNode>([this](core::Ui&) { ui_.drawPopups(); }));
     ui_modal_ = std::make_unique<core::UiGroupNode>();

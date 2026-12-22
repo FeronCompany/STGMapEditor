@@ -103,7 +103,7 @@ bool EditorHistory::restoreWorldSnapshot(const WorldSnapshot& snapshot) {
 }
 
 bool EditorHistory::restoreClassEditorSnapshot(const ClassEditorSnapshot& snapshot) {
-    ClassEditorWorkbench* wb = ctx_->workbench_runtime.classEditorWorkbench();
+    ClassEditorWorkbench* wb = ctx_->workbench_runtime.classEditorWorkbenchForClass(snapshot.type_key);
     if (!wb) return false;
     return wb->restoreClassEditorSnapshot(snapshot);
 }
@@ -132,7 +132,7 @@ void EditorHistory::undo() {
         redo_stack_.push_back(captureWorldSnapshot(label));
     } else if (const ClassEditorSnapshot* cs = std::get_if<ClassEditorSnapshot>(&snapshot)) {
         label = cs->label;
-        ClassEditorWorkbench* wb = ctx_->workbench_runtime.classEditorWorkbench();
+        ClassEditorWorkbench* wb = ctx_->workbench_runtime.classEditorWorkbenchForClass(cs->type_key);
         ClassEditorSnapshot redo;
         redo.label = label;
         if (wb && wb->captureClassEditorSnapshot(&redo)) redo_stack_.push_back(std::move(redo));
@@ -162,7 +162,7 @@ void EditorHistory::redo() {
         undo_stack_.push_back(captureWorldSnapshot(label));
     } else if (const ClassEditorSnapshot* cs = std::get_if<ClassEditorSnapshot>(&snapshot)) {
         label = cs->label;
-        ClassEditorWorkbench* wb = ctx_->workbench_runtime.classEditorWorkbench();
+        ClassEditorWorkbench* wb = ctx_->workbench_runtime.classEditorWorkbenchForClass(cs->type_key);
         ClassEditorSnapshot undo_snapshot;
         undo_snapshot.label = label;
         if (wb && wb->captureClassEditorSnapshot(&undo_snapshot)) undo_stack_.push_back(std::move(undo_snapshot));

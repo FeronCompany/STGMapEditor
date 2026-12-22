@@ -43,6 +43,8 @@ public:
     bool restoreClassEditorSnapshot(const ClassEditorSnapshot& snapshot);
     float classEditorCameraSpeed() const { return class_editor_camera_speed_; }
     void setClassEditorCameraSpeed(float speed) { class_editor_camera_speed_ = speed; }
+    const std::string& className() const { return class_name_; }
+    bool modified() const { return modified_; }
     // 将类模板与覆盖参数持久化到项目（无当前类模板时为空操作）。
     void persistData() { persistClassData(); }
     void onActivated() override;
@@ -163,6 +165,7 @@ private:
     std::string component_search_;
     ActorClassSource class_source_ = ActorClassSource::Custom;
     bool editor_read_only_ = false;
+    bool modified_ = false;
     std::string base_class_display_;
     std::vector<const core::Component*> inherited_components_;
     core::Component* selected_component_ = nullptr;

@@ -112,6 +112,8 @@ void Project::clear() {
     default_map_.clear();
     runtime_module_.clear();
     axis_mode_ = AxisMode::ZUp;
+    opened_tabs_.clear();
+    focused_tab_.clear();
     maps_.clear();
     removed_paths_.clear();
     active_map_ = 0;
@@ -190,6 +192,11 @@ std::string Project::saveToString() const {
     if (!default_map_.empty()) out << "default_map " << std::quoted(default_map_) << "\n";
     if (!runtime_module_.empty()) out << "runtime_module " << std::quoted(runtime_module_) << "\n";
     out << "axis_mode " << axisModeKey(axis_mode_) << "\n";
+    out << "opened_tabs " << opened_tabs_.size() << "\n";
+    for (const std::string& tab_id : opened_tabs_) {
+        out << "tab " << std::quoted(tab_id) << "\n";
+    }
+    if (!focused_tab_.empty()) out << "focused_tab " << std::quoted(focused_tab_) << "\n";
     out << "maps " << maps_.size() << "\n";
     for (const ProjectMap& map : maps_) {
         out << "map " << std::quoted(map.name) << " " << std::quoted(map.resource_path) << "\n";
@@ -253,6 +260,15 @@ int Project::loadFromString(const std::string& text, const std::string& base_dir
         } else if (trimmed.rfind("axis_mode ", 0) == 0) {
             // 历史项目缺少该字段时使用 PD 编辑器默认 Z 轴向上。
             loaded.axis_mode_ = axisModeFromKey(trimmed.substr(10));
+        } else if (trimmed.rfind("opened_tabs ", 0) == 0) {
+            // 页签数量仅作提示，实际以随后的 tab 行为准。
+        } else if (trimmed.rfind("tab ", 0) == 0) {
+            std::istringstream row(trimmed.substr(4));
+            std::string tab_id;
+            if (row >> std::quoted(tab_id) && !tab_id.empty()) loaded.opened_tabs_.push_back(tab_id);
+        } else if (trimmed.rfind("focused_tab ", 0) == 0) {
+            std::istringstream row(trimmed.substr(12));
+            row >> std::quoted(loaded.focused_tab_);
         } else if (trimmed.rfind("maps ", 0) == 0) {
             map_count = std::atoi(trimmed.substr(5).c_str());
             break;

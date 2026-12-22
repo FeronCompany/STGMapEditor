@@ -122,6 +122,15 @@ private:
     void changeGraphics(int row, int index);
     void layoutGraphics(core::Ui& ui, int x, int y, int w, int h);
     core::UiCheckbox* antialias_check_ = nullptr;
+    core::UiLabel* antialias_label_ = nullptr;
+    core::UiLabel* lang_label_ = nullptr;
+    core::UiDropdown* lang_dropdown_ = nullptr;
+    core::UiLabel* theme_label_ = nullptr;
+    core::UiDropdown* theme_dropdown_ = nullptr;
+    std::vector<std::string> lang_items_;
+    std::vector<std::string> theme_items_;
+    int lang_index_ = 0;
+    int theme_index_ = 0;
     core::UiLabel* axis_mode_label_ = nullptr;
     core::UiDropdown* axis_mode_dropdown_ = nullptr;
     std::string axis_item_y_;

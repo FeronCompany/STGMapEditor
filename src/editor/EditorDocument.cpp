@@ -369,6 +369,7 @@ void EditorDocument::syncActiveMap() {
 
 
 bool EditorDocument::saveProjectToFile(const std::string& path) {
+    if (ctx_) ctx_->workbench_runtime.syncWorkbenchTabsToProject();
     syncActiveMap();
     if (!project_.maps().empty() && project_.defaultMap().empty()) {
         project_.setDefaultMap(project_.maps()[static_cast<size_t>(project_.defaultMapIndex())].name);

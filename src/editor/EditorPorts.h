@@ -2,6 +2,7 @@
 
 #include <functional>
 #include <string>
+#include <vector>
 
 #include "editor/EditorTypes.h"
 
@@ -12,6 +13,15 @@ class Actor;
 namespace editor {
 
 class ClassEditorWorkbench;
+
+struct WorkbenchTabInfo {
+    std::string id;
+    std::string title;
+    WorkbenchKind kind = WorkbenchKind::Main;
+    bool dirty = false;
+    bool closable = false;
+    bool active = false;
+};
 
 struct ConfirmRequest {
     std::string message;
@@ -34,6 +44,11 @@ public:
     virtual void switchToPreviousWorkbench() = 0;
     virtual WorkbenchKind activeWorkbench() const = 0;
     virtual std::string editingMaterialId() const = 0;
+    virtual void notifyMaterialEditorIdChanged(const std::string& old_id, const std::string& new_id) = 0;
+    virtual int workbenchTabCount() const = 0;
+    virtual WorkbenchTabInfo workbenchTabAt(int index) const = 0;
+    virtual void activateWorkbenchTab(const std::string& tab_id) = 0;
+    virtual void closeWorkbenchTab(const std::string& tab_id) = 0;
 };
 
 // 工作台运行时端口：仅供壳层与内部服务使用的布局/输入/渲染/持久化能力。
@@ -42,8 +57,12 @@ public:
     virtual ~IWorkbenchRuntime() = default;
     virtual void persistClassEditorData() = 0;
     virtual void persistWorkbenchDataBeforeSave() = 0;
+    virtual void syncWorkbenchTabsToProject() = 0;
     virtual void resetClassEditorTemplate() = 0;
+    virtual void restoreWorkbenchTabs(const std::vector<std::string>& tab_ids, const std::string& focused_id) = 0;
+    virtual void closeClassEditorTabs(const std::vector<std::string>& type_keys) = 0;
     virtual ClassEditorWorkbench* classEditorWorkbench() = 0;
+    virtual ClassEditorWorkbench* classEditorWorkbenchForClass(const std::string& type_key) = 0;
     virtual float classEditorCameraSpeed() const = 0;
     virtual void setClassEditorCameraSpeed(float speed) = 0;
     virtual void layoutWorkbenches(int width, int height) = 0;

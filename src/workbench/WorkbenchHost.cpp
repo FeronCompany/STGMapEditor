@@ -1,6 +1,8 @@
 #include "workbench/WorkbenchHost.h"
 
+#include <algorithm>
 #include <string>
+#include <utility>
 
 #include "diagnostics/Log.h"
 #include "editor/DockState.h"
@@ -8,8 +10,10 @@
 #include "editor/EditorDocument.h"
 #include "editor/EditorStatus.h"
 #include "editor/EditorTypes.h"
+#include "editor/MaterialService.h"
 #include "editor/SelectionState.h"
 #include "i18n/I18n.h"
+#include "scene/Actor.h"
 #include "scene/ActorClasses.h"
 #include "workbench/ClassEditorWorkbench.h"
 #include "workbench/MainWorkbench.h"
@@ -18,37 +22,247 @@
 namespace cec {
 namespace editor {
 
-void WorkbenchHost::registerWorkbenches(MainWorkbench* main_workbench, ClassEditorWorkbench* class_editor_workbench,
-                                        MaterialEditorWorkbench* material_editor_workbench) {
-    main_workbench_ = main_workbench;
-    class_editor_workbench_ = class_editor_workbench;
-    material_editor_workbench_ = material_editor_workbench;
+namespace detail_workbenchhost {
+
+constexpr const char* kMainTabId = "main";
+constexpr const char* kClassTabPrefix = "class:";
+constexpr const char* kMaterialTabPrefix = "material:";
+
+std::string classTabId(const std::string& type_key) { return std::string(kClassTabPrefix) + type_key; }
+
+std::string materialTabId(const std::string& material_id) {
+    return std::string(kMaterialTabPrefix) + material_id;
 }
 
-void WorkbenchHost::switchWorkbench(WorkbenchKind kind) {
-    const WorkbenchKind old_kind = active_workbench_;
-    const bool changed = kind != old_kind;
-    if (changed) {
-        if (old_kind == WorkbenchKind::ClassEditor && class_editor_workbench_) {
-            class_editor_workbench_->onDeactivated();
-        } else if (old_kind == WorkbenchKind::MaterialEditor && material_editor_workbench_) {
-            material_editor_workbench_->onDeactivated();
-        }
-        previous_workbench_ = old_kind;
-        has_previous_workbench_ = true;
+bool parseTabId(const std::string& tab_id, WorkbenchKind* kind, std::string* key) {
+    if (tab_id == kMainTabId) {
+        if (kind) *kind = WorkbenchKind::Main;
+        if (key) key->clear();
+        return true;
     }
-    active_workbench_ = kind;
+    const std::string class_prefix = kClassTabPrefix;
+    if (tab_id.rfind(class_prefix, 0) == 0) {
+        if (kind) *kind = WorkbenchKind::ClassEditor;
+        if (key) *key = tab_id.substr(class_prefix.size());
+        return true;
+    }
+    const std::string material_prefix = kMaterialTabPrefix;
+    if (tab_id.rfind(material_prefix, 0) == 0) {
+        if (kind) *kind = WorkbenchKind::MaterialEditor;
+        if (key) *key = tab_id.substr(material_prefix.size());
+        return true;
+    }
+    return false;
+}
+
+}  // namespace detail_workbenchhost
+using namespace detail_workbenchhost;
+
+void WorkbenchHost::registerMainWorkbench(MainWorkbench* main_workbench) {
+    tabs_.clear();
+    main_workbench_ = main_workbench;
+    active_tab_index_ = 0;
+    previous_tab_id_.clear();
+    has_previous_tab_ = false;
+    if (!main_workbench_) return;
+    TabEntry main_tab;
+    main_tab.id = kMainTabId;
+    main_tab.kind = WorkbenchKind::Main;
+    main_tab.workbench = main_workbench_;
+    tabs_.push_back(std::move(main_tab));
+    syncTabVisibility();
+}
+
+void WorkbenchHost::releaseWorkbenches() {
+    tabs_.clear();
+    main_workbench_ = nullptr;
+    active_tab_index_ = 0;
+    previous_tab_id_.clear();
+    has_previous_tab_ = false;
+}
+
+void WorkbenchHost::syncTabVisibility() {
+    if (main_workbench_) main_workbench_->visible = activeWorkbench() == WorkbenchKind::Main;
+    for (int i = 0; i < static_cast<int>(tabs_.size()); ++i) {
+        if (tabs_[static_cast<size_t>(i)].kind == WorkbenchKind::Main) continue;
+        if (tabs_[static_cast<size_t>(i)].workbench) {
+            tabs_[static_cast<size_t>(i)].workbench->visible = (i == active_tab_index_);
+        }
+    }
+}
+
+int WorkbenchHost::findTabIndex(const std::string& tab_id) const {
+    for (int i = 0; i < static_cast<int>(tabs_.size()); ++i) {
+        if (tabs_[static_cast<size_t>(i)].id == tab_id) return i;
+    }
+    return -1;
+}
+
+WorkbenchHost::TabEntry* WorkbenchHost::activeTab() {
+    if (active_tab_index_ < 0 || active_tab_index_ >= static_cast<int>(tabs_.size())) return nullptr;
+    return &tabs_[static_cast<size_t>(active_tab_index_)];
+}
+
+WorkbenchKind WorkbenchHost::activeWorkbench() const {
+    if (active_tab_index_ < 0 || active_tab_index_ >= static_cast<int>(tabs_.size())) return WorkbenchKind::Main;
+    return tabs_[static_cast<size_t>(active_tab_index_)].kind;
+}
+
+WorkbenchKind WorkbenchHost::previousWorkbench() const {
+    const int index = findTabIndex(previous_tab_id_);
+    if (index < 0) return WorkbenchKind::Main;
+    return tabs_[static_cast<size_t>(index)].kind;
+}
+
+void WorkbenchHost::activateTabIndex(int index) {
+    if (index < 0 || index >= static_cast<int>(tabs_.size())) return;
+    if (index == active_tab_index_) {
+        syncTabVisibility();
+        return;
+    }
+    const int old_index = active_tab_index_;
+    if (old_index >= 0 && old_index < static_cast<int>(tabs_.size())) {
+        if (tabs_[static_cast<size_t>(old_index)].class_editor) {
+            tabs_[static_cast<size_t>(old_index)].class_editor->onDeactivated();
+        }
+        if (tabs_[static_cast<size_t>(old_index)].material_editor) {
+            tabs_[static_cast<size_t>(old_index)].material_editor->onDeactivated();
+        }
+        previous_tab_id_ = tabs_[static_cast<size_t>(old_index)].id;
+        has_previous_tab_ = true;
+    }
+    active_tab_index_ = index;
     if (ctx_) {
         ctx_->ui.closePopup();
         ctx_->ui.cancelEditing();
     }
-    if (main_workbench_) main_workbench_->visible = (kind == WorkbenchKind::Main);
-    if (class_editor_workbench_) class_editor_workbench_->visible = (kind == WorkbenchKind::ClassEditor);
-    if (material_editor_workbench_) material_editor_workbench_->visible = (kind == WorkbenchKind::MaterialEditor);
-    if (changed) {
-        if (kind == WorkbenchKind::ClassEditor && class_editor_workbench_) class_editor_workbench_->onActivated();
-        if (kind == WorkbenchKind::MaterialEditor && material_editor_workbench_) material_editor_workbench_->onActivated();
+    syncTabVisibility();
+    if (tabs_[static_cast<size_t>(index)].class_editor) {
+        tabs_[static_cast<size_t>(index)].class_editor->onActivated();
+    } else if (tabs_[static_cast<size_t>(index)].material_editor) {
+        tabs_[static_cast<size_t>(index)].material_editor->onActivated();
     }
+}
+
+void WorkbenchHost::switchWorkbench(WorkbenchKind kind) {
+    if (kind == WorkbenchKind::Main) {
+        const int index = findTabIndex(kMainTabId);
+        if (index >= 0) activateTabIndex(index);
+        return;
+    }
+    if (activeWorkbench() == kind) return;
+    if (const TabEntry* current = activeTab()) {
+        if (current->kind == kind) return;
+    }
+    for (int i = 0; i < static_cast<int>(tabs_.size()); ++i) {
+        if (tabs_[static_cast<size_t>(i)].kind == kind) {
+            activateTabIndex(i);
+            return;
+        }
+    }
+}
+
+int WorkbenchHost::createClassEditorTab(const core::Actor& actor) {
+    if (!ctx_) return -1;
+    core::ensureBuiltinActorClasses();
+    const std::string type_key = actor.effectiveTypeKey() ? actor.effectiveTypeKey() : "";
+    if (type_key.empty()) return -1;
+    const std::string tab_id = classTabId(type_key);
+    const int existing = findTabIndex(tab_id);
+    if (existing >= 0) return existing;
+    std::unique_ptr<ClassEditorWorkbench> workbench = std::make_unique<ClassEditorWorkbench>(*ctx_);
+    if (workbench->openForActor(actor) != 0) return -1;
+    workbench->setClassEditorCameraSpeed(class_editor_camera_speed_);
+    workbench->visible = false;
+    ClassEditorWorkbench* raw = workbench.get();
+    TabEntry tab;
+    tab.id = tab_id;
+    tab.kind = WorkbenchKind::ClassEditor;
+    tab.key = type_key;
+    tab.workbench = raw;
+    tab.class_editor = raw;
+    tab.owned = std::move(workbench);
+    tabs_.push_back(std::move(tab));
+    return static_cast<int>(tabs_.size()) - 1;
+}
+
+int WorkbenchHost::createMaterialEditorTab(const std::string& material_id) {
+    if (!ctx_ || material_id.empty()) return -1;
+    const std::string tab_id = materialTabId(material_id);
+    const int existing = findTabIndex(tab_id);
+    if (existing >= 0) return existing;
+    std::unique_ptr<MaterialEditorWorkbench> workbench = std::make_unique<MaterialEditorWorkbench>(*ctx_);
+    if (workbench->openForMaterial(material_id) != 0) {
+        LOG_FILE_WARN("material editor open failed: {}", material_id);
+        ctx_->status.setStatusTransient(pick("材质不存在或无法打开", "Material not found"), 3.0f);
+        return -1;
+    }
+    workbench->visible = false;
+    MaterialEditorWorkbench* raw = workbench.get();
+    TabEntry tab;
+    tab.id = tab_id;
+    tab.kind = WorkbenchKind::MaterialEditor;
+    tab.key = material_id;
+    tab.workbench = raw;
+    tab.material_editor = raw;
+    tab.owned = std::move(workbench);
+    tabs_.push_back(std::move(tab));
+    return static_cast<int>(tabs_.size()) - 1;
+}
+
+void WorkbenchHost::removeTabAt(int index, bool persist) {
+    if (index <= 0 || index >= static_cast<int>(tabs_.size())) return;
+    TabEntry& closing = tabs_[static_cast<size_t>(index)];
+    if (persist) {
+        if (closing.class_editor) closing.class_editor->persistData();
+        if (closing.material_editor) closing.material_editor->persistMaterialData();
+    }
+    const bool closing_active = (index == active_tab_index_);
+    std::string fallback_id = kMainTabId;
+    if (closing_active) {
+        if (!previous_tab_id_.empty() && previous_tab_id_ != closing.id &&
+            findTabIndex(previous_tab_id_) >= 0) {
+            fallback_id = previous_tab_id_;
+        } else if (index + 1 < static_cast<int>(tabs_.size())) {
+            fallback_id = tabs_[static_cast<size_t>(index + 1)].id;
+        } else if (index > 0) {
+            fallback_id = tabs_[static_cast<size_t>(index - 1)].id;
+        }
+    }
+    if (previous_tab_id_ == closing.id) {
+        previous_tab_id_.clear();
+        has_previous_tab_ = false;
+    }
+    tabs_.erase(tabs_.begin() + index);
+    if (!closing_active) {
+        if (index < active_tab_index_) --active_tab_index_;
+        syncTabVisibility();
+        return;
+    }
+    const int fallback_index = std::max(0, findTabIndex(fallback_id));
+    active_tab_index_ = fallback_index;
+    if (ctx_) {
+        ctx_->ui.closePopup();
+        ctx_->ui.cancelEditing();
+    }
+    syncTabVisibility();
+    if (tabs_[static_cast<size_t>(fallback_index)].class_editor) {
+        tabs_[static_cast<size_t>(fallback_index)].class_editor->onActivated();
+    } else if (tabs_[static_cast<size_t>(fallback_index)].material_editor) {
+        tabs_[static_cast<size_t>(fallback_index)].material_editor->onActivated();
+    }
+}
+
+void WorkbenchHost::clearNonMainTabs() {
+    if (tabs_.size() > 1) tabs_.resize(1);
+    active_tab_index_ = 0;
+    previous_tab_id_.clear();
+    has_previous_tab_ = false;
+    if (ctx_) {
+        ctx_->ui.closePopup();
+        ctx_->ui.cancelEditing();
+    }
+    syncTabVisibility();
 }
 
 void WorkbenchHost::openClassEditorForSelectedActor() {
@@ -59,13 +273,25 @@ void WorkbenchHost::openClassEditorForSelectedActor() {
 }
 
 void WorkbenchHost::openClassEditorForActor(const core::Actor& actor) {
-    if (!class_editor_workbench_) return;
-    if (class_editor_workbench_->openForActor(actor) != 0) return;
-    switchWorkbench(WorkbenchKind::ClassEditor);
+    if (!ctx_) return;
+    core::ensureBuiltinActorClasses();
+    const std::string type_key = actor.effectiveTypeKey() ? actor.effectiveTypeKey() : "";
+    if (type_key.empty()) return;
+    const int existing = findTabIndex(classTabId(type_key));
+    if (existing >= 0) {
+        if (tabs_[static_cast<size_t>(existing)].class_editor &&
+            !tabs_[static_cast<size_t>(existing)].class_editor->modified()) {
+            tabs_[static_cast<size_t>(existing)].class_editor->openForActor(actor);
+        }
+        activateTabIndex(existing);
+        return;
+    }
+    const int index = createClassEditorTab(actor);
+    if (index >= 0) activateTabIndex(index);
 }
 
 void WorkbenchHost::openClassEditorForClass(const std::string& type_key) {
-    if (!class_editor_workbench_ || type_key.empty()) return;
+    if (!ctx_ || type_key.empty()) return;
     core::ensureBuiltinActorClasses();
     if (!core::findActorClass(type_key)) return;
     core::Actor probe;
@@ -74,15 +300,14 @@ void WorkbenchHost::openClassEditorForClass(const std::string& type_key) {
 }
 
 void WorkbenchHost::openMaterialEditor(const std::string& material_id) {
-    if (!material_editor_workbench_) return;
-    if (material_editor_workbench_->openForMaterial(material_id) != 0) {
-        LOG_FILE_WARN("material editor open failed: {}", material_id);
-        if (ctx_) {
-            ctx_->status.setStatusTransient(pick("材质不存在或无法打开", "Material not found"), 3.0f);
-        }
+    if (!ctx_ || material_id.empty()) return;
+    const int existing = findTabIndex(materialTabId(material_id));
+    if (existing >= 0) {
+        activateTabIndex(existing);
         return;
     }
-    switchWorkbench(WorkbenchKind::MaterialEditor);
+    const int index = createMaterialEditorTab(material_id);
+    if (index >= 0) activateTabIndex(index);
 }
 
 void WorkbenchHost::openMaterialBrowser() {
@@ -90,81 +315,218 @@ void WorkbenchHost::openMaterialBrowser() {
 }
 
 void WorkbenchHost::resetMaterialEditorForDeletedMaterial(const std::string& material_id) {
-    if (!material_editor_workbench_) return;
-    if (material_editor_workbench_->materialId() != material_id) return;
-    material_editor_workbench_->resetMaterial();
-    if (active_workbench_ == WorkbenchKind::MaterialEditor) returnToMainWorkbench();
+    const int index = findTabIndex(materialTabId(material_id));
+    if (index >= 0) removeTabAt(index, false);
 }
 
 void WorkbenchHost::returnToMainWorkbench() {
-    if (active_workbench_ == WorkbenchKind::Main) return;
-    switchWorkbench(WorkbenchKind::Main);
+    if (activeWorkbench() == WorkbenchKind::Main) return;
+    const int index = findTabIndex(kMainTabId);
+    if (index >= 0) activateTabIndex(index);
 }
 
 void WorkbenchHost::switchToPreviousWorkbench() {
-    if (!has_previous_workbench_ || previous_workbench_ == active_workbench_) return;
-    switchWorkbench(previous_workbench_);
+    if (!has_previous_tab_ || previous_tab_id_.empty()) return;
+    const int index = findTabIndex(previous_tab_id_);
+    if (index < 0 || index == active_tab_index_) return;
+    activateTabIndex(index);
 }
 
 std::string WorkbenchHost::editingMaterialId() const {
-    return material_editor_workbench_ ? material_editor_workbench_->materialId() : std::string();
+    if (active_tab_index_ < 0 || active_tab_index_ >= static_cast<int>(tabs_.size())) return std::string();
+    const TabEntry& tab = tabs_[static_cast<size_t>(active_tab_index_)];
+    if (tab.kind != WorkbenchKind::MaterialEditor) return std::string();
+    return tab.key;
+}
+
+void WorkbenchHost::notifyMaterialEditorIdChanged(const std::string& old_id, const std::string& new_id) {
+    if (old_id.empty() || new_id.empty() || old_id == new_id) return;
+    const std::string old_tab_id = materialTabId(old_id);
+    int index = findTabIndex(old_tab_id);
+    if (index < 0) {
+        for (int i = 0; i < static_cast<int>(tabs_.size()); ++i) {
+            if (tabs_[static_cast<size_t>(i)].kind == WorkbenchKind::MaterialEditor &&
+                tabs_[static_cast<size_t>(i)].key == old_id) {
+                index = i;
+                break;
+            }
+        }
+    }
+    if (index < 0) return;
+    const std::string new_tab_id = materialTabId(new_id);
+    tabs_[static_cast<size_t>(index)].id = new_tab_id;
+    tabs_[static_cast<size_t>(index)].key = new_id;
+    if (previous_tab_id_ == old_tab_id) previous_tab_id_ = new_tab_id;
+}
+
+WorkbenchTabInfo WorkbenchHost::workbenchTabAt(int index) const {
+    WorkbenchTabInfo info;
+    if (index < 0 || index >= static_cast<int>(tabs_.size())) return info;
+    const TabEntry& tab = tabs_[static_cast<size_t>(index)];
+    info.id = tab.id;
+    info.kind = tab.kind;
+    info.active = (index == active_tab_index_);
+    info.closable = tab.kind != WorkbenchKind::Main;
+    if (tab.kind == WorkbenchKind::Main) {
+        info.title = tr(Str::WorkbenchMain);
+    } else if (tab.kind == WorkbenchKind::ClassEditor && tab.class_editor) {
+        info.title = tab.class_editor->className().empty() ? tab.key : tab.class_editor->className();
+        info.dirty = tab.class_editor->modified();
+    } else if (tab.kind == WorkbenchKind::MaterialEditor && tab.material_editor) {
+        info.title = tab.material_editor->displayName().empty() ? tab.key : tab.material_editor->displayName();
+        info.dirty = tab.material_editor->modified();
+    }
+    return info;
+}
+
+void WorkbenchHost::activateWorkbenchTab(const std::string& tab_id) {
+    const int index = findTabIndex(tab_id);
+    if (index >= 0) activateTabIndex(index);
+}
+
+void WorkbenchHost::closeWorkbenchTab(const std::string& tab_id) {
+    const int index = findTabIndex(tab_id);
+    if (index > 0) removeTabAt(index, true);
 }
 
 void WorkbenchHost::persistClassEditorData() {
-    if (class_editor_workbench_) class_editor_workbench_->persistData();
+    for (TabEntry& tab : tabs_) {
+        if (tab.class_editor) tab.class_editor->persistData();
+    }
 }
 
 void WorkbenchHost::persistWorkbenchDataBeforeSave() {
-    if (active_workbench_ == WorkbenchKind::ClassEditor && class_editor_workbench_) {
-        class_editor_workbench_->persistData();
+    for (TabEntry& tab : tabs_) {
+        if (tab.class_editor) tab.class_editor->persistData();
+        if (tab.material_editor) tab.material_editor->persistMaterialData();
     }
-    if (material_editor_workbench_) material_editor_workbench_->persistMaterialData();
+    syncProjectTabs();
 }
 
-void WorkbenchHost::resetClassEditorTemplate() {
-    if (class_editor_workbench_) class_editor_workbench_->resetTemplate();
+void WorkbenchHost::syncWorkbenchTabsToProject() { syncProjectTabs(); }
+
+void WorkbenchHost::syncProjectTabs() {
+    if (!ctx_) return;
+    std::vector<std::string> ids;
+    ids.reserve(tabs_.size());
+    for (const TabEntry& tab : tabs_) ids.push_back(tab.id);
+    ctx_->document.project_.openedTabs() = std::move(ids);
+    if (active_tab_index_ >= 0 && active_tab_index_ < static_cast<int>(tabs_.size())) {
+        ctx_->document.project_.setFocusedTab(tabs_[static_cast<size_t>(active_tab_index_)].id);
+    } else {
+        ctx_->document.project_.setFocusedTab(kMainTabId);
+    }
+}
+
+void WorkbenchHost::resetClassEditorTemplate() { clearNonMainTabs(); }
+
+void WorkbenchHost::restoreWorkbenchTabs(const std::vector<std::string>& tab_ids, const std::string& focused_id) {
+    if (!ctx_) return;
+    clearNonMainTabs();
+    for (const std::string& tab_id : tab_ids) {
+        if (tab_id == kMainTabId) continue;
+        WorkbenchKind kind = WorkbenchKind::Main;
+        std::string key;
+        if (!parseTabId(tab_id, &kind, &key) || key.empty()) continue;
+        if (kind == WorkbenchKind::ClassEditor) {
+            core::ensureBuiltinActorClasses();
+            if (!core::findActorClass(key)) continue;
+            if (findTabIndex(classTabId(key)) >= 0) continue;
+            core::Actor probe;
+            probe.setRuntimeTypeKey(key);
+            createClassEditorTab(probe);
+        } else if (kind == WorkbenchKind::MaterialEditor) {
+            if (!ctx_->materials.materials_.find(key)) continue;
+            if (findTabIndex(materialTabId(key)) >= 0) continue;
+            createMaterialEditorTab(key);
+        }
+    }
+    int focus = findTabIndex(focused_id);
+    if (focus < 0) focus = 0;
+    if (focus == active_tab_index_) {
+        syncTabVisibility();
+        return;
+    }
+    active_tab_index_ = focus;
+    if (ctx_) {
+        ctx_->ui.closePopup();
+        ctx_->ui.cancelEditing();
+    }
+    syncTabVisibility();
+    if (tabs_[static_cast<size_t>(focus)].class_editor) {
+        tabs_[static_cast<size_t>(focus)].class_editor->onActivated();
+    } else if (tabs_[static_cast<size_t>(focus)].material_editor) {
+        tabs_[static_cast<size_t>(focus)].material_editor->onActivated();
+    }
+}
+
+void WorkbenchHost::closeClassEditorTabs(const std::vector<std::string>& type_keys) {
+    for (const std::string& type_key : type_keys) {
+        const int index = findTabIndex(classTabId(type_key));
+        if (index > 0) removeTabAt(index, false);
+    }
 }
 
 ClassEditorWorkbench* WorkbenchHost::classEditorWorkbench() {
-    return class_editor_workbench_;
+    TabEntry* tab = activeTab();
+    if (!tab || tab->kind != WorkbenchKind::ClassEditor) return nullptr;
+    return tab->class_editor;
 }
 
-float WorkbenchHost::classEditorCameraSpeed() const {
-    return class_editor_workbench_ ? class_editor_workbench_->classEditorCameraSpeed() : 1.0f;
+ClassEditorWorkbench* WorkbenchHost::classEditorWorkbenchForClass(const std::string& type_key) {
+    const int index = findTabIndex(classTabId(type_key));
+    if (index < 0) return nullptr;
+    return tabs_[static_cast<size_t>(index)].class_editor;
 }
+
+float WorkbenchHost::classEditorCameraSpeed() const { return class_editor_camera_speed_; }
 
 void WorkbenchHost::setClassEditorCameraSpeed(float speed) {
-    if (class_editor_workbench_) class_editor_workbench_->setClassEditorCameraSpeed(speed);
+    class_editor_camera_speed_ = speed;
+    for (TabEntry& tab : tabs_) {
+        if (tab.class_editor) tab.class_editor->setClassEditorCameraSpeed(speed);
+    }
 }
 
 void WorkbenchHost::layoutWorkbenches(int width, int height) {
     if (main_workbench_) main_workbench_->layoutWorkbench(width, height);
-    if (class_editor_workbench_) class_editor_workbench_->layoutWorkbench(width, height);
-    if (material_editor_workbench_) material_editor_workbench_->layoutWorkbench(width, height);
+    for (TabEntry& tab : tabs_) {
+        if (tab.kind == WorkbenchKind::Main || !tab.workbench) continue;
+        tab.workbench->layoutWorkbench(width, height);
+    }
 }
 
 void WorkbenchHost::handleActiveWorkbenchInput() {
-    if (active_workbench_ == WorkbenchKind::ClassEditor && class_editor_workbench_) {
-        class_editor_workbench_->handleInput();
-    } else if (active_workbench_ == WorkbenchKind::MaterialEditor && material_editor_workbench_) {
-        material_editor_workbench_->handleInput();
-    }
+    TabEntry* tab = activeTab();
+    if (!tab) return;
+    if (tab->class_editor) tab->class_editor->handleInput();
+    else if (tab->material_editor) tab->material_editor->handleInput();
 }
 
 bool WorkbenchHost::renderActiveWorkbenchViewport() {
-    if (active_workbench_ == WorkbenchKind::ClassEditor && class_editor_workbench_) {
-        class_editor_workbench_->renderViewport();
+    TabEntry* tab = activeTab();
+    if (!tab) return false;
+    if (tab->class_editor) {
+        tab->class_editor->renderViewport();
         return true;
     }
-    if (active_workbench_ == WorkbenchKind::MaterialEditor && material_editor_workbench_) {
-        material_editor_workbench_->renderViewport();
+    if (tab->material_editor) {
+        tab->material_editor->renderViewport();
         return true;
     }
     return false;
 }
 
 bool WorkbenchHost::splitterHot() const {
-    return material_editor_workbench_ && material_editor_workbench_->splitterHot();
+    if (active_tab_index_ < 0 || active_tab_index_ >= static_cast<int>(tabs_.size())) return false;
+    const TabEntry& tab = tabs_[static_cast<size_t>(active_tab_index_)];
+    return tab.material_editor && tab.material_editor->splitterHot();
+}
+
+void WorkbenchHost::drawActiveWorkbench(core::Ui& ui) {
+    TabEntry* tab = activeTab();
+    if (!tab || tab->kind == WorkbenchKind::Main || !tab->workbench) return;
+    tab->workbench->draw(ui);
 }
 
 }  // namespace editor

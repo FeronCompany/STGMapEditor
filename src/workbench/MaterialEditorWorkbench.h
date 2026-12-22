@@ -33,6 +33,8 @@ public:
     void onActivated() override;
     void onDeactivated() override;
     const std::string& materialId() const { return material_id_; }
+    const std::string& displayName() const { return material_.name; }
+    bool modified() const { return dirty_; }
     bool readOnly() const { return read_only_; }
 
     void layoutWorkbench(int width, int height) override;

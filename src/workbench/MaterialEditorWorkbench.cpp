@@ -283,7 +283,9 @@ void MaterialEditorWorkbench::addNodeOfType(const char* type) {
 }
 
 void MaterialEditorWorkbench::layoutWorkbench(int width, int height) {
-    const int top_h = (ctx_.layout.top_bar_.h > 0) ? ctx_.layout.top_bar_.h : 46;
+    const int top_h = ctx_.layout.workbench_tabs_.h > 0
+                          ? ctx_.layout.workbench_tabs_.y + ctx_.layout.workbench_tabs_.h
+                          : ((ctx_.layout.top_bar_.h > 0) ? ctx_.layout.top_bar_.h : 46);
     const int header_h = 46;
     header_rect_ = WorkbenchRect{0, top_h, width, header_h};
     const int body_y = top_h + header_h;
@@ -476,6 +478,7 @@ void MaterialEditorWorkbench::drawProperties(core::Ui& ui) {
                     material_.id = new_id;
                     material_id_ = new_id;
                     ctx_.materials.renameMaterialReferences(old_id, new_id);
+                    ctx_.workbenches.notifyMaterialEditorIdChanged(old_id, new_id);
                     commitMaterial(true);
                 } else {
                     name_edit_ = material_.name;

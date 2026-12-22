@@ -293,6 +293,8 @@ enum class Str {
     SettingsProject,
     SettingsDefaultScene,
     SettingsAntialias,
+    SettingsLanguage,
+    SettingsTheme,
     SettingsScreenLogLifetime,
     SettingsDebug,
     TooltipPlay,
@@ -348,6 +350,7 @@ enum class Str {
     SettingsAxisMode, AxisModeYUp, AxisModeZUp, StatusAxisModeChanged, StatusDefaultSceneChanged,
 
     ButtonClassEditor,
+    WorkbenchMain,
     WorkbenchClassEditor,
     WorkbenchClassEditorBack,
     ShortcutBackToMainWorkbench,

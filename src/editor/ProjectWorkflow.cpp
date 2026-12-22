@@ -221,7 +221,10 @@ bool ProjectWorkflow::saveProjectAsName(const std::string& parent_dir, const std
         ctx_->status.setStatusTransient(trf(Str::StatusProjectSaveFailed, path.c_str()), 3.0f);
         return false;
     }
-    return ctx_->document.saveProjectToFile(path);
+    ctx_->workbench_runtime.persistWorkbenchDataBeforeSave();
+    const bool saved = ctx_->document.saveProjectToFile(path);
+    if (saved) ctx_->workbench_runtime.persistWorkbenchDataBeforeSave();
+    return saved;
 }
 
 void ProjectWorkflow::newProject() {
@@ -532,6 +535,7 @@ bool ProjectWorkflow::loadProjectFromFile(const std::string& path, const std::st
         }
         resetAfterWorldLoaded();
         ctx_->materials.reloadMaterials();
+        ctx_->workbench_runtime.restoreWorkbenchTabs(previous_project.openedTabs(), previous_project.focusedTab());
     };
     ctx_->session.endRunSession();
     ctx_->workbench_runtime.resetClassEditorTemplate();
@@ -562,6 +566,7 @@ bool ProjectWorkflow::loadProjectFromFile(const std::string& path, const std::st
     ctx_->document.syncProjectClassOverridesToInstances(project_dir, false);
     resetAfterWorldLoaded();
     ctx_->materials.reloadMaterials();
+    ctx_->workbench_runtime.restoreWorkbenchTabs(loaded.openedTabs(), loaded.focusedTab());
     if (!resource_error.empty()) {
         ctx_->status.setStatusTransient(trf(Str::StatusProjectLoadedWithWarning, path.c_str(), resource_error.c_str()),
                                         5.0f);

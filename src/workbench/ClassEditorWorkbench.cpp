@@ -354,6 +354,7 @@ void ClassEditorWorkbench::initPreviewMeshes() {
 }
 
 int ClassEditorWorkbench::openForActor(const core::Actor& actor) {
+    modified_ = false;
     ensureBuiltinActorClasses();
     const std::string actor_key = actor.effectiveTypeKey() ? actor.effectiveTypeKey() : "";
     const ActorClassInfo* class_info = findActorClass(actor_key);
@@ -423,6 +424,7 @@ int ClassEditorWorkbench::openForActor(const core::Actor& actor) {
 }
 
 void ClassEditorWorkbench::resetTemplate() {
+    modified_ = false;
     template_actor_.reset();
     selected_component_ = nullptr;
     scroll_component_ = nullptr;
@@ -475,7 +477,9 @@ void ClassEditorWorkbench::updatePreviewBounds(bool reset_camera, bool ground_ac
 }
 
 void ClassEditorWorkbench::layoutWorkbench(int width, int height) {
-    const int top_h = (ctx_.layout.top_bar_.h > 0) ? ctx_.layout.top_bar_.h : 46;
+    const int top_h = ctx_.layout.workbench_tabs_.h > 0
+                          ? ctx_.layout.workbench_tabs_.y + ctx_.layout.workbench_tabs_.h
+                          : ((ctx_.layout.top_bar_.h > 0) ? ctx_.layout.top_bar_.h : 46);
     const int header_h = 46;
     header_rect_ = WorkbenchRect{0, top_h, width, header_h};
     const int body_y = top_h + header_h;
@@ -760,13 +764,17 @@ void ClassEditorWorkbench::drawHeaderBar(core::Ui& ui, const WorkbenchRect& r) {
 
 void ClassEditorWorkbench::pushUndo(Str label) {
     if (!template_actor_ || classReadOnly()) return;
+    modified_ = true;
     ctx_.history.pushClassEditorUndo(label);
 }
 
 void ClassEditorWorkbench::persistClassData() {
     if (!template_actor_ || class_type_key_.empty() || classReadOnly() || ctx_.document.project_path_.empty()) return;
     // pdclass 数据直接保存在脚本类文件 .pdscript 的 class 内；C++ 类结构/实现以 cpp_source 为准。
-    if (class_source_ != ActorClassSource::PdScript) return;
+    if (class_source_ != ActorClassSource::PdScript) {
+        modified_ = false;
+        return;
+    }
     const ActorClassInfo* info = findActorClass(class_type_key_);
     if (!info || info->source_path.empty()) return;
     const std::filesystem::path script_path = std::filesystem::u8path(info->source_path);
@@ -791,6 +799,7 @@ void ClassEditorWorkbench::persistClassData() {
         // 修改类默认参数不会立刻覆盖地图中的对象，需在参数面板点击撤回箭头手动恢复默认值。
         ctx_.document.applyClassTemplateToInstances(class_type_key_, *template_actor_, false);
         ++ctx_.document.class_definition_revision_;
+        modified_ = false;
     }
 }
 
@@ -2299,6 +2308,7 @@ bool ClassEditorWorkbench::restoreClassEditorSnapshot(const ClassEditorSnapshot&
     class_name_ = snapshot.class_name;
     class_source_ = snapshot.source;
     editor_read_only_ = snapshot.read_only;
+    modified_ = !classReadOnly();
     base_class_display_ = snapshot.base_display;
     inherited_components_.clear();
     scroll_component_ = nullptr;
@@ -2333,8 +2343,6 @@ bool ClassEditorWorkbench::restoreClassEditorSnapshot(const ClassEditorSnapshot&
 }
 void ClassEditorWorkbench::onActivated() {}
 
-void ClassEditorWorkbench::onDeactivated() {
-    persistClassData();
-}
+void ClassEditorWorkbench::onDeactivated() {}
 }  // namespace editor
 }  // namespace cec

@@ -1,10 +1,16 @@
 #pragma once
 
+#include <memory>
 #include <string>
+#include <vector>
 
 #include "editor/EditorPorts.h"
+#include "workbench/Workbench.h"
 
 namespace cec {
+namespace core {
+class Ui;
+}
 namespace editor {
 
 struct EditorContext;
@@ -12,15 +18,14 @@ class MainWorkbench;
 class ClassEditorWorkbench;
 class MaterialEditorWorkbench;
 
-// 工作台宿主：负责工作台导航、切换、布局与生命周期钩子。
+// 工作台宿主：维护工作台页签列表、导航、切换、布局与生命周期钩子。
 class WorkbenchHost : public IWorkbenchHost, public IWorkbenchRuntime {
 public:
     void bindContext(EditorContext& ctx) { ctx_ = &ctx; }
-    void registerWorkbenches(MainWorkbench* main_workbench, ClassEditorWorkbench* class_editor_workbench,
-                             MaterialEditorWorkbench* material_editor_workbench);
+    void registerMainWorkbench(MainWorkbench* main_workbench);
+    void releaseWorkbenches();
     void switchWorkbench(WorkbenchKind kind);
-    WorkbenchKind previousWorkbench() const { return previous_workbench_; }
-    bool hasPreviousWorkbench() const { return has_previous_workbench_; }
+    WorkbenchKind previousWorkbench() const;
 
     void openClassEditorForSelectedActor() override;
     void openClassEditorForActor(const core::Actor& actor) override;
@@ -30,14 +35,23 @@ public:
     void resetMaterialEditorForDeletedMaterial(const std::string& material_id) override;
     void returnToMainWorkbench() override;
     void switchToPreviousWorkbench() override;
-    WorkbenchKind activeWorkbench() const override { return active_workbench_; }
+    WorkbenchKind activeWorkbench() const override;
     std::string editingMaterialId() const override;
+    void notifyMaterialEditorIdChanged(const std::string& old_id, const std::string& new_id) override;
+    int workbenchTabCount() const override { return static_cast<int>(tabs_.size()); }
+    WorkbenchTabInfo workbenchTabAt(int index) const override;
+    void activateWorkbenchTab(const std::string& tab_id) override;
+    void closeWorkbenchTab(const std::string& tab_id) override;
 
     // IWorkbenchRuntime
     void persistClassEditorData() override;
     void persistWorkbenchDataBeforeSave() override;
+    void syncWorkbenchTabsToProject() override;
     void resetClassEditorTemplate() override;
+    void restoreWorkbenchTabs(const std::vector<std::string>& tab_ids, const std::string& focused_id) override;
+    void closeClassEditorTabs(const std::vector<std::string>& type_keys) override;
     ClassEditorWorkbench* classEditorWorkbench() override;
+    ClassEditorWorkbench* classEditorWorkbenchForClass(const std::string& type_key) override;
     float classEditorCameraSpeed() const override;
     void setClassEditorCameraSpeed(float speed) override;
     void layoutWorkbenches(int width, int height) override;
@@ -45,14 +59,37 @@ public:
     bool renderActiveWorkbenchViewport() override;
     bool splitterHot() const override;
 
+    // 绘制当前活动工作台（主工作台由 UI 树绘制，其余工作台由宿主统一持有与绘制）。
+    void drawActiveWorkbench(core::Ui& ui);
+
 private:
+    struct TabEntry {
+        std::string id;
+        WorkbenchKind kind = WorkbenchKind::Main;
+        std::string key;
+        Workbench* workbench = nullptr;
+        ClassEditorWorkbench* class_editor = nullptr;
+        MaterialEditorWorkbench* material_editor = nullptr;
+        std::unique_ptr<Workbench> owned;
+    };
+
+    int findTabIndex(const std::string& tab_id) const;
+    int createClassEditorTab(const core::Actor& actor);
+    int createMaterialEditorTab(const std::string& material_id);
+    void activateTabIndex(int index);
+    void removeTabAt(int index, bool persist);
+    void clearNonMainTabs();
+    void syncTabVisibility();
+    void syncProjectTabs();
+    TabEntry* activeTab();
+
     EditorContext* ctx_ = nullptr;
     MainWorkbench* main_workbench_ = nullptr;
-    ClassEditorWorkbench* class_editor_workbench_ = nullptr;
-    MaterialEditorWorkbench* material_editor_workbench_ = nullptr;
-    WorkbenchKind active_workbench_ = WorkbenchKind::Main;
-    WorkbenchKind previous_workbench_ = WorkbenchKind::Main;
-    bool has_previous_workbench_ = false;
+    std::vector<TabEntry> tabs_;
+    int active_tab_index_ = 0;
+    std::string previous_tab_id_;
+    bool has_previous_tab_ = false;
+    float class_editor_camera_speed_ = 1.0f;
 };
 
 }  // namespace editor

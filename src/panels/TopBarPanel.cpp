@@ -21,8 +21,6 @@ namespace cec {
 namespace editor {
 
 TopBarPanel::TopBarPanel(EditorContext& ctx) : ctx_(ctx) {
-    lang_index_ = currentLanguageIndex();
-    theme_index_ = theme::currentIndex();
     title_label_ = static_cast<core::UiLabel*>(addChild(std::make_unique<core::UiLabel>("", 19, true)));
     subtitle_label_ = static_cast<core::UiLabel*>(addChild(std::make_unique<core::UiLabel>("", 12)));
 
@@ -51,11 +49,6 @@ TopBarPanel::TopBarPanel(EditorContext& ctx) : ctx_(ctx) {
         if (index == 0) ctx_.project_workflow.packageProject();
         else if (index == 1) ctx_.project_workflow.reloadProjectResources();
     });
-
-    lang_dropdown_ =
-        static_cast<core::UiDropdown*>(addChild(std::make_unique<core::UiDropdown>(&lang_index_)));
-    theme_dropdown_ =
-        static_cast<core::UiDropdown*>(addChild(std::make_unique<core::UiDropdown>(&theme_index_)));
 
     gear_btn_ = static_cast<core::UiIconButton*>(addChild(std::make_unique<core::UiIconButton>(
         [this](core::Ui& ui, int gcx, int gcy, int /*gw*/, int /*gh*/) {
@@ -108,18 +101,6 @@ TopBarPanel::TopBarPanel(EditorContext& ctx) : ctx_(ctx) {
 }
 
 void TopBarPanel::drawSelf(core::Ui& ui) {
-    // 下拉框只改索引，真正的语言/主题切换在这里统一完成。
-    const int lang_count_all = languageCount();
-    if (lang_index_ < 0 || lang_index_ >= lang_count_all) {
-        lang_index_ = currentLanguageIndex();
-    } else {
-        const Lang target = languageId(lang_index_);
-        if (target != language()) {
-            setLanguage(target);
-            ctx_.preferences.applyLanguage();
-        }
-    }
-    if (theme_index_ != theme::currentIndex()) theme::setIndex(theme_index_);
     const int w = ctx_.layout.top_bar_.w;
     ui.fill(0, 0, w, ctx_.layout.top_bar_.h, theme::palette().bar_bg);
     ui.fill(0, ctx_.layout.top_bar_.h - 1, w, 1, theme::palette().panel_border);
@@ -195,33 +176,7 @@ void TopBarPanel::drawSelf(core::Ui& ui) {
     package_menu_->setLabel(tr(Str::MenuPackage));
     package_menu_->setItems(package_menu_items_, nullptr, 2);
 
-    const int lang_count = languageCount();
-    if (static_cast<int>(lang_items_.size()) != lang_count) {
-        lang_items_.clear();
-        lang_items_.reserve(static_cast<size_t>(std::max(0, lang_count)));
-        for (int i = 0; i < lang_count; ++i) lang_items_.push_back(languageName(i));
-    }
     int bx = w - 16;
-    int lang_w = 88;
-    for (const char* label : lang_items_) {
-        lang_w = std::max(lang_w, ui.textWidth(label, 12) + 32);
-    }
-    if (lang_index_ < 0 || lang_index_ >= lang_count) lang_index_ = currentLanguageIndex();
-    bx -= lang_w;
-    lang_dropdown_->setBounds(bx, 10, lang_w, 26);
-    lang_dropdown_->setRawItems(lang_items_.data(), lang_count);
-    lang_dropdown_->setSelected(&lang_index_);
-    bx -= 8;
-
-    theme_items_.resize(static_cast<size_t>(theme::count()));
-    for (int i = 0; i < theme::count(); ++i) theme_items_[static_cast<size_t>(i)] = theme::name(i);
-    int theme_w = 88;
-    bx -= theme_w;
-    theme_dropdown_->setBounds(bx, 10, theme_w, 26);
-    theme_dropdown_->setRawItems(theme_items_.data(), static_cast<int>(theme_items_.size()));
-    theme_dropdown_->setSelected(&theme_index_);
-    bx -= 8;
-
     const int gear_w = 32;
     const int gear_h = 26;
     bx -= gear_w;

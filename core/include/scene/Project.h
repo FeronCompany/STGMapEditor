@@ -52,6 +52,12 @@ public:
     int activeMap() const { return active_map_; }
     void setActiveMap(int index);
 
+    // 编辑器工作台打开过的页签标识与焦点页签标识（随项目文件保存）。
+    const std::vector<std::string>& openedTabs() const { return opened_tabs_; }
+    std::vector<std::string>& openedTabs() { return opened_tabs_; }
+    const std::string& focusedTab() const { return focused_tab_; }
+    void setFocusedTab(const std::string& tab_id) { focused_tab_ = tab_id; }
+
     int addMap(const std::string& name, const std::string& scene_text);
     void removeMap(int index);
     bool hasMapName(const std::string& name, int ignore_index = -1) const;
@@ -74,6 +80,8 @@ private:
     std::string default_map_;
     std::string runtime_module_;
     AxisMode axis_mode_ = AxisMode::ZUp;
+    std::vector<std::string> opened_tabs_;
+    std::string focused_tab_;
     std::vector<ProjectMap> maps_;
     // 已被删除地图遗留的资源文件路径，保存阶段统一清理。
     std::vector<std::string> removed_paths_;
