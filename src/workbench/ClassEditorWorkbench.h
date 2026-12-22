@@ -45,6 +45,8 @@ public:
     void setClassEditorCameraSpeed(float speed) { class_editor_camera_speed_ = speed; }
     // 将类模板与覆盖参数持久化到项目（无当前类模板时为空操作）。
     void persistData() { persistClassData(); }
+    void onActivated() override;
+    void onDeactivated() override;
     // 按窗口尺寸计算工作台内部区域：标题条、组件视图、基本参数面板、预览视口与组件参数面板。
     void layoutWorkbench(int width, int height) override;
     // 处理类编辑器输入：返回主工作台快捷键、预览视口相机的旋转/平移/缩放。

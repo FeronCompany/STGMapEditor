@@ -1,5 +1,27 @@
 #include "app/EditorApp.h"
 
+#include "editor/DockState.h"
+#include "editor/EditorDiagnostics.h"
+#include "editor/EditorDocument.h"
+#include "editor/EditorHistory.h"
+#include "editor/EditorInputRouter.h"
+#include "editor/EditorPreferences.h"
+#include "editor/EditorSession.h"
+#include "editor/EditorStatus.h"
+#include "editor/EditorViewState.h"
+#include "editor/InteractionController.h"
+#include "editor/MaterialService.h"
+#include "editor/PlacementController.h"
+#include "editor/ProjectWorkflow.h"
+#include "editor/ScenePicker.h"
+#include "editor/SelectionState.h"
+#include "editor/SunSkyController.h"
+#include "editor/ToolState.h"
+#include "editor/ViewportGizmoOverlay.h"
+#include "editor/ViewportOverlayRenderer.h"
+#include "workbench/DialogRouter.h"
+#include "workbench/WorkbenchHost.h"
+
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
@@ -53,40 +75,64 @@ double averageMs(const std::vector<float>& samples) {
 }  // namespace detail_editorapp
 using namespace detail_editorapp;
 
-int EditorApp::init(const AppOptions& options) {
-    options_ = options;
-    core::Logger::instance().setLogFile("stg_editor_log.txt");
+EditorApp::EditorApp()
+    : document_(std::make_unique<EditorDocument>()),
+      project_workflow_(std::make_unique<ProjectWorkflow>()),
+      materials_(std::make_unique<MaterialService>()),
+      history_(std::make_unique<EditorHistory>()),
+      preferences_(std::make_unique<EditorPreferences>()),
+      status_(std::make_unique<EditorStatus>()),
+      selection_(std::make_unique<SelectionState>()),
+      tool_(std::make_unique<ToolState>()),
+      placement_(std::make_unique<PlacementController>()),
+      view_(std::make_unique<EditorViewState>()),
+      sun_sky_(std::make_unique<SunSkyController>()),
+      interaction_(std::make_unique<InteractionController>()),
+      dock_(std::make_unique<DockState>()),
+      session_(std::make_unique<EditorSession>()),
+      picker_(std::make_unique<ScenePicker>()),
+      gizmo_(std::make_unique<ViewportGizmoOverlay>()),
+      overlay_(std::make_unique<ViewportOverlayRenderer>()),
+      diagnostics_(std::make_unique<EditorDiagnostics>()),
+      workbench_host_(std::make_unique<WorkbenchHost>()),
+      dialog_router_(std::make_unique<DialogRouter>()) {}
 
+EditorApp::~EditorApp() = default;
+
+void EditorApp::bindServices() {
     context_ = std::make_unique<EditorContext>(
-        options_, ui_, input_, window_, frame_, rasterizer_, layout_, stats_, document_, materials_, history_,
-        preferences_, status_, selection_, tool_, placement_, view_, sun_sky_, interaction_, dock_, session_,
-        viewport_, workbench_host_, dialog_router_);
-    document_.bindContext(*context_);
-    materials_.bindContext(*context_);
-    history_.bindContext(*context_);
-    preferences_.bindContext(*context_);
-    sun_sky_.bindContext(*context_);
-    interaction_.bindContext(*context_);
-    session_.bindContext(*context_);
-    viewport_.bindContext(*context_);
-    workbench_host_.bindContext(*context_);
-    dialog_router_.bindContext(*context_);
+        options_, ui_, input_, window_, frame_, rasterizer_, layout_, stats_, *document_, *project_workflow_, *materials_,
+        *history_, *preferences_, *status_, *selection_, *tool_, *placement_, *view_, *sun_sky_, *interaction_, *dock_,
+        *session_, *picker_, *gizmo_, *overlay_, *diagnostics_, *workbench_host_, *workbench_host_, *dialog_router_);
+    document_->bindContext(*context_);
+    project_workflow_->bindContext(*context_);
+    materials_->bindContext(*context_);
+    history_->bindContext(*context_);
+    preferences_->bindContext(*context_);
+    sun_sky_->bindContext(*context_);
+    interaction_->bindContext(*context_);
+    session_->bindContext(*context_);
+    picker_->bindContext(*context_);
+    gizmo_->bindContext(*context_);
+    overlay_->bindContext(*context_);
+    diagnostics_->bindContext(*context_);
+    workbench_host_->bindContext(*context_);
+    dialog_router_->bindContext(*context_);
     input_router_ = std::make_unique<EditorInputRouter>(*context_);
-
-    session_.setupScriptBindings();
-
+    session_->setupScriptBindings();
+}
+void EditorApp::applyLoadedPreferences() {
     interactive_mode_ = options_.screenshot_path.empty() && !options_.hidden && options_.bench_seconds <= 0.0f;
-    if (interactive_mode_ && !options_.packaged) preferences_.loadSettings();
-    const auto& loaded = preferences_.settings_;
+    if (interactive_mode_ && !options_.packaged) preferences_->loadSettings();
+    const auto& loaded = preferences_->settings_;
     if (interactive_mode_ && loaded.loaded) {
         if (!options_.width_explicit && loaded.window_width >= 640) options_.width = loaded.window_width;
         if (!options_.height_explicit && loaded.window_height >= 480) options_.height = loaded.window_height;
         if (std::isfinite(loaded.screen_log_lifetime)) {
-            session_.screen_log_lifetime_ = std::clamp(loaded.screen_log_lifetime, 0.5f, 30.0f);
+            session_->screen_log_lifetime_ = std::clamp(loaded.screen_log_lifetime, 0.5f, 30.0f);
         }
-        for (int i = 0; i < 4; ++i) session_.screen_log_colors_[i] = loaded.screen_log_colors[i];
+        for (int i = 0; i < 4; ++i) session_->screen_log_colors_[i] = loaded.screen_log_colors[i];
     }
-
     reload();
     const Lang system_lang = detectSystemLanguage();
     Lang start_lang = options_.lang_explicit ? parseLanguage(options_.lang, system_lang) : system_lang;
@@ -99,56 +145,64 @@ int EditorApp::init(const AppOptions& options) {
         const int theme_idx = theme::findById(loaded.theme_id);
         if (theme_idx >= 0) theme::setIndex(theme_idx);
     }
-    status_.status_ = tr(Str::StatusReady);
+    status_->status_ = tr(Str::StatusReady);
+    preferences_->window_normal_width_ = options_.width;
+    preferences_->window_normal_height_ = options_.height;
+}
 
-    preferences_.window_normal_width_ = options_.width;
-    preferences_.window_normal_height_ = options_.height;
+int EditorApp::initWindowAndUi() {
     if (window_.init(tr(Str::AppTitle), options_.width, options_.height) != 0) {
         LOG_FILE_ERROR("failed to create editor window");
         return -1;
     }
+    const auto& loaded = preferences_->settings_;
     if (options_.hidden) {
         ShowWindow(static_cast<HWND>(window_.handle()), SW_HIDE);
     } else if (interactive_mode_ && loaded.loaded && loaded.maximized) {
-        preferences_.window_maximized_ = true;
+        preferences_->window_maximized_ = true;
         ShowWindow(static_cast<HWND>(window_.handle()), SW_MAXIMIZE);
     }
-
     window_.setVSync(options_.bench_seconds <= 0.0f);
-
     ui_.init();
     ui_.setColorPickerRandomLabel(pick("随机取色", "Random color"));
     buildUiTree();
-
     if (!options_.ui_gdi && options_.screenshot_path.empty() && window_.backbufferView() &&
         ui_renderer_.init(window_.d3dDevice(), window_.d3dContext())) {
         ui_.setGpuRenderer(&ui_renderer_);
         window_.setUiOverlay(&ui_renderer_);
     }
+    return 0;
+}
 
-    if (document_.world_.init(128, 128, 4.0f) != 0) return -1;
-    document_.world_.setActorFactory([this](const std::string& type_key) {
-        return document_.createActorForClass(type_key);
+int EditorApp::initWorldAndProject() {
+    if (document_->world_.init(128, 128, 4.0f) != 0) return -1;
+    document_->world_.setActorFactory([this](const std::string& type_key) {
+        return document_->createActorForClass(type_key);
     });
-    document_.world_.buildDemoScene(options.seed);
-    document_.initDefaultProject();
+    document_->world_.buildDemoScene(options_.seed);
+    document_->initDefaultProject();
+    const auto& loaded = preferences_->settings_;
     if (interactive_mode_ && loaded.loaded && !loaded.last_project.empty()) {
-        if (document_.loadProjectFromFile(loaded.last_project, loaded.last_map)) {
+        if (project_workflow_->loadProjectFromFile(loaded.last_project, loaded.last_map)) {
             LOG_FILE_INFO("auto-loaded last project {} (map {})", loaded.last_project, loaded.last_map);
         } else {
             LOG_FILE_WARN("failed to auto-load last project {}", loaded.last_project);
         }
     }
     if (!options_.project_path.empty()) {
-        if (document_.loadProjectFromFile(options_.project_path)) {
+        if (project_workflow_->loadProjectFromFile(options_.project_path)) {
             LOG_FILE_INFO("loaded project from command line: {}", options_.project_path);
         } else {
             LOG_FILE_WARN("failed to load project from command line: {}", options_.project_path);
         }
     }
-    materials_.reloadMaterials();
+    materials_->reloadMaterials();
+    return 0;
+}
 
-    core::OrbitCamera& camera = view_.camera_;
+void EditorApp::initCameraState() {
+    const auto& loaded = preferences_->settings_;
+    core::OrbitCamera& camera = view_->camera_;
     camera.focus(core::Vec3(0.0f, 20.0f, 0.0f), 305.0f);
     camera.yaw = -2.35f;
     camera.pitch = 0.34f;
@@ -167,82 +221,97 @@ int EditorApp::init(const AppOptions& options) {
     }
     if (options_.camera_pitch >= 0.0f) camera.pitch = options_.camera_pitch;
     if (interactive_mode_ && loaded.loaded && std::isfinite(loaded.camera_speed)) {
-        view_.camera_move_speed_ = std::clamp(loaded.camera_speed, 0.1f, 50.0f);
+        view_->camera_move_speed_ = std::clamp(loaded.camera_speed, 0.1f, 50.0f);
     }
     if (interactive_mode_ && loaded.loaded && std::isfinite(loaded.class_editor_camera_speed)) {
-        workbench_host_.setClassEditorCameraSpeed(std::clamp(loaded.class_editor_camera_speed, 0.1f, 50.0f));
+        workbench_host_->setClassEditorCameraSpeed(std::clamp(loaded.class_editor_camera_speed, 0.1f, 50.0f));
     }
+}
 
-    sun_sky_.syncSunAngles();
-    sun_sky_.sun_last_state_ = document_.world_.sun();
-    sun_sky_.sun_change_active_ = false;
-    sun_sky_.sky_last_state_ = document_.world_.sky();
-    sun_sky_.sky_change_active_ = false;
-
-    const auto& regions = document_.world_.regions().regions();
-    tool_.active_region_id_ = regions.size() > 1 ? regions[1].id : 0;
+void EditorApp::initToolAndDockState() {
+    const auto& loaded = preferences_->settings_;
+    sun_sky_->syncSunAngles();
+    sun_sky_->sun_last_state_ = document_->world_.sun();
+    sun_sky_->sun_change_active_ = false;
+    sun_sky_->sky_last_state_ = document_->world_.sky();
+    sun_sky_->sky_change_active_ = false;
+    const auto& regions = document_->world_.regions().regions();
+    tool_->active_region_id_ = regions.size() > 1 ? regions[1].id : 0;
     int initial_tool = options_.tool;
     if (!options_.tool_explicit && interactive_mode_ && loaded.loaded && loaded.has_tool) {
         initial_tool = loaded.tool;
     }
     initial_tool = initial_tool < 0 ? 0 : (initial_tool > 2 ? 2 : initial_tool);
-    tool_.tool_ = static_cast<ToolMode>(initial_tool);
-    dock_.active_dock_panel_ = static_cast<int>(tool_.tool_);
+    tool_->tool_ = static_cast<ToolMode>(initial_tool);
+    dock_->active_dock_panel_ = static_cast<int>(tool_->tool_);
     if (interactive_mode_ && loaded.loaded) {
-        tool_.object_category_ = static_cast<ObjectCategory>(std::clamp(loaded.object_category, 0, 2));
-        view_.show_regions_ = loaded.show_regions;
-        view_.show_contours_ = loaded.show_contours;
-        view_.show_light_gizmos_ = loaded.show_light_gizmos;
-        view_.show_colliders_ = loaded.show_colliders;
-        view_.show_object_outlines_ = loaded.show_object_outlines;
-        dock_.dock_open_[static_cast<int>(ToolMode::Terrain)] = loaded.dock_terrain;
-        dock_.dock_open_[static_cast<int>(ToolMode::Region)] = loaded.dock_region;
-        dock_.dock_open_[static_cast<int>(ToolMode::Object)] = loaded.dock_object;
-        dock_.dock_open_[3] = loaded.param_panel_open;
-        dock_.dock_open_[4] = loaded.dock_material_browser;
-        dock_.left_panel_width_ = std::max(272, loaded.left_panel_width);
-        dock_.right_panel_collapsed_ = loaded.right_panel_collapsed;
+        tool_->object_category_ = static_cast<ObjectCategory>(std::clamp(loaded.object_category, 0, 2));
+        view_->show_regions_ = loaded.show_regions;
+        view_->show_contours_ = loaded.show_contours;
+        view_->show_light_gizmos_ = loaded.show_light_gizmos;
+        view_->show_colliders_ = loaded.show_colliders;
+        view_->show_object_outlines_ = loaded.show_object_outlines;
+        dock_->dock_open_[static_cast<int>(ToolMode::Terrain)] = loaded.dock_terrain;
+        dock_->dock_open_[static_cast<int>(ToolMode::Region)] = loaded.dock_region;
+        dock_->dock_open_[static_cast<int>(ToolMode::Object)] = loaded.dock_object;
+        dock_->dock_open_[3] = loaded.param_panel_open;
+        dock_->dock_open_[4] = loaded.dock_material_browser;
+        dock_->left_panel_width_ = std::max(272, loaded.left_panel_width);
+        dock_->right_panel_collapsed_ = loaded.right_panel_collapsed;
     }
     if (options_.tool_explicit) {
-        dock_.dock_open_[static_cast<int>(tool_.tool_)] = true;
+        dock_->dock_open_[static_cast<int>(tool_->tool_)] = true;
     } else {
-        dock_.normalizeDockPanels();
+        dock_->normalizeDockPanels();
     }
     if (options_.object_category >= 0) {
-        tool_.object_category_ = static_cast<ObjectCategory>(std::clamp(options_.object_category, 0, 2));
+        tool_->object_category_ = static_cast<ObjectCategory>(std::clamp(options_.object_category, 0, 2));
     }
+}
 
+void EditorApp::initLayoutAndStartupModes() {
     layout();
     frame_.resize(std::max(1, layout_.canvas_.w), std::max(1, layout_.canvas_.h));
-    view_.camera_.setViewport(std::max(1, layout_.canvas_.w), std::max(1, layout_.canvas_.h));
+    view_->camera_.setViewport(std::max(1, layout_.canvas_.w), std::max(1, layout_.canvas_.h));
     if (options_.class_editor) {
-        const std::vector<std::shared_ptr<core::Actor>>& actors = document_.world_.actors();
+        const std::vector<std::shared_ptr<core::Actor>>& actors = document_->world_.actors();
         if (!actors.empty() && actors[0]) {
-            selection_.selected_object_id_ = actors[0]->id();
-            workbench_host_.openClassEditorForActor(*actors[0]);
+            selection_->selected_object_id_ = actors[0]->id();
+            workbench_host_->openClassEditorForActor(*actors[0]);
         }
     }
     if (options_.material_editor) {
         LOG_FILE_INFO("opening material editor (QA mode), builtins={} project={}",
-                      materials_.materials_.builtinMaterials().size(),
-                      materials_.materials_.projectMaterials().size());
+                      materials_->materials_.builtinMaterials().size(),
+                      materials_->materials_.projectMaterials().size());
         std::string material_id = "builtin:pbr";
-        const std::vector<const core::MaterialAsset*> project_materials = materials_.materials_.projectMaterials();
+        const std::vector<const core::MaterialAsset*> project_materials = materials_->materials_.projectMaterials();
         if (!project_materials.empty() && project_materials[0]) material_id = project_materials[0]->id;
-        workbench_host_.openMaterialEditor(material_id);
+        workbench_host_->openMaterialEditor(material_id);
     }
-    if (options_.create_class_dialog) dialog_router_.openCreateClass();
-
+    if (options_.create_class_dialog) dialog_router_->openCreateClass();
     LOG_FILE_INFO("editor ready ({}x{})", options_.width, options_.height);
+}
+
+int EditorApp::init(const AppOptions& options) {
+    options_ = options;
+    core::Logger::instance().setLogFile("stg_editor_log.txt");
+    bindServices();
+    applyLoadedPreferences();
+    if (initWindowAndUi() != 0) return -1;
+    if (initWorldAndProject() != 0) return -1;
+    initCameraState();
+    initToolAndDockState();
+    initLayoutAndStartupModes();
     return 0;
 }
 
 int EditorApp::destroy() {
-    workbench_host_.persistWorkbenchDataBeforeSave();
-    if (interactive_mode_ && !options_.packaged) preferences_.saveSettings();
-    status_.cancelStatusTimer();
-    session_.endRunSession();
-    session_.clearScreenLogs();
+    workbench_host_->persistWorkbenchDataBeforeSave();
+    if (interactive_mode_ && !options_.packaged) preferences_->saveSettings();
+    status_->cancelStatusTimer();
+    session_->endRunSession();
+    session_->clearScreenLogs();
     ui_.setGpuRenderer(nullptr);
     window_.setUiOverlay(nullptr);
     ui_renderer_.shutdown();
@@ -250,154 +319,177 @@ int EditorApp::destroy() {
     ui_background_.reset();
     ui_popups_.reset();
     ui_modal_.reset();
-    document_.world_.destroy();
+    document_->world_.destroy();
     window_.destroy();
     return 0;
+}
+
+void EditorApp::throttleToFrameLimit() {
+    const auto graphics = preferences_->effectiveGraphics();
+    window_.setVSync(graphics.vsync);
+    if (graphics.fps_limit != previous_limit_) {
+        next_frame_ = std::chrono::steady_clock::now();
+        previous_limit_ = graphics.fps_limit;
+    }
+    if (graphics.fps_limit <= 0) return;
+    const double target_frame_ms = 1000.0 / graphics.fps_limit;
+    const auto now = std::chrono::steady_clock::now();
+    if (next_frame_ > now) {
+        const double remain_ms =
+            static_cast<double>(std::chrono::duration_cast<std::chrono::microseconds>(next_frame_ - now).count()) /
+            1000.0;
+        if (remain_ms > 2.0) Sleep(static_cast<DWORD>(remain_ms - 1.5));
+        while (std::chrono::steady_clock::now() < next_frame_) std::this_thread::yield();
+    } else if (now - next_frame_ > std::chrono::milliseconds(100)) {
+        next_frame_ = now;
+    }
+    next_frame_ += std::chrono::microseconds(static_cast<long long>(target_frame_ms * 1000.0));
+}
+
+bool EditorApp::stepFrame(bool screenshot_mode, bool bench_mode) {
+    frame_start_ = std::chrono::steady_clock::now();
+    if (!window_.pump(&input_)) return false;
+    core::Timer::instance().pump();
+    if (ui_.usingGpu() && !window_.backbufferView()) {
+        ui_.setGpuRenderer(nullptr);
+        window_.setUiOverlay(nullptr);
+        ui_renderer_.shutdown();
+    }
+    const float frame_dt = core::clampf(input_.delta_time, 0.0f, 0.1f);
+    updateWorldAndSession(frame_dt);
+    updateWindowState();
+    layoutViewportFrame();
+    auto t_stage = std::chrono::steady_clock::now();
+    handleInput();
+    updateCursor();
+    renderActiveViewport();
+    const bool rendered_direct = workbench_host_->activeWorkbench() == WorkbenchKind::Main && view_->render_result_.direct;
+    if (bench_mode) bench_ms_render_.push_back(static_cast<float>(elapsedMs(t_stage)));
+    drawFrame(bench_mode);
+    presentFrame(rendered_direct, bench_mode);
+    updateFrameStats();
+    if (screenshot_mode) {
+        diagnostics_->exportScreenshot(options_.screenshot_path);
+        return false;
+    }
+    return true;
+}
+
+void EditorApp::updateWorldAndSession(float frame_dt) {
+    if (session_->run_mode_ != RunMode::None) document_->world_.update(frame_dt);
+    if (document_->world_.probes.baking) document_->world_.probes.advance(document_->world_, 2);
+    if (session_->run_mode_ == RunMode::Play) session_->updatePlayWindow();
+}
+
+void EditorApp::updateWindowState() {
+    if (!interactive_mode_) return;
+    HWND hwnd = static_cast<HWND>(window_.handle());
+    if (!hwnd) return;
+    preferences_->window_maximized_ = IsZoomed(hwnd) != 0;
+    if (!preferences_->window_maximized_) {
+        preferences_->window_normal_width_ = std::max(640, window_.width());
+        preferences_->window_normal_height_ = std::max(480, window_.height());
+    }
+}
+
+void EditorApp::layoutViewportFrame() {
+    layout();
+    if (workbench_host_->activeWorkbench() != WorkbenchKind::Main) return;
+    const int cw = std::max(1, layout_.canvas_.w);
+    const int ch = std::max(1, layout_.canvas_.h);
+    if (frame_.width != cw || frame_.height != ch) frame_.resize(cw, ch);
+    view_->camera_.setViewport(cw, ch);
+}
+
+void EditorApp::updateCursor() {
+    const WorkbenchKind active_kind = workbench_host_->activeWorkbench();
+    const bool resize_cursor =
+        active_kind == WorkbenchKind::Main && (dock_->resizing_left_panel_ || dock_->left_panel_resize_hover_);
+    const bool splitter_cursor = active_kind == WorkbenchKind::MaterialEditor && workbench_host_->splitterHot();
+    window_.setCursorKind(resize_cursor || splitter_cursor ? core::CursorKind::SizeWE : core::CursorKind::Arrow);
+}
+
+void EditorApp::renderActiveViewport() {
+    if (!workbench_host_->renderActiveWorkbenchViewport()) overlay_->renderScene();
+}
+
+void EditorApp::drawFrame(bool bench_mode) {
+    auto t_stage = std::chrono::steady_clock::now();
+    ui_.setStyle(&theme::palette());
+    ui_.beginFrame(window_.surface(), window_.width(), window_.height(), input_, window_.deviceContext());
+    drawUi();
+    ui_.endFrame();
+    if (bench_mode) bench_ms_ui_.push_back(static_cast<float>(elapsedMs(t_stage)));
+}
+
+void EditorApp::presentFrame(bool rendered_direct, bool bench_mode) {
+    auto t_stage = std::chrono::steady_clock::now();
+    view_->render_ms_ = static_cast<float>(elapsedMs(frame_start_));
+    const bool presented = window_.present(rendered_direct, !view_->pending_screenshot_.empty());
+    if (!view_->pending_screenshot_.empty()) {
+        if (presented) diagnostics_->exportScreenshot(view_->pending_screenshot_);
+        else LOG_FILE_ERROR("Screenshot capture failed");
+        view_->pending_screenshot_.clear();
+    }
+    if (bench_mode) bench_ms_present_.push_back(static_cast<float>(elapsedMs(t_stage)));
+}
+
+void EditorApp::updateFrameStats() {
+    auto frame_end = std::chrono::steady_clock::now();
+    stats_.last_frame_ms_ =
+        static_cast<float>(std::chrono::duration_cast<std::chrono::microseconds>(frame_end - frame_start_).count()) /
+        1000.0f;
+    stats_.fps_accum_ += input_.delta_time;
+    if (ui_.usingGpu() && ui_renderer_.presentCount() == 0 && frames_drawn_ > 30) {
+        ui_.setGpuRenderer(nullptr);
+        window_.setUiOverlay(nullptr);
+        LOG_FILE_INFO("GPU UI produced no frames; falling back to GDI UI");
+    }
+    ++frames_drawn_;
+    ++stats_.fps_frames_;
+    if (stats_.fps_accum_ >= 0.5f) {
+        stats_.fps_ = static_cast<float>(stats_.fps_frames_) / stats_.fps_accum_;
+        stats_.fps_accum_ = 0.0f;
+        stats_.fps_frames_ = 0;
+    }
+}
+
+bool EditorApp::reportBenchIfDone() {
+    bench_samples_.push_back(stats_.last_frame_ms_ + 1e-4f);
+    const double elapsed =
+        std::chrono::duration<double>(std::chrono::steady_clock::now() - bench_start_).count();
+    if (elapsed < options_.bench_seconds) return false;
+    std::sort(bench_samples_.begin(), bench_samples_.end());
+    const size_t n = bench_samples_.size();
+    float sum = 0.0f;
+    for (float v : bench_samples_) sum += v;
+    const float avg = n ? sum / static_cast<float>(n) : 0.0f;
+    const float p50 = n ? bench_samples_[n / 2] : 0.0f;
+    const float p95 = n ? bench_samples_[static_cast<size_t>(n * 95 / 100)] : 0.0f;
+    const float worst = n ? bench_samples_.back() : 0.0f;
+    std::printf("[bench] frames=%zu avg=%.2fms p50=%.2f p95=%.2f max=%.2f fps=%.1f\n", n,
+                static_cast<double>(avg), static_cast<double>(p50), static_cast<double>(p95),
+                static_cast<double>(worst), static_cast<double>(1000.0f / std::max(0.001f, avg)));
+    std::printf("[bench] stage: scene=%.2fms ui=%.2fms present=%.2fms\n", averageMs(bench_ms_render_),
+                averageMs(bench_ms_ui_), averageMs(bench_ms_present_));
+    LOG_FILE_INFO("bench: frames={} avg={}ms p50={} p95={} max={} scene={}ms ui={}ms present={}ms", n, avg, p50, p95,
+                  worst, averageMs(bench_ms_render_), averageMs(bench_ms_ui_), averageMs(bench_ms_present_));
+    return true;
 }
 
 int EditorApp::run() {
     const bool screenshot_mode = !options_.screenshot_path.empty();
     const bool bench_mode = options_.bench_seconds > 0.0f;
-    auto next_frame = std::chrono::steady_clock::now();
-    int previous_limit = -1;
-    std::vector<float> bench_samples;
-    auto bench_start = std::chrono::steady_clock::now();
-    if (bench_mode) bench_samples.reserve(4096);
-
+    next_frame_ = std::chrono::steady_clock::now();
+    previous_limit_ = -1;
+    bench_start_ = std::chrono::steady_clock::now();
+    bench_samples_.clear();
+    if (bench_mode) bench_samples_.reserve(4096);
     while (true) {
-        const auto graphics = preferences_.effectiveGraphics();
-        window_.setVSync(graphics.vsync);
-        if (graphics.fps_limit != previous_limit) {
-            next_frame = std::chrono::steady_clock::now();
-            previous_limit = graphics.fps_limit;
-        }
-        if (graphics.fps_limit > 0) {
-            const double target_frame_ms = 1000.0 / graphics.fps_limit;
-            const auto now = std::chrono::steady_clock::now();
-            if (next_frame > now) {
-                const double remain_ms =
-                    static_cast<double>(
-                        std::chrono::duration_cast<std::chrono::microseconds>(next_frame - now).count()) /
-                    1000.0;
-                if (remain_ms > 2.0) {
-                    Sleep(static_cast<DWORD>(remain_ms - 1.5));
-                }
-                while (std::chrono::steady_clock::now() < next_frame) std::this_thread::yield();
-            } else if (now - next_frame > std::chrono::milliseconds(100)) {
-                next_frame = now;
-            }
-            next_frame += std::chrono::microseconds(static_cast<long long>(target_frame_ms * 1000.0));
-        }
-        auto frame_start = std::chrono::steady_clock::now();
-        if (!window_.pump(&input_)) break;
-        core::Timer::instance().pump();
-        if (ui_.usingGpu() && !window_.backbufferView()) {
-            ui_.setGpuRenderer(nullptr);
-            window_.setUiOverlay(nullptr);
-            ui_renderer_.shutdown();
-        }
-        const float frame_dt = core::clampf(input_.delta_time, 0.0f, 0.1f);
-        if (session_.run_mode_ != RunMode::None) document_.world_.update(frame_dt);
-        if (document_.world_.probes.baking) document_.world_.probes.advance(document_.world_, 2);
-        if (session_.run_mode_ == RunMode::Play) session_.updatePlayWindow();
-
-        if (interactive_mode_) {
-            HWND hwnd = static_cast<HWND>(window_.handle());
-            if (hwnd) {
-                preferences_.window_maximized_ = IsZoomed(hwnd) != 0;
-                if (!preferences_.window_maximized_) {
-                    preferences_.window_normal_width_ = std::max(640, window_.width());
-                    preferences_.window_normal_height_ = std::max(480, window_.height());
-                }
-            }
-        }
-
-        layout();
-        const WorkbenchKind active_kind = workbench_host_.activeWorkbench();
-        if (active_kind == WorkbenchKind::Main) {
-            int cw = std::max(1, layout_.canvas_.w);
-            int ch = std::max(1, layout_.canvas_.h);
-            if (frame_.width != cw || frame_.height != ch) frame_.resize(cw, ch);
-            view_.camera_.setViewport(cw, ch);
-        }
-
-        auto t_stage = std::chrono::steady_clock::now();
-        handleInput();
-        const bool resize_cursor =
-            active_kind == WorkbenchKind::Main && (dock_.resizing_left_panel_ || dock_.left_panel_resize_hover_);
-        const bool splitter_cursor = active_kind == WorkbenchKind::MaterialEditor && workbench_host_.splitterHot();
-        window_.setCursorKind(resize_cursor || splitter_cursor ? core::CursorKind::SizeWE : core::CursorKind::Arrow);
-        if (!workbench_host_.renderActiveWorkbenchViewport()) {
-            viewport_.renderScene();
-        }
-        const bool rendered_direct = active_kind == WorkbenchKind::Main && view_.render_result_.direct;
-        if (bench_mode) bench_ms_render_.push_back(static_cast<float>(elapsedMs(t_stage)));
-
-        t_stage = std::chrono::steady_clock::now();
-        ui_.setStyle(&theme::palette());
-        ui_.beginFrame(window_.surface(), window_.width(), window_.height(), input_, window_.deviceContext());
-        drawUi();
-        ui_.endFrame();
-        if (bench_mode) bench_ms_ui_.push_back(static_cast<float>(elapsedMs(t_stage)));
-
-        t_stage = std::chrono::steady_clock::now();
-        view_.render_ms_ = static_cast<float>(elapsedMs(frame_start));
-        const bool presented = window_.present(rendered_direct, !view_.pending_screenshot_.empty());
-        if (!view_.pending_screenshot_.empty()) {
-            if (presented) viewport_.exportScreenshot(view_.pending_screenshot_);
-            else LOG_FILE_ERROR("Screenshot capture failed");
-            view_.pending_screenshot_.clear();
-        }
-        if (bench_mode) bench_ms_present_.push_back(static_cast<float>(elapsedMs(t_stage)));
-
-        auto frame_end = std::chrono::steady_clock::now();
-        stats_.last_frame_ms_ =
-            static_cast<float>(std::chrono::duration_cast<std::chrono::microseconds>(frame_end - frame_start).count()) /
-            1000.0f;
-        const float last_frame_ms = stats_.last_frame_ms_;
-
-        stats_.fps_accum_ += input_.delta_time;
-        if (ui_.usingGpu() && ui_renderer_.presentCount() == 0 && frames_drawn_ > 30) {
-            ui_.setGpuRenderer(nullptr);
-            window_.setUiOverlay(nullptr);
-            LOG_FILE_INFO("GPU UI produced no frames; falling back to GDI UI");
-        }
-        ++frames_drawn_;
-        ++stats_.fps_frames_;
-        if (stats_.fps_accum_ >= 0.5f) {
-            stats_.fps_ = static_cast<float>(stats_.fps_frames_) / stats_.fps_accum_;
-            stats_.fps_accum_ = 0.0f;
-            stats_.fps_frames_ = 0;
-        }
-
-        if (screenshot_mode) {
-            viewport_.exportScreenshot(options_.screenshot_path);
-            break;
-        }
-
+        throttleToFrameLimit();
+        if (!stepFrame(screenshot_mode, bench_mode)) break;
         if (bench_mode) {
-            bench_samples.push_back(last_frame_ms + 1e-4f);
-            double elapsed =
-                std::chrono::duration<double>(std::chrono::steady_clock::now() - bench_start).count();
-            if (elapsed >= options_.bench_seconds) {
-                std::sort(bench_samples.begin(), bench_samples.end());
-                size_t n = bench_samples.size();
-                float sum = 0.0f;
-                for (float v : bench_samples) sum += v;
-                float avg = n ? sum / static_cast<float>(n) : 0.0f;
-                float p50 = n ? bench_samples[n / 2] : 0.0f;
-                float p95 = n ? bench_samples[static_cast<size_t>(n * 95 / 100)] : 0.0f;
-                float worst = n ? bench_samples.back() : 0.0f;
-                std::printf("[bench] frames=%zu avg=%.2fms p50=%.2f p95=%.2f max=%.2f fps=%.1f\n", n,
-                            static_cast<double>(avg), static_cast<double>(p50), static_cast<double>(p95),
-                            static_cast<double>(worst), static_cast<double>(1000.0f / std::max(0.001f, avg)));
-                std::printf("[bench] stage: scene=%.2fms ui=%.2fms present=%.2fms\n", averageMs(bench_ms_render_),
-                            averageMs(bench_ms_ui_), averageMs(bench_ms_present_));
-                LOG_FILE_INFO("bench: frames={} avg={}ms p50={} p95={} max={} scene={}ms ui={}ms present={}ms", n, avg,
-                              p50, p95, worst, averageMs(bench_ms_render_), averageMs(bench_ms_ui_),
-                              averageMs(bench_ms_present_));
-                break;
-            }
+            if (reportBenchIfDone()) break;
             continue;
         }
     }
@@ -410,12 +502,11 @@ void EditorApp::layout() {
     const int top_h = 46;
     const int bottom_h = 30;
     const int right_full_w = 296;
-    const int right_w = dock_.right_panel_collapsed_ ? 28 : right_full_w;
+    const int right_w = dock_->right_panel_collapsed_ ? 28 : right_full_w;
     const int min_left_w = 272;
     const int max_left_w = std::max(min_left_w, w / 2);
-    dock_.left_panel_width_ = std::clamp(std::max(min_left_w, dock_.left_panel_width_), min_left_w, max_left_w);
-    const int left_w = dock_.left_panel_width_;
-
+    dock_->left_panel_width_ = std::clamp(std::max(min_left_w, dock_->left_panel_width_), min_left_w, max_left_w);
+    const int left_w = dock_->left_panel_width_;
     layout_.top_bar_ = EditorRect{0, 0, w, top_h};
     layout_.bottom_bar_ = EditorRect{0, h - bottom_h, w, bottom_h};
     layout_.left_panel_ = EditorRect{0, top_h, left_w, h - top_h - bottom_h};
@@ -431,7 +522,7 @@ void EditorApp::layout() {
     layout_.camera_speed_rect_ = EditorRect{group_x, layout_.canvas_.y + 10, speed_w, speed_h};
     layout_.viewport_menu_rect_ = EditorRect{group_x + speed_w + gap, layout_.canvas_.y + 10, menu_w, speed_h};
     const int workbench_h = layout_.bottom_bar_.y;
-    workbench_host_.layoutWorkbenches(w, workbench_h);
+    workbench_host_->layoutWorkbenches(w, workbench_h);
 }
 
 void EditorApp::buildUiTree() {
@@ -446,11 +537,9 @@ void EditorApp::buildUiTree() {
         ui_background_->addChild(std::make_unique<MaterialEditorWorkbench>(*context_)));
     material_editor_workbench->visible = false;
     ui_background_->addChild(std::make_unique<BottomBarPanel>(*context_));
-    workbench_host_.registerWorkbenches(main_workbench, class_editor_workbench, material_editor_workbench);
-
+    workbench_host_->registerWorkbenches(main_workbench, class_editor_workbench, material_editor_workbench);
     ui_popups_ = std::make_unique<core::UiGroupNode>();
     ui_popups_->addChild(std::make_unique<core::UiFunctionNode>([this](core::Ui&) { ui_.drawPopups(); }));
-
     ui_modal_ = std::make_unique<core::UiGroupNode>();
     ConfirmDialogPanel* confirm =
         static_cast<ConfirmDialogPanel*>(ui_modal_->addChild(std::make_unique<ConfirmDialogPanel>(*context_)));
@@ -464,26 +553,25 @@ void EditorApp::buildUiTree() {
         static_cast<AboutDialogPanel*>(ui_modal_->addChild(std::make_unique<AboutDialogPanel>(*context_)));
     CreateClassDialogPanel* create_class =
         static_cast<CreateClassDialogPanel*>(ui_modal_->addChild(std::make_unique<CreateClassDialogPanel>(*context_)));
-    dialog_router_.registerDialogs(confirm, error, about, settings, project, create_class);
+    dialog_router_->registerDialogs(confirm, error, about, settings, project, create_class);
 }
 
 void EditorApp::drawUi() {
-    sun_sky_.applySolarDirection();
-    sun_sky_.pollSunUndo();
-    sun_sky_.pollSkyUndo();
-    if (!document_.world_.sun().enabled) {
-        selection_.sun_selected_ = false;
-        sun_sky_.sun_direction_active_ = false;
-        sun_sky_.sun_drag_ring_ = -1;
-        sun_sky_.sun_hover_ring_ = -1;
+    sun_sky_->applySolarDirection();
+    sun_sky_->pollSunUndo();
+    sun_sky_->pollSkyUndo();
+    if (!document_->world_.sun().enabled) {
+        selection_->sun_selected_ = false;
+        sun_sky_->sun_direction_active_ = false;
+        sun_sky_->sun_drag_ring_ = -1;
+        sun_sky_->sun_hover_ring_ = -1;
     }
-    if (!document_.world_.sky().enabled) {
-        selection_.sky_selected_ = false;
-        interaction_.sky_icon_hover_ = false;
+    if (!document_->world_.sky().enabled) {
+        selection_->sky_selected_ = false;
+        interaction_->sky_icon_hover_ = false;
     }
-    if (tool_.tool_ != ToolMode::Object) interaction_.sky_icon_hover_ = false;
-
-    const bool modal_open = dialog_router_.modalOpen();
+    if (tool_->tool_ != ToolMode::Object) interaction_->sky_icon_hover_ = false;
+    const bool modal_open = dialog_router_->modalOpen();
     if (modal_open) {
         ui_.suppressInputForBackground();
         if (ui_background_) ui_background_->draw(ui_);

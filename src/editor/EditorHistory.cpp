@@ -1,4 +1,11 @@
+#include "editor/EditorHistory.h"
 #include "editor/EditorContext.h"
+#include "editor/EditorDocument.h"
+#include "editor/EditorStatus.h"
+#include "editor/EditorTypes.h"
+#include "editor/SelectionState.h"
+#include "editor/SunSkyController.h"
+#include "editor/InteractionController.h"
 
 #include <utility>
 
@@ -54,7 +61,7 @@ void EditorHistory::pushUndoWithSky(Str label, const core::SkyEffect& sky) {
 }
 
 void EditorHistory::pushClassEditorUndo(Str label) {
-    ClassEditorWorkbench* wb = ctx_->workbenches.classEditorWorkbench();
+    ClassEditorWorkbench* wb = ctx_->workbench_runtime.classEditorWorkbench();
     if (!wb) return;
     ClassEditorSnapshot snapshot;
     snapshot.label = label;
@@ -96,7 +103,7 @@ bool EditorHistory::restoreWorldSnapshot(const WorldSnapshot& snapshot) {
 }
 
 bool EditorHistory::restoreClassEditorSnapshot(const ClassEditorSnapshot& snapshot) {
-    ClassEditorWorkbench* wb = ctx_->workbenches.classEditorWorkbench();
+    ClassEditorWorkbench* wb = ctx_->workbench_runtime.classEditorWorkbench();
     if (!wb) return false;
     return wb->restoreClassEditorSnapshot(snapshot);
 }
@@ -125,7 +132,7 @@ void EditorHistory::undo() {
         redo_stack_.push_back(captureWorldSnapshot(label));
     } else if (const ClassEditorSnapshot* cs = std::get_if<ClassEditorSnapshot>(&snapshot)) {
         label = cs->label;
-        ClassEditorWorkbench* wb = ctx_->workbenches.classEditorWorkbench();
+        ClassEditorWorkbench* wb = ctx_->workbench_runtime.classEditorWorkbench();
         ClassEditorSnapshot redo;
         redo.label = label;
         if (wb && wb->captureClassEditorSnapshot(&redo)) redo_stack_.push_back(std::move(redo));
@@ -137,7 +144,7 @@ void EditorHistory::undo() {
     LOG_FILE_INFO("undo {}", tr(label));
     if (restored_class && class_snapshot &&
         ctx_->workbenches.activeWorkbench() != WorkbenchKind::ClassEditor) {
-        ctx_->workbenches.persistClassEditorData();
+        ctx_->workbench_runtime.persistClassEditorData();
     }
 }
 
@@ -155,7 +162,7 @@ void EditorHistory::redo() {
         undo_stack_.push_back(captureWorldSnapshot(label));
     } else if (const ClassEditorSnapshot* cs = std::get_if<ClassEditorSnapshot>(&snapshot)) {
         label = cs->label;
-        ClassEditorWorkbench* wb = ctx_->workbenches.classEditorWorkbench();
+        ClassEditorWorkbench* wb = ctx_->workbench_runtime.classEditorWorkbench();
         ClassEditorSnapshot undo_snapshot;
         undo_snapshot.label = label;
         if (wb && wb->captureClassEditorSnapshot(&undo_snapshot)) undo_stack_.push_back(std::move(undo_snapshot));
@@ -167,7 +174,7 @@ void EditorHistory::redo() {
     LOG_FILE_INFO("redo {}", tr(label));
     if (restored_class && class_snapshot &&
         ctx_->workbenches.activeWorkbench() != WorkbenchKind::ClassEditor) {
-        ctx_->workbenches.persistClassEditorData();
+        ctx_->workbench_runtime.persistClassEditorData();
     }
 }
 

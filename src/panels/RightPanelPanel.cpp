@@ -7,6 +7,17 @@
 #include <string>
 
 #include "editor/EditorContext.h"
+#include "editor/EditorDocument.h"
+#include "editor/ProjectWorkflow.h"
+#include "editor/EditorPreferences.h"
+#include "editor/EditorStatus.h"
+#include "editor/EditorTypes.h"
+#include "editor/SelectionState.h"
+#include "editor/ToolState.h"
+#include "editor/DockState.h"
+#include "editor/SunSkyController.h"
+#include "editor/InteractionController.h"
+#include "editor/EditorSession.h"
 #include "app/EditorFormat.h"
 #include "scene/ColliderComponent.h"
 #include "ui/Theme.h"
@@ -56,13 +67,13 @@ RightPanelPanel::RightPanelPanel(EditorContext& ctx) : ctx_(ctx) {
     header_maps_ = static_cast<core::UiHeader*>(content_group_->addChild(std::make_unique<core::UiHeader>("")));
     map_dropdown_ = static_cast<core::UiDropdown*>(content_group_->addChild(std::make_unique<core::UiDropdown>(nullptr)));
     new_map_btn_ = static_cast<core::UiButton*>(content_group_->addChild(std::make_unique<core::UiButton>("")));
-    new_map_btn_->setOnClick([this]() { ctx_.document.createNewMap(); });
+    new_map_btn_->setOnClick([this]() { ctx_.project_workflow.createNewMap(); });
     delete_map_btn_ = static_cast<core::UiButton*>(content_group_->addChild(std::make_unique<core::UiButton>("")));
     delete_map_btn_->setOnClick([this]() { ctx_.dialogs.requestDeleteMap(); });
     header_map_name_ = static_cast<core::UiHeader*>(content_group_->addChild(std::make_unique<core::UiHeader>("")));
     map_name_field_ = static_cast<core::UiTextField*>(
         content_group_->addChild(std::make_unique<core::UiTextField>(&map_name_edit_)));
-    map_name_field_->setOnChange([this](const std::string& value) { ctx_.document.renameActiveMap(value); });
+    map_name_field_->setOnChange([this](const std::string& value) { ctx_.project_workflow.renameActiveMap(value); });
 
     play_btn_ = static_cast<core::UiIconButton*>(content_group_->addChild(std::make_unique<core::UiIconButton>(
         [this](core::Ui& ui, int cx, int cy, int /*w*/, int /*h*/) {
@@ -243,7 +254,7 @@ void RightPanelPanel::drawSelf(core::Ui& ui) {
 
     if (map_selector_index_ != ctx_.document.project_.activeMap() && map_selector_index_ >= 0 &&
         map_selector_index_ < static_cast<int>(ctx_.document.project_.maps().size())) {
-        ctx_.document.switchMap(map_selector_index_);
+        ctx_.project_workflow.switchMap(map_selector_index_);
     }
     const auto& maps = ctx_.document.project_.maps();
     map_label_storage_.resize(maps.size());

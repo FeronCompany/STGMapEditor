@@ -7,6 +7,10 @@
 #include <memory>
 
 #include "editor/EditorContext.h"
+#include "editor/EditorDocument.h"
+#include "editor/MaterialService.h"
+#include "editor/EditorTypes.h"
+#include "editor/DockState.h"
 #include "editor/ProjectModule.h"
 #include "i18n/I18n.h"
 #include "render/MaterialLibrary.h"

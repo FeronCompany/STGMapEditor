@@ -1,4 +1,10 @@
+#include "editor/EditorSession.h"
 #include "editor/EditorContext.h"
+#include "editor/EditorDocument.h"
+#include "editor/ProjectWorkflow.h"
+#include "editor/MaterialService.h"
+#include "editor/EditorPreferences.h"
+#include "editor/EditorViewState.h"
 
 #include <algorithm>
 #include <cmath>
@@ -225,7 +231,7 @@ void EditorSession::restoreSessionSnapshot() {
         return;
     }
     const EditorCamera saved_camera = ctx_->view.camera_;
-    ctx_->document.resetAfterWorldLoaded();
+    ctx_->project_workflow.resetAfterWorldLoaded();
     ctx_->view.camera_ = saved_camera;
 }
 

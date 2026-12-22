@@ -7,6 +7,9 @@
 #include <set>
 
 #include "editor/EditorContext.h"
+#include "editor/EditorDocument.h"
+#include "editor/MaterialService.h"
+#include "editor/EditorPreferences.h"
 #include "editor/ViewportGrid.h"
 #include "i18n/I18n.h"
 #include "render/MaterialLibrary.h"
@@ -1497,5 +1500,10 @@ void MaterialEditorWorkbench::drawSelf(core::Ui& ui) {
             splitter_hot ? theme::palette().accent : theme::palette().accent_soft);
 }
 
+void MaterialEditorWorkbench::onActivated() {}
+
+void MaterialEditorWorkbench::onDeactivated() {
+    persistMaterialData();
+}
 }  // namespace editor
 }  // namespace cec

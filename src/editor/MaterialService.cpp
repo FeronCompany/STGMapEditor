@@ -1,4 +1,7 @@
+#include "editor/MaterialService.h"
 #include "editor/EditorContext.h"
+#include "editor/EditorDocument.h"
+#include "editor/EditorStatus.h"
 
 #include <filesystem>
 #include <string>

@@ -4,6 +4,8 @@
 #include <string>
 
 #include "editor/EditorContext.h"
+#include "editor/EditorStatus.h"
+#include "editor/EditorViewState.h"
 #include "app/EditorFormat.h"
 #include "ui/Theme.h"
 

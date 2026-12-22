@@ -16,6 +16,9 @@
 #include <system_error>
 
 #include "editor/EditorContext.h"
+#include "editor/EditorDocument.h"
+#include "editor/ProjectWorkflow.h"
+#include "editor/EditorStatus.h"
 #include "editor/ProjectModule.h"
 #include "editor/ProjectScaffold.h"
 #include "i18n/I18n.h"
@@ -489,7 +492,7 @@ void CreateClassDialogPanel::pollWorker() {
             status_text_ = tr(Str::CreateClassWorkingLoad);
             status_is_error_ = false;
             status_is_success_ = false;
-            ctx_.document.reloadProjectResources();
+            ctx_.project_workflow.reloadProjectResources();
             stage_ = Stage::Done;
             status_text_ = tr(Str::CreateClassDone);
             status_is_error_ = false;

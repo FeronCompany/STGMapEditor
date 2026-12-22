@@ -10,6 +10,12 @@
 #include <string>
 
 #include "editor/EditorContext.h"
+#include "editor/EditorDocument.h"
+#include "editor/ProjectWorkflow.h"
+#include "editor/EditorPreferences.h"
+#include "editor/EditorViewState.h"
+#include "editor/EditorSession.h"
+#include "editor/EditorDiagnostics.h"
 #include "app/EditorFormat.h"
 #include "app/KeyBindings.h"
 #include "i18n/I18n.h"
@@ -297,7 +303,7 @@ SettingsDialogPanel::SettingsDialogPanel(EditorContext& ctx) : ctx_(ctx) {
     render_stats_ = static_cast<core::UiCheckbox*>(addChild(std::make_unique<core::UiCheckbox>("", false)));
     render_stats_->setOnChange([this](bool value) { ctx_.view.show_render_stats_ = value; });
     render_export_ = static_cast<core::UiButton*>(addChild(std::make_unique<core::UiButton>("")));
-    render_export_->setOnClick([this]() { ctx_.viewport.exportRenderStats(); });
+    render_export_->setOnClick([this]() { ctx_.diagnostics.exportRenderStats(); });
     screen_log_lifetime_label_ = static_cast<core::UiLabel*>(addChild(std::make_unique<core::UiLabel>("", 12)));
     screen_log_lifetime_field_ = static_cast<core::UiNumberField*>(
         addChild(std::make_unique<core::UiNumberField>(&ctx_.session.screen_log_lifetime_, 0.5f, 30.0f)));
@@ -846,14 +852,14 @@ void ProjectDialogPanel::confirm() {
         const std::string parent = dir_.u8string();
         const std::string name = name_;
         ctx_.dialogs.closeActive();
-        ctx_.document.saveProjectAsName(parent, name);
+        ctx_.project_workflow.saveProjectAsName(parent, name);
     } else if (mode_ == ProjectDialogMode::Load) {
         if (selected_ < 0 || selected_ >= static_cast<int>(entries_.size())) return;
         const auto& entry = entries_[static_cast<size_t>(selected_)];
         if (entry.second) return;
         const std::string path = (dir_ / std::filesystem::u8path(entry.first)).u8string();
         ctx_.dialogs.closeActive();
-        ctx_.document.loadProjectFromFile(path);
+        ctx_.project_workflow.loadProjectFromFile(path);
     }
 }
 

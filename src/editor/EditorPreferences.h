@@ -74,7 +74,6 @@ public:
     void loadSettings();
     void saveSettings() const;
     void applyLanguage();
-    void syncLanguageFromUi();
 
 private:
     EditorContext* ctx_ = nullptr;

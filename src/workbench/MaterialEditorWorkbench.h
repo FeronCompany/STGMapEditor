@@ -30,6 +30,8 @@ public:
     void resetMaterial();
     // 将当前编辑内容写回项目材质文件（只读材质忽略）。
     void persistMaterialData();
+    void onActivated() override;
+    void onDeactivated() override;
     const std::string& materialId() const { return material_id_; }
     bool readOnly() const { return read_only_; }
 

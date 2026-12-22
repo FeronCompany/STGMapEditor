@@ -36,12 +36,6 @@ public:
 
     void initDefaultProject();
     void syncActiveMap();
-    void resetAfterWorldLoaded();
-    bool loadMapIntoWorld(int index);
-    void switchMap(int index);
-    void createNewMap();
-    void deleteActiveMap();
-    void renameActiveMap(const std::string& name);
     bool saveProjectToFile(const std::string& path);
     void loadProjectResourcesFor(const std::filesystem::path& project_dir, const core::Project& project,
                                  std::string* out_error);
@@ -52,14 +46,10 @@ public:
     void syncProjectClassOverridesToInstances(const std::filesystem::path& project_dir, bool apply_defaults);
     std::vector<std::string> collectClassSubclasses(const std::string& type_key) const;
     void deleteClassesByTypeKeys(const std::vector<std::string>& type_keys);
-    void packageProject();
-    void reloadProjectResources();
-    bool loadProjectFromFile(const std::string& path, const std::string& preferred_map = std::string());
-    void saveProject();
-    bool saveProjectAsName(const std::string& parent_dir, const std::string& name);
-    void newProject();
 
 private:
+    void finalizeClassDeletion(bool removed_any, bool removed_project_cpp, const std::string& primary_display,
+                               std::string error);
     EditorContext* ctx_ = nullptr;
 };
 

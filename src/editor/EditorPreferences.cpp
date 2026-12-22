@@ -1,4 +1,12 @@
+#include "editor/EditorPreferences.h"
 #include "editor/EditorContext.h"
+#include "editor/EditorDocument.h"
+#include "editor/EditorStatus.h"
+#include "editor/EditorTypes.h"
+#include "editor/ToolState.h"
+#include "editor/DockState.h"
+#include "editor/EditorViewState.h"
+#include "editor/EditorSession.h"
 
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
@@ -276,7 +284,7 @@ void EditorPreferences::saveSettings() const {
     out << "camera_yaw " << ctx_->view.camera_.yaw << "\n";
     out << "camera_pitch " << ctx_->view.camera_.pitch << "\n";
     out << "camera_speed " << ctx_->view.camera_move_speed_ << "\n";
-    out << "class_editor_camera_speed " << ctx_->workbenches.classEditorCameraSpeed() << "\n";
+    out << "class_editor_camera_speed " << ctx_->workbench_runtime.classEditorCameraSpeed() << "\n";
     out << "screen_log_lifetime " << ctx_->session.screen_log_lifetime_ << "\n";
     const char* color_keys[4] = {"screen_log_color_debug", "screen_log_color_info", "screen_log_color_warn",
                                  "screen_log_color_error"};

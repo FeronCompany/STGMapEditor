@@ -4,6 +4,16 @@
 #include <string>
 
 #include "editor/EditorContext.h"
+#include "editor/EditorDocument.h"
+#include "editor/MaterialService.h"
+#include "editor/EditorHistory.h"
+#include "editor/EditorPreferences.h"
+#include "editor/EditorStatus.h"
+#include "editor/EditorTypes.h"
+#include "editor/ToolState.h"
+#include "editor/DockState.h"
+#include "editor/EditorViewState.h"
+#include "editor/InteractionController.h"
 #include "app/EditorFormat.h"
 #include "ui/Theme.h"
 

@@ -3,7 +3,12 @@
 #include <string>
 
 #include "diagnostics/Log.h"
+#include "editor/DockState.h"
 #include "editor/EditorContext.h"
+#include "editor/EditorDocument.h"
+#include "editor/EditorStatus.h"
+#include "editor/EditorTypes.h"
+#include "editor/SelectionState.h"
 #include "i18n/I18n.h"
 #include "scene/ActorClasses.h"
 #include "workbench/ClassEditorWorkbench.h"
@@ -21,13 +26,12 @@ void WorkbenchHost::registerWorkbenches(MainWorkbench* main_workbench, ClassEdit
 }
 
 void WorkbenchHost::switchWorkbench(WorkbenchKind kind) {
-    if (active_workbench_ == WorkbenchKind::ClassEditor && kind != WorkbenchKind::ClassEditor &&
-        class_editor_workbench_) {
-        class_editor_workbench_->persistData();
-    }
-    if (active_workbench_ == WorkbenchKind::MaterialEditor && kind != WorkbenchKind::MaterialEditor &&
-        material_editor_workbench_) {
-        material_editor_workbench_->persistMaterialData();
+    if (kind != active_workbench_) {
+        if (active_workbench_ == WorkbenchKind::ClassEditor && class_editor_workbench_) {
+            class_editor_workbench_->onDeactivated();
+        } else if (active_workbench_ == WorkbenchKind::MaterialEditor && material_editor_workbench_) {
+            material_editor_workbench_->onDeactivated();
+        }
     }
     if (kind != active_workbench_) {
         previous_workbench_ = active_workbench_;
@@ -41,6 +45,8 @@ void WorkbenchHost::switchWorkbench(WorkbenchKind kind) {
     if (main_workbench_) main_workbench_->visible = (kind == WorkbenchKind::Main);
     if (class_editor_workbench_) class_editor_workbench_->visible = (kind == WorkbenchKind::ClassEditor);
     if (material_editor_workbench_) material_editor_workbench_->visible = (kind == WorkbenchKind::MaterialEditor);
+    if (kind == WorkbenchKind::ClassEditor && class_editor_workbench_) class_editor_workbench_->onActivated();
+    if (kind == WorkbenchKind::MaterialEditor && material_editor_workbench_) material_editor_workbench_->onActivated();
 }
 
 void WorkbenchHost::openClassEditorForSelectedActor() {

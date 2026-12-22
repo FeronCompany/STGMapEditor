@@ -1,5 +1,8 @@
 #include "workbench/ClassEditorWorkbench.h"
 #include "editor/EditorContext.h"
+#include "editor/EditorDocument.h"
+#include "editor/MaterialService.h"
+#include "editor/EditorPreferences.h"
 #include "editor/EditorHistory.h"
 
 #include <algorithm>
@@ -10,6 +13,9 @@
 #include <system_error>
 
 #include "editor/EditorContext.h"
+#include "editor/EditorDocument.h"
+#include "editor/MaterialService.h"
+#include "editor/EditorPreferences.h"
 #include "app/KeyBindings.h"
 #include "diagnostics/Log.h"
 #include "editor/ProjectModule.h"
@@ -2324,6 +2330,11 @@ bool ClassEditorWorkbench::restoreClassEditorSnapshot(const ClassEditorSnapshot&
     syncComponentEditor();
     updatePreviewBounds(false);
     return true;
+}
+void ClassEditorWorkbench::onActivated() {}
+
+void ClassEditorWorkbench::onDeactivated() {
+    persistClassData();
 }
 }  // namespace editor
 }  // namespace cec

@@ -6,6 +6,8 @@
 #include <vector>
 
 #include "editor/EditorContext.h"
+#include "editor/EditorTypes.h"
+#include "editor/DockState.h"
 #include "ui/Theme.h"
 #include "workbench/MainWorkbench.h"
 

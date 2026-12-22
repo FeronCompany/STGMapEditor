@@ -13,7 +13,7 @@ class ClassEditorWorkbench;
 class MaterialEditorWorkbench;
 
 // 工作台宿主：负责工作台导航、切换、布局与生命周期钩子。
-class WorkbenchHost : public IWorkbenchHost {
+class WorkbenchHost : public IWorkbenchHost, public IWorkbenchRuntime {
 public:
     void bindContext(EditorContext& ctx) { ctx_ = &ctx; }
     void registerWorkbenches(MainWorkbench* main_workbench, ClassEditorWorkbench* class_editor_workbench,
@@ -32,6 +32,8 @@ public:
     void switchToPreviousWorkbench() override;
     WorkbenchKind activeWorkbench() const override { return active_workbench_; }
     std::string editingMaterialId() const override;
+
+    // IWorkbenchRuntime
     void persistClassEditorData() override;
     void persistWorkbenchDataBeforeSave() override;
     void resetClassEditorTemplate() override;

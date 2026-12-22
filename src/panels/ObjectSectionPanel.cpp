@@ -6,6 +6,13 @@
 #include <vector>
 
 #include "editor/EditorContext.h"
+#include "editor/EditorPreferences.h"
+#include "editor/EditorStatus.h"
+#include "editor/EditorTypes.h"
+#include "editor/ToolState.h"
+#include "editor/PlacementState.h"
+#include "editor/DockState.h"
+#include "editor/PlacementController.h"
 #include "app/EditorFormat.h"
 #include "panels/EditorSectionShared.h"
 #include "scene/ActorClasses.h"

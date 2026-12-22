@@ -1,19 +1,41 @@
 #pragma once
 
+#include <chrono>
 #include <memory>
 #include <vector>
 
 #include "editor/EditorContext.h"
-#include "editor/EditorInputRouter.h"
-#include "workbench/DialogRouter.h"
-#include "workbench/WorkbenchHost.h"
 
 namespace cec {
 namespace editor {
 
+class DialogRouter;
+class DockState;
+class SelectionState;
+class ToolState;
+class EditorDiagnostics;
+class EditorDocument;
+class EditorHistory;
+class EditorInputRouter;
+class EditorPreferences;
+class EditorSession;
+class EditorStatus;
+class EditorViewState;
+class InteractionController;
+class MaterialService;
+class PlacementController;
+class ProjectWorkflow;
+class ScenePicker;
+class SunSkyController;
+class ViewportGizmoOverlay;
+class ViewportOverlayRenderer;
+class WorkbenchHost;
+
 // 编辑器壳层与组合根：负责装配服务/UI 树、主循环、渲染上屏与事件转发。
 class EditorApp {
 public:
+    EditorApp();
+    ~EditorApp();
     int init(const AppOptions& options);
     int destroy();
     int run();
@@ -23,6 +45,26 @@ private:
     void buildUiTree();
     void drawUi();
     void handleInput();
+
+    void bindServices();
+    void applyLoadedPreferences();
+    int initWindowAndUi();
+    int initWorldAndProject();
+    void initCameraState();
+    void initToolAndDockState();
+    void initLayoutAndStartupModes();
+
+    void throttleToFrameLimit();
+    bool stepFrame(bool screenshot_mode, bool bench_mode);
+    void updateWorldAndSession(float frame_dt);
+    void updateWindowState();
+    void layoutViewportFrame();
+    void updateCursor();
+    void renderActiveViewport();
+    void drawFrame(bool bench_mode);
+    void presentFrame(bool rendered_direct, bool bench_mode);
+    void updateFrameStats();
+    bool reportBenchIfDone();
 
     AppOptions options_;
     core::Win32Window window_;
@@ -36,22 +78,26 @@ private:
     EditorLayout layout_;
     FrameStats stats_;
 
-    EditorDocument document_;
-    MaterialService materials_;
-    EditorHistory history_;
-    EditorPreferences preferences_;
-    EditorStatus status_;
-    SelectionState selection_;
-    ToolState tool_;
-    PlacementState placement_;
-    EditorViewState view_;
-    SunSkyController sun_sky_;
-    InteractionController interaction_;
-    DockState dock_;
-    EditorSession session_;
-    ViewportController viewport_;
-    WorkbenchHost workbench_host_;
-    DialogRouter dialog_router_;
+    std::unique_ptr<EditorDocument> document_;
+    std::unique_ptr<ProjectWorkflow> project_workflow_;
+    std::unique_ptr<MaterialService> materials_;
+    std::unique_ptr<EditorHistory> history_;
+    std::unique_ptr<EditorPreferences> preferences_;
+    std::unique_ptr<EditorStatus> status_;
+    std::unique_ptr<SelectionState> selection_;
+    std::unique_ptr<ToolState> tool_;
+    std::unique_ptr<PlacementController> placement_;
+    std::unique_ptr<EditorViewState> view_;
+    std::unique_ptr<SunSkyController> sun_sky_;
+    std::unique_ptr<InteractionController> interaction_;
+    std::unique_ptr<DockState> dock_;
+    std::unique_ptr<EditorSession> session_;
+    std::unique_ptr<ScenePicker> picker_;
+    std::unique_ptr<ViewportGizmoOverlay> gizmo_;
+    std::unique_ptr<ViewportOverlayRenderer> overlay_;
+    std::unique_ptr<EditorDiagnostics> diagnostics_;
+    std::unique_ptr<WorkbenchHost> workbench_host_;
+    std::unique_ptr<DialogRouter> dialog_router_;
 
     std::unique_ptr<EditorContext> context_;
     std::unique_ptr<EditorInputRouter> input_router_;
@@ -60,6 +106,11 @@ private:
     std::unique_ptr<core::UiNode> ui_popups_;
     std::unique_ptr<core::UiNode> ui_modal_;
 
+    std::chrono::steady_clock::time_point next_frame_;
+    std::chrono::steady_clock::time_point frame_start_;
+    int previous_limit_ = -1;
+    std::chrono::steady_clock::time_point bench_start_;
+    std::vector<float> bench_samples_;
     std::vector<float> bench_ms_render_;
     std::vector<float> bench_ms_ui_;
     std::vector<float> bench_ms_present_;

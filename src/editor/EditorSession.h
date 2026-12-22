@@ -4,6 +4,7 @@
 #include <string>
 #include <vector>
 
+#include "concurrency/Timer.h"
 #include "editor/EditorCamera.h"
 #include "platform/Window.h"
 #include "render/Rasterizer.h"

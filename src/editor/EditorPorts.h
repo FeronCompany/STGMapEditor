@@ -34,6 +34,12 @@ public:
     virtual void switchToPreviousWorkbench() = 0;
     virtual WorkbenchKind activeWorkbench() const = 0;
     virtual std::string editingMaterialId() const = 0;
+};
+
+// 工作台运行时端口：仅供壳层与内部服务使用的布局/输入/渲染/持久化能力。
+class IWorkbenchRuntime {
+public:
+    virtual ~IWorkbenchRuntime() = default;
     virtual void persistClassEditorData() = 0;
     virtual void persistWorkbenchDataBeforeSave() = 0;
     virtual void resetClassEditorTemplate() = 0;
@@ -63,9 +69,6 @@ public:
     virtual void closeActive() = 0;
     virtual void handleModalInput() = 0;
 };
-
-// 共享编辑状态：工具栏选项。
-class SelectionState;
 
 }  // namespace editor
 }  // namespace cec

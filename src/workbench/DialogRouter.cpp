@@ -7,6 +7,9 @@
 #include <vector>
 
 #include "editor/EditorContext.h"
+#include "editor/EditorDocument.h"
+#include "editor/ProjectWorkflow.h"
+#include "editor/EditorStatus.h"
 #include "i18n/I18n.h"
 #include "panels/CreateClassPanel.h"
 #include "panels/DialogPanels.h"
@@ -115,7 +118,7 @@ void DialogRouter::requestDeleteMap() {
     request.message = trf(Str::ConfirmDeleteMap, project.maps()[static_cast<size_t>(active)].name.c_str());
     request.allow_recursive = false;
     request.on_confirm = [this](bool) {
-        if (ctx_) ctx_->document.deleteActiveMap();
+        if (ctx_) ctx_->project_workflow.deleteActiveMap();
     };
     requestConfirm(std::move(request));
 }

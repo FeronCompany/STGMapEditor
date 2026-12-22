@@ -6,6 +6,13 @@
 #include <string>
 
 #include "editor/EditorContext.h"
+#include "editor/EditorDocument.h"
+#include "editor/ProjectWorkflow.h"
+#include "editor/EditorHistory.h"
+#include "editor/EditorPreferences.h"
+#include "editor/EditorTypes.h"
+#include "editor/DockState.h"
+#include "editor/EditorViewState.h"
 #include "app/EditorFormat.h"
 #include "ui/Logo.h"
 #include "ui/Theme.h"
@@ -21,9 +28,9 @@ TopBarPanel::TopBarPanel(EditorContext& ctx) : ctx_(ctx) {
 
     file_menu_ = static_cast<core::UiMenu*>(addChild(std::make_unique<core::UiMenu>("")));
     file_menu_->setOnSelect([this](int index) {
-        if (index == 0) ctx_.document.newProject();
+        if (index == 0) ctx_.project_workflow.newProject();
         else if (index == 1) ctx_.dialogs.openProject(ProjectDialogMode::Load);
-        else if (index == 2) ctx_.document.saveProject();
+        else if (index == 2) ctx_.project_workflow.saveProject();
         else if (index == 3) ctx_.dialogs.openProject(ProjectDialogMode::Save);
     });
     edit_menu_ = static_cast<core::UiMenu*>(addChild(std::make_unique<core::UiMenu>("")));
@@ -41,8 +48,8 @@ TopBarPanel::TopBarPanel(EditorContext& ctx) : ctx_(ctx) {
     });
     package_menu_ = static_cast<core::UiMenu*>(addChild(std::make_unique<core::UiMenu>("")));
     package_menu_->setOnSelect([this](int index) {
-        if (index == 0) ctx_.document.packageProject();
-        else if (index == 1) ctx_.document.reloadProjectResources();
+        if (index == 0) ctx_.project_workflow.packageProject();
+        else if (index == 1) ctx_.project_workflow.reloadProjectResources();
     });
 
     lang_dropdown_ =

@@ -5,6 +5,20 @@
 #include <string>
 
 #include "editor/EditorContext.h"
+#include "editor/EditorDocument.h"
+#include "editor/EditorPreferences.h"
+#include "editor/EditorTypes.h"
+#include "editor/SelectionState.h"
+#include "editor/ToolState.h"
+#include "editor/PlacementState.h"
+#include "editor/PlacementController.h"
+#include "editor/EditorViewState.h"
+#include "editor/SunSkyController.h"
+#include "editor/InteractionController.h"
+#include "editor/EditorSession.h"
+#include "editor/ScenePicker.h"
+#include "editor/ViewportGizmoOverlay.h"
+#include "editor/ViewportOverlayRenderer.h"
 #include "app/EditorFormat.h"
 #include "ui/Theme.h"
 #include "ui/ViewportWidgets.h"
@@ -107,7 +121,7 @@ CanvasOverlayPanel::CanvasOverlayPanel(EditorContext& ctx) : ctx_(ctx) {
     sun_icon_paint_ = static_cast<core::UiPaint*>(addChild(std::make_unique<core::UiPaint>([this](core::Ui& ui) {
         if (!ctx_.view.show_light_gizmos_ || !ctx_.document.world_.sun().enabled) return;
         float sx = 0.0f, sy = 0.0f;
-        if (!ctx_.viewport.projectToCanvas(ctx_.viewport.sunIconCenter(), &sx, &sy)) return;
+        if (!ctx_.picker.projectToCanvas(ctx_.gizmo.sunIconCenter(), &sx, &sy)) return;
         const int cx = ctx_.layout.canvas_.x + static_cast<int>(sx + 0.5f);
         const int cy = ctx_.layout.canvas_.y + static_cast<int>(sy + 0.5f);
         const int cull = static_cast<int>(kSunIconHitRadius) + 4;
@@ -116,7 +130,7 @@ CanvasOverlayPanel::CanvasOverlayPanel(EditorContext& ctx) : ctx_(ctx) {
             return;
         }
         float hx = 0.0f, hy = 0.0f;
-        if (ctx_.viewport.sunDirectionHandleScreen(&hx, &hy)) {
+        if (ctx_.gizmo.sunDirectionHandleScreen(&hx, &hy)) {
             const int hsx = ctx_.layout.canvas_.x + static_cast<int>(hx + 0.5f);
             const int hsy = ctx_.layout.canvas_.y + static_cast<int>(hy + 0.5f);
             ui.lineThick(static_cast<float>(cx), static_cast<float>(cy), static_cast<float>(hsx),
@@ -156,7 +170,7 @@ CanvasOverlayPanel::CanvasOverlayPanel(EditorContext& ctx) : ctx_(ctx) {
         for (int i = 0; i < static_cast<int>(lights.size()); ++i) {
             const core::Light& light = lights[static_cast<size_t>(i)];
             float sx = 0.0f, sy = 0.0f;
-            if (!ctx_.viewport.projectToCanvas(light.position, &sx, &sy)) continue;
+            if (!ctx_.picker.projectToCanvas(light.position, &sx, &sy)) continue;
             const int cx = ctx_.layout.canvas_.x + static_cast<int>(sx + 0.5f);
             const int cy = ctx_.layout.canvas_.y + static_cast<int>(sy + 0.5f);
             if (cx < ctx_.layout.canvas_.x - 18 || cy < ctx_.layout.canvas_.y - 18 ||
@@ -167,14 +181,14 @@ CanvasOverlayPanel::CanvasOverlayPanel(EditorContext& ctx) : ctx_(ctx) {
             const float mdy = static_cast<float>(ctx_.input.mouse.y - cy);
             const bool selected = i == ctx_.selection.selected_light_;
             const bool hot = selected || (mdx * mdx + mdy * mdy <= 16.0f * 16.0f) ||
-                             ctx_.interaction.dragging_light_radius_;
+                             ctx_.interaction.lightRadiusDragging();
             drawLightIconBadge(ui, light.type, cx, cy, selected, hot);
         }
         // 放置预览：光源放置模式下在地面落点上方绘制对应类型的 UI 图标。
         if (ctx_.tool.tool_ == ToolMode::Object && ctx_.placement.place_enabled_ &&
             ctx_.tool.object_category_ == ObjectCategory::Light && ctx_.interaction.hover_valid_) {
             float sx = 0.0f, sy = 0.0f;
-            if (ctx_.viewport.projectToCanvas(ctx_.viewport.lightPlacementPosition(), &sx, &sy)) {
+            if (ctx_.picker.projectToCanvas(ctx_.overlay.lightPlacementPosition(), &sx, &sy)) {
                 const int cx = ctx_.layout.canvas_.x + static_cast<int>(sx + 0.5f);
                 const int cy = ctx_.layout.canvas_.y + static_cast<int>(sy + 0.5f);
                 drawLightIconBadge(ui, ctx_.placement.place_light_type_, cx, cy, false, true, 0.55f);
@@ -185,19 +199,19 @@ CanvasOverlayPanel::CanvasOverlayPanel(EditorContext& ctx) : ctx_(ctx) {
     gizmo_paint_ = static_cast<core::UiPaint*>(addChild(std::make_unique<core::UiPaint>([this](core::Ui& ui) {
         if (ctx_.tool.tool_ == ToolMode::Object && ctx_.view.show_light_gizmos_) {
             float cx = 0.0f, cy = 0.0f, hx = 0.0f, hy = 0.0f, ppm = 1.0f;
-            if (ctx_.viewport.lightRangeHandleScreen(&cx, &cy, &hx, &hy, &ppm)) {
+            if (ctx_.gizmo.lightRangeHandleScreen(&cx, &cy, &hx, &hy, &ppm)) {
                 const int sx = ctx_.layout.canvas_.x + static_cast<int>(hx + 0.5f);
                 const int sy = ctx_.layout.canvas_.y + static_cast<int>(hy + 0.5f);
                 const core::MouseState& m = ctx_.input.mouse;
                 const float dx = static_cast<float>(m.x - sx);
                 const float dy = static_cast<float>(m.y - sy);
-                const bool hot = (dx * dx + dy * dy <= 12.0f * 12.0f) || ctx_.interaction.dragging_light_radius_;
+                const bool hot = (dx * dx + dy * dy <= 12.0f * 12.0f) || ctx_.interaction.lightRadiusDragging();
                 ui.fill(sx - 6, sy - 6, 12, 12, theme::palette().light_handle_bg);
                 ui.stroke(sx - 6, sy - 6, 12, 12, hot ? theme::palette().accent : theme::palette().light_handle_ring);
                 ui.fill(sx - 2, sy - 2, 4, 4, theme::palette().light_handle_fill);
             }
             float dhx = 0.0f, dhy = 0.0f;
-            if (!ctx_.interaction.light_axes_hidden_ && ctx_.viewport.lightDirectionHandleScreen(&dhx, &dhy)) {
+            if (!ctx_.interaction.light_axes_hidden_ && ctx_.gizmo.lightDirectionHandleScreen(&dhx, &dhy)) {
                 const int dx_px = ctx_.layout.canvas_.x + static_cast<int>(dhx + 0.5f);
                 const int dy_px = ctx_.layout.canvas_.y + static_cast<int>(dhy + 0.5f);
                 const core::MouseState& m = ctx_.input.mouse;
@@ -211,7 +225,7 @@ CanvasOverlayPanel::CanvasOverlayPanel(EditorContext& ctx) : ctx_(ctx) {
             // 未布置太阳时不显示太阳方向手柄与旋转线滑块。
             if (ctx_.document.world_.sun().enabled) {
                 float shx = 0.0f, shy = 0.0f;
-                if (ctx_.viewport.sunDirectionHandleScreen(&shx, &shy)) {
+                if (ctx_.gizmo.sunDirectionHandleScreen(&shx, &shy)) {
                     const int sx = ctx_.layout.canvas_.x + static_cast<int>(shx + 0.5f);
                     const int sy = ctx_.layout.canvas_.y + static_cast<int>(shy + 0.5f);
                     const core::MouseState& m = ctx_.input.mouse;
@@ -226,7 +240,7 @@ CanvasOverlayPanel::CanvasOverlayPanel(EditorContext& ctx) : ctx_(ctx) {
                 }
                 if (ctx_.sun_sky.sun_direction_active_) {
                     float nhx = 0.0f, nhy = 0.0f;
-                    if (ctx_.viewport.projectToCanvas(ctx_.viewport.sunNorthSouthKnobWorld(), &nhx, &nhy)) {
+                    if (ctx_.picker.projectToCanvas(ctx_.gizmo.sunNorthSouthKnobWorld(), &nhx, &nhy)) {
                         const int nx = ctx_.layout.canvas_.x + static_cast<int>(nhx + 0.5f);
                         const int ny = ctx_.layout.canvas_.y + static_cast<int>(nhy + 0.5f);
                         const core::MouseState& m = ctx_.input.mouse;
@@ -241,7 +255,7 @@ CanvasOverlayPanel::CanvasOverlayPanel(EditorContext& ctx) : ctx_(ctx) {
                 }
             }
         }
-        ctx_.viewport.drawAxisIndicator();
+        ctx_.overlay.drawAxisIndicator();
     })));
 }
 

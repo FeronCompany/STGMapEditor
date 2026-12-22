@@ -1,4 +1,11 @@
+#include "editor/SunSkyController.h"
 #include "editor/EditorContext.h"
+#include "editor/EditorDocument.h"
+#include "editor/EditorHistory.h"
+#include "editor/EditorStatus.h"
+#include "editor/EditorTypes.h"
+#include "editor/SelectionState.h"
+#include "editor/InteractionController.h"
 
 #include <algorithm>
 #include <cmath>

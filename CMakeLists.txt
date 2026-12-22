@@ -53,6 +53,7 @@ add_executable(STGMapEditor WIN32
     src/editor/EditorCamera.cpp
     src/editor/EditorDocument.cpp
     src/editor/EditorHistory.cpp
+    src/editor/ProjectWorkflow.cpp
     src/editor/EditorInputRouter.cpp
     src/editor/EditorPreferences.cpp
     src/editor/EditorSession.cpp
@@ -61,7 +62,12 @@ add_executable(STGMapEditor WIN32
     src/editor/MaterialService.cpp
     src/editor/SunSkyController.cpp
     src/editor/TransformGizmo.cpp
-    src/editor/ViewportController.cpp
+    src/editor/EditorContext.cpp
+    src/editor/EditorDiagnostics.cpp
+    src/editor/PlacementController.cpp
+    src/editor/ScenePicker.cpp
+    src/editor/ViewportGizmoOverlay.cpp
+    src/editor/ViewportOverlayRenderer.cpp
     src/editor/ViewportGrid.cpp
     src/panels/EditorSectionShared.cpp
     src/panels/TerrainSectionPanel.cpp
@@ -139,6 +145,11 @@ if(BUILD_TESTING)
     add_executable(stg_physics_check tests/PhysicsCheck.cpp)
     target_link_libraries(stg_physics_check PRIVATE cec::core)
     set_target_properties(stg_physics_check PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
+    add_executable(stg_editor_logic_check tests/EditorLogicCheck.cpp)
+    target_include_directories(stg_editor_logic_check PRIVATE src)
+    target_link_libraries(stg_editor_logic_check PRIVATE cec::core)
+    set_target_properties(stg_editor_logic_check PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
+    add_test(NAME editor_logic COMMAND stg_editor_logic_check)
     set(bad_shader_dir "${CMAKE_CURRENT_BINARY_DIR}/tests/invalid_shaders")
     configure_file(core/shaders/Output.hlsl "${bad_shader_dir}/Output.hlsl" COPYONLY)
     file(GENERATE OUTPUT "${bad_shader_dir}/Mesh.hlsl" CONTENT "#error expected_shader_reload_failure\n")
