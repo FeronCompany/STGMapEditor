@@ -300,7 +300,7 @@ bool setClipboardTextUtf8(const std::string& text) {
     return true;
 }
 
-int Win32Window::init(const char* title_utf8, int width, int height, void* shared_device) {
+int Win32Window::init(const char* title_utf8, int width, int height, void* shared_device, bool show_window) {
     HINSTANCE instance = GetModuleHandleW(nullptr);
 
     HICON app_icon_big = static_cast<HICON>(LoadImageW(instance, MAKEINTRESOURCEW(1), IMAGE_ICON,
@@ -357,8 +357,7 @@ int Win32Window::init(const char* title_utf8, int width, int height, void* share
     }
 
     createSurface(width, height, shared_device);
-    ShowWindow(hwnd, SW_SHOW);
-    UpdateWindow(hwnd);
+    if (show_window) show(false);
 
     LARGE_INTEGER counter = {};
     QueryPerformanceCounter(&counter);
@@ -366,6 +365,12 @@ int Win32Window::init(const char* title_utf8, int width, int height, void* share
 
     LOG_FILE_INFO("window created {}x{}", width, height);
     return 0;
+}
+
+void Win32Window::show(bool maximized) {
+    if (!hwnd_) return;
+    ShowWindow(static_cast<HWND>(hwnd_), maximized ? SW_MAXIMIZE : SW_SHOW);
+    UpdateWindow(static_cast<HWND>(hwnd_));
 }
 
 int Win32Window::destroy() {

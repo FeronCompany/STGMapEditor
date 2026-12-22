@@ -114,6 +114,15 @@ WorkbenchKind WorkbenchHost::previousWorkbench() const {
     return tabs_[static_cast<size_t>(index)].kind;
 }
 
+void WorkbenchHost::prepareTab(int index) {
+    if (!ctx_ || index < 0 || index >= static_cast<int>(tabs_.size())) return;
+    TabEntry& tab = tabs_[static_cast<size_t>(index)];
+    if (tab.kind == WorkbenchKind::Main || !tab.workbench) return;
+    tab.workbench->layoutWorkbench(ctx_->window.width(), ctx_->layout.bottom_bar_.y);
+    if (tab.class_editor) tab.class_editor->prepare();
+    else if (tab.material_editor) tab.material_editor->prepare();
+}
+
 void WorkbenchHost::activateTabIndex(int index) {
     if (index < 0 || index >= static_cast<int>(tabs_.size())) return;
     if (index == active_tab_index_) {
@@ -282,12 +291,16 @@ void WorkbenchHost::openClassEditorForActor(const core::Actor& actor) {
         if (tabs_[static_cast<size_t>(existing)].class_editor &&
             !tabs_[static_cast<size_t>(existing)].class_editor->modified()) {
             tabs_[static_cast<size_t>(existing)].class_editor->openForActor(actor);
+            prepareTab(existing);
         }
         activateTabIndex(existing);
         return;
     }
     const int index = createClassEditorTab(actor);
-    if (index >= 0) activateTabIndex(index);
+    if (index >= 0) {
+        prepareTab(index);
+        activateTabIndex(index);
+    }
 }
 
 void WorkbenchHost::openClassEditorForClass(const std::string& type_key) {
@@ -307,7 +320,10 @@ void WorkbenchHost::openMaterialEditor(const std::string& material_id) {
         return;
     }
     const int index = createMaterialEditorTab(material_id);
-    if (index >= 0) activateTabIndex(index);
+    if (index >= 0) {
+        prepareTab(index);
+        activateTabIndex(index);
+    }
 }
 
 void WorkbenchHost::openMaterialBrowser() {
@@ -443,6 +459,7 @@ void WorkbenchHost::restoreWorkbenchTabs(const std::vector<std::string>& tab_ids
     }
     int focus = findTabIndex(focused_id);
     if (focus < 0) focus = 0;
+    if (focus != 0) prepareTab(focus);
     if (focus == active_tab_index_) {
         syncTabVisibility();
         return;

@@ -76,6 +76,7 @@ private:
     int findTabIndex(const std::string& tab_id) const;
     int createClassEditorTab(const core::Actor& actor);
     int createMaterialEditorTab(const std::string& material_id);
+    void prepareTab(int index);
     void activateTabIndex(int index);
     void removeTabAt(int index, bool persist);
     void clearNonMainTabs();

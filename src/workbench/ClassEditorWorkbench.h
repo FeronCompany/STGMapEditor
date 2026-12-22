@@ -55,6 +55,8 @@ public:
     void handleInput();
     // 渲染独立的白底灰网格平台视口，递归绘制类组件并拷贝到窗口表面。
     void renderViewport();
+    // 在切换到本工作台前预先完成布局与预览渲染资源初始化。
+    void prepare();
 
 protected:
     void drawSelf(core::Ui& ui) override;
@@ -95,6 +97,8 @@ private:
     // 递归绘制所有组件的线框并高亮当前选中组件。
     void drawComponentWires(core::Component* component);
     void drawPreviewOverlay();
+    // 将类预览渲染到预览帧缓冲（不上屏）。
+    void renderPreviewFrame();
     // 选中组件；再次选中同一组件时取消选中，并同步组件参数面板状态。
     void selectComponent(core::Component* component);
     // 把当前选中组件的参数同步到组件参数编辑控件。

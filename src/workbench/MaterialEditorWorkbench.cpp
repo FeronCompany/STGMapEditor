@@ -360,8 +360,8 @@ void MaterialEditorWorkbench::handleInput() {
     viewport_camera_.update(preview_camera_, input, control);
 }
 
-void MaterialEditorWorkbench::renderViewport() {
-    if (!visible || material_id_.empty() || viewport_rect_.w <= 0 || viewport_rect_.h <= 0) return;
+void MaterialEditorWorkbench::renderPreviewFrame() {
+    if (material_id_.empty() || viewport_rect_.w <= 0 || viewport_rect_.h <= 0) return;
     preview_frame_.resize(viewport_rect_.w, viewport_rect_.h);
     preview_camera_.setViewport(viewport_rect_.w, viewport_rect_.h);
     const core::Vec3 background(0.075f, 0.085f, 0.10f);
@@ -413,12 +413,25 @@ void MaterialEditorWorkbench::renderViewport() {
     preview_rasterizer_.drawInstancedMesh(preview_meshes_[std::clamp(preview_shape_, 0, 2)],
                                            std::vector<core::MeshInstance>{inst});
     preview_rasterizer_.end();
+}
+
+void MaterialEditorWorkbench::prepare() {
+    if (material_id_.empty()) return;
+    if (viewport_rect_.w <= 0 || viewport_rect_.h <= 0) {
+        layoutWorkbench(ctx_.window.width(), ctx_.layout.bottom_bar_.y);
+    }
+    renderPreviewFrame();
+}
+
+void MaterialEditorWorkbench::renderViewport() {
+    if (!visible || material_id_.empty() || viewport_rect_.w <= 0 || viewport_rect_.h <= 0) return;
+    renderPreviewFrame();
     unsigned char* surface = ctx_.window.surface();
     const int surface_w = ctx_.window.width();
     const int surface_h = ctx_.window.height();
     const bool gpu_canvas = preview_rasterizer_.usingGpu();
     if (!gpu_canvas || !preview_rasterizer_.copyGpuCanvasTo(surface, surface_w, surface_h, viewport_rect_.x,
-                                                            viewport_rect_.y)) {
+                                                           viewport_rect_.y)) {
         if (!gpu_canvas) preview_frame_.applyAntiAlias();
         preview_frame_.resolveToBgra(surface, surface_w, surface_h, viewport_rect_.x, viewport_rect_.y);
     }

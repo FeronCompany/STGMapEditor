@@ -48,6 +48,7 @@ private:
 
     void bindServices();
     void applyLoadedPreferences();
+    void showLoadingScreen(const std::string& message, float progress);
     int initWindowAndUi();
     int initWorldAndProject();
     void initCameraState();

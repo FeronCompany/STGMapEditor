@@ -637,8 +637,8 @@ void ClassEditorWorkbench::handleInput() {
     viewport_camera_.update(preview_camera_, input, control);
 }
 
-void ClassEditorWorkbench::renderViewport() {
-    if (!visible || !template_actor_ || viewport_rect_.w <= 0 || viewport_rect_.h <= 0) return;
+void ClassEditorWorkbench::renderPreviewFrame() {
+    if (!template_actor_ || viewport_rect_.w <= 0 || viewport_rect_.h <= 0) return;
     preview_frame_.resize(viewport_rect_.w, viewport_rect_.h);
     preview_camera_.setViewport(viewport_rect_.w, viewport_rect_.h);
 
@@ -695,13 +695,25 @@ void ClassEditorWorkbench::renderViewport() {
     }
     drawPreviewOverlay();
     preview_rasterizer_.end();
+}
 
+void ClassEditorWorkbench::prepare() {
+    if (!template_actor_) return;
+    if (viewport_rect_.w <= 0 || viewport_rect_.h <= 0) {
+        layoutWorkbench(ctx_.window.width(), ctx_.layout.bottom_bar_.y);
+    }
+    renderPreviewFrame();
+}
+
+void ClassEditorWorkbench::renderViewport() {
+    if (!visible || !template_actor_ || viewport_rect_.w <= 0 || viewport_rect_.h <= 0) return;
+    renderPreviewFrame();
     unsigned char* surface = ctx_.window.surface();
     const int surface_w = ctx_.window.width();
     const int surface_h = ctx_.window.height();
     const bool gpu_canvas = preview_rasterizer_.usingGpu();
     if (!gpu_canvas || !preview_rasterizer_.copyGpuCanvasTo(surface, surface_w, surface_h, viewport_rect_.x,
-                                                            viewport_rect_.y)) {
+                                                           viewport_rect_.y)) {
         if (!gpu_canvas) preview_frame_.applyAntiAlias();
         preview_frame_.resolveToBgra(surface, surface_w, surface_h, viewport_rect_.x, viewport_rect_.y);
     }

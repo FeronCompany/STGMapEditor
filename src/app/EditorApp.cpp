@@ -152,17 +152,14 @@ void EditorApp::applyLoadedPreferences() {
 }
 
 int EditorApp::initWindowAndUi() {
-    if (window_.init(tr(Str::AppTitle), options_.width, options_.height) != 0) {
+    if (window_.init(tr(Str::AppTitle), options_.width, options_.height, nullptr, false) != 0) {
         LOG_FILE_ERROR("failed to create editor window");
         return -1;
     }
     window_created_ = true;
     const auto& loaded = preferences_->settings_;
-    if (options_.hidden) {
-        ShowWindow(static_cast<HWND>(window_.handle()), SW_HIDE);
-    } else if (interactive_mode_ && loaded.loaded && loaded.maximized) {
+    if (!options_.hidden && interactive_mode_ && loaded.loaded && loaded.maximized) {
         preferences_->window_maximized_ = true;
-        ShowWindow(static_cast<HWND>(window_.handle()), SW_MAXIMIZE);
     }
     window_.setVSync(options_.bench_seconds <= 0.0f);
     ui_.init();
@@ -174,7 +171,42 @@ int EditorApp::initWindowAndUi() {
         ui_.setGpuRenderer(&ui_renderer_);
         window_.setUiOverlay(&ui_renderer_);
     }
+    if (!options_.hidden) window_.show(preferences_->window_maximized_);
+    showLoadingScreen(pick("正在准备编辑器资源...", "Preparing editor resources..."), 0.08f);
     return 0;
+}
+
+void EditorApp::showLoadingScreen(const std::string& message, float progress) {
+    if (!window_created_ || !ui_created_ || options_.hidden || !window_.handle()) return;
+    const int w = window_.width();
+    const int h = window_.height();
+    if (w <= 0 || h <= 0) return;
+    ui_.setStyle(&theme::palette());
+    ui_.beginFrame(window_.surface(), w, h, input_, window_.deviceContext());
+    const auto& palette = theme::palette();
+    ui_.fill(0, 0, w, h, palette.panel_bg);
+    const int card_w = std::min(460, std::max(280, w - 48));
+    const int card_h = 176;
+    const int card_x = (w - card_w) / 2;
+    const int card_y = (h - card_h) / 2;
+    ui_.roundedRect(card_x, card_y, card_w, card_h, 12, palette.panel_border);
+    ui_.roundedRect(card_x + 1, card_y + 1, card_w - 2, card_h - 2, 11, palette.panel_bg_soft);
+    const char* title = tr(Str::AppTitle);
+    const int title_w = ui_.textWidth(title, 24, true);
+    ui_.text(card_x + (card_w - title_w) / 2, card_y + 26, title, palette.text, 24, true);
+    const char* subtitle = tr(Str::AppSubtitle);
+    const int subtitle_w = ui_.textWidth(subtitle, 12, false);
+    ui_.text(card_x + (card_w - subtitle_w) / 2, card_y + 62, subtitle, palette.text_dim, 12, false);
+    const int message_w = ui_.textWidth(message.c_str(), 13, false);
+    ui_.text(card_x + (card_w - message_w) / 2, card_y + 98, message.c_str(), palette.text, 13, false);
+    const int bar_x = card_x + 48;
+    const int bar_w = card_w - 96;
+    const int bar_y = card_y + card_h - 38;
+    ui_.fill(bar_x, bar_y, bar_w, 6, palette.panel_border);
+    const int fill_w = static_cast<int>(static_cast<float>(bar_w) * std::clamp(progress, 0.0f, 1.0f));
+    if (fill_w > 0) ui_.fill(bar_x, bar_y, fill_w, 6, palette.accent);
+    ui_.endFrame();
+    window_.present(false, false);
 }
 
 int EditorApp::initWorldAndProject() {
@@ -303,9 +335,11 @@ int EditorApp::init(const AppOptions& options) {
     bindServices();
     applyLoadedPreferences();
     if (initWindowAndUi() != 0) return -1;
+    showLoadingScreen(pick("正在加载世界与项目...", "Loading world and project..."), 0.35f);
     if (initWorldAndProject() != 0) return -1;
     initCameraState();
     initToolAndDockState();
+    showLoadingScreen(pick("正在初始化编辑器界面...", "Preparing editor interface..."), 0.72f);
     initLayoutAndStartupModes();
     return 0;
 }

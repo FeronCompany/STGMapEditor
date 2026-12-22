@@ -40,6 +40,8 @@ public:
     void layoutWorkbench(int width, int height) override;
     void handleInput();
     void renderViewport();
+    // 在切换到本工作台前预先完成布局、编译材质管线与预览渲染资源初始化。
+    void prepare();
     // 指针位于左右比例分隔条（或正在拖动）时返回 true，用于切换左右箭头光标。
     bool splitterHot() const;
 
@@ -60,6 +62,7 @@ private:
     void drawNodeGraph(core::Ui& ui);
     void drawViewportOverlay(core::Ui& ui);
     void commitMaterial(bool save_file);
+    void renderPreviewFrame();
     int nextNodeId() const;
     void addNodeOfType(const char* type);
     core::MaterialNode* selectedNode();
