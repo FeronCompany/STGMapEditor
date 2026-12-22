@@ -63,6 +63,7 @@ float4 PS_Mesh(VSOut i, out float4 motion : SV_Target1, out float4 indirect : SV
                out float4 sunlight : SV_Target3) : SV_Target0
 {
     const bool inst = g_flags.y > 0.5;
+    SampleTerrainGrid(i);
     MaterialSurface s = (MaterialSurface)0;
     s.albedo = inst ? i.instColor.rgb : ((g_draw.w > 0.5) ? i.col : g_albedo.rgb);
     const bool pbr = inst && i.material.x >= 0;

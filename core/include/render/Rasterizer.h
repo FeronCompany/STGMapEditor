@@ -184,6 +184,7 @@ struct Material {
     // false 时不做深度测试也不写深度，用于始终压在最上层的 gizmo 交互区域。
     bool depth_test = true;
     bool receive_ground_shadow = false;
+    int terrain_verts_x = 0;  // 规则高度场每行顶点数，普通网格为 0。
     // 非空时使用材质资产管线绘制（地形的 builtin:terrain、预览等）；为空保持内置 PS_Mesh 路径。
     MaterialSlot slot;
 };

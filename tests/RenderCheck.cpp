@@ -956,16 +956,23 @@ void checkRaisedTerrain() {
     }
     require(darkest >= 245, "raised terrain: false shadow on unobstructed slope");
 
+    light.intensity = 0.0f;
+    world.sun().enabled = true;
     view.settings.graphics.sun = SunShadows::Ground;
     world.sun().direction = normalize(Vec3(1.0f, -0.38f, 0.18f));
     view.camera.yaw = 0.22f;
-    view.camera.pitch = 0.34f;
+    view.camera.pitch = 1.15f;
     view.camera.focus(Vec3(10, 10, 0), 110);
-    view.render(world, RenderMode::Lit);
+    require(view.render(world, RenderMode::Lit).ground_shadow, "raised terrain: sun shadow inactive");
     const auto litOn = view.pixels;
     view.settings.graphics.sun = SunShadows::Off;
     view.render(world, RenderMode::Lit);
     const auto litOff = view.pixels;
+    const Vec3 sunColor = world.sun().color;
+    world.sun().color = Vec3(0);
+    view.render(world, RenderMode::Lit);
+    const auto ambientOnly = view.pixels;
+    world.sun().color = sunColor;
     view.settings.graphics.sun = SunShadows::Ground;
     view.render(world, RenderMode::SunVisibility);
     const auto visibility = view.pixels;
@@ -983,6 +990,8 @@ void checkRaisedTerrain() {
             require(visibility[center + 2] >= 245, "raised terrain: noisy self shadow on shaded slope");
             require(std::abs(int(litOn[center + 2]) - int(litOff[center + 2])) <= 1,
                     "raised terrain: shadow grid visible on shaded slope");
+            require(std::abs(int(litOff[center + 2]) - int(ambientOnly[center + 2])) <= 2,
+                    "raised terrain: wrap light leaks onto back-facing slope");
             ++shaded;
         }
     }
@@ -991,7 +1000,7 @@ void checkRaisedTerrain() {
     view.camera.yaw = 0.31f;
     view.camera.pitch = 1.15f;
     view.settings.graphics.soft_shadows = false;
-    world.sun().enabled = true;
+    light.intensity = 2.0f;
     const Vec3 slope(12, ground.worldHeight(12, 0), 0);
     view.camera.focus(slope, 16);
     auto& box = world.spawnPrimitive(PrimitiveKind::Cube, slope - world.sun().direction * 8.0f);
@@ -1021,6 +1030,135 @@ void checkRaisedTerrain() {
     require(view.red(320, 180) > 245, "raised terrain: stale hill shadow");
 }
 
+void checkSculptedGrid(World& world, Viewport& view) {
+    auto& ground = world.terrain();
+    const float cell = ground.cellSize();
+    ground.reset(0);
+    ground.sculpt(Vec3(0), 24.0f, 14.0f, SculptMode::Raise);
+    view.resize(960, 720);
+    view.camera.yaw = 0.24f;
+    view.camera.pitch = 1.4f;
+    view.camera.focus(Vec3(0, 7, 0), 58);
+    view.settings.regions = false;
+    view.settings.graphics.applyPreset(GraphicsPreset::High);
+    world.sun().direction = normalize(Vec3(-0.55f, -0.72f, -0.42f));
+    const Mat4 vp = view.camera.projection() * view.camera.view();
+    auto sample = [&](float x, float z) {
+        const Vec4 p = vp * Vec4(x, ground.worldHeight(x, z), z, 1);
+        float u = (p.x / p.w * 0.5f + 0.5f) * view.frame.width - 0.5f;
+        float v = (0.5f - p.y / p.w * 0.5f) * view.frame.height - 0.5f;
+        int px = static_cast<int>(u), py = static_cast<int>(v);
+        require(px >= 0 && py >= 0 && px + 1 < view.frame.width && py + 1 < view.frame.height,
+                "sculpted grid: sample outside viewport");
+        auto rgb = [&](int i, int j) {
+            const auto* c = view.pixels.data() + (j * view.frame.width + i) * 4;
+            return Vec3(c[2], c[1], c[0]);
+        };
+        return lerp(lerp(rgb(px, py), rgb(px + 1, py), u - px),
+                    lerp(rgb(px, py + 1), rgb(px + 1, py + 1), u - px), v - py);
+    };
+    for (auto mode : {RenderMode::WorldNormal, RenderMode::BaseColor, RenderMode::Lighting, RenderMode::Lit}) {
+        view.render(world, mode);
+        if (mode == RenderMode::Lit) {
+            const auto withShadows = view.pixels;
+            view.settings.graphics.sun = SunShadows::Off;
+            view.render(world, mode);
+            require(view.pixels == withShadows, "sculpted grid: shadow on an unobstructed slope");
+            view.settings.graphics.sun = SunShadows::Ground;
+        }
+        // 对比格边与格内的二阶差分：即使颜色连续，梯度在格边反复跳变也会显出网格。
+        float bends[2] = {};
+        int count = 0;
+        for (int i = -5; i <= 5; ++i) for (int j = -20; j < 20; ++j) {
+            const float along = (j + 0.5f) * 0.25f * cell;
+            if (i * i * cell * cell + along * along > 20 * 20) continue;
+            for (int k = 0; k < 2; ++k) {
+                const float x = (i + 0.5f * k) * cell, d = cell * 0.125f;
+                bends[k] += length(sample(x - d, along) + sample(x + d, along) - sample(x, along) * 2);
+                bends[k] += length(sample(along, x - d) + sample(along, x + d) - sample(along, x) * 2);
+            }
+            count += 2;
+        }
+        std::printf("Sculpted grid: mode=%d edge=%.3f interior=%.3f samples=%d\n", int(mode),
+                    bends[0] / count, bends[1] / count, count);
+        require(bends[0] < 1.4f * bends[1], "sculpted grid: repeated creases along terrain cells");
+    }
+    ground.reset(0);
+}
+
+void checkTerrainTransitions(World& world, Viewport& view) {
+    auto& ground = world.terrain();
+    const int cx = ground.cellsX() / 2, cz = ground.cellsZ() / 2;
+    const float cell = ground.cellSize();
+    view.resize(640, 360);
+    view.camera.yaw = 0;
+    view.camera.pitch = 1.3f;
+    view.settings.regions = false;
+    view.settings.graphics.aa = AntiAliasing::Off;
+    view.settings.graphics.sun = SunShadows::Off;
+    world.sun().direction = normalize(Vec3(1, -0.12f, 0));
+    for (int z = 0; z < ground.vertsZ(); ++z) ground.setHeightAt(cx + 2, z, 0.1f * cell);
+    view.camera.focus(Vec3(0), 12);
+    view.render(world, RenderMode::Lighting);
+    int seam = 0;
+    for (int x = 300; x < 340; ++x) seam = std::max(seam, std::abs(view.red(x, 180) - view.red(x - 1, 180)));
+
+    ground.reset(0);
+    ground.setHeightAt(cx + 1, cz, cell);
+    const float mid = 0.5f * cell;
+    view.camera.focus(Vec3(mid, ground.worldHeight(mid, mid), mid), 10);
+    view.render(world, RenderMode::WorldNormal);
+    const Vec3 n = ground.normalAtWorld(mid, mid);
+    const int normalError = std::abs(view.red(320, 180) - int((n.x + 1) * 127.5f));
+
+    // 高台落差为一格，太阳斜率小于陡坎、却大于两端顶点的平均坡度。
+    ground.reset(0);
+    for (int z = 0; z < ground.vertsZ(); ++z) {
+        for (int x = 0; x <= cx; ++x) ground.setHeightAt(x, z, cell);
+    }
+    world.sun().direction = normalize(Vec3(1, -0.8f, 0));
+    view.camera.focus(Vec3(0.875f * cell, 0.125f * cell, 0), 12);
+    view.render(world, RenderMode::Lit);
+    const int unshadowed = view.red(320, 180);
+    view.settings.graphics.sun = SunShadows::Ground;
+    view.render(world, RenderMode::Lit);
+    const int shaded = view.red(320, 180);
+    require(unshadowed > shaded + 20, "terrain: missing contrast between enabled and disabled ridge shadow");
+    const Vec3 color = world.sun().color;
+    world.sun().color = Vec3(0);
+    view.render(world, RenderMode::Lit);
+    const int leak = shaded - view.red(320, 180);
+    std::printf("Terrain transitions: flat seam=%d normal error=%d sun leak=%d\n", seam, normalError, leak);
+    require(seam <= 3, "terrain: discontinuous grazing light at flat/slope boundary");
+    require(normalError <= 2, "terrain: diagonal crease in interpolated normal");
+    require(std::abs(leak) <= 2, "terrain: sunlight leaked through the ridge");
+    world.sun().color = color;
+    ground.reset(0);
+    view.settings.graphics.aa = AntiAliasing::Msaa4;
+}
+
+void checkBacklitTerrain() {
+    World world;
+    require(world.loadScene("C:/Users/mowen/Documents/TestProject1/TestProject1_data/maps/主地图.stgmap") == 0,
+            "backlit: load map");
+    Viewport view;
+    view.resize(960, 540);
+    view.camera.yaw = -2.35f;
+    view.camera.pitch = 0.34f;
+    view.camera.focus(Vec3(0, 20, 0), 305);
+    view.settings.regions = false;
+    view.settings.graphics.aa = AntiAliasing::Off;
+    view.settings.graphics.sun = SunShadows::Ground;
+    view.render(world, RenderMode::Lit);
+    view.save("main_lit.png");
+    view.render(world, RenderMode::WorldNormal);
+    view.save("main_normal.png");
+    view.settings.graphics.sun = SunShadows::Off;
+    view.settings.graphics.local_shadow_limit = 0;
+    view.render(world, RenderMode::Lit);
+    view.save("main_plain.png");
+}
+
 }  // namespace render_check
 
 int main(int argc, char** argv) {
@@ -1039,7 +1177,13 @@ int main(int argc, char** argv) {
             checkSunSky(true);
             return 0;
         }
+        if (argc == 2 && std::string(argv[1]) == "--backlit") {
+            checkBacklitTerrain();
+            return 0;
+        }
         checkRaisedTerrain();
+        checkSculptedGrid(world, view);
+        checkTerrainTransitions(world, view);
         checkZoom(world, view);
         checkReceivers(world, view);
         checkCascades(world, view);

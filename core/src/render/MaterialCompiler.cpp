@@ -195,6 +195,7 @@ std::string emitShader(const MaterialAsset& material, bool shadow, std::string* 
     out << "    return s;\n}\n";
     out << "float4 PS_Mesh(VSOut i, out float4 motion : SV_Target1, out float4 indirect : SV_Target2,\n";
     out << "               out float4 sunlight : SV_Target3) : SV_Target0\n{\n";
+    out << "    SampleTerrainGrid(i);\n";
     out << "    MaterialSurface s = EvaluateMaterial(i);\n";
     out << "    float4 color;\n";
     out << "    ShadeSurface(i, s, motion, indirect, sunlight, color);\n";

@@ -159,6 +159,43 @@ float SampleSunCascade(Texture2D<float> map, float3 ndc, float3 axis, float4x4 v
     return FilterShadow(map, -1, false, r, footprint);
 }
 
+// 与 Terrain::worldHeight 使用相同的对角线；Gather 顺序为 01、11、10、00。
+float TerrainHeight(float2 grid, float2 cells)
+{
+    float2 base = floor(grid);
+    float2 f = grid - base;
+    float4 h = g_terrainGrid.GatherAlpha(g_samp, float3((base + 1.0) / (cells + 1.0), 0));
+    return h.w * (1.0 - max(f.x, f.y)) + h.y * min(f.x, f.y)
+         + h.x * max(f.y - f.x, 0.0) + h.z * max(f.x - f.y, 0.0);
+}
+
+// 背光面深度图只记录光线穿出山体的位置，无法判定这个面本身是否藏在山脊后方。
+float TerrainSunVisibility(float3 pos)
+{
+    float cell = g_flags.w;
+    float3 light = -g_sunDir.xyz;
+    float horizontal = length(light.xz);
+    if (horizontal < 1e-4) return 1.0;
+    float2 cells = g_ovOrigin.zw / cell;
+    float2 grid = (pos.xz - g_ovOrigin.xy) / cell;
+    float3 ray = light / horizontal;
+    float obstruction = 0.0;
+    [unroll] for (int k = 1; k <= 2; ++k)
+    {
+        float distance = 0.25 * k;
+        float2 p = grid + ray.xz * distance;
+        if (all(p >= 0.0) && all(p <= cells))
+        {
+            float rise = (TerrainHeight(p, cells) - pos.y) / cell;
+            obstruction = max(obstruction, rise - distance * ray.y);
+        }
+    }
+    // 远景按投影像素宽度平滑局部遮挡，避免一个像素跨过整条明暗交界。
+    float depth = dot(pos - g_eye.xyz, g_camFwd.xyz);
+    float pixel = 2.0 * depth * g_camRight.w / (g_screen.x * cell);
+    return 1.0 - smoothstep(0.0, clamp(pixel, 0.05, 0.25), obstruction);
+}
+
 float ReceiverSunShadow(float3 wpos, float3 normal, float3 dx, float3 dy, out float4 coverage)
 {
     coverage = 0.0;

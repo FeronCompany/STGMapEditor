@@ -45,8 +45,9 @@ cbuffer Draw : register(b1)
 {
     float4 g_albedo;   // rgb,a
     float4 g_draw;     // x=高光 y=光泽 z=unlit w=顶点色
-    float4 g_flags;    // x=覆盖层
+    float4 g_flags;    // x=覆盖层 y=实例 z=地表阴影 w=实例贴图掩码或地形格宽
 };
+Texture2DArray<float4> g_terrainGrid : register(t24); // 0=法线与高度，1=线性顶点色
 struct GpuLight
 {
     float4 posRadius;

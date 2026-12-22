@@ -217,6 +217,7 @@ SceneRenderResult SceneRenderer::render(World& world, const RenderView& view, co
     terrain.use_vertex_color = true;
     terrain.ground_overlay = settings.regions;
     terrain.receive_ground_shadow = true;
+    terrain.terrain_verts_x = world.terrain().vertsX();
     terrain.double_sided = false;
     terrain.slot = world.terrainMaterial();
     if (terrain.slot.material_id.empty()) terrain.slot.material_id = "builtin:terrain";

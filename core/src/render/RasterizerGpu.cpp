@@ -304,7 +304,9 @@ struct Rasterizer::GpuBackend {
         UINT capacity = 0;
         int revision = -1;
         UINT vertex_count = 0;
+        Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> terrain_grid;
     };
+    ID3D11ShaderResourceView* terrainGrid(const Mesh& mesh, int row_size);
     std::unordered_map<const void*, CachedMeshVB> static_meshes_;
     ID3D11VertexShader* mesh_vs = nullptr;
     ID3D11VertexShader* mesh_inst_vs = nullptr;
@@ -1285,7 +1287,40 @@ ID3D11Buffer* Rasterizer::GpuBackend::cachedMeshBuffer(const Mesh& mesh, UINT ve
     context->UpdateSubresource(cache.vb, 0, &box, verts.data(), 0, 0);
     cache.revision = mesh.revision;
     cache.vertex_count = vertex_count;
+    cache.terrain_grid.Reset();
     return cache.vb;
+}
+
+ID3D11ShaderResourceView* Rasterizer::GpuBackend::terrainGrid(const Mesh& mesh, int row_size) {
+    if (row_size < 2 || mesh.vertices.size() % row_size != 0 || mesh.vertices.size() / row_size < 2) return nullptr;
+    auto& grid = static_meshes_.at(&mesh).terrain_grid;
+    if (grid) return grid.Get();
+
+    const size_t count = mesh.vertices.size();
+    std::vector<Vec4> pixels(count * 2);
+    for (size_t i = 0; i < count; ++i) {
+        const Vertex& v = mesh.vertices[i];
+        pixels[i] = Vec4(v.normal, v.position.y);
+        pixels[count + i] = Vec4(v.color, 1.0f);
+    }
+    D3D11_TEXTURE2D_DESC desc = {};
+    desc.Width = static_cast<UINT>(row_size);
+    desc.Height = static_cast<UINT>(count / row_size);
+    desc.MipLevels = 1;
+    desc.ArraySize = 2;
+    desc.Format = DXGI_FORMAT_R32G32B32A32_FLOAT;
+    desc.SampleDesc.Count = 1;
+    desc.Usage = D3D11_USAGE_IMMUTABLE;
+    desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+    const UINT pitch = desc.Width * sizeof(Vec4);
+    const D3D11_SUBRESOURCE_DATA data[] = {{pixels.data(), pitch, 0}, {pixels.data() + count, pitch, 0}};
+    Microsoft::WRL::ComPtr<ID3D11Texture2D> texture;
+    if (FAILED(device->CreateTexture2D(&desc, data, &texture)) ||
+        FAILED(device->CreateShaderResourceView(texture.Get(), nullptr, &grid))) {
+        LOG_FILE_WARN("GPU: terrain grid unavailable, using triangle interpolation");
+        return nullptr;
+    }
+    return grid.Get();
 }
 
 bool Rasterizer::GpuBackend::ensureInstanceBuffer(UINT instance_count) {
@@ -1652,6 +1687,11 @@ void Rasterizer::GpuBackend::drawMesh(const Mesh& mesh, const Material& material
     cb.draw[3] = material.use_vertex_color ? 1.0f : 0.0f;
     cb.flags[0] = material.ground_overlay ? 1.0f : 0.0f;
     cb.flags[2] = material.receive_ground_shadow ? 1.0f : 0.0f;
+    if (cacheable && material.terrain_verts_x > 1) {
+        ID3D11ShaderResourceView* grid = terrainGrid(mesh, material.terrain_verts_x);
+        context->PSSetShaderResources(24, 1, &grid);
+        if (grid) cb.flags[3] = mesh.vertices[1].position.x - mesh.vertices[0].position.x;
+    }
     if (SUCCEEDED(context->Map(cb_draw, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped))) {
         std::memcpy(mapped.pData, &cb, sizeof(cb));
         context->Unmap(cb_draw, 0);
