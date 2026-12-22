@@ -149,6 +149,14 @@ float3 OrthoAxis(float3 normal, float4x4 vp)
                   dot(normal, normalize(vp[2].xyz)));
 }
 
+// 地形背光面同时写入和读取深度。补偿两个纹素内的深度变化，掠射时最多偏移 1/8 格。
+float TerrainCascadeBias(float3 axis, float4x4 vp, float unit)
+{
+    if (g_flags.z < 0.5 || axis.z <= 0.0) return 0.0;
+    float slope = length(axis.xy) / max(axis.z, 0.001);
+    return min(2.0 * unit * slope, 0.125 * g_flags.w * length(vp[2].xyz));
+}
+
 float SampleSunCascade(Texture2D<float> map, float3 ndc, float3 axis, float4x4 vp, float4 params,
                        float3 dx, float3 dy, float angularRadius, out float footprint)
 {
@@ -156,20 +164,24 @@ float SampleSunCascade(Texture2D<float> map, float3 ndc, float3 axis, float4x4 v
     float2 pixelX = mul(vp, float4(dx, 0.0)).xy * scale;
     float2 pixelY = mul(vp, float4(dy, 0.0)).xy * scale;
     ShadowReceiver r = MakeReceiver(ndc, axis, params.y, params.z, pixelX, pixelY, angularRadius, false);
+    r.bias += TerrainCascadeBias(axis, vp, params.y);
     return FilterShadow(map, -1, false, r, footprint);
 }
 
-// 与 Terrain::worldHeight 使用相同的对角线；Gather 顺序为 01、11、10、00。
-float TerrainHeight(float2 grid, float2 cells)
+// 四次双线性采样合成 3×3 二次 B 样条。局部遮挡、法线与底色共享同一连续曲面。
+float4 FilterTerrainGrid(float2 grid, float2 texel, float layer)
 {
-    float2 base = floor(grid);
-    float2 f = grid - base;
-    float4 h = g_terrainGrid.GatherAlpha(g_samp, float3((base + 1.0) / (cells + 1.0), 0));
-    return h.w * (1.0 - max(f.x, f.y)) + h.y * min(f.x, f.y)
-         + h.x * max(f.y - f.x, 0.0) + h.z * max(f.x - f.y, 0.0);
+    float2 center = floor(grid + 0.5) + 0.5;
+    float2 t = frac(grid + 0.5), u = 1.0 - t;
+    float2 lo = (center - u * u) * texel;
+    float2 hi = (center + t * t) * texel;
+    float4 a = g_terrainGrid.SampleLevel(g_samp, float3(lo, layer), 0);
+    float4 b = g_terrainGrid.SampleLevel(g_samp, float3(hi.x, lo.y, layer), 0);
+    float4 c = g_terrainGrid.SampleLevel(g_samp, float3(lo.x, hi.y, layer), 0);
+    float4 d = g_terrainGrid.SampleLevel(g_samp, float3(hi, layer), 0);
+    return (a + b + c + d) * 0.25;
 }
 
-// 背光面深度图只记录光线穿出山体的位置，无法判定这个面本身是否藏在山脊后方。
 float TerrainSunVisibility(float3 pos)
 {
     float cell = g_flags.w;
@@ -178,22 +190,24 @@ float TerrainSunVisibility(float3 pos)
     if (horizontal < 1e-4) return 1.0;
     float2 cells = g_ovOrigin.zw / cell;
     float2 grid = (pos.xz - g_ovOrigin.xy) / cell;
+    float2 texel = 1.0 / (cells + 1.0);
+    float origin = FilterTerrainGrid(grid, texel, 0).w;
     float3 ray = light / horizontal;
     float obstruction = 0.0;
-    [unroll] for (int k = 1; k <= 2; ++k)
+    // 跨过背光三角形，坡脚也检测相邻格的遮挡；更远的投影交给级联阴影。
+    [unroll] for (int k = 0; k < 3; ++k)
     {
-        float distance = 0.25 * k;
+        float distance = 0.5 * (1 << k);
         float2 p = grid + ray.xz * distance;
         if (all(p >= 0.0) && all(p <= cells))
         {
-            float rise = (TerrainHeight(p, cells) - pos.y) / cell;
+            float rise = (FilterTerrainGrid(p, texel, 0).w - origin) / cell;
             obstruction = max(obstruction, rise - distance * ray.y);
         }
     }
-    // 远景按投影像素宽度平滑局部遮挡，避免一个像素跨过整条明暗交界。
     float depth = dot(pos - g_eye.xyz, g_camFwd.xyz);
     float pixel = 2.0 * depth * g_camRight.w / (g_screen.x * cell);
-    return 1.0 - smoothstep(0.0, clamp(pixel, 0.05, 0.25), obstruction);
+    return 1.0 - smoothstep(0.0, clamp(2.0 * pixel, 0.02, 0.25), obstruction);
 }
 
 float ReceiverSunShadow(float3 wpos, float3 normal, float3 dx, float3 dy, out float4 coverage)

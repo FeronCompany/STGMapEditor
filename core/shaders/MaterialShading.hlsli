@@ -7,28 +7,13 @@ struct VSOut
     float4 previous : TEXCOORD6; float2 uv : TEXCOORD7; float4 tangent : TEXCOORD8;
 };
 
-// 四次双线性采样合成 3×3 二次 B 样条，跨格梯度连续，格心仍取原四个顶点的均值。
-float3 FilterTerrainGrid(float2 lo, float2 hi, float layer)
-{
-    float3 a = g_terrainGrid.SampleLevel(g_samp, float3(lo, layer), 0).xyz;
-    float3 b = g_terrainGrid.SampleLevel(g_samp, float3(hi.x, lo.y, layer), 0).xyz;
-    float3 c = g_terrainGrid.SampleLevel(g_samp, float3(lo.x, hi.y, layer), 0).xyz;
-    float3 d = g_terrainGrid.SampleLevel(g_samp, float3(hi, layer), 0).xyz;
-    return (a + b + c + d) * 0.25;
-}
-
 void SampleTerrainGrid(inout VSOut i)
 {
     if (g_flags.z < 0.5 || g_flags.w <= 0.0) return;
-    float2 grid = (i.wpos.xz - g_ovOrigin.xy) / g_flags.w + 0.5;
-    float2 texel = g_flags.w / (g_ovOrigin.zw + g_flags.w);
-    float2 center = floor(grid) + 0.5;
-    float2 t = frac(grid), u = 1.0 - t;
-    float2 lo = (center - u * u) * texel;
-    float2 hi = (center + t * t) * texel;
-    // 只平滑着色属性，几何和阴影遮挡仍使用原始三角面的高度。
-    i.nrm = FilterTerrainGrid(lo, hi, 0);
-    i.col = FilterTerrainGrid(lo, hi, 1);
+    float2 grid = (i.wpos.xz - g_ovOrigin.xy) / g_flags.w;
+    float2 texel = 1.0 / (g_ovOrigin.zw / g_flags.w + 1.0);
+    i.nrm = FilterTerrainGrid(grid, texel, 0).xyz;
+    i.col = FilterTerrainGrid(grid, texel, 1).xyz;
 }
 
 // 节点图或内置兼容路径求值得到的表面参数；normal_ts 为切线空间法线扰动（默认 0,0,1）。
@@ -76,6 +61,13 @@ float3 ShadowDiagnostic(int mode, float4 coverage, float3 pos, float3 normal)
         float3 angle = float3(incidence, incidence, ground_incidence);
         float3 units = float3(g_shadowParams.y, g_shadowNearParams.y, g_shadowGroundParams.y);
         float3 bias = max(1.0e-6 / max(units, 1.0e-9), 0.06 + 0.012 / angle);
+        if (coverage.x > 0.0) bias.x += TerrainCascadeBias(OrthoAxis(normal, g_shadowVP), g_shadowVP, units.x) / units.x;
+        if (coverage.y > 0.0) bias.y += TerrainCascadeBias(OrthoAxis(normal, g_shadowNearVP), g_shadowNearVP, units.y) / units.y;
+        if (coverage.z > 0.0)
+        {
+            float3 axis = normalize(float3(normal.x, -normal.z, -dot(normal, g_sunDir.xyz) / g_sunDir.y));
+            bias.z += TerrainCascadeBias(axis, g_shadowGroundVP, units.z) / units.z;
+        }
         return dot(bias, coverage.xyz).xxx;
     }
     return float3(0.0, 0.8, 1.0) * (total - coverage.w) + float3(1.0, 0.45, 0.0) * coverage.w;

@@ -1137,6 +1137,55 @@ void checkTerrainTransitions(World& world, Viewport& view) {
     view.settings.graphics.aa = AntiAliasing::Msaa4;
 }
 
+void checkSteepTerrain(World& world, Viewport& view) {
+    auto& ground = world.terrain();
+    view.resize(960, 720);
+    view.camera.yaw = -2.23f;
+    view.camera.pitch = 0.38f;
+    view.settings.regions = false;
+    view.settings.graphics.applyPreset(GraphicsPreset::High);
+    world.sun().direction = normalize(Vec3(-0.55f, -0.72f, -0.42f));
+    const Vec3 color = world.sun().color;
+    for (int h : {14, 18, 22, 26, 32, 44, 64}) {
+        ground.reset(0);
+        ground.sculpt(Vec3(0), 24.0f, float(h), SculptMode::Raise);
+        view.camera.focus(Vec3(-7, h * 0.5f, -5), 40.0f + h * 0.65f);
+        view.settings.graphics.sun = SunShadows::Ground;
+        require(view.render(world, RenderMode::Lit).ground_shadow, "steep hill: missing ground shadow");
+        const auto lit = view.pixels;
+        view.settings.graphics.sun = SunShadows::Off;
+        view.render(world, RenderMode::Lit);
+        const auto plain = view.pixels;
+        world.sun().color = Vec3(0);
+        view.render(world, RenderMode::Lit);
+        world.sun().color = color;
+
+        // 只检查背阴山脊，排除轮廓、固有颜色变化和投到远处地面上的真实阴影边缘。
+        int peak = 0;
+        for (int y = 40; y < 360; ++y) for (int x = 310; x < 650; ++x) {
+            const size_t i = (y * view.frame.width + x) * 4 + 2;
+            for (size_t j : {i + 4, i + 4 * view.frame.width}) {
+                if (std::abs(plain[i] - plain[j]) > 3 || std::abs(view.pixels[i] - view.pixels[j]) > 3) continue;
+                peak = std::max(peak, std::abs(lit[i] - lit[j]));
+            }
+        }
+        std::printf("Steep hill: height=%d peak step=%d\n", h, peak);
+        require(peak <= 10, "steep hill: polygonal shadow on crest");
+        if (h == 44) {
+            // 此视角下左侧坡脚完全在山体投影内，但平滑法线仍朝向太阳。
+            int leak = 0, contrast = 0;
+            for (int y = 576; y < 659; ++y) for (int x = 357; x < 397; ++x) {
+                const size_t i = (y * view.frame.width + x) * 4 + 2;
+                leak = std::max(leak, int(lit[i]) - view.pixels[i]);
+                contrast = std::max(contrast, int(plain[i]) - view.pixels[i]);
+            }
+            require(contrast > 50 && leak <= 2, "steep hill: light patch inside hill shadow");
+        }
+    }
+    ground.reset(0);
+    view.settings.graphics.sun = SunShadows::Ground;
+}
+
 void checkBacklitTerrain() {
     World world;
     require(world.loadScene("C:/Users/mowen/Documents/TestProject1/TestProject1_data/maps/主地图.stgmap") == 0,
@@ -1183,6 +1232,7 @@ int main(int argc, char** argv) {
         }
         checkRaisedTerrain();
         checkSculptedGrid(world, view);
+        checkSteepTerrain(world, view);
         checkTerrainTransitions(world, view);
         checkZoom(world, view);
         checkReceivers(world, view);
