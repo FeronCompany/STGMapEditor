@@ -5,6 +5,7 @@
 #include <string>
 
 #include "editor/EditorContext.h"
+#include "editor/ProjectWorkflow.h"
 #include "editor/EditorDocument.h"
 #include "editor/EditorPreferences.h"
 #include "editor/EditorTypes.h"
@@ -114,7 +115,7 @@ CanvasOverlayPanel::CanvasOverlayPanel(EditorContext& ctx) : ctx_(ctx) {
         if (index == 0) ctx_.view.show_colliders_ = !ctx_.view.show_colliders_;
         else if (index == 1) ctx_.view.show_object_outlines_ = !ctx_.view.show_object_outlines_;
         else if (index == 2) ctx_.view.show_contours_ = !ctx_.view.show_contours_;
-        ctx_.preferences.saveSettings();
+        ctx_.project_workflow.persistEditorMetadata();
     });
     // 太阳图标：纯 2D UI 图标（圆盘 + 放射光线），不再使用 3D 球体网格；
     // 同时绘制从太阳图标到太阳方向手柄的连线。

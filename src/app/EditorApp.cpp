@@ -229,9 +229,14 @@ int EditorApp::initWorldAndProject() {
     bool project_loaded = false;
     if (try_last) {
         const auto t_load = std::chrono::steady_clock::now();
-        if (project_workflow_->loadProjectFromFile(loaded.last_project, loaded.last_map)) {
+        if (project_workflow_->loadProjectFromFile(loaded.last_project)) {
             project_loaded = true;
-            LOG_FILE_INFO("auto-loaded last project {} (map {})", loaded.last_project, loaded.last_map);
+            const int active = document_->project_.activeMap();
+            const std::string active_name =
+                active >= 0 && active < static_cast<int>(document_->project_.maps().size())
+                    ? document_->project_.maps()[static_cast<size_t>(active)].name
+                    : std::string();
+            LOG_FILE_INFO("auto-loaded last project {} (map {})", loaded.last_project, active_name);
         } else {
             LOG_FILE_WARN("failed to auto-load last project {}", loaded.last_project);
         }
@@ -334,13 +339,20 @@ void EditorApp::initCameraState() {
     camera.yaw = -2.35f;
     camera.pitch = 0.34f;
     camera.fov_y_deg = 52.0f;
-    if (interactive_mode_ && loaded.loaded && loaded.has_camera && std::isfinite(loaded.camera_distance) &&
-        std::isfinite(loaded.camera_yaw) && std::isfinite(loaded.camera_pitch) &&
-        std::isfinite(loaded.camera_x) && std::isfinite(loaded.camera_y) && std::isfinite(loaded.camera_z)) {
-        camera.target = core::Vec3(loaded.camera_x, loaded.camera_y, loaded.camera_z);
-        camera.distance = std::clamp(loaded.camera_distance, 1.0f, 20000.0f);
-        camera.yaw = loaded.camera_yaw;
-        camera.pitch = std::clamp(loaded.camera_pitch, -1.5f, 1.5f);
+    if (!document_->project_.maps().empty()) {
+        int active = document_->project_.activeMap();
+        if (active < 0) active = 0;
+        if (active >= static_cast<int>(document_->project_.maps().size())) {
+            active = static_cast<int>(document_->project_.maps().size()) - 1;
+        }
+        const core::ProjectMap& map = document_->project_.maps()[static_cast<size_t>(active)];
+        if (std::isfinite(map.camera_x) && std::isfinite(map.camera_y) && std::isfinite(map.camera_z) &&
+            std::isfinite(map.camera_distance) && std::isfinite(map.camera_yaw) && std::isfinite(map.camera_pitch)) {
+            camera.target = core::Vec3(map.camera_x, map.camera_y, map.camera_z);
+            camera.distance = std::clamp(map.camera_distance, 1.0f, 20000.0f);
+            camera.yaw = map.camera_yaw;
+            camera.pitch = std::clamp(map.camera_pitch, -1.5f, 1.5f);
+        }
     }
     if (options_.camera_distance > 1.0f) camera.distance = options_.camera_distance;
     if (options_.camera_target_set) {
@@ -371,13 +383,16 @@ void EditorApp::initToolAndDockState() {
     initial_tool = initial_tool < 0 ? 0 : (initial_tool > 2 ? 2 : initial_tool);
     tool_->tool_ = static_cast<ToolMode>(initial_tool);
     dock_->active_dock_panel_ = static_cast<int>(tool_->tool_);
+    {
+        const core::ProjectViewState& view_state = document_->project_.viewState();
+        view_->show_regions_ = view_state.show_regions;
+        view_->show_contours_ = view_state.show_contours;
+        view_->show_light_gizmos_ = view_state.show_light_gizmos;
+        view_->show_colliders_ = view_state.show_colliders;
+        view_->show_object_outlines_ = view_state.show_object_outlines;
+    }
     if (interactive_mode_ && loaded.loaded) {
         tool_->object_category_ = static_cast<ObjectCategory>(std::clamp(loaded.object_category, 0, 2));
-        view_->show_regions_ = loaded.show_regions;
-        view_->show_contours_ = loaded.show_contours;
-        view_->show_light_gizmos_ = loaded.show_light_gizmos;
-        view_->show_colliders_ = loaded.show_colliders;
-        view_->show_object_outlines_ = loaded.show_object_outlines;
         dock_->dock_open_[static_cast<int>(ToolMode::Terrain)] = loaded.dock_terrain;
         dock_->dock_open_[static_cast<int>(ToolMode::Region)] = loaded.dock_region;
         dock_->dock_open_[static_cast<int>(ToolMode::Object)] = loaded.dock_object;
@@ -461,6 +476,7 @@ int EditorApp::init(const AppOptions& options) {
 int EditorApp::destroy() {
     core::shutdownMaterialShaderCompileWorker();
     if (workbench_host_) workbench_host_->persistWorkbenchDataBeforeSave();
+    if (project_workflow_) project_workflow_->persistEditorMetadata();
     if (interactive_mode_ && !options_.packaged && preferences_ && context_) preferences_->saveSettings();
     if (status_) status_->cancelStatusTimer();
     if (session_) {

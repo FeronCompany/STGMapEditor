@@ -4,6 +4,7 @@ struct VSIn
     float2 uv : TEXCOORD0;
     float4 col : COLOR;
     float mode : TEXCOORD1;
+    float4 clip : TEXCOORD2;
 };
 
 struct VSOut
@@ -12,6 +13,7 @@ struct VSOut
     float2 uv : TEXCOORD0;
     float4 col : COLOR;
     float mode : TEXCOORD1;
+    float4 clip : TEXCOORD2;
 };
 
 VSOut VS_Ui(VSIn v)
@@ -21,6 +23,7 @@ VSOut VS_Ui(VSIn v)
     o.uv = v.uv;
     o.col = v.col;
     o.mode = v.mode;
+    o.clip = v.clip;
     return o;
 }
 
@@ -30,6 +33,7 @@ SamplerState g_samp : register(s0);
 
 float4 PS_Ui(VSOut i) : SV_Target
 {
+    if (i.pos.x < i.clip.x || i.pos.y < i.clip.y || i.pos.x >= i.clip.z || i.pos.y >= i.clip.w) discard;
     if (i.mode > 0.5)
     {
         // 图像模式：图集里是完整 BGRA 颜色 + alpha 遮罩

@@ -4,6 +4,7 @@
 #include <string>
 
 #include "editor/EditorContext.h"
+#include "editor/ProjectWorkflow.h"
 #include "editor/EditorDocument.h"
 #include "editor/EditorHistory.h"
 #include "editor/EditorStatus.h"
@@ -183,7 +184,10 @@ LightSectionPanel::LightSectionPanel(EditorContext& ctx) : ctx_(ctx) {
     delete_light_button_->setOnClick([this]() { ctx_.interaction.deleteSelectedLight(); });
 
     show_gizmos_box_ = static_cast<core::UiCheckbox*>(addChild(std::make_unique<core::UiCheckbox>("", false)));
-    show_gizmos_box_->setOnChange([this](bool value) { ctx_.view.show_light_gizmos_ = value; });
+    show_gizmos_box_->setOnChange([this](bool value) {
+        ctx_.view.show_light_gizmos_ = value;
+        ctx_.project_workflow.persistEditorMetadata();
+    });
 
     sun_physical_box_ = static_cast<core::UiCheckbox*>(addChild(std::make_unique<core::UiCheckbox>("", false)));
     sun_physical_box_->setOnChange([this](bool value) { ctx_.document.world_.sun().physical = value; });

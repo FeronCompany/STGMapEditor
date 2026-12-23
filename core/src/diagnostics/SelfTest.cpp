@@ -538,6 +538,17 @@ int runCoreSelfTest() {
         project.addMap("Map A", map_a);
         project.addMap("Map B", map_b);
         project.setActiveMap(1);
+        project.maps()[0].camera_x = 12.5f;
+        project.maps()[0].camera_y = 34.0f;
+        project.maps()[0].camera_z = -8.25f;
+        project.maps()[0].camera_distance = 88.0f;
+        project.maps()[0].camera_yaw = 1.25f;
+        project.maps()[0].camera_pitch = -0.2f;
+        project.viewState().show_regions = false;
+        project.viewState().show_contours = false;
+        project.viewState().show_light_gizmos = false;
+        project.viewState().show_colliders = true;
+        project.viewState().show_object_outlines = true;
         const std::string path = "selftest_project.stgproj";
         check(project.saveToFile(path) == 0, "project saved");
         check(std::filesystem::exists(std::filesystem::u8path("data/maps/map_a.stgmap")),
@@ -551,6 +562,17 @@ int runCoreSelfTest() {
         check(loaded.activeMap() == 1, "project active map restored");
         check(loaded.resourceDirectory() == "data", "project resource directory restored");
         check(loaded.maps().size() == 2 && !loaded.maps()[0].resource_path.empty(), "project map resource path stored");
+        check(loaded.maps().size() == 2 && std::fabs(loaded.maps()[0].camera_x - 12.5f) < 1e-4f &&
+                  std::fabs(loaded.maps()[0].camera_y - 34.0f) < 1e-4f &&
+                  std::fabs(loaded.maps()[0].camera_z + 8.25f) < 1e-4f &&
+                  std::fabs(loaded.maps()[0].camera_distance - 88.0f) < 1e-4f &&
+                  std::fabs(loaded.maps()[0].camera_yaw - 1.25f) < 1e-4f &&
+                  std::fabs(loaded.maps()[0].camera_pitch + 0.2f) < 1e-4f,
+              "per-map editor camera restored");
+        check(!loaded.viewState().show_regions && !loaded.viewState().show_contours &&
+                  !loaded.viewState().show_light_gizmos && loaded.viewState().show_colliders &&
+                  loaded.viewState().show_object_outlines,
+              "project view visibility flags restored");
         World reloaded;
         reloaded.init(8, 8, 1.0f);
         check(loaded.maps().size() == 2 && reloaded.loadSceneFromString(loaded.maps()[1].scene_text) == 0,

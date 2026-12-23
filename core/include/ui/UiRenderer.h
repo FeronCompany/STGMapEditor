@@ -16,6 +16,9 @@ public:
     bool available() const { return available_; }
 
     void begin(int width, int height);
+    // 设置/清除当前绘制裁剪矩形（屏幕像素坐标）；所有后续图元在像素着色阶段按该矩形裁剪。
+    void setClipRect(int x, int y, int w, int h);
+    void clearClipRect();
     // 轴对齐矩形填充（屏幕坐标，颜色为 0xAARRGGBB）
     void fillRect(float x, float y, float w, float h, unsigned int argb);
     // 圆角/普通描边：按四条边拆成矩形
@@ -46,6 +49,7 @@ private:
         float uv[2];
         float color[4];  // 直通 alpha（非预乘）
         float mode;      // 0 = 字形/纯色图集，1 = 图像图集
+        float clip[4];   // 像素坐标裁剪矩形 x0,y0,x1,y1；无裁剪时为超大范围
     };
 
     struct ImageSlot {
@@ -84,6 +88,7 @@ private:
     void shutdownDirectWrite();
     int textAscent(int size, bool bold) const;
     bool createPipelines();
+    bool ensureVertexCapacity(size_t required);
     void uploadAtlasIfDirty();
     void uploadImagesIfDirty();
     std::vector<unsigned int> decodeUtf8(const std::string& utf8) const;
@@ -102,6 +107,7 @@ private:
     void* image_srv_ = nullptr;
     void* sampler_ = nullptr;
     int vertex_capacity_ = 0;
+    float clip_rect_[4] = {-100000.0f, -100000.0f, 100000.0f, 100000.0f};
 
     std::vector<Vertex> vertices_;
     std::vector<unsigned int> atlas_pixels_;  // 1024x1024 BGRA

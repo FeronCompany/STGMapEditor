@@ -2,6 +2,7 @@
 #include "editor/EditorProjectDetail.h"
 #include "editor/EditorContext.h"
 #include "editor/EditorHistory.h"
+#include "editor/EditorViewState.h"
 #include "editor/ProjectWorkflow.h"
 #include "editor/EditorStatus.h"
 #include "editor/ProjectModule.h"
@@ -393,7 +394,23 @@ void EditorDocument::syncActiveMap() {
     int index = project_.activeMap();
     if (index < 0) index = 0;
     if (index >= static_cast<int>(project_.maps().size())) index = static_cast<int>(project_.maps().size()) - 1;
-    project_.maps()[static_cast<size_t>(index)].scene_text = world_.saveSceneToString();
+    core::ProjectMap& map = project_.maps()[static_cast<size_t>(index)];
+    map.scene_text = world_.saveSceneToString();
+    if (!ctx_) return;
+    // 视口显示开关属于项目级状态，相机视角属于地图级状态，统一随场景同步。
+    core::ProjectViewState& view_state = project_.viewState();
+    view_state.show_regions = ctx_->view.show_regions_;
+    view_state.show_contours = ctx_->view.show_contours_;
+    view_state.show_light_gizmos = ctx_->view.show_light_gizmos_;
+    view_state.show_colliders = ctx_->view.show_colliders_;
+    view_state.show_object_outlines = ctx_->view.show_object_outlines_;
+    const EditorCamera& camera = ctx_->view.camera_;
+    map.camera_x = camera.target.x;
+    map.camera_y = camera.target.y;
+    map.camera_z = camera.target.z;
+    map.camera_distance = camera.distance;
+    map.camera_yaw = camera.yaw;
+    map.camera_pitch = camera.pitch;
 }
 
 

@@ -66,6 +66,7 @@ private:
     core::ShadeEnv previewEnv(const core::Vec3& background) const;
     int nextNodeId() const;
     void addNodeOfType(const char* type, float graph_x, float graph_y);
+    void fitGraphToView(int canvas_x, int canvas_y, int canvas_w, int canvas_h);
     void deleteNode(int node_id);
     void removeNodeLinks(int node_id);
     core::MaterialNode* selectedNode();
@@ -147,6 +148,7 @@ private:
     float pan_x_ = 0.0f;
     float pan_y_ = 0.0f;
     float zoom_ = 1.0f;
+    bool fit_graph_pending_ = true;
     std::string name_edit_;
     std::string texture_edit_;
 };

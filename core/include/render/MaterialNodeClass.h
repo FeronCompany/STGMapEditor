@@ -32,7 +32,8 @@ enum class MaterialNodePropertyKind {
     Color = 2,
     ClampRange = 3,
     ChannelIndex = 4,
-    TexturePath = 5
+    TexturePath = 5,
+    Vector4 = 6
 };
 
 // 节点 HLSL 发射上下文：由材质编译器提供输入表达式与参数/纹理槽索引查询。

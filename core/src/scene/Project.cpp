@@ -116,6 +116,7 @@ void Project::clear() {
     opened_tabs_.clear();
     focused_tab_.clear();
     maps_.clear();
+    view_state_ = ProjectViewState{};
     removed_paths_.clear();
     active_map_ = 0;
 }
@@ -199,14 +200,22 @@ std::string Project::saveToString() const {
     if (!default_map_.empty()) out << "default_map " << std::quoted(default_map_) << "\n";
     if (!runtime_module_.empty()) out << "runtime_module " << std::quoted(runtime_module_) << "\n";
     out << "axis_mode " << axisModeKey(axis_mode_) << "\n";
+    out << "view_show_regions " << (view_state_.show_regions ? 1 : 0) << "\n";
+    out << "view_show_contours " << (view_state_.show_contours ? 1 : 0) << "\n";
+    out << "view_show_light_gizmos " << (view_state_.show_light_gizmos ? 1 : 0) << "\n";
+    out << "view_show_colliders " << (view_state_.show_colliders ? 1 : 0) << "\n";
+    out << "view_show_object_outlines " << (view_state_.show_object_outlines ? 1 : 0) << "\n";
     out << "opened_tabs " << opened_tabs_.size() << "\n";
     for (const std::string& tab_id : opened_tabs_) {
         out << "tab " << std::quoted(tab_id) << "\n";
     }
     if (!focused_tab_.empty()) out << "focused_tab " << std::quoted(focused_tab_) << "\n";
     out << "maps " << maps_.size() << "\n";
+    out << std::setprecision(9);
     for (const ProjectMap& map : maps_) {
-        out << "map " << std::quoted(map.name) << " " << std::quoted(map.resource_path) << "\n";
+        out << "map " << std::quoted(map.name) << " " << std::quoted(map.resource_path) << " " << map.camera_x << " "
+            << map.camera_y << " " << map.camera_z << " " << map.camera_distance << " " << map.camera_yaw << " "
+            << map.camera_pitch << "\n";
     }
     return out.str();
 }
@@ -269,8 +278,17 @@ int Project::loadFromString(const std::string& text, const std::string& base_dir
             std::istringstream row(trimmed.substr(15));
             row >> std::quoted(loaded.runtime_module_);
         } else if (trimmed.rfind("axis_mode ", 0) == 0) {
-            // 历史项目缺少该字段时使用 PD 编辑器默认 Z 轴向上。
             loaded.axis_mode_ = axisModeFromKey(trimmed.substr(10));
+        } else if (trimmed.rfind("view_show_regions ", 0) == 0) {
+            loaded.view_state_.show_regions = std::atoi(trimmed.substr(18).c_str()) != 0;
+        } else if (trimmed.rfind("view_show_contours ", 0) == 0) {
+            loaded.view_state_.show_contours = std::atoi(trimmed.substr(19).c_str()) != 0;
+        } else if (trimmed.rfind("view_show_light_gizmos ", 0) == 0) {
+            loaded.view_state_.show_light_gizmos = std::atoi(trimmed.substr(23).c_str()) != 0;
+        } else if (trimmed.rfind("view_show_colliders ", 0) == 0) {
+            loaded.view_state_.show_colliders = std::atoi(trimmed.substr(20).c_str()) != 0;
+        } else if (trimmed.rfind("view_show_object_outlines ", 0) == 0) {
+            loaded.view_state_.show_object_outlines = std::atoi(trimmed.substr(26).c_str()) != 0;
         } else if (trimmed.rfind("opened_tabs ", 0) == 0) {
             // 页签数量仅作提示，实际以随后的 tab 行为准。
         } else if (trimmed.rfind("tab ", 0) == 0) {
@@ -299,6 +317,23 @@ int Project::loadFromString(const std::string& text, const std::string& base_dir
         ProjectMap map;
         if (!parseQuotedPair(trimmed.substr(4), &map.name, &map.resource_path)) {
             return fail("malformed map entry #" + std::to_string(i + 1));
+        }
+        {
+            std::istringstream row(trimmed.substr(4));
+            std::string ignored_a;
+            std::string ignored_b;
+            if (row >> std::quoted(ignored_a) >> std::quoted(ignored_b)) {
+                float x = map.camera_x, y = map.camera_y, z = map.camera_z;
+                float dist = map.camera_distance, yaw = map.camera_yaw, pitch = map.camera_pitch;
+                if (row >> x >> y >> z >> dist >> yaw >> pitch) {
+                    map.camera_x = x;
+                    map.camera_y = y;
+                    map.camera_z = z;
+                    map.camera_distance = dist;
+                    map.camera_yaw = yaw;
+                    map.camera_pitch = pitch;
+                }
+            }
         }
         const std::filesystem::path map_file = resource_root / std::filesystem::u8path(map.resource_path);
         if (!readTextFile(map_file, &map.scene_text)) {

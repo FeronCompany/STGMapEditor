@@ -36,6 +36,10 @@ public:
     void blockRect(int x, int y, int w, int h);
     bool isOverUi(int x, int y) const;
 
+    // 当前绘制裁剪矩形（屏幕像素坐标）；仅裁剪绘制，不影响命中测试。
+    void setClipRect(int x, int y, int w, int h);
+    void clearClipRect();
+
     void fill(int x, int y, int w, int h, Rgba color);
     void stroke(int x, int y, int w, int h, Rgba color);
     void line(int x0, int y0, int x1, int y1, Rgba color);
@@ -137,6 +141,12 @@ private:
     int caretIndexForX(const char* text, int len, int origin_x, int click_x, int font_size);
 
     InputState* input_state_ = nullptr;
+
+    bool clip_active_ = false;
+    int clip_x_ = 0;
+    int clip_y_ = 0;
+    int clip_w_ = 0;
+    int clip_h_ = 0;
 
     void* device_context_ = nullptr;
     unsigned char* pixels_ = nullptr;

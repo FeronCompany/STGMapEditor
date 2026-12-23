@@ -97,6 +97,8 @@ void Ui::beginFrame(unsigned char* pixels, int width, int height, InputState& in
         device_context_ = device_context;
     }
     input_state_ = &input;
+    clip_active_ = false;
+    clip_x_ = clip_y_ = clip_w_ = clip_h_ = 0;
     input.ime_active = false;
     input.ime_x = 0;
     input.ime_y = 0;
@@ -248,8 +250,24 @@ bool Ui::isOverUi(int x, int y) const {
     return false;
 }
 
+void Ui::setClipRect(int x, int y, int w, int h) {
+    clip_active_ = w > 0 && h > 0;
+    clip_x_ = x;
+    clip_y_ = y;
+    clip_w_ = std::max(0, w);
+    clip_h_ = std::max(0, h);
+    if (gpu_) gpu_->setClipRect(x, y, w, h);
+}
+
+void Ui::clearClipRect() {
+    clip_active_ = false;
+    clip_x_ = clip_y_ = clip_w_ = clip_h_ = 0;
+    if (gpu_) gpu_->clearClipRect();
+}
+
 void Ui::blendPixel(int x, int y, Rgba color) {
     if (!pixels_ || x < 0 || y < 0 || x >= width_ || y >= height_) return;
+    if (clip_active_ && (x < clip_x_ || y < clip_y_ || x >= clip_x_ + clip_w_ || y >= clip_y_ + clip_h_)) return;
     unsigned char* px = pixels_ + (static_cast<size_t>(y) * width_ + x) * 4;
     const int alpha = color.a;
     px[0] = blendChannel(px[0], color.b, static_cast<unsigned char>(alpha));
@@ -269,6 +287,12 @@ void Ui::fill(int x, int y, int w, int h, Rgba color) {
     int y0 = std::max(0, y);
     int x1 = std::min(width_, x + w);
     int y1 = std::min(height_, y + h);
+    if (clip_active_) {
+        x0 = std::max(x0, clip_x_);
+        y0 = std::max(y0, clip_y_);
+        x1 = std::min(x1, clip_x_ + clip_w_);
+        y1 = std::min(y1, clip_y_ + clip_h_);
+    }
     if (x0 >= x1 || y0 >= y1) return;
 
     if (color.a >= 255) {
@@ -314,12 +338,14 @@ void Ui::drawImage(int image_id, int x, int y, int w, int h, const unsigned char
     for (int dy = 0; dy < h; ++dy) {
         const int py = y + dy;
         if (py < 0 || py >= height_) continue;
+        if (clip_active_ && (py < clip_y_ || py >= clip_y_ + clip_h_)) continue;
         const int sy = (dy * cache.height) / h;
         const unsigned char* src_row =
             cache.pixels.data() + static_cast<size_t>(sy) * static_cast<size_t>(cache.width) * 4u;
         for (int dx = 0; dx < w; ++dx) {
             const int px = x + dx;
             if (px < 0 || px >= width_) continue;
+            if (clip_active_ && (px < clip_x_ || px >= clip_x_ + clip_w_)) continue;
             const int sx = (dx * cache.width) / w;
             const unsigned char* sp = src_row + static_cast<size_t>(sx) * 4u;
             if (sp[3] == 0) continue;
@@ -483,8 +509,14 @@ void Ui::text(int x, int y, const char* utf8, Rgba color, int size, bool bold, i
         wide = truncated;
     }
 
+    int saved_dc = 0;
+    if (clip_active_) {
+        saved_dc = SaveDC(dc);
+        IntersectClipRect(dc, clip_x_, clip_y_, clip_x_ + clip_w_, clip_y_ + clip_h_);
+    }
     SetTextColor(dc, RGB(color.r, color.g, color.b));
     TextOutW(dc, x, y, wide.c_str(), static_cast<int>(wide.size()));
+    if (saved_dc) RestoreDC(dc, saved_dc);
 }
 
 void Ui::header(int x, int y, int w, const char* utf8) {

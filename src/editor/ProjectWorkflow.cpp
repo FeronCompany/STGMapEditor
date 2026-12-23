@@ -67,24 +67,71 @@ double elapsedMs(std::chrono::steady_clock::time_point since) {
 }  // namespace detail_editorproject
 using namespace detail_editorproject;
 
-void ProjectWorkflow::persistFocusedMapMetadata() {
+namespace detail_editorproject {
+
+void applyProjectViewStateToEditor(EditorContext& ctx) {
+    const core::ProjectViewState& view_state = ctx.document.project_.viewState();
+    ctx.view.show_regions_ = view_state.show_regions;
+    ctx.view.show_contours_ = view_state.show_contours;
+    ctx.view.show_light_gizmos_ = view_state.show_light_gizmos;
+    ctx.view.show_colliders_ = view_state.show_colliders;
+    ctx.view.show_object_outlines_ = view_state.show_object_outlines;
+}
+
+void applyActiveMapCameraToEditor(EditorContext& ctx) {
+    if (ctx.document.project_.maps().empty()) return;
+    int active = ctx.document.project_.activeMap();
+    if (active < 0) active = 0;
+    if (active >= static_cast<int>(ctx.document.project_.maps().size())) {
+        active = static_cast<int>(ctx.document.project_.maps().size()) - 1;
+    }
+    const core::ProjectMap& map = ctx.document.project_.maps()[static_cast<size_t>(active)];
+    core::OrbitCamera& camera = ctx.view.camera_;
+    camera.target = core::Vec3(map.camera_x, map.camera_y, map.camera_z);
+    camera.distance = std::clamp(map.camera_distance, 1.0f, 20000.0f);
+    camera.yaw = map.camera_yaw;
+    camera.pitch = std::clamp(map.camera_pitch, -1.5f, 1.5f);
+    camera.fov_y_deg = 52.0f;
+}
+
+}  // namespace detail_editorproject
+
+void ProjectWorkflow::persistEditorMetadata() {
     if (!ctx_) return;
     const std::string& project_path = ctx_->document.project_path_;
     if (project_path.empty()) return;
-    const core::Project& project = ctx_->document.project_;
+    core::Project& project = ctx_->document.project_;
     if (project.maps().empty()) return;
     // 新地图尚未写入资源文件前结构不完整，此时不改写项目文件，等待完整保存。
     for (const core::ProjectMap& map : project.maps()) {
         if (map.resource_path.empty()) return;
     }
+    // 写入前先把当前编辑器视口显示开关和相机视角同步到项目内存模型。
+    core::ProjectViewState& view_state = project.viewState();
+    view_state.show_regions = ctx_->view.show_regions_;
+    view_state.show_contours = ctx_->view.show_contours_;
+    view_state.show_light_gizmos = ctx_->view.show_light_gizmos_;
+    view_state.show_colliders = ctx_->view.show_colliders_;
+    view_state.show_object_outlines = ctx_->view.show_object_outlines_;
+    int active = project.activeMap();
+    if (active < 0) active = 0;
+    if (active >= static_cast<int>(project.maps().size())) active = static_cast<int>(project.maps().size()) - 1;
+    core::ProjectMap& active_map = project.maps()[static_cast<size_t>(active)];
+    const EditorCamera& camera = ctx_->view.camera_;
+    active_map.camera_x = camera.target.x;
+    active_map.camera_y = camera.target.y;
+    active_map.camera_z = camera.target.z;
+    active_map.camera_distance = camera.distance;
+    active_map.camera_yaw = camera.yaw;
+    active_map.camera_pitch = camera.pitch;
     std::ofstream out(std::filesystem::u8path(project_path), std::ios::binary | std::ios::trunc);
     if (!out.is_open()) {
-        LOG_FILE_WARN("cannot write focused map metadata: {}", project_path);
+        LOG_FILE_WARN("cannot write project editor metadata: {}", project_path);
         return;
     }
     out << project.saveToString();
     out.flush();
-    if (!out.good()) LOG_FILE_WARN("failed to write focused map metadata: {}", project_path);
+    if (!out.good()) LOG_FILE_WARN("failed to write project editor metadata: {}", project_path);
 }
 
 bool ProjectWorkflow::loadMapIntoWorld(int index) {
@@ -112,7 +159,7 @@ void ProjectWorkflow::switchMap(int index) {
     ctx_->document.syncActiveMap();
     const std::string target_name = ctx_->document.project_.maps()[static_cast<size_t>(index)].name;
     if (loadMapIntoWorld(index)) {
-        persistFocusedMapMetadata();
+        persistEditorMetadata();
         ctx_->status.setStatusTransient(trf(Str::StatusMapSwitched, target_name.c_str()), 3.0f);
     } else {
         ctx_->status.setStatusTransient(trf(Str::StatusProjectLoadFailed, target_name.c_str()), 4.0f);
@@ -167,7 +214,7 @@ void ProjectWorkflow::deleteActiveMap() {
     const int next = std::min(index, static_cast<int>(ctx_->document.project_.maps().size()) - 1);
     const std::string next_name = ctx_->document.project_.maps()[static_cast<size_t>(next)].name;
     if (loadMapIntoWorld(next)) {
-        persistFocusedMapMetadata();
+        persistEditorMetadata();
         ctx_->status.setStatusTransient(tr(Str::StatusMapDeleted), 3.0f);
     } else {
         ctx_->status.setStatusTransient(trf(Str::StatusProjectLoadFailed, next_name.c_str()), 4.0f);
@@ -190,7 +237,7 @@ void ProjectWorkflow::renameActiveMap(const std::string& name) {
     if (old_name == trimmed) return;
     ctx_->document.project_.maps()[static_cast<size_t>(index)].name = trimmed;
     if (ctx_->document.project_.defaultMap() == old_name) ctx_->document.project_.setDefaultMap(trimmed);
-    persistFocusedMapMetadata();
+    persistEditorMetadata();
 
     ctx_->status.setStatus(trf(Str::StatusRenamed, trimmed.c_str()));
 }
@@ -217,10 +264,8 @@ void ProjectWorkflow::resetAfterWorldLoaded() {
     ctx_->sun_sky.sun_hover_ring_ = -1;
     ctx_->sun_sky.sun_drag_angle_valid_ = false;
     ctx_->placement.cancelPlacement();
-    ctx_->view.camera_.focus(core::Vec3(0.0f, 20.0f, 0.0f), 305.0f);
-    ctx_->view.camera_.yaw = -2.35f;
-    ctx_->view.camera_.pitch = 0.34f;
-    ctx_->view.camera_.fov_y_deg = 52.0f;
+    applyProjectViewStateToEditor(*ctx_);
+    applyActiveMapCameraToEditor(*ctx_);
 }
 
 void ProjectWorkflow::saveProject() {
@@ -514,7 +559,7 @@ void ProjectWorkflow::reloadProjectResources() {
     }
 }
 
-bool ProjectWorkflow::loadProjectFromFile(const std::string& path, const std::string& preferred_map) {
+bool ProjectWorkflow::loadProjectFromFile(const std::string& path) {
     const auto t_total = std::chrono::steady_clock::now();
     core::Project loaded;
     std::string load_error;
@@ -537,17 +582,10 @@ bool ProjectWorkflow::loadProjectFromFile(const std::string& path, const std::st
     int active = loaded.activeMap();
     if (active < 0) active = 0;
     if (active >= static_cast<int>(loaded.maps().size())) active = static_cast<int>(loaded.maps().size()) - 1;
-    if (!preferred_map.empty()) {
-        for (int i = 0; i < static_cast<int>(loaded.maps().size()); ++i) {
-            if (loaded.maps()[static_cast<size_t>(i)].name == preferred_map) {
-                active = i;
-                break;
-            }
-        }
-    }
     const core::Project previous_project = ctx_->document.project_;
     const std::string previous_project_path = ctx_->document.project_path_;
     const std::string previous_scene = ctx_->document.world_.saveSceneToString();
+    const EditorCamera previous_camera = ctx_->view.camera_;
     const auto rollback_previous = [&]() {
         ctx_->document.world_.actors().clear();
         ctx_->document.project_module_.unload();
@@ -569,6 +607,7 @@ bool ProjectWorkflow::loadProjectFromFile(const std::string& path, const std::st
             ctx_->document.syncProjectClassOverridesToInstances(prev_dir, true);
         }
         resetAfterWorldLoaded();
+        ctx_->view.camera_ = previous_camera;
         ctx_->materials.reloadMaterials();
         ctx_->workbench_runtime.restoreWorkbenchTabs(previous_project.openedTabs(), previous_project.focusedTab());
     };
@@ -622,7 +661,7 @@ bool ProjectWorkflow::loadProjectFromFile(const std::string& path, const std::st
     } else {
         ctx_->status.setStatusTransient(trf(Str::StatusProjectLoaded, path.c_str()), 3.0f);
     }
-    persistFocusedMapMetadata();
+    persistEditorMetadata();
     return true;
 }
 }  // namespace editor

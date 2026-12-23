@@ -252,19 +252,27 @@ void RightPanelPanel::drawSelf(core::Ui& ui) {
     int cw = rw - 28;
     int cy = ry + 12;
 
-    if (map_selector_index_ != ctx_.document.project_.activeMap() && map_selector_index_ >= 0 &&
-        map_selector_index_ < static_cast<int>(ctx_.document.project_.maps().size())) {
-        ctx_.project_workflow.switchMap(map_selector_index_);
-    }
     const auto& maps = ctx_.document.project_.maps();
+    const int active_map = ctx_.document.project_.activeMap();
+    const int map_count = static_cast<int>(maps.size());
+    if (last_active_map_ != active_map) {
+        // 项目加载/创建/删除/其他入口切换地图后，下拉框同步到当前激活地图。
+        map_selector_index_ = active_map;
+        last_active_map_ = active_map;
+    } else if (map_selector_index_ != active_map && map_selector_index_ >= 0 && map_selector_index_ < map_count) {
+        // 下拉框索引先于 activeMap 变化，说明用户在弹出列表里选择了新地图。
+        ctx_.project_workflow.switchMap(map_selector_index_);
+        last_active_map_ = ctx_.document.project_.activeMap();
+        if (map_selector_index_ != last_active_map_) map_selector_index_ = last_active_map_;
+    }
     map_label_storage_.resize(maps.size());
     for (size_t i = 0; i < maps.size(); ++i) map_label_storage_[i] = maps[i].name;
     map_label_ptrs_.resize(maps.size());
     for (size_t i = 0; i < maps.size(); ++i) map_label_ptrs_[i] = map_label_storage_[i].c_str();
     if (map_label_ptrs_.empty()) map_label_ptrs_.push_back("");
-    const int map_count = static_cast<int>(maps.size());
     if (map_selector_index_ < 0 || map_selector_index_ >= map_count) {
-        map_selector_index_ = ctx_.document.project_.activeMap();
+        map_selector_index_ = active_map;
+        last_active_map_ = active_map;
     }
     header_maps_->setBounds(cx, cy, cw - 30, 0);
     header_maps_->setText(trf(Str::HeaderProjectMaps, map_count));

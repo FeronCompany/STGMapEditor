@@ -1,8 +1,10 @@
 #include "workbench/MaterialEditorWorkbench.h"
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <cmath>
+#include <limits>
 #include <cstdio>
 #include <initializer_list>
 #include <memory>
@@ -34,6 +36,7 @@ constexpr int kIdTwoSided = 2130024;
 constexpr int kIdSave = 2130025;
 constexpr int kIdCopyBuiltin = 2130026;
 constexpr int kIdShape = 2130030;
+constexpr int kIdFitGraph = 2130035;
 constexpr int kIdRename = 2130040;
 constexpr int kIdNameField = 2130041;
 constexpr int kIdNodeField = 2130050;
@@ -53,10 +56,13 @@ constexpr int kIdContextNodeItem = 2130320;
 constexpr int kIdContextDelete = 2130400;
 constexpr int kIdContextRemoveLinks = 2130401;
 
-const char* const kBuiltinAddableOrder[] = {"const_color", "const_float", "param_color", "param_float",
-                                            "texcoord",    "vertex_color", "actor_color", "texture_sample",
-                                            "add",         "subtract",    "multiply",  "divide",
-                                            "lerp",        "clamp",       "channel"};
+const char* const kBuiltinAddableOrder[] = {"const_color",  "const_float",  "param_color",   "param_float",
+                                            "texcoord",     "vertex_color", "actor_color",   "texture_sample",
+                                            "world_position", "normal_ws",  "value_noise",   "fbm_noise",
+                                            "worley_noise", "smoothstep",   "bump_normal",   "add",
+                                            "subtract",
+                                            "multiply",     "divide",       "lerp",          "clamp",
+                                            "channel"};
 
 std::vector<std::string> addableMaterialNodeTypes() {
     std::vector<std::string> result;
@@ -100,7 +106,9 @@ std::vector<MaterialNodeCategory> materialNodeCategories() {
     };
     pushCategory("常量", "Constants", {"const_color", "const_float"});
     pushCategory("参数", "Parameters", {"param_color", "param_float"});
-    pushCategory("输入", "Inputs", {"texcoord", "vertex_color", "actor_color", "texture_sample"});
+    pushCategory("输入", "Inputs", {"texcoord", "vertex_color", "actor_color", "texture_sample", "world_position",
+                                    "normal_ws"});
+    pushCategory("程序化", "Procedural", {"value_noise", "fbm_noise", "worley_noise", "smoothstep", "bump_normal"});
     pushCategory("运算", "Math", {"add", "subtract", "multiply", "divide", "lerp", "clamp", "channel"});
     MaterialNodeCategory custom;
     custom.label = pick("自定义", "Custom");
@@ -192,12 +200,39 @@ std::string materialNodeTypeLabelLocalized(const std::string& type, bool chinese
     if (type == "lerp") return choose("插值", "Lerp");
     if (type == "clamp") return choose("钳制", "Clamp");
     if (type == "channel") return choose("通道", "Channel");
+    if (type == "world_position") return choose("世界位置", "World Position");
+    if (type == "normal_ws") return choose("世界法线", "World Normal");
+    if (type == "value_noise") return choose("值噪声", "Noise");
+    if (type == "fbm_noise") return choose("分形噪声", "FBM Noise");
+    if (type == "worley_noise") return choose("细胞噪声", "Worley Noise");
+    if (type == "smoothstep") return choose("平滑阶梯", "Smoothstep");
+    if (type == "bump_normal") return choose("凹凸法线", "Bump Normal");
     if (type == "output") return choose("材质输出", "Material Output");
     return type;
 }
 
 std::string materialNodeTypeLabel(const std::string& type) {
     return materialNodeTypeLabelLocalized(type, languageIsChinese());
+}
+
+std::array<std::string, 4> vector4ParameterLabels(const std::string& type) {
+    if (type == "fbm_noise") {
+        return {pick("缩放", "Scale"), pick("倍频", "Octaves"), pick("粗糙度", "Roughness"), pick("种子", "Seed")};
+    }
+    return {"X", "Y", "Z", "W"};
+}
+
+void vector4ParameterRange(const std::string& type, int index, float* out_min, float* out_max) {
+    if (type == "fbm_noise") {
+        static constexpr float mins[4] = {0.001f, 1.0f, 0.0f, -1000.0f};
+        static constexpr float maxs[4] = {50.0f, 8.0f, 1.0f, 1000.0f};
+        const int i = std::clamp(index, 0, 3);
+        *out_min = mins[i];
+        *out_max = maxs[i];
+        return;
+    }
+    *out_min = -100.0f;
+    *out_max = 100.0f;
 }
 
 float bezierHandle(float ax, float ay, float bx, float by, float zoom) {
@@ -324,6 +359,10 @@ void MaterialEditorWorkbench::resetMaterial() {
     drag_node_moved_ = false;
     drag_guide_v_ = false;
     drag_guide_h_ = false;
+    pan_x_ = 0.0f;
+    pan_y_ = 0.0f;
+    zoom_ = 1.0f;
+    fit_graph_pending_ = true;
     viewport_camera_.reset();
 }
 
@@ -367,6 +406,10 @@ int MaterialEditorWorkbench::openForMaterial(const std::string& material_id) {
     preview_camera_.yaw = -2.35f;
     preview_camera_.pitch = 0.45f;
     preview_camera_.focus(core::Vec3(0.0f, 0.85f, 0.0f), 4.2f);
+    pan_x_ = 0.0f;
+    pan_y_ = 0.0f;
+    zoom_ = 1.0f;
+    fit_graph_pending_ = true;
     viewport_camera_.reset();
     return 0;
 }
@@ -427,6 +470,37 @@ void MaterialEditorWorkbench::addNodeOfType(const char* type, float graph_x, flo
     material_.graph.nodes.push_back(node);
     selected_node_ = node.id;
     commitMaterial(false);
+}
+
+void MaterialEditorWorkbench::fitGraphToView(int canvas_x, int canvas_y, int canvas_w, int canvas_h) {
+    (void)canvas_x;
+    (void)canvas_y;
+    if (material_.graph.nodes.empty()) {
+        pan_x_ = 0.0f;
+        pan_y_ = 0.0f;
+        zoom_ = 1.0f;
+        return;
+    }
+    float min_x = std::numeric_limits<float>::max();
+    float min_y = std::numeric_limits<float>::max();
+    float max_x = std::numeric_limits<float>::lowest();
+    float max_y = std::numeric_limits<float>::lowest();
+    for (const core::MaterialNode& node : material_.graph.nodes) {
+        min_x = std::min(min_x, node.x);
+        min_y = std::min(min_y, node.y - 20.0f);
+        max_x = std::max(max_x, node.x + static_cast<float>(nodeWidth()));
+        max_y = std::max(max_y, node.y + static_cast<float>(nodeHeight(node)));
+    }
+    const float pad = 24.0f;
+    const float span_x = std::max(1.0f, max_x - min_x);
+    const float span_y = std::max(1.0f, max_y - min_y);
+    const float avail_w = std::max(40.0f, static_cast<float>(canvas_w) - pad * 2.0f);
+    const float avail_h = std::max(40.0f, static_cast<float>(canvas_h) - pad * 2.0f);
+    zoom_ = std::clamp(std::min(avail_w / span_x, avail_h / span_y), 0.25f, 1.0f);
+    const float center_x = (min_x + max_x) * 0.5f;
+    const float center_y = (min_y + max_y) * 0.5f;
+    pan_x_ = static_cast<float>(canvas_w) * 0.5f - 8.0f - center_x * zoom_;
+    pan_y_ = static_cast<float>(canvas_h) * 0.5f - 8.0f - center_y * zoom_;
 }
 
 void MaterialEditorWorkbench::deleteNode(int node_id) {
@@ -803,10 +877,32 @@ void MaterialEditorWorkbench::drawProperties(core::Ui& ui) {
             } else if (prop == core::MaterialNodePropertyKind::Float) {
                 float value = node->value.x;
                 if (ui.numberField(kIdNodeField, cx, cy, cw, &value, 0.0f, 20.0f)) {
-                    node->value = core::Vec4(value, value, value, 1.0f);
+                    if (node->type == "value_noise" || node->type == "worley_noise") {
+                        node->value.x = value;
+                    } else {
+                        node->value = core::Vec4(value, value, value, 1.0f);
+                    }
                     commitMaterial(false);
                 }
                 cy += 26;
+            } else if (prop == core::MaterialNodePropertyKind::Vector4) {
+                const auto labels = vector4ParameterLabels(node->type);
+                float values[4] = {node->value.x, node->value.y, node->value.z, node->value.w};
+                bool changed = false;
+                const int fw = (cw - 8) / 2;
+                for (int i = 0; i < 4; ++i) {
+                    float lo = -100.0f, hi = 100.0f;
+                    vector4ParameterRange(node->type, i, &lo, &hi);
+                    const int fx = cx + (i % 2) * (fw + 8);
+                    const int fy = cy + (i / 2) * 40;
+                    ui.text(fx, fy, labels[static_cast<size_t>(i)].c_str(), theme::palette().text_dim, 10);
+                    if (ui.numberField(kIdNodeField + i, fx, fy + 12, fw, &values[i], lo, hi)) changed = true;
+                }
+                if (changed) {
+                    node->value = core::Vec4(values[0], values[1], values[2], values[3]);
+                    commitMaterial(false);
+                }
+                cy += 80;
             } else if (prop == core::MaterialNodePropertyKind::ClampRange) {
                 float lo = node->value.x;
                 float hi = node->value.y;
@@ -897,6 +993,12 @@ void MaterialEditorWorkbench::drawNodeGraph(core::Ui& ui) {
     const int canvas_h = r.h - toolbar_h - 1;
     if (canvas_w <= 10 || canvas_h <= 10) return;
     ui.fill(canvas_x, canvas_y, canvas_w, canvas_h, theme::palette().panel_bg);
+    if (fit_graph_pending_) {
+        fitGraphToView(canvas_x, canvas_y, canvas_w, canvas_h);
+        fit_graph_pending_ = false;
+    }
+    // 节点图所有图元都裁剪在画布矩形内，避免平移或大图时覆盖相邻 UI。
+    ui.setClipRect(canvas_x, canvas_y, canvas_w, canvas_h);
 
     // 节点调色盘的颜色变化实时写回节点并落盘。
     if (color_palette_node_ >= 0) {
@@ -918,10 +1020,13 @@ void MaterialEditorWorkbench::drawNodeGraph(core::Ui& ui) {
         !read_only_) {
         if (core::MaterialNode* node = selectedNode()) deleteNode(node->id);
     }
-    ui.text(r.x + 196, r.y + 10,
+    if (ui.button(kIdFitGraph, r.x + 192, r.y + 5, 86, 24, pick("适应全图", "Fit All"), false)) {
+        fitGraphToView(canvas_x, canvas_y, canvas_w, canvas_h);
+    }
+    ui.text(r.x + 286, r.y + 10,
             pick("滚轮缩放 · 右键空白添加节点 / 右键节点删除 · 拖动节点 · 双击连线加中继点（中键删除）",
                  "Wheel zoom · RMB blank to add / RMB node to manage · Drag nodes · Double-click wire for reroute (MMB removes)"),
-            theme::palette().text_faint, 11, false, std::max(40, r.w - 204));
+            theme::palette().text_faint, 11, false, std::max(40, r.w - 294));
 
     if (show_add_menu_) {
         const std::vector<std::string> addable_types = addableMaterialNodeTypes();
@@ -947,6 +1052,7 @@ void MaterialEditorWorkbench::drawNodeGraph(core::Ui& ui) {
                 show_add_menu_ = false;
             }
         }
+        ui.clearClipRect();
         return;
     }
 
@@ -954,7 +1060,7 @@ void MaterialEditorWorkbench::drawNodeGraph(core::Ui& ui) {
     const bool over_canvas = mouse.x >= canvas_x && mouse.y >= canvas_y && mouse.x < canvas_x + canvas_w &&
                              mouse.y < canvas_y + canvas_h && !ctx_.ui.popupOpen();
     if (over_canvas && mouse.wheel != 0) {
-        zoom_ = std::clamp(zoom_ + static_cast<float>(mouse.wheel) * 0.1f, 0.6f, 1.8f);
+        zoom_ = std::clamp(zoom_ + static_cast<float>(mouse.wheel) * 0.1f, 0.25f, 2.0f);
     }
     // 右键：按住拖动画布平移，按下后未移动便松手则弹出节点图右键菜单。
     if (mouse.right_pressed) {
@@ -1131,7 +1237,7 @@ void MaterialEditorWorkbench::drawNodeGraph(core::Ui& ui) {
             *out_h = 58;
             return true;
         }
-        if (prop == core::MaterialNodePropertyKind::Float && core::materialNodeIsParameter(type)) {
+        if (prop == core::MaterialNodePropertyKind::Float && type != "const_float") {
             *out_w = 180;
             *out_h = 34;
             return true;
@@ -1144,6 +1250,11 @@ void MaterialEditorWorkbench::drawNodeGraph(core::Ui& ui) {
         if (prop == core::MaterialNodePropertyKind::ClampRange) {
             *out_w = 190;
             *out_h = 34;
+            return true;
+        }
+        if (prop == core::MaterialNodePropertyKind::Vector4) {
+            *out_w = 300;
+            *out_h = 76;
             return true;
         }
         return false;
@@ -1168,7 +1279,7 @@ void MaterialEditorWorkbench::drawNodeGraph(core::Ui& ui) {
         const core::MaterialNodePropertyKind inline_kind =
             inline_node ? core::materialNodePropertyKind(inline_node->type) : core::MaterialNodePropertyKind::None;
         if (inline_node && inline_kind == core::MaterialNodePropertyKind::Float &&
-            !core::materialNodeIsParameter(inline_node->type)) {
+            inline_node->type == "const_float") {
             // 常量数值节点：直接在节点头部数字位置编辑，不弹独立面板。
             if (inNodeFloatRect(inline_edit_node_, &inline_rect)) {
                 inline_in_node = true;
@@ -1374,8 +1485,7 @@ void MaterialEditorWorkbench::drawNodeGraph(core::Ui& ui) {
                     inline_in_node = false;
                     if (const core::MaterialNode* node = core::findMaterialNode(material_, hover_box->id)) {
                         inline_color_ = core::Vec3(node->value.x, node->value.y, node->value.z);
-                        if (core::materialNodePropertyKind(node->type) == core::MaterialNodePropertyKind::Float &&
-                            !core::materialNodeIsParameter(node->type)) {
+                        if (node->type == "const_float") {
                             inline_in_node = inNodeFloatRect(hover_box->id, &inline_rect);
                         }
                     }
@@ -1538,6 +1648,15 @@ void MaterialEditorWorkbench::drawNodeGraph(core::Ui& ui) {
                         const float own_h = static_cast<float>(nodeHeight(*node));
                         const float snap_dist = 4.0f / zoom_;
                         const float hint_dist = 12.0f / zoom_;
+                        // 仅与屏幕距离较近的节点做对齐匹配，避免远距离节点产生跨图辅助线。
+                        const float near_range = 200.0f / std::clamp(zoom_, 0.25f, 2.0f);
+                        auto axisGap = [](float a_start, float a_len, float b_start, float b_len) {
+                            return std::max(0.0f, std::max(a_start, b_start) - std::min(a_start + a_len, b_start + b_len));
+                        };
+                        auto isNearbyNode = [&](const core::MaterialNode& other, float other_h) {
+                            return axisGap(node->x, own_w, other.x, own_w) <= near_range &&
+                                   axisGap(node->y, own_h, other.y, other_h) <= near_range;
+                        };
                         float best_x_dist = hint_dist + 0.001f;
                         float best_x_shift = 0.0f;
                         float best_x_guide = 0.0f;
@@ -1550,6 +1669,7 @@ void MaterialEditorWorkbench::drawNodeGraph(core::Ui& ui) {
                             if (other.id == node->id) continue;
                             const float other_w = static_cast<float>(nodeWidth());
                             const float other_h = static_cast<float>(nodeHeight(other));
+                            if (!isNearbyNode(other, other_h)) continue;
                             const float other_xs[3] = {other.x, other.x + other_w * 0.5f, other.x + other_w};
                             const float other_ys[3] = {other.y, other.y + other_h * 0.5f, other.y + other_h};
                             for (int a = 0; a < 3; ++a) {
@@ -1598,6 +1718,7 @@ void MaterialEditorWorkbench::drawNodeGraph(core::Ui& ui) {
                             for (const core::MaterialNode& other : material_.graph.nodes) {
                                 if (other.id == node->id) continue;
                                 const float oh = static_cast<float>(nodeHeight(other));
+                                if (!isNearbyNode(other, oh)) continue;
                                 if (spacingOverlap(node->y, own_h, other.y, oh) <= 1.0f) continue;
                                 row.push_back(SpacingNodeBox{other.x, other.y, own_w, oh});
                             }
@@ -1666,6 +1787,7 @@ void MaterialEditorWorkbench::drawNodeGraph(core::Ui& ui) {
                             for (const core::MaterialNode& other : material_.graph.nodes) {
                                 if (other.id == node->id) continue;
                                 const float oh = static_cast<float>(nodeHeight(other));
+                                if (!isNearbyNode(other, oh)) continue;
                                 if (spacingOverlap(node->x, own_w, other.x, own_w) <= 1.0f) continue;
                                 column.push_back(SpacingNodeBox{other.x, other.y, own_w, oh});
                             }
@@ -1866,9 +1988,11 @@ void MaterialEditorWorkbench::drawNodeGraph(core::Ui& ui) {
                                      hover_pin->pin == i;
                 ui.disk(px, py, pin_r + 2, core::rgba(8, 10, 14, 225));
                 ui.disk(px, py, pin_r, hovered ? theme::palette().text_bright : theme::palette().accent_soft);
+                std::string input_label = core::materialNodeInputLabel(node.type, i);
                 if (core::materialNodeIsOutput(node.type)) {
-                    std::string input_label = core::materialNodeInputLabel(node.type, i);
                     if (input_label.empty()) input_label = core::materialOutputInputKey(i);
+                }
+                if (!input_label.empty()) {
                     ui.text(px + 10, py - 6, input_label.c_str(), theme::palette().text_dim, 10, false,
                             std::max(20, box->w - 20));
                 }
@@ -2012,7 +2136,28 @@ void MaterialEditorWorkbench::drawNodeGraph(core::Ui& ui) {
             } else if (inline_prop == core::MaterialNodePropertyKind::Float) {
                 float value = node->value.x;
                 if (ui.numberField(kIdInlineField, ix, iy, iw, &value, 0.0f, 20.0f)) {
-                    node->value = core::Vec4(value, value, value, 1.0f);
+                    if (node->type == "value_noise" || node->type == "worley_noise") {
+                        node->value.x = value;
+                    } else {
+                        node->value = core::Vec4(value, value, value, 1.0f);
+                    }
+                    commitMaterial(false);
+                }
+            } else if (inline_prop == core::MaterialNodePropertyKind::Vector4) {
+                const auto labels = vector4ParameterLabels(node->type);
+                float values[4] = {node->value.x, node->value.y, node->value.z, node->value.w};
+                bool changed = false;
+                const int fw = (iw - 8) / 2;
+                for (int i = 0; i < 4; ++i) {
+                    float lo = -100.0f, hi = 100.0f;
+                    vector4ParameterRange(node->type, i, &lo, &hi);
+                    const int fx = ix + (i % 2) * (fw + 8);
+                    const int fy = iy + (i / 2) * 34;
+                    ui.text(fx, fy, labels[static_cast<size_t>(i)].c_str(), theme::palette().text_dim, 10);
+                    if (ui.numberField(kIdInlineField + i, fx, fy + 12, fw, &values[i], lo, hi)) changed = true;
+                }
+                if (changed) {
+                    node->value = core::Vec4(values[0], values[1], values[2], values[3]);
                     commitMaterial(false);
                 }
             } else if (inline_prop == core::MaterialNodePropertyKind::ClampRange) {
@@ -2268,6 +2413,7 @@ void MaterialEditorWorkbench::drawNodeGraph(core::Ui& ui) {
         }
     }
     ui.stroke(canvas_x, canvas_y, canvas_w, canvas_h, theme::palette().panel_border);
+    ui.clearClipRect();
 }
 
 void MaterialEditorWorkbench::drawViewportOverlay(core::Ui& ui) {

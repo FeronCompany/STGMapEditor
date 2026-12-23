@@ -71,6 +71,83 @@ Texture2D<float4> g_matTex6 : register(t22);
 Texture2D<float4> g_matTex7 : register(t23);
 SamplerState g_materialSampler : register(s3);
 
+// ---- 程序化材质噪声（与 MaterialShading.hlsli 中的完整前导保持同步） ----
+float CecHash31(float3 p)
+{
+    p = frac(p * 0.1031);
+    p += dot(p, p.yzx + 33.33);
+    return frac((p.x + p.y) * p.z);
+}
+float3 CecHash33(float3 p)
+{
+    p = frac(p * float3(0.1031, 0.1030, 0.0973));
+    p += dot(p, p.yxz + 33.33);
+    return frac((p.xxy + p.yxx) * p.zyx);
+}
+float3 CecSeedOffset(float seed)
+{
+    return float3(seed * 17.13 + 3.7, seed * 9.31 + 1.3, seed * 23.71 + 5.9);
+}
+float CecValueNoise3(float3 p)
+{
+    float3 i = floor(p);
+    float3 f = frac(p);
+    float3 u = f * f * (3.0 - 2.0 * f);
+    float n000 = CecHash31(i + float3(0.0, 0.0, 0.0));
+    float n100 = CecHash31(i + float3(1.0, 0.0, 0.0));
+    float n010 = CecHash31(i + float3(0.0, 1.0, 0.0));
+    float n110 = CecHash31(i + float3(1.0, 1.0, 0.0));
+    float n001 = CecHash31(i + float3(0.0, 0.0, 1.0));
+    float n101 = CecHash31(i + float3(1.0, 0.0, 1.0));
+    float n011 = CecHash31(i + float3(0.0, 1.0, 1.0));
+    float n111 = CecHash31(i + float3(1.0, 1.0, 1.0));
+    return lerp(lerp(lerp(n000, n100, u.x), lerp(n010, n110, u.x), u.y),
+                lerp(lerp(n001, n101, u.x), lerp(n011, n111, u.x), u.y), u.z);
+}
+float CecFbm3(float3 p, float octaves, float roughness)
+{
+    int count = clamp((int)octaves, 1, 8);
+    float sum = 0.0;
+    float amp = 0.5;
+    float norm = 0.0;
+    float freq = 1.0;
+    for (int i = 0; i < 8; ++i)
+    {
+        if (i >= count) break;
+        sum += amp * CecValueNoise3(p * freq);
+        norm += amp;
+        amp *= clamp(roughness, 0.0, 1.0);
+        freq *= 2.0;
+    }
+    return norm > 1e-5 ? sum / norm : 0.0;
+}
+float2 CecWorley3(float3 p)
+{
+    float3 cell = floor(p);
+    float3 f = frac(p);
+    float f1 = 8.0;
+    float f2 = 8.0;
+    [unroll] for (int z = -1; z <= 1; ++z)
+    [unroll] for (int y = -1; y <= 1; ++y)
+    [unroll] for (int x = -1; x <= 1; ++x)
+    {
+        float3 g = float3(float(x), float(y), float(z));
+        float3 o = CecHash33(cell + g);
+        float3 r = g + o - f;
+        float d = dot(r, r);
+        if (d < f1) { f2 = f1; f1 = d; }
+        else if (d < f2) { f2 = d; }
+    }
+    return float2(sqrt(f1), sqrt(f2));
+}
+float CecSmoothStep(float edge0, float edge1, float x)
+{
+    float lo = min(edge0, edge1);
+    float hi = max(edge0, edge1);
+    if (hi - lo < 1e-6) return x >= hi ? 1.0 : 0.0;
+    return smoothstep(lo, hi, x);
+}
+
 struct VSOut
 {
     float4 pos : SV_POSITION;
