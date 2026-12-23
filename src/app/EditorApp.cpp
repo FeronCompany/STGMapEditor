@@ -114,6 +114,7 @@ void EditorApp::bindServices() {
     history_->bindContext(*context_);
     preferences_->bindContext(*context_);
     sun_sky_->bindContext(*context_);
+    placement_->bindContext(*context_);
     interaction_->bindContext(*context_);
     session_->bindContext(*context_);
     picker_->bindContext(*context_);

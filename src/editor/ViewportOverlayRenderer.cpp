@@ -411,12 +411,14 @@ void ViewportOverlayRenderer::drawCustomPlacementGhost() {
     mat.specular = 0.0f;
     mat.double_sided = true;
     if (!ghost_mesh.empty()) {
+        ghost_mesh.revision = 0;  // 动态虚影不得复用静态网格缓存
         ctx_->rasterizer.drawMesh(ghost_mesh, mat);
     } else {
         const core::Vec3 extent(std::max(0.5f, local.max.x - local.min.x), std::max(0.5f, local.max.y - local.min.y),
                                 std::max(0.5f, local.max.z - local.min.z));
-        const core::Mesh box = ctx_->document.world_.primitive(core::PrimitiveKind::Cube)
-                                   .transformed(ghost_actor->position(), ghost_actor->rotation(), extent);
+        core::Mesh box = ctx_->document.world_.primitive(core::PrimitiveKind::Cube)
+                             .transformed(ghost_actor->position(), ghost_actor->rotation(), extent);
+        box.revision = 0;
         ctx_->rasterizer.drawMesh(box, mat);
     }
     drawPlacementArrow(std::max(2.0f, local.max.z - local.min.z));
@@ -459,6 +461,7 @@ void ViewportOverlayRenderer::drawPrimitivePlacementGhost() {
     mat.unlit = true;
     mat.specular = 0.0f;
     mat.double_sided = true;
+    mesh.revision = 0;  // 动态虚影不得复用静态网格缓存
     ctx_->rasterizer.drawMesh(mesh, mat);
     drawPlacementArrow(std::max(2.0f, ctx_->placement.place_size_ * 0.65f));
 }

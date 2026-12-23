@@ -460,7 +460,6 @@ const Mesh& World::primitive(PrimitiveKind kind) const {
 
 Mesh World::objectMesh(const Actor& actor) const {
     Mesh combined;
-    bool any = false;
     for (const std::shared_ptr<Component>& component_ptr : actor.components()) {
         const StaticMeshComponent* mesh_component =
             component_ptr ? dynamic_cast<const StaticMeshComponent*>(component_ptr.get()) : nullptr;
@@ -471,9 +470,8 @@ Mesh World::objectMesh(const Actor& actor) const {
         combined.vertices.insert(combined.vertices.end(), base.vertices.begin(), base.vertices.end());
         combined.indices.reserve(combined.indices.size() + base.indices.size());
         for (unsigned int index : base.indices) combined.indices.push_back(base_index + index);
-        any = true;
     }
-    if (any) combined.markModified();
+    // 返回的是临时组合网格，保持 revision = 0，避免被 GPU 静态网格缓存按对象地址错误复用。
     return combined;
 }
 
