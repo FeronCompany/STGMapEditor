@@ -216,7 +216,7 @@ void ShadeSurface(VSOut i, MaterialSurface s, uint faceId, out float4 motion, ou
         }
     }
 
-    float3 rgb = albedo;
+    float3 rgb = albedo + s.emission;
     if (s.unlit < 0.5)
     {
         s.albedo = albedo;
@@ -235,11 +235,11 @@ void ShadeSurface(VSOut i, MaterialSurface s, uint faceId, out float4 motion, ou
         if (mode >= 6 && mode <= 9) { color = float4(ShadowDiagnostic(mode, coverage, i.wpos, shadowNormal), 1.0); return; }
         float3 lighting = lerp(g_ambGround.rgb, g_ambSky.rgb, n.y * 0.5 + 0.5);
         indirect = float4(albedo * lighting, 1);
-        rgb = indirect.rgb;
+        rgb = indirect.rgb + s.emission;
         if (s.pbr > 0.5)
         {
             float3 reflected = environment(reflect(-V, n), s.roughness);
-            float3 ambient = environment(n, 1);
+            float3 ambient = environmentDiffuse(n);
             sampleProbes(i.wpos, reflect(-V, n), ambient, reflected);
             float3 F = fresnel(lerp(float3(0.04,0.04,0.04), albedo, s.metallic), dot(n,V));
             float bakedAO = saturate(s.occlusion);
