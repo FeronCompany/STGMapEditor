@@ -1,3 +1,9 @@
+// winrt 头文件在 C++17 下会间接包含已弃用的 <experimental/coroutine>，
+// 新版 MSVC 会因此触发 STL1011 静态断言；在包含 winrt 前关闭该弃用报错。
+#ifndef _SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS
+#define _SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS
+#endif
+
 #include "render/GlbReader.h"
 
 #include <algorithm>

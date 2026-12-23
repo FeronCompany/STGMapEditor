@@ -374,7 +374,19 @@ bool Ui::textField(int id, int x, int y, int w, int h, std::string* out_text) {
         prefix[cursor] = 0;
         const int caret_x = x + 6 + textWidth(prefix, 12);
         fill(caret_x, y + 3, 1, h - 6, style().caret);
-        setImeAnchor(caret_x, y + 3, h - 6);
+        int ime_caret_x = caret_x;
+        if (input_state_ && input_state_->ime_composition_len > 0) {
+            const int comp_max = std::min(input_state_->ime_composition_len,
+                                          static_cast<int>(sizeof(input_state_->ime_composition)) - 1);
+            char comp[sizeof(input_state_->ime_composition)];
+            std::memcpy(comp, input_state_->ime_composition, static_cast<size_t>(comp_max));
+            comp[comp_max] = 0;
+            const int comp_w = textWidth(comp, 12);
+            text(caret_x, ty, comp, style().accent, 12, false, std::max(10, w - (caret_x - x) - 6));
+            fill(caret_x, y + h - 4, std::max(1, comp_w), 1, style().accent);
+            ime_caret_x = caret_x + comp_w;
+        }
+        setImeAnchor(ime_caret_x, y + 3, h - 6);
     } else {
         text(x + 6, ty, out_text ? out_text->c_str() : "", style().text, 12);
     }

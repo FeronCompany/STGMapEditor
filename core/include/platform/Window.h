@@ -46,6 +46,9 @@ struct InputState {
     int ime_x = 0;
     int ime_y = 0;
     int ime_height = 0;
+    // 输入法当前组合字符串（UTF-8），用于在输入框内实时预览拼音/候选组合。
+    char ime_composition[128] = {};
+    int ime_composition_len = 0;
 };
 
 // 标准鼠标指针形状（由窗口在 WM_SETCURSOR 时应用）。

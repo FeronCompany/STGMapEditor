@@ -67,6 +67,26 @@ double elapsedMs(std::chrono::steady_clock::time_point since) {
 }  // namespace detail_editorproject
 using namespace detail_editorproject;
 
+void ProjectWorkflow::persistFocusedMapMetadata() {
+    if (!ctx_) return;
+    const std::string& project_path = ctx_->document.project_path_;
+    if (project_path.empty()) return;
+    const core::Project& project = ctx_->document.project_;
+    if (project.maps().empty()) return;
+    // 新地图尚未写入资源文件前结构不完整，此时不改写项目文件，等待完整保存。
+    for (const core::ProjectMap& map : project.maps()) {
+        if (map.resource_path.empty()) return;
+    }
+    std::ofstream out(std::filesystem::u8path(project_path), std::ios::binary | std::ios::trunc);
+    if (!out.is_open()) {
+        LOG_FILE_WARN("cannot write focused map metadata: {}", project_path);
+        return;
+    }
+    out << project.saveToString();
+    out.flush();
+    if (!out.good()) LOG_FILE_WARN("failed to write focused map metadata: {}", project_path);
+}
+
 bool ProjectWorkflow::loadMapIntoWorld(int index) {
     if (index < 0 || index >= static_cast<int>(ctx_->document.project_.maps().size())) return false;
     const std::string previous_scene = ctx_->document.world_.saveSceneToString();
@@ -92,6 +112,7 @@ void ProjectWorkflow::switchMap(int index) {
     ctx_->document.syncActiveMap();
     const std::string target_name = ctx_->document.project_.maps()[static_cast<size_t>(index)].name;
     if (loadMapIntoWorld(index)) {
+        persistFocusedMapMetadata();
         ctx_->status.setStatusTransient(trf(Str::StatusMapSwitched, target_name.c_str()), 3.0f);
     } else {
         ctx_->status.setStatusTransient(trf(Str::StatusProjectLoadFailed, target_name.c_str()), 4.0f);
@@ -146,6 +167,7 @@ void ProjectWorkflow::deleteActiveMap() {
     const int next = std::min(index, static_cast<int>(ctx_->document.project_.maps().size()) - 1);
     const std::string next_name = ctx_->document.project_.maps()[static_cast<size_t>(next)].name;
     if (loadMapIntoWorld(next)) {
+        persistFocusedMapMetadata();
         ctx_->status.setStatusTransient(tr(Str::StatusMapDeleted), 3.0f);
     } else {
         ctx_->status.setStatusTransient(trf(Str::StatusProjectLoadFailed, next_name.c_str()), 4.0f);
@@ -168,6 +190,7 @@ void ProjectWorkflow::renameActiveMap(const std::string& name) {
     if (old_name == trimmed) return;
     ctx_->document.project_.maps()[static_cast<size_t>(index)].name = trimmed;
     if (ctx_->document.project_.defaultMap() == old_name) ctx_->document.project_.setDefaultMap(trimmed);
+    persistFocusedMapMetadata();
 
     ctx_->status.setStatus(trf(Str::StatusRenamed, trimmed.c_str()));
 }
@@ -599,6 +622,7 @@ bool ProjectWorkflow::loadProjectFromFile(const std::string& path, const std::st
     } else {
         ctx_->status.setStatusTransient(trf(Str::StatusProjectLoaded, path.c_str()), 3.0f);
     }
+    persistFocusedMapMetadata();
     return true;
 }
 }  // namespace editor

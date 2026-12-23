@@ -26,6 +26,8 @@ public:
     bool loadProjectFromFile(const std::string& path, const std::string& preferred_map = std::string());
 
 private:
+    // 仅更新项目文件中的焦点地图/元数据，不写地图场景资源。
+    void persistFocusedMapMetadata();
     bool packageBuildProjectRuntime(const std::filesystem::path& project_dir, std::string* error);
     void packageCopyVcRuntime(const std::filesystem::path& exe_dir, const std::filesystem::path& out_dir, bool* ok,
                               std::string* error);

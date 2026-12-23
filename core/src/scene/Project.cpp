@@ -186,6 +186,12 @@ std::string Project::saveToString() const {
     out << "cec_project 3\n";
     out << "name " << std::quoted(name_) << "\n";
     out << "active " << active_map_ << "\n";
+    if (!maps_.empty()) {
+        int active = active_map_;
+        if (active < 0) active = 0;
+        if (active >= static_cast<int>(maps_.size())) active = static_cast<int>(maps_.size()) - 1;
+        out << "focused_map " << std::quoted(maps_[static_cast<size_t>(active)].name) << "\n";
+    }
     out << "data " << std::quoted(resource_dir_.empty() ? std::string("data") : resource_dir_) << "\n";
     out << "cpp_source " << std::quoted(cpp_source_dir_.empty() ? std::string("cpp_source") : cpp_source_dir_)
         << "\n";
@@ -232,6 +238,7 @@ int Project::loadFromString(const std::string& text, const std::string& base_dir
     Project loaded;
     loaded.clear();
     int map_count = 0;
+    std::string focused_map_name;
     while (std::getline(in, line)) {
         const std::string trimmed = trimText(line);
         if (trimmed.empty()) continue;
@@ -240,6 +247,9 @@ int Project::loadFromString(const std::string& text, const std::string& base_dir
             row >> std::quoted(loaded.name_);
         } else if (trimmed.rfind("active ", 0) == 0) {
             loaded.active_map_ = std::atoi(trimmed.substr(7).c_str());
+        } else if (trimmed.rfind("focused_map ", 0) == 0) {
+            std::istringstream row(trimmed.substr(12));
+            row >> std::quoted(focused_map_name);
         } else if (trimmed.rfind("data ", 0) == 0) {
             std::istringstream row(trimmed.substr(5));
             row >> std::quoted(loaded.resource_dir_);
@@ -296,6 +306,14 @@ int Project::loadFromString(const std::string& text, const std::string& base_dir
             return fail("missing or unreadable map resource: " + map_file.u8string());
         }
         loaded.maps_.push_back(map);
+    }
+    if (!focused_map_name.empty()) {
+        for (int i = 0; i < static_cast<int>(loaded.maps_.size()); ++i) {
+            if (canonicalName(loaded.maps_[static_cast<size_t>(i)].name) == canonicalName(focused_map_name)) {
+                loaded.active_map_ = i;
+                break;
+            }
+        }
     }
     loaded.setActiveMap(loaded.active_map_);
     *this = loaded;

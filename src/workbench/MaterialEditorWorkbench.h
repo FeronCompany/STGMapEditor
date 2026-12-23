@@ -128,6 +128,7 @@ private:
     int context_menu_x_ = 0;
     int context_menu_y_ = 0;
     int context_menu_node_ = -1;
+    std::string context_search_;
     float context_create_x_ = 0.0f;
     float context_create_y_ = 0.0f;
     bool right_pan_candidate_ = false;
@@ -138,6 +139,11 @@ private:
     // 单击 RGB 节点直接打开调色盘的节点 id 与节点拖动判定。
     int color_palette_node_ = -1;
     bool drag_node_moved_ = false;
+    // 拖动节点时的对齐辅助线（图空间坐标）。
+    bool drag_guide_v_ = false;
+    bool drag_guide_h_ = false;
+    float drag_guide_x_ = 0.0f;
+    float drag_guide_y_ = 0.0f;
     float pan_x_ = 0.0f;
     float pan_y_ = 0.0f;
     float zoom_ = 1.0f;

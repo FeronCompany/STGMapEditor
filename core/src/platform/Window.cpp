@@ -24,6 +24,7 @@ namespace core {
 namespace detail_window {
 
 InputState* g_input = nullptr;
+void* g_input_hwnd = nullptr;
 const wchar_t* kWindowClass = L"CecEditorWindow";
 CursorKind g_cursor_kind = CursorKind::Arrow;
 
@@ -93,6 +94,44 @@ void appendTextWide(InputState& io, const wchar_t* text, size_t count) {
     }
 }
 
+// 把输入法组合字符串（UTF-16）转换为 UTF-8 存入 InputState 供输入框实时显示。
+void setImeCompositionWide(InputState& io, const wchar_t* text, size_t count) {
+    io.ime_composition_len = 0;
+    io.ime_composition[0] = '\0';
+    if (!text) return;
+    for (size_t i = 0; i < count; ++i) {
+        unsigned int ch = static_cast<unsigned int>(text[i]);
+        if (ch >= 0xD800 && ch <= 0xDBFF && i + 1 < count) {
+            const unsigned int low = static_cast<unsigned int>(text[i + 1]);
+            if (low >= 0xDC00 && low <= 0xDFFF) {
+                ch = 0x10000u + ((ch - 0xD800u) << 10) + (low - 0xDC00u);
+                ++i;
+            }
+        }
+        char encoded[4];
+        int n = 0;
+        if (ch < 0x80) {
+            encoded[n++] = static_cast<char>(ch);
+        } else if (ch < 0x800) {
+            encoded[n++] = static_cast<char>(0xC0 | (ch >> 6));
+            encoded[n++] = static_cast<char>(0x80 | (ch & 0x3F));
+        } else if (ch < 0x10000) {
+            encoded[n++] = static_cast<char>(0xE0 | (ch >> 12));
+            encoded[n++] = static_cast<char>(0x80 | ((ch >> 6) & 0x3F));
+            encoded[n++] = static_cast<char>(0x80 | (ch & 0x3F));
+        } else {
+            encoded[n++] = static_cast<char>(0xF0 | (ch >> 18));
+            encoded[n++] = static_cast<char>(0x80 | ((ch >> 12) & 0x3F));
+            encoded[n++] = static_cast<char>(0x80 | ((ch >> 6) & 0x3F));
+            encoded[n++] = static_cast<char>(0x80 | (ch & 0x3F));
+        }
+        const int capacity = static_cast<int>(sizeof(io.ime_composition)) - 1;
+        if (io.ime_composition_len + n > capacity) break;
+        for (int k = 0; k < n; ++k) io.ime_composition[io.ime_composition_len++] = encoded[k];
+        io.ime_composition[io.ime_composition_len] = '\0';
+    }
+}
+
 // 按当前文本光标位置设置输入法组合窗口与候选窗口，避免候选面板跑到屏幕左上角。
 void applyImeAnchor(HWND hwnd, const InputState& io) {
     if (!hwnd || !io.ime_active) return;
@@ -121,7 +160,19 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
         SetCursor(LoadCursorW(nullptr, cursorResource(g_cursor_kind)));
         return TRUE;
     }
-    if (g_input) {
+    if (msg == WM_CLOSE) {
+        bool* closed = reinterpret_cast<bool*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+        if (closed) *closed = true;
+        DestroyWindow(hwnd);
+        return 0;
+    }
+    if (msg == WM_DESTROY) {
+        bool* closed = reinterpret_cast<bool*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+        if (closed) *closed = true;
+        return 0;
+    }
+    if (msg == WM_ERASEBKGND) return 1;
+    if (g_input && hwnd == g_input_hwnd) {
         InputState& io = *g_input;
         switch (msg) {
             case WM_MOUSEMOVE: {
@@ -199,8 +250,14 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
                 applyImeAnchor(hwnd, io);
                 break;
             }
+            case WM_IME_ENDCOMPOSITION: {
+                io.ime_composition_len = 0;
+                io.ime_composition[0] = '\0';
+                break;
+            }
             case WM_IME_COMPOSITION: {
                 applyImeAnchor(hwnd, io);
+                bool handled = false;
                 // 中文/日文等输入法在候选确认后通过 GCS_RESULTSTR 给出 Unicode 结果字符串；
                 // 主动取出并转成 UTF-8，避免只依赖 WM_IME_CHAR 导致中文无法输入或乱码。
                 if (lparam & GCS_RESULTSTR) {
@@ -218,8 +275,35 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
                         }
                         ImmReleaseContext(hwnd, himc);
                     }
-                    return 0;
+                    io.ime_composition_len = 0;
+                    io.ime_composition[0] = '\0';
+                    handled = true;
                 }
+                // 组合中的拼音/未确认文本通过 GCS_COMPSTR 采样，供输入框内实时预览。
+                if (lparam & GCS_COMPSTR) {
+                    HIMC himc = ImmGetContext(hwnd);
+                    if (himc) {
+                        const LONG bytes = ImmGetCompositionStringW(himc, GCS_COMPSTR, nullptr, 0);
+                        if (bytes > 0) {
+                            std::wstring comp(static_cast<size_t>(bytes / static_cast<LONG>(sizeof(wchar_t))), L'\0');
+                            const LONG copied =
+                                ImmGetCompositionStringW(himc, GCS_COMPSTR, &comp[0], bytes);
+                            if (copied > 0) {
+                                setImeCompositionWide(io, comp.data(),
+                                                      static_cast<size_t>(copied) / sizeof(wchar_t));
+                            } else {
+                                io.ime_composition_len = 0;
+                                io.ime_composition[0] = '\0';
+                            }
+                        } else {
+                            io.ime_composition_len = 0;
+                            io.ime_composition[0] = '\0';
+                        }
+                        ImmReleaseContext(hwnd, himc);
+                    }
+                    handled = true;
+                }
+                if (handled) return 0;
                 break;
             }
             case WM_IME_REQUEST: {
@@ -242,19 +326,6 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
                 if (key >= 0 && key < 256) io.key_down[key] = false;
                 return 0;
             }
-            case WM_CLOSE: {
-                bool* closed = reinterpret_cast<bool*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
-                if (closed) *closed = true;
-                DestroyWindow(hwnd);
-                return 0;
-            }
-            case WM_DESTROY: {
-                bool* closed = reinterpret_cast<bool*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
-                if (closed) *closed = true;
-                return 0;
-            }
-            case WM_ERASEBKGND:
-                return 1;
             default:
                 break;
         }
@@ -702,11 +773,17 @@ bool Win32Window::pump(InputState* io) {
     std::memset(io->key_repeat, 0, sizeof(io->key_repeat));
     io->text_count = 0;
     io->text[0] = 0;
+    if (!io->ime_active) {
+        io->ime_composition_len = 0;
+        io->ime_composition[0] = '\0';
+    }
 
     g_input = io;
+    g_input_hwnd = hwnd_;
 
     MSG msg;
-    while (PeekMessageW(&msg, static_cast<HWND>(hwnd_), 0, 0, PM_REMOVE)) {
+    // 取整个线程消息队列：输入法候选/组合窗口的辅助消息也需要正常派发，只按主窗口过滤会使中文输入法无法工作。
+    while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
         if (msg.message == WM_QUIT) {
             closed_ = true;
             break;
@@ -714,6 +791,7 @@ bool Win32Window::pump(InputState* io) {
         TranslateMessage(&msg);
         DispatchMessageW(&msg);
     }
+    g_input_hwnd = nullptr;
 
     io->ctrl = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
     io->shift = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
