@@ -111,7 +111,7 @@ private:
     core::UiLabel* title_label_ = nullptr;
     core::UiSeparator* sep_ = nullptr;
     core::UiButton* nav_btns_[5] = {};
-    enum GraphicsRow { Preset, Scale, AA, Sun, Local, Exposure, Fps, EffectView, Hdr, Bloom, Ao, Soft, Contact,
+    enum GraphicsRow { Preset, Scale, AA, Sun, Local, Exposure, Fps, EffectView, MeshShadows, Hdr, Bloom, Ao, Soft, Contact,
                        Indirect, Reflections, WhiteBalance, AoRadius, ContactRange, GraphicsRows };
     int graphics_indices_[GraphicsRows] = {};
     int displayed_indices_[GraphicsRows] = {};

@@ -5,6 +5,9 @@ struct VSOut
     float4 pos : SV_POSITION; float3 wpos : TEXCOORD0; float3 nrm : TEXCOORD1; float3 col : TEXCOORD2;
     float4 instColor : TEXCOORD3; float4 instDraw : TEXCOORD4; float4 material : TEXCOORD5;
     float4 previous : TEXCOORD6; float2 uv : TEXCOORD7; float4 tangent : TEXCOORD8;
+    nointerpolation float4 model0 : TEXCOORD9;
+    nointerpolation float4 model1 : TEXCOORD10;
+    nointerpolation float4 model2 : TEXCOORD11;
 };
 
 void SampleTerrainGrid(inout VSOut i)
@@ -103,7 +106,7 @@ float3 DirectLight(MaterialSurface s, float3 baseNormal, float3 n, float3 V, flo
     return incident * (s.albedo * diffuse + spec);
 }
 
-void ShadeSurface(VSOut i, MaterialSurface s, out float4 motion, out float4 indirect, out float4 sunlight,
+void ShadeSurface(VSOut i, MaterialSurface s, uint faceId, out float4 motion, out float4 indirect, out float4 sunlight,
                   out float4 color)
 {
     const int mode = (int)g_fogParams.y;
@@ -111,7 +114,9 @@ void ShadeSurface(VSOut i, MaterialSurface s, out float4 motion, out float4 indi
     const bool terrain = !inst && g_flags.z > 0.5;
     float3 albedo = s.albedo;
     float3 dx = ddx(i.wpos), dy = ddy(i.wpos);
-    float3 rawNormal = normalize(i.nrm);
+    float3 face = cross(dy, dx);
+    float3 fallback = dot(face, face) > 0.0 ? normalize(face) : float3(0, 1, 0);
+    float3 rawNormal = dot(i.nrm, i.nrm) > 0.0 ? normalize(i.nrm) : fallback;
     float3 nx = ddx(rawNormal), ny = ddy(rawNormal);
     // 高度场是连续表面，不能让相邻三角形因法线导数是否恰好为零而切换明暗过渡宽度。
     float curved = terrain ? 1.0 : smoothstep(1e-6, 1e-5, length(abs(nx) + abs(ny)));
@@ -125,20 +130,63 @@ void ShadeSurface(VSOut i, MaterialSurface s, out float4 motion, out float4 indi
     float dist = max(length(eyeDelta), 1e-4);
     float3 V = eyeDelta / dist;
     // 阴影深度梯度仍取真实三角面。高度场始终朝上，只有双面网格才随观察方向翻转法线。
-    float3 face = cross(dy, dx);
-    float3 shadowNormal = dot(face, face) > 1e-16 ? normalize(face) : rawNormal;
+    float3 shadowNormal = dot(face, face) > 1e-16 ? fallback : rawNormal;
     if (dot(shadowNormal, V) < 0.0) shadowNormal = -shadowNormal;
     float side = !terrain && dot(rawNormal, shadowNormal) < 0.0 ? -1.0 : 1.0;
     float3 baseNormal = rawNormal * side;
-    // 圆环内壁是鞍面：法线变化和位置变化的有向面积反号。忽略近零曲率的舍入误差。
-    float orientation = dot(cross(ny, nx), face);
-    float tolerance = 1e-5 * (dot(nx, nx) + dot(ny, ny)) * length(face);
-    bool concave = orientation < -tolerance || side * (dot(dx, nx) + dot(dy, ny)) < 0.0;
-    ShadowSurface receiver;
+    ShadowSurface receiver = (ShadowSurface)0;
     receiver.dx = dx;
     receiver.dy = dy;
-    // 面中心两种法线可能重合，滤波核仍可跨过相邻面。预留一个主环分段的折角。
-    receiver.bend = inst && concave ? curved * clamp(2.0 * length(baseNormal - shadowNormal), 0.1, 0.35) : 0.0;
+    if (inst && g_draw.x < 0.5)
+    {
+        // 旧算法仅供兼容与 A/B 对照，不与邻面修正叠加。
+        float orientation = dot(cross(ny, nx), face);
+        float tolerance = 1e-5 * (dot(nx, nx) + dot(ny, ny)) * length(face);
+        bool concave = orientation < -tolerance || side * (dot(dx, nx) + dot(dy, ny)) < 0.0;
+        receiver.bend = concave ? curved * clamp(2.0 * length(baseNormal - shadowNormal), 0.1, 0.35) : 0.0;
+    }
+    [branch] if (inst && g_draw.x > 1.5)
+    {
+        MeshFace f = g_faces[faceId + (uint)g_draw.y];
+        float3x4 model = float3x4(i.model0, i.model1, i.model2);
+        float3 points[4];
+        [unroll] for (uint j = 0; j < 4; ++j)
+            points[j] = mul(model, float4(g_positions[f.vertices[j]], 1));
+        float3 geometric = cross(points[1] - points[0], points[2] - points[0]);
+        float facing = dot(geometric, shadowNormal) < 0 ? -1.0 : 1.0;
+        if (dot(geometric, geometric) > 1e-20) shadowNormal = normalize(geometric) * facing;
+        // 只用仿射变换保持的侧别筛选，实际距离与深度仍在世界和投影空间计算。
+        float det = determinant((float3x3)model);
+        uint mask = (f.foldMasks >> (facing * det < 0 ? 4u : 0u)) & 15u;
+        [branch] if (mask != 0 && det != 0)
+        {
+            float best = 1e30;
+            uint link = 0;
+            [unroll] for (uint k = 0; k < 4; ++k)
+            {
+                float3 a = points[k], b = points[(k + 1) % 4];
+                float3 ab = b - a, delta = i.wpos - a;
+                float3 nearest = delta - ab * saturate(dot(delta, ab) / max(dot(ab, ab), 1e-20));
+                float d2 = dot(nearest, nearest);
+                if ((mask & (1u << k)) && d2 < best)
+                {
+                    best = d2;
+                    link = (uint)f.neighbors[k];
+                    receiver.edgeA = a;
+                    receiver.edgeB = b;
+                }
+            }
+            uint4 other = g_faces[link >> 2].vertices;
+            uint edge = link & 3u;
+            bool tri = other.w == other.x;
+            uint third = tri ? other[(edge + 2) % 3] : other[(edge + 2) % 4];
+            uint fourth = tri ? third : other[(edge + 3) % 4];
+            receiver.opposite = mul(model, float4(g_positions[third], 1));
+            receiver.fourth = mul(model, float4(g_positions[fourth], 1));
+            float3 rise = receiver.opposite - receiver.edgeA;
+            receiver.neighbor = dot(rise, shadowNormal) > 1e-5 * length(rise);
+        }
+    }
     float3 n = mappedNormalTS(rawNormal, i.tangent, s.normal_ts) * side;
     s.metallic = saturate(s.metallic);
     s.roughness = clamp(s.roughness, 0.045, 1);

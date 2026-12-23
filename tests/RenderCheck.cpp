@@ -2,6 +2,9 @@
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
+#include <fstream>
+#include <chrono>
+#include <cstdint>
 #include <numeric>
 #include <sstream>
 #include <stdexcept>
@@ -1186,6 +1189,363 @@ void checkSteepTerrain(World& world, Viewport& view) {
     view.settings.graphics.sun = SunShadows::Ground;
 }
 
+Mesh saddleGrid(unsigned steps, bool flip) {
+    Mesh mesh;
+    for (unsigned z = 0; z <= steps; ++z) {
+        for (unsigned x = 0; x <= steps; ++x) {
+            const float u = 6.0f * x / steps - 3, v = 6.0f * z / steps - 3;
+            mesh.vertices.emplace_back(Vec3(u, 0.09f * (u * u - v * v), v), normalize(Vec3(-0.18f * u, 1, 0.18f * v)));
+            if (x == 0 || z == 0) continue;
+            const unsigned d = z * (steps + 1) + x, c = d - 1, b = d - steps - 1, a = b - 1;
+            if (flip) mesh.indices.insert(mesh.indices.end(), {a, c, b, b, c, d});
+            else mesh.indices.insert(mesh.indices.end(), {a, c, d, a, d, b});
+        }
+    }
+    return mesh;
+}
+
+void checkFreeMesh() {
+    World world;
+    Viewport view;
+    require(world.init(32, 32, 2) == 0, "grid: init");
+    world.terrain().reset(0);
+    view.resize(640, 360);
+    view.settings.regions = false;
+    view.settings.debug_light = 0;
+    view.settings.mesh_shadows = MeshShadowMode::Adjacent;
+    view.camera.pitch = 1.15f;
+    view.camera.yaw = 0;
+    const Vec3 center(0, 3, 0), light = normalize(Vec3(0.25f, 1, 0.35f));
+    view.camera.focus(center, 8);
+    auto actor = std::make_shared<Actor>();
+    auto surface = std::make_shared<StaticMeshComponent>();
+    actor->addComponent(surface);
+    actor->setPosition(center);
+    world.addActor(actor);
+    world.sun().direction = -light;
+    auto& lamp = world.addLight(LightType::Point, center + light * 9.0f);
+    lamp.direction = -light;
+    lamp.radius = 32;
+    auto& box = world.spawnPrimitive(PrimitiveKind::Cube, center + light * 2.0f);
+    box.scale() = Vec3(0.55f);
+    for (unsigned n : {6u, 12u, 24u}) {
+        for (bool flip : {false, true}) {
+            MeshAsset input;
+            input.mesh = saddleGrid(n, flip);
+            // 让相邻三角形跨过子网格分界，并打乱提交次序，不改变三角形绕序。
+            auto& ids = input.mesh.indices;
+            for (size_t i = 0; i < ids.size() / 2; i += 3) {
+                const size_t j = ids.size() - 3 - i;
+                for (int k = 0; k < 3; ++k) std::swap(ids[i + k], ids[j + k]);
+            }
+            const unsigned half = static_cast<unsigned>(ids.size() / 2);
+            input.parts = {{0, half, 0}, {half, half, 1}};
+            input.materials.resize(2);
+            auto asset = makeMeshAsset(std::move(input));
+            require(asset && !asset->topology.triangles.empty(), "grid: missing topology");
+            surface->setMeshResource(asset);
+            for (int kind = -1; kind < 3; ++kind) {
+                world.sun().enabled = kind < 0;
+                lamp.cast_shadows = kind >= 0;
+                lamp.type = kind < 0 ? LightType::Point : static_cast<LightType>(kind);
+                const auto mode = kind < 0 ? RenderMode::SunVisibility : RenderMode::LocalVisibility;
+                box.position() = center + light * 2.0f;
+                const auto result = view.render(world, mode);
+                require(kind < 0 ? result.near_shadow : result.shadows.debug_slot >= 0, "grid: no shadow layer");
+                require(view.red(320, 180) < 25, "grid: detached occluder leaked");
+                box.position().x += 6;
+                view.render(world, mode);
+                int dark = 0;
+                for (int y = 145; y < 215; ++y) for (int x = 260; x < 380; ++x) dark += view.red(x, y) < 230;
+                if (dark > 42) std::fprintf(stderr, "Grid: n=%u flip=%d kind=%d dark=%d center=%d\n",
+                                             n, flip, kind, dark, view.red(320, 180));
+                if (dark > 42) view.save("grid_failed.png");
+                require(dark <= 42, "grid: residual self shadow after moving caster");
+                const auto pixels = view.pixels;
+                std::reverse(world.actors().begin(), world.actors().end());
+                require(view.render(world, mode).shadows.redrawn == 0 && view.pixels == pixels,
+                        "grid: actor order invalidated shadows");
+            }
+        }
+    }
+    std::puts("Grid: arbitrary saddle, four lights, two diagonals, movement and reorder passed");
+}
+
+void checkMeshContact() {
+    World world;
+    require(world.init(32, 32, 2) == 0, "contact: init");
+    world.terrain().reset(0);
+    const Vec3 center(0, 3, 0);
+    const auto actor = std::make_shared<Actor>();
+    auto component = std::make_shared<StaticMeshComponent>();
+    actor->addComponent(component);
+    actor->setPosition(center);
+    world.addActor(actor);
+    Viewport view;
+    view.resize(640, 360);
+    view.settings.regions = false;
+    view.settings.mesh_shadows = MeshShadowMode::Adjacent;
+    view.settings.graphics.aa = AntiAliasing::Off;
+    view.settings.debug_light = 0;
+    view.camera.pitch = 1.35f;
+    view.camera.yaw = 0;
+    view.camera.focus(center, 8);
+    const auto light = normalize(Vec3(1, 1, 0));
+    world.sun().enabled = true;
+    world.sun().direction = -light;
+    float worst = 0;
+    for (float height : {0.8f, 1.25f}) {
+        MeshAsset input;
+        input.mesh = saddleGrid(12, false);
+        const unsigned first = static_cast<unsigned>(input.mesh.indices.size());
+        const unsigned base = static_cast<unsigned>(input.mesh.vertices.size());
+        for (float z : {-0.6f, 0.6f}) for (float x : {-0.35f, 0.35f})
+            input.mesh.vertices.emplace_back(Vec3(height + x, height, z), Vec3(0, 1, 0));
+        input.mesh.indices.insert(input.mesh.indices.end(), {base, base+2, base+1, base+1, base+2, base+3});
+        input.parts = {{0, first, 0}, {first, 6, 0}};
+        const auto asset = makeMeshAsset(std::move(input));
+        require(asset && meshOccluded(asset->mesh, Vec3(), light, 4) && !meshOccluded(asset->mesh, Vec3(), light, 0.5f),
+                "contact: same-resource thin shell not found by CPU ray");
+        component->setMeshResource(asset);
+        const auto result = view.render(world, RenderMode::SunVisibility);
+        require(result.near_shadow && result.shadows.redrawn > 0, "contact: changed shell not redrawn");
+        int leaks = 0;
+        for (int y = 170; y < 190; ++y) for (int x = 310; x < 330; ++x) leaks += view.red(x, y) > 25;
+        require(leaks <= 2, "contact: light leaked through same-resource thin shell");
+        const auto cached = view.pixels;
+        view.settings.force_shadow_redraw = true;
+        require(view.render(world, RenderMode::SunVisibility).shadows.redrawn > 0 && cached == view.pixels,
+                "contact: stale geometry after same-count replacement");
+        view.settings.force_shadow_redraw = false;
+        // 中央剖面为 y = 0.045 * |x|，右侧投影边界满足 x - y = 0.35。
+        const float edge = 0.35f / (1 - 0.045f);
+        const Vec4 clip = (view.camera.projection() * view.camera.view()) * Vec4(center + Vec3(edge, 0.045f * edge, 0), 1);
+        const float reference = (clip.x / clip.w + 1) * 320;
+        int px = 320;
+        while (px < 350 && view.red(px, 180) < 128) ++px;
+        worst = std::max(worst, std::fabs(static_cast<float>(px) - reference));
+        require(worst <= 1.0f, "contact: detached shadow edge exceeds one pixel");
+    }
+    world.sun().enabled = false;
+    auto& point = world.addLight(LightType::Point, center + light * 9);
+    point.radius = 30;
+    int max_jump = 0, last = -1;
+    for (int step = 0; step <= 24; ++step) {
+        const float phase = static_cast<float>(step) / 24;
+        view.camera.distance = 9 - 2 * phase;
+        point.position = center + normalize(Vec3(0.94f + 0.12f * phase, 1, 0)) * 9;
+        point.source_radius = 0.02f + phase * 0.08f;
+        view.settings.graphics.soft_shadows = true;
+        const auto result = view.render(world, RenderMode::LocalVisibility);
+        require(result.shadows.debug_slot >= 0 && result.shadows.redrawn > 0, "contact: missing moving cube shadow");
+        const int value = view.red(320, 180);
+        require(value <= 25, "contact: moving cube face leaked");
+        if (last >= 0) max_jump = std::max(max_jump, std::abs(value - last));
+        last = value;
+    }
+    std::printf("Contact: same-resource shell, worst edge %.3f px, cube transition jump %d\n", worst, max_jump);
+}
+
+void benchmarkMeshes() {
+    World world;
+    require(world.init(64, 64, 2) == 0, "mesh benchmark: init");
+    world.terrain().reset(0);
+    world.sun().enabled = true;
+    world.sun().direction = normalize(Vec3(0.3f, -1, -0.4f));
+    auto& light = world.addLight(LightType::Point, Vec3(2, 8, 3));
+    light.radius = 30;
+    MeshAsset input;
+    input.mesh = saddleGrid(256, false);
+    const auto resource = makeMeshAsset(std::move(input));
+    require(resource && resource->mesh.vertices.size() > 65535, "mesh benchmark: 32-bit index fixture");
+    for (int scene = 0; scene < 2; ++scene) {
+        world.actors().clear();
+        if (scene == 0) {
+            for (int i = 0; i < 36; ++i) {
+                auto& item = world.spawnPrimitive(static_cast<PrimitiveKind>(i % primitiveKindCount()),
+                                                  Vec3((i % 6 - 2.5f) * 2, 1, (i / 6 - 2.5f) * 2));
+                item.scale() = Vec3(1.8f);
+            }
+        } else {
+            for (int i = 0; i < 4; ++i) {
+                auto& item = world.spawnPrimitive(PrimitiveKind::Cube, Vec3(i % 2 ? 3.0f : -3.0f, 2, i / 2 ? 3.0f : -3.0f));
+                item.getComponent<StaticMeshComponent>()->setMeshResource(resource);
+            }
+        }
+        Viewport view;
+        view.resize(960, 540);
+        view.settings.profile = true;
+        view.settings.regions = false;
+        view.camera.pitch = 0.9f;
+        view.camera.yaw = 0.2f;
+        view.camera.focus(Vec3(0, 1, 0), 17);
+        for (int run = 0; run < 3; ++run) {
+            for (int phase = 0; phase < 2; ++phase) {
+                const bool adjacent = (phase ^ (run & 1)) != 0;
+                view.settings.mesh_shadows = adjacent ? MeshShadowMode::Adjacent : MeshShadowMode::Compatible;
+                for (int i = 0; i < 60; ++i) view.render(world, RenderMode::Lit);
+                std::vector<double> cpu, gpu;
+                unsigned draws = 0;
+                unsigned long long triangles = 0;
+                for (int i = 0; i < 300; ++i) {
+                    const auto result = view.render(world, RenderMode::Lit);
+                    const auto& p = result.profile;
+                    require(result.shadows.redrawn == 0 && p.mesh_upload_bytes == 0, "mesh benchmark: static cache missed");
+                    cpu.push_back(p.cpu_ms);
+                    if (p.gpu_ms >= 0) gpu.push_back(p.gpu_ms);
+                    draws = p.draws;
+                    triangles = p.triangles;
+                }
+                std::sort(cpu.begin(), cpu.end());
+                std::sort(gpu.begin(), gpu.end());
+                std::printf("Mesh bench scene=%d run=%d adjacent=%d draws=%u triangles=%llu CPU=%.3f/%.3f GPU=%.3f/%.3f samples=%zu uploads=0\n",
+                            scene, run, adjacent, draws, triangles, cpu[149], cpu[284],
+                            gpu.empty() ? -1.0 : gpu[(gpu.size() - 1) / 2],
+                            gpu.empty() ? -1.0 : gpu[(gpu.size() * 95 - 1) / 100], gpu.size());
+                std::fflush(stdout);
+            }
+        }
+    }
+}
+
+void checkMeshAssetRendering() {
+    namespace fs = std::filesystem;
+    const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+    const auto root = fs::absolute("mesh_render_" + std::to_string(stamp));
+    require(fs::create_directory(root), "GLB: fixture directory");
+    struct Cleanup {
+        fs::path root;
+        ~Cleanup() {
+            std::error_code ec;
+            for (const char* name : {"albedo.png", "panel.glb", "panel.stgmap", "panel.stgmap.pre18.bak"})
+                fs::remove(root / name, ec);
+            fs::remove(root / "relocated" / "panel.glb", ec);
+            fs::remove(root / "relocated" / "panel.stgmap", ec);
+            fs::remove(root / "relocated", ec);
+            fs::remove(root, ec);
+        }
+    } cleanup{root};
+    const auto image = root / "albedo.png";
+    const unsigned char texels[] = {0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255, 255};
+    require(writePngBgra(image.u8string(), texels, 2, 2) == 0, "GLB: create texture");
+    std::ifstream png(image, std::ios::binary);
+    std::string bytes((std::istreambuf_iterator<char>(png)), std::istreambuf_iterator<char>());
+    const auto image_size = bytes.size();
+    while (bytes.size() % 4) bytes.push_back(0);
+    const float points[] = {-2,-2,0, 2,-2,0, -2,2,0, 2,2,0};
+    const float uv[] = {0,0, 1,0, 0,1, 1,1};
+    const unsigned short indices[] = {0,1,2, 2,1,3};
+    const auto binary_size = static_cast<std::uint32_t>(sizeof(points) + sizeof(uv) + sizeof(indices) + bytes.size());
+    std::string json = R"({"asset":{"version":"2.0"},"scenes":[{"nodes":[0]}],"nodes":[{"translation":[0,1,0],"children":[1]},{"mesh":0,"translation":[0,-1,0]}],
+        "buffers":[{"byteLength":)" + std::to_string(binary_size) + R"(}],
+        "bufferViews":[{"buffer":0,"byteLength":48},{"buffer":0,"byteOffset":48,"byteLength":32},
+        {"buffer":0,"byteOffset":80,"byteLength":12},{"buffer":0,"byteOffset":92,"byteLength":)" + std::to_string(image_size) + R"(}],
+        "images":[{"bufferView":3,"mimeType":"image/png"}],"textures":[{"source":0}],
+        "accessors":[{"bufferView":0,"componentType":5126,"count":4,"type":"VEC3","min":[-2,-2,0],"max":[2,2,0]},
+        {"bufferView":1,"componentType":5126,"count":4,"type":"VEC2"},
+        {"bufferView":2,"componentType":5123,"count":3,"type":"SCALAR"},
+        {"bufferView":2,"byteOffset":6,"componentType":5123,"count":3,"type":"SCALAR"}],
+        "materials":[{"alphaMode":"MASK","pbrMetallicRoughness":{"baseColorTexture":{"index":0}}},
+        {"pbrMetallicRoughness":{"baseColorFactor":[0,1,0,1]}}],"meshes":[{"primitives":[
+        {"attributes":{"POSITION":0,"TEXCOORD_0":1},"indices":2,"material":0},
+        {"attributes":{"POSITION":0,"TEXCOORD_0":1},"indices":3,"material":1}]}]})";
+    while (json.size() % 4) json.push_back(' ');
+    const auto size = static_cast<std::uint32_t>(json.size());
+    const std::uint32_t header[] = {0x46546c67, 2, 28 + size + binary_size, size, 0x4e4f534a};
+    const std::uint32_t bin[] = {binary_size, 0x004e4942};
+    std::ofstream out(root / "panel.glb", std::ios::binary);
+    out.write(reinterpret_cast<const char*>(header), sizeof(header));
+    out << json;
+    out.write(reinterpret_cast<const char*>(bin), sizeof(bin));
+    out.write(reinterpret_cast<const char*>(points), sizeof(points));
+    out.write(reinterpret_cast<const char*>(uv), sizeof(uv));
+    out.write(reinterpret_cast<const char*>(indices), sizeof(indices));
+    out << bytes;
+    out.close();
+    require(out.good(), "GLB: fixture write");
+
+    World world;
+    require(world.init(32, 32, 2) == 0, "GLB: init");
+    world.terrain().reset(0);
+    world.asset_root = root.u8string();
+    world.sun().enabled = true;
+    world.sun().direction = normalize(Vec3(0.2f, -0.6f, -1));
+    auto& actor = world.spawnPrimitive(PrimitiveKind::Cube, Vec3(0, 3, 0));
+    auto* component = actor.getComponent<StaticMeshComponent>();
+    const auto file = (root / "panel.stgmap").u8string();
+    require(world.saveScene(file) == 0, "GLB: save old map");
+    std::string error;
+    if (!world.setMeshAsset(*component, "panel.glb", &error)) throw std::runtime_error(error);
+    const auto panel_asset = component->meshAsset();
+    require(panel_asset->mesh.vertices.size() == 4 && panel_asset->topology.open_edges == 4 &&
+            panel_asset->topology.triangles[0].opposite[0] == 3, "GLB: lost shared indices at material boundary");
+    require(world.saveScene(file) == 0 && fs::exists(root / "panel.stgmap.pre18.bak"), "GLB: missing original map backup");
+    Viewport view;
+    view.resize(640, 360);
+    view.camera.pitch = 0;
+    view.camera.yaw = 0;
+    view.camera.focus(actor.position(), 7);
+    view.settings.regions = false;
+    view.settings.mesh_shadows = MeshShadowMode::Adjacent;
+    view.render(world, RenderMode::BaseColor);
+    const auto initial = view.pixels;
+    const auto green = [&](int x) { return view.pixels[(180 * 640 + x) * 4 + 1]; };
+    require(view.red(270, 180) > 245 && green(270) < 10 && view.red(370, 180) < 10 && green(370) > 245,
+            "GLB: embedded PNG, base factor or submesh index range incorrect");
+    actor.scale().x = -1;
+    view.render(world, RenderMode::BaseColor);
+    require(view.red(370, 180) > 245 && green(270) > 245, "GLB: reflected front face culled");
+    actor.scale().x = 1;
+    actor.rotation().y = kPi;
+    view.render(world, RenderMode::BaseColor);
+    require(view.red(370, 180) < 245 && green(270) < 245, "GLB: back face not culled");
+    component->material.setParam("two_sided", Vec4(1,0,0,0));
+    view.render(world, RenderMode::BaseColor);
+    require(view.red(370, 180) > 245, "GLB: two-sided leaf missing");
+    actor.rotation().y = 0;
+    component->material.setParam("base_color", Vec4(1,1,1,0));
+    view.render(world, RenderMode::BaseColor);
+    require(view.red(270, 180) < 245 && green(370) > 245, "GLB: alpha factor ignored");
+    const auto relocated = root / "relocated";
+    require(fs::create_directory(relocated), "GLB: create relocated project");
+    fs::rename(root / "panel.glb", relocated / "panel.glb");
+    fs::rename(root / "panel.stgmap", relocated / "panel.stgmap");
+    World restored;
+    restored.asset_root = relocated.u8string();
+    require(restored.loadScene((relocated / "panel.stgmap").u8string()) == 0, "GLB: reload relocated map");
+    view.render(restored, RenderMode::BaseColor);
+    require(view.pixels == initial, "GLB: restored frame differs");
+    auto* panel = restored.actors().front()->getComponent<StaticMeshComponent>();
+    require(panel && panel->meshAsset(), "GLB: missing relocated asset");
+    view.render(restored, RenderMode::SunVisibility);
+    const auto shadows = view.pixels;
+    panel->material.setTexture("normal_map", "glb:image/0");
+    require(view.render(restored, RenderMode::SunVisibility).shadows.redrawn == 0 && view.pixels == shadows,
+            "GLB: normal map changed shadow visibility");
+    view.settings.force_shadow_redraw = true;
+    require(view.render(restored, RenderMode::SunVisibility).shadows.redrawn > 0 && view.pixels == shadows,
+            "GLB: forced shadow redraw differs");
+    MeshAsset program;
+    program.has_uv = true;
+    program.materials = panel_asset->materials;
+    program.images = panel_asset->images;
+    program.parts = {{0, 3, 0}, {3, 3, 1}};
+    for (int i = 0; i < 4; ++i) {
+        program.mesh.vertices.emplace_back(Vec3(points[3*i], points[3*i+1], points[3*i+2]), Vec3(0,0,1));
+        program.mesh.vertices.back().uv = Vec2(uv[2*i], uv[2*i+1]);
+    }
+    program.mesh.indices.assign(std::begin(indices), std::end(indices));
+    auto transient = makeMeshAsset(std::move(program));
+    require(transient != nullptr, "GLB: programmatic reference");
+    panel->setMeshResource(transient);
+    view.settings.force_shadow_redraw = false;
+    require(view.render(restored, RenderMode::SunVisibility).shadows.redrawn > 0 && view.pixels == shadows,
+            "GLB: same-size geometry change did not refresh matching shadows");
+    view.render(restored, RenderMode::BaseColor);
+    require(view.pixels == initial, "GLB: programmatic geometry differs from imported frame");
+    std::puts("GLB: embedded texture, two slots, winding, mask, normal, relocation and source equivalence passed");
+}
+
 void checkTorus() {
     World world;
     Viewport view;
@@ -1221,22 +1581,41 @@ void checkTorus() {
             for (int y = 175; y < 235; ++y) {
                 for (int x = 390; x < 570; ++x) darkest = std::min(darkest, view.red(x, y));
             }
+            if (darkest < 210) view.save("torus_failed.png");
+            if (view.settings.mesh_shadows == MeshShadowMode::Adjacent && world.sun().enabled && !soft) {
+                const auto corrected = view.pixels;
+                view.settings.mesh_shadows = MeshShadowMode::Plane;
+                illuminate(front);
+                int baseline = 255;
+                for (int y = 175; y < 235; ++y) for (int x = 390; x < 570; ++x)
+                    baseline = std::min(baseline, view.red(x, y));
+                std::printf("Torus A/B: plane=%d corrected=%d\n", baseline, darkest);
+                require(baseline < darkest, "torus: baseline did not reproduce cross-edge occlusion");
+                view.settings.mesh_shadows = MeshShadowMode::Adjacent;
+                illuminate(front);
+                require(view.pixels == corrected, "torus: switching shadow receivers altered cached visibility");
+            }
             illuminate(grazing);
-            std::printf("Torus: light=%d soft=%d lit min=%d shadow=%d\n", world.sun().enabled ? -1 :
+            std::printf("Torus: mode=%d light=%d soft=%d lit min=%d shadow=%d\n",
+                        static_cast<int>(view.settings.mesh_shadows), world.sun().enabled ? -1 :
                         static_cast<int>(world.lights().front().type), soft, darkest, view.red(480, 235));
+            std::fflush(stdout);
             require(darkest >= 210, "torus: false shadow on lit inner wall");
             require(view.red(480, 235) < 40 && view.red(480, 190) > 220, "torus: missing inner wall shadow edge");
         }
     };
-    world.sun().enabled = true;
-    check(RenderMode::SunVisibility);
-    world.sun().enabled = false;
-    for (auto type : {LightType::Point, LightType::Spot, LightType::Directional}) {
-        auto& lamp = world.addLight(type, center + front * 9.0f);
-        lamp.radius = 32;
-        lamp.source_radius = 0.1f;
-        check(RenderMode::LocalVisibility);
-        world.lights().clear();
+    for (auto mode : {MeshShadowMode::Compatible, MeshShadowMode::Adjacent}) {
+        view.settings.mesh_shadows = mode;
+        world.sun().enabled = true;
+        check(RenderMode::SunVisibility);
+        world.sun().enabled = false;
+        for (auto type : {LightType::Point, LightType::Spot, LightType::Directional}) {
+            auto& lamp = world.addLight(type, center + front * 9.0f);
+            lamp.radius = 32;
+            lamp.source_radius = 0.1f;
+            check(RenderMode::LocalVisibility);
+            world.lights().clear();
+        }
     }
 }
 
@@ -1280,11 +1659,18 @@ int main(int argc, char** argv) {
             checkSunSky(true);
             return 0;
         }
+        if (argc == 2 && std::string(argv[1]) == "--mesh-benchmark") {
+            benchmarkMeshes();
+            return 0;
+        }
         if (argc == 2 && std::string(argv[1]) == "--backlit") {
             checkBacklitTerrain();
             return 0;
         }
+        checkMeshAssetRendering();
         checkTorus();
+        checkFreeMesh();
+        checkMeshContact();
         checkRaisedTerrain();
         checkSculptedGrid(world, view);
         checkSteepTerrain(world, view);

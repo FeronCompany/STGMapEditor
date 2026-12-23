@@ -256,6 +256,7 @@ void ProjectWorkflow::newProject() {
     ctx_->document.project_.setDefaultMap(ctx_->document.project_.maps()[0].name);
 
     ctx_->document.project_path_.clear();
+    ctx_->document.world_.asset_root.clear();
 
     ctx_->materials.reloadMaterials();
     if (ctx_->document.world_.loadSceneFromString(scene_text) != 0) {
@@ -533,6 +534,7 @@ bool ProjectWorkflow::loadProjectFromFile(const std::string& path, const std::st
         const std::filesystem::path prev_dir =
             previous_project_path.empty() ? std::filesystem::path()
                                           : std::filesystem::u8path(previous_project_path).parent_path();
+        ctx_->document.world_.asset_root = prev_dir.u8string();
         std::string prev_error;
         if (!previous_project_path.empty()) {
             ctx_->document.loadProjectResourcesFor(prev_dir, ctx_->document.project_, &prev_error);
@@ -560,6 +562,7 @@ bool ProjectWorkflow::loadProjectFromFile(const std::string& path, const std::st
     ctx_->document.project_ = loaded;
     ctx_->document.project_path_ = path;
     const std::filesystem::path project_dir = std::filesystem::u8path(path).parent_path();
+    ctx_->document.world_.asset_root = project_dir.u8string();
     std::string resource_error;
     t_stage = std::chrono::steady_clock::now();
     ctx_->document.loadProjectResourcesFor(project_dir, ctx_->document.project_, &resource_error);

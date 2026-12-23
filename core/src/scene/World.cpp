@@ -133,6 +133,14 @@ int World::init(int cells_x, int cells_z, float cell_size) {
     primitives_[static_cast<int>(PrimitiveKind::Cone)] = MeshBuilder::cone(64);
     primitives_[static_cast<int>(PrimitiveKind::Pyramid)] = MeshBuilder::pyramid();
     primitives_[static_cast<int>(PrimitiveKind::Torus)] = MeshBuilder::torus();
+    mesh_cache_.clear();
+    for (int i = 0; i < primitiveKindCount(); ++i) {
+        std::string error;
+        if (!prepareMesh(primitives_[i], &primitive_topology_[i], &error, false)) {
+            LOG_FILE_WARN("Primitive {} topology unavailable: {}", i, error);
+            primitive_topology_[i] = {};
+        }
+    }
 
     sun_.enabled = false;  // 新地图默认不布置太阳
     sun_.direction = normalize(Vec3(-0.55f, -0.72f, -0.42f));
@@ -457,17 +465,10 @@ Mesh World::objectMesh(const Actor& actor) const {
         const StaticMeshComponent* mesh_component =
             component_ptr ? dynamic_cast<const StaticMeshComponent*>(component_ptr.get()) : nullptr;
         if (!mesh_component) continue;
-        const Mesh& base = primitive(mesh_component->mesh());
+        const Mesh base = resolveMesh(*mesh_component).transformed(mesh_component->worldTransformMatrix(actor));
         if (base.empty()) continue;
-        const Mat4 model = mesh_component->worldTransformMatrix(actor);
         const unsigned int base_index = static_cast<unsigned int>(combined.vertices.size());
-        combined.vertices.reserve(combined.vertices.size() + base.vertices.size());
-        for (const Vertex& source : base.vertices) {
-            Vertex vertex = source;
-            vertex.position = model.transformPoint(source.position);
-            vertex.normal = normalize(model.transformVector(source.normal));
-            combined.vertices.push_back(vertex);
-        }
+        combined.vertices.insert(combined.vertices.end(), base.vertices.begin(), base.vertices.end());
         combined.indices.reserve(combined.indices.size() + base.indices.size());
         for (unsigned int index : base.indices) combined.indices.push_back(base_index + index);
         any = true;
@@ -514,7 +515,7 @@ Aabb World::objectBounds(const Actor& actor) const {
         const StaticMeshComponent* mesh_component =
             component_ptr ? dynamic_cast<const StaticMeshComponent*>(component_ptr.get()) : nullptr;
         if (!mesh_component) continue;
-        const Aabb local = primitive(mesh_component->mesh()).bounds();
+        const Aabb local = mesh_component->meshAsset() ? mesh_component->meshAsset()->bounds : resolveMesh(*mesh_component).bounds();
         const Mat4 model = mesh_component->worldTransformMatrix(actor);
         for (int i = 0; i < 8; ++i) {
             Vec3 corner(((i & 1) ? local.max.x : local.min.x), ((i & 2) ? local.max.y : local.min.y),
@@ -650,12 +651,31 @@ ShadeEnv World::makeShadeEnv(const Vec3& eye) const {
 }
 
 int World::saveScene(const std::string& path) const {
-    std::ofstream out(std::filesystem::u8path(path), std::ios::binary);
+    return saveSceneText(path, saveSceneToString());
+}
+
+int World::saveSceneText(const std::string& path, const std::string& text) {
+    if (text.empty()) return -1;
+    const auto file = std::filesystem::u8path(path);
+    if (text.compare(0, 12, "cec_scene 18") == 0) {
+        std::ifstream old(file, std::ios::binary);
+        std::string tag;
+        int version = 0;
+        if (old >> tag >> version && tag == "cec_scene" && version < 18) {
+            old.close();
+            auto backup = file;
+            backup += ".pre18.bak";
+            std::error_code ec;
+            std::filesystem::copy_file(file, backup, std::filesystem::copy_options::skip_existing, ec);
+            if (ec) return -1;
+        }
+    }
+    std::ofstream out(file, std::ios::binary);
     if (!out.is_open()) {
         LOG_FILE_ERROR("cannot open scene for writing: {}", path);
         return -1;
     }
-    out << saveSceneToString();
+    out << text;
     out.flush();
     if (!out.good()) return -1;
     LOG_FILE_INFO("scene saved to {}", path);
@@ -664,7 +684,19 @@ int World::saveScene(const std::string& path) const {
 
 std::string World::saveSceneToString() const {
     std::ostringstream out;
-    out << std::setprecision(9) << "cec_scene 17\n";
+    bool external = false;
+    for (const auto& actor : actors_) if (actor) {
+        for (const auto& c : actor->components()) {
+            const auto* mesh = dynamic_cast<const StaticMeshComponent*>(c.get());
+            if (!mesh) continue;
+            if (mesh->meshAsset() && mesh->meshAssetId().empty()) {
+                LOG_FILE_ERROR("Cannot serialize a transient mesh without an asset reference");
+                return {};
+            }
+            if (!mesh->meshAssetId().empty()) external = true;
+        }
+    }
+    out << std::setprecision(9) << "cec_scene " << (external ? 18 : 17) << '\n';
     out << "grid " << terrain_.cellsX() << ' ' << terrain_.cellsZ() << ' ' << terrain_.cellSize() << "\n";
 
     const std::vector<float>& heights = terrain_.heights();
@@ -733,7 +765,16 @@ std::string World::saveSceneToString() const {
                     << mesh_component->localOffset().z << ' ' << mesh_component->localRotation().x << ' '
                     << mesh_component->localRotation().y << ' ' << mesh_component->localRotation().z << ' '
                     << mesh_component->localScale().x << ' ' << mesh_component->localScale().y << ' '
-                    << mesh_component->localScale().z << "\n";
+                    << mesh_component->localScale().z;
+                if (external) {
+                    if (mesh_component->materialSlotCount() > 4096) return {};
+                    out << ' ' << std::quoted(mesh_component->meshAssetId()) << ' ' << mesh_component->materialSlotCount();
+                    if (!mesh_component->slot_ids_.empty()) {
+                        out << " slots";
+                        for (const auto& id : mesh_component->slot_ids_) out << ' ' << std::quoted(id);
+                    }
+                }
+                out << '\n';
             } else if (collider) {
                 out << collider->typeKey() << ' ' << parent_index << ' '
                     << colliderShapeKey(collider->shapeKind()) << ' ' << collider->lodLevel() << ' '
@@ -798,7 +839,7 @@ int World::loadSceneFromString(const std::string& text) {
     std::string token;
     int version = 0;
     in >> token >> version;
-    if (token != "cec_scene") {
+    if (!in || token != "cec_scene" || version > 18) {
         LOG_FILE_ERROR("not a scene data");
         return -1;
     }
@@ -806,11 +847,15 @@ int World::loadSceneFromString(const std::string& text) {
     int cells_x = 0, cells_z = 0;
     float cell_size = 1.0f;
     in >> token >> cells_x >> cells_z >> cell_size;
-    if (token != "grid") return -1;
-    scene_generation_ = nextRenderId();
-    probes.clear();
-    terrain_.init(cells_x, cells_z, cell_size);
-    region_map_.init(cells_x, cells_z);
+    if (!in || token != "grid") return -1;
+    if (primitives_[0].empty()) {
+        if (init(cells_x, cells_z, cell_size) != 0) return -1;
+    } else {
+        scene_generation_ = nextRenderId();
+        probes.clear();
+        if (terrain_.init(cells_x, cells_z, cell_size) != 0 || region_map_.init(cells_x, cells_z) != 0) return -1;
+    }
+    mesh_cache_.clear();
 
     size_t count = 0;
     in >> token >> count;
@@ -928,6 +973,24 @@ int World::loadSceneFromString(const std::string& text) {
                         mesh->setLocalOffset(offset);
                         mesh->setLocalRotation(local_rotation);
                         mesh->setLocalScale(local_scale);
+                    }
+                    if (version >= 18) {
+                        std::string id, error;
+                        unsigned slots = 0;
+                        if (!(crow >> std::quoted(id) >> slots) || !slots || slots > 4096 || (id.empty() && slots != 1)) return -1;
+                        if (!id.empty() && !setMeshAsset(*mesh, id, &error)) {
+                            mesh->setMeshResource(nullptr, id);
+                            LOG_FILE_WARN("Missing mesh {}: {}", id, error);
+                        }
+                        mesh->extra_slots_.resize(slots - 1);
+                        mesh->slot_ids_.clear();
+                        std::string marker;
+                        if (crow >> marker) {
+                            if (marker != "slots" || id.empty()) return -1;
+                            mesh->slot_ids_.resize(slots);
+                            for (auto& key : mesh->slot_ids_)
+                                if (!(crow >> std::quoted(key)) || key.empty() || key.size() > 4096) return -1;
+                        }
                     }
                     component = mesh;
                 } else if (component_key == "collider") {
@@ -1209,6 +1272,12 @@ int World::loadSceneFromString(const std::string& text) {
     terrain_material_ = MaterialSlot();
     terrain_material_.material_id = "builtin:terrain";
     if (version >= 14 && !readLighting(in, *this, version)) return -1;
+    if (version >= 18) {
+        for (const auto& actor : actors_) if (actor) for (const auto& component : actor->components()) {
+            auto* mesh = dynamic_cast<StaticMeshComponent*>(component.get());
+            if (mesh && mesh->meshAsset()) mesh->reconcileSlots(nullptr);
+        }
+    }
     paused_ = false;
     movers_.clear();
     for (const std::shared_ptr<Actor>& actor : actors_) {
@@ -1221,20 +1290,10 @@ int World::loadSceneFromString(const std::string& text) {
 }
 
 Aabb World::boundsAtPosition(const Actor& actor, const Vec3& position) const {
-    const StaticMeshComponent* mesh_component = actor.getComponent<StaticMeshComponent>();
-    if (!mesh_component) return actorColliderBounds(actor, position);
-    Aabb box;
-    box.min = Vec3(1e30f);
-    box.max = Vec3(-1e30f);
-    const Aabb local = primitive(mesh_component->mesh()).bounds();
-    const Mat4 rot = Mat4::rotationEuler(actor.rotation());
-    const Vec3 scale = actor.scale();
-    for (int i = 0; i < 8; ++i) {
-        const Vec3 corner(((i & 1) ? local.max.x : local.min.x), ((i & 2) ? local.max.y : local.min.y),
-                          ((i & 4) ? local.max.z : local.min.z));
-        const Vec3 world = rot.transformVector(corner * scale) + position;
-        box.grow(world);
-    }
+    Aabb box = objectBounds(actor);
+    const Vec3 offset = position - actor.position();
+    box.min += offset;
+    box.max += offset;
     return box;
 }
 

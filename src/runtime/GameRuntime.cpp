@@ -213,14 +213,14 @@ int runGameRuntime() {
         return 1;
     }
     world.setActorFactory([](const std::string& type_key) { return createActorForType(type_key); });
+    // 发布目录保留工程相对路径，地图目录不一定是网格引用的根目录。
+    world.asset_root = (map_text.rfind("cec_scene 18", 0) == 0 ? exe_dir : data_root).u8string();
     if (world.loadSceneFromString(map_text) != 0) {
         LOG_FILE_ERROR("runtime: failed to load scene '{}'", map_file.u8string());
         project_module.unload();
         editor::clearProjectScriptClasses();
         return 1;
     }
-
-    world.asset_root = data_root.u8string();
 
     constexpr int kWidth = 1280;
     constexpr int kHeight = 720;

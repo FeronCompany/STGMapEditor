@@ -47,7 +47,11 @@ struct CEC_CORE_API Mesh {
 
     Aabb bounds() const;
 
-    // Bakes pos/rotation/scale into the vertex data (used by the software rasterizer pipeline).
+    // 输出法线矩阵并返回手性（±1），近奇异时返回 0 并清零线性部分。
+    static float normalMatrix(const Mat4& model, Mat4& normal_matrix);
+
+    // 将仿射变换烘焙到顶点及其着色基中。
+    Mesh transformed(const Mat4& model) const;
     Mesh transformed(const Vec3& position, const Vec3& rotation_euler, const Vec3& scale) const;
     Mesh transformed(const Vec3& position, float rotation_y_rad, const Vec3& scale) const;
 };

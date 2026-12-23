@@ -58,6 +58,10 @@ constexpr int kCompRevertDensity = 26;
 constexpr int kCompRevertFrictionStatic = 27;
 constexpr int kCompRevertFrictionDynamic = 28;
 constexpr int kCompRevertRestitution = 29;
+constexpr int kCompChooseMesh = 30;
+constexpr int kCompUsePrimitive = 31;
+constexpr int kCompPrevSlot = 32;
+constexpr int kCompNextSlot = 33;
 }  // namespace detail_parampanel
 using namespace detail_parampanel;
 
@@ -631,6 +635,26 @@ void ParamPanel::drawComponentTree(core::Ui& ui, core::Actor* actor, int cx, int
             }
             if (visible(cy, 22)) {
                 ui.text(row_x, cy + 4, pick("网格体", "Mesh"), theme::palette().text_dim, 10, false, label_w - 4);
+                if (ui.button(id_base + kCompChooseMesh, field_x, cy, fields_w, 22,
+                              pick("选择 GLB...", "Choose GLB..."), false)) {
+                    ctx_.document.chooseMeshAsset(*mesh);
+                }
+            }
+            cy += 26;
+            if (!mesh->meshAssetId().empty()) {
+                if (visible(cy, 18)) {
+                    ui.text(row_x, cy + 1, pick("引用", "Asset"), theme::palette().text_dim, 10, false, label_w - 4);
+                    ui.text(field_x, cy + 1, mesh->meshAssetId().c_str(), theme::palette().accent, 10, false, fields_w);
+                }
+                cy += 22;
+                const std::string restore = std::string(pick("恢复图元：", "Restore: ")) + primitiveLabel(mesh_kind);
+                if (visible(cy, 22) && ui.button(id_base + kCompUsePrimitive, row_x, cy, row_w, 22,
+                                                restore.c_str(), false)) {
+                    ctx_.history.pushUndo(Str::UndoClassComponentParam);
+                    mesh->setMesh(mesh->mesh());
+                }
+            } else if (visible(cy, 22)) {
+                ui.text(row_x, cy + 4, pick("图元", "Primitive"), theme::palette().text_dim, 10, false, label_w - 4);
                 state.mesh_index =
                     std::clamp(state.mesh_index, 0, std::max(0, static_cast<int>(component_mesh_ptrs_.size()) - 1));
                 ui.dropdown(id_base + kCompMesh, field_x, cy, fields_w, 22, component_mesh_ptrs_.data(),
@@ -653,10 +677,29 @@ void ParamPanel::drawComponentTree(core::Ui& ui, core::Actor* actor, int cx, int
             }
             cy += 26;
 
-            const core::MaterialSlot slot = core::effectiveMaterialSlot(mesh->material, mesh->surface);
-            if (state.material_synced_id != slot.material_id) {
+            const int slot_count = std::max(1, mesh->materialSlotCount());
+            state.material_slot = std::clamp(state.material_slot, 0, slot_count - 1);
+            if (slot_count > 1) {
+                if (visible(cy, 22)) {
+                    ui.text(row_x, cy + 4, pick("材质槽", "Slot"), theme::palette().text_dim, 10, false, label_w - 4);
+                    if (ui.button(id_base + kCompPrevSlot, field_x, cy, 20, 22, "<", false)) {
+                        state.material_slot = (state.material_slot + slot_count - 1) % slot_count;
+                    }
+                    if (ui.button(id_base + kCompNextSlot, field_x + fields_w - 20, cy, 20, 22, ">", false)) {
+                        state.material_slot = (state.material_slot + 1) % slot_count;
+                    }
+                    const std::string label = std::to_string(state.material_slot + 1) + " / " + std::to_string(slot_count);
+                    ui.text(field_x + 24, cy + 4, label.c_str(), theme::palette().text_dim, 10, false, fields_w - 44);
+                }
+                cy += 26;
+            }
+            core::MaterialSlot* material = mesh->materialSlot(state.material_slot);
+            if (!material) material = &mesh->material;
+            const core::MaterialSlot slot = core::effectiveMaterialSlot(*material, mesh->surface);
+            if (state.material_synced_id != slot.material_id || state.material_revision != mat_list_revision_) {
+                state.material_revision = mat_list_revision_;
                 state.material_synced_id = slot.material_id;
-                state.material_index = 0;
+                state.material_index = -1;
                 for (int i = 0; i < static_cast<int>(mat_item_ids_.size()); ++i) {
                     if (mat_item_ids_[static_cast<size_t>(i)] == slot.material_id) {
                         state.material_index = i;
@@ -667,8 +710,6 @@ void ParamPanel::drawComponentTree(core::Ui& ui, core::Actor* actor, int cx, int
             if (visible(cy, 22)) {
                 ui.text(row_x, cy + 4, pick("材质", "Material"), theme::palette().text_dim, 10, false, label_w - 4);
                 if (!mat_item_ptrs_.empty()) {
-                    state.material_index = std::clamp(state.material_index, 0,
-                                                      static_cast<int>(mat_item_ptrs_.size()) - 1);
                     ui.dropdown(id_base + kCompMaterial, field_x, cy, fields_w, 22, mat_item_ptrs_.data(),
                                 static_cast<int>(mat_item_ptrs_.size()), &state.material_index);
                     if (state.material_index >= 0 &&
@@ -676,31 +717,23 @@ void ParamPanel::drawComponentTree(core::Ui& ui, core::Actor* actor, int cx, int
                         const std::string& chosen = mat_item_ids_[static_cast<size_t>(state.material_index)];
                         if (chosen != slot.material_id) {
                             ctx_.history.pushUndo(Str::UndoClassComponentParam);
-                            mesh->material.material_id = chosen;
-                            mesh->material.clearOverrides();
+                            material->material_id = chosen;
+                            material->clearOverrides();
                             ctx_.materials.materials_.touch();
                             state.material_synced_id = chosen;
                         }
                     }
                 }
-                bool material_differs = false;
-                core::MaterialSlot default_slot;
-                if (default_mesh) {
-                    default_slot = core::effectiveMaterialSlot(default_mesh->material, default_mesh->surface);
-                    material_differs = slot.material_id != default_slot.material_id;
+                const auto* default_slot = default_mesh ? default_mesh->materialSlot(state.material_slot) : nullptr;
+                if (default_slot) {
+                    const auto initial = core::effectiveMaterialSlot(*default_slot, default_mesh->surface);
+                    drawRevertArrow(id_base + kCompRevertMaterial, cy + 2, slot.material_id != initial.material_id,
+                                    [&]() {
+                                        *material = *default_slot;
+                                        if (state.material_slot == 0) mesh->surface = default_mesh->surface;
+                                        ctx_.materials.materials_.touch();
+                                    });
                 }
-                ComponentUiState* state_ptr = &state;
-                const core::MaterialSlot default_material = default_mesh ? default_mesh->material : core::MaterialSlot();
-                const core::Surface default_surface = default_mesh ? default_mesh->surface : core::Surface();
-                drawRevertArrow(id_base + kCompRevertMaterial, cy + 2, material_differs,
-                                [&, mesh, state_ptr, default_material, default_surface]() {
-                                    mesh->material = default_material;
-                                    mesh->surface = default_surface;
-                                    ctx_.materials.materials_.touch();
-                                    // 用不可能存在的同步标记强制下一帧重新匹配下拉框选项。
-                                    state_ptr->material_synced_id = "\x01";
-                                    state_ptr->material_index = -1;
-                                });
             }
             cy += 26;
         } else if (auto* collider = dynamic_cast<core::ColliderComponent*>(comp)) {

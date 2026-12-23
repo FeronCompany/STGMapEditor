@@ -332,6 +332,7 @@ enum class Str {
     GraphicsUnlimited, GraphicsActive, GraphicsFallback, GraphicsQuality, GraphicsDisplay, GraphicsHint,
     LightCastShadows, LightShadowPriority, ShadowDisabled, ShadowInvisible, ShadowBudget, ShadowCache, ShadowDirty,
     GraphicsEffectMode, GraphicsEffectNone, GraphicsEffectAO, GraphicsEffectContact, GraphicsEffectLinear,
+    GraphicsMeshShadow, MeshShadowCompatible, MeshShadowPlane, MeshShadowAdjacent,
     GraphicsEffectIndirect, GraphicsEffectMotion, GraphicsHdr, GraphicsBloom, GraphicsAo, GraphicsSoftShadows,
     GraphicsContact, GraphicsIndirect, GraphicsReflections, GraphicsWhiteBalance, GraphicsAoRadius, GraphicsContactRange,
     GraphicsOn, MaterialHeader, MaterialPBR, MaterialMetallic, MaterialRoughness, MaterialOcclusion, MaterialEmission,

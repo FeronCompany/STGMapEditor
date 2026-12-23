@@ -1,8 +1,19 @@
+struct MeshFace
+{
+    uint4 vertices;
+    int4 neighbors;
+    uint foldMasks;
+};
+StructuredBuffer<MeshFace> g_faces : register(t25);
+StructuredBuffer<float3> g_positions : register(t26);
+
 struct ShadowSurface
 {
     float3 dx;
     float3 dy;
     float bend;
+    bool neighbor;
+    float3 edgeA, edgeB, opposite, fourth;
 };
 
 // 深度和梯度都在阴影图空间，像素覆盖范围与滤波半径以纹素为单位。
@@ -19,7 +30,36 @@ struct ShadowReceiver
     float compression;
     float2 slope;
     float softness;
+    float3 baryU, baryV;
+    float3 depthDelta;
+    float2 extent;
+    bool neighbor;
 };
+
+// 以共享边和邻面第三点建立纹素空间坐标；三角形的第四点与第三点重合。
+void ProjectNeighbor(inout ShadowReceiver r, float4 a, float4 b, float4 c, float4 d)
+{
+    if (min(min(a.w, d.w), min(b.w, c.w)) <= 1e-6) return;
+    float3 p = a.xyz / a.w, q = b.xyz / b.w, s = c.xyz / c.w, t = d.xyz / d.w;
+    if (min(min(p.z, t.z), min(q.z, s.z)) <= 0 || max(max(p.z, t.z), max(q.z, s.z)) >= 1) return;
+    float2 scale = float2(0.5, -0.5) / r.invSize;
+    float2 e = (q.xy - p.xy) * scale, f = (s.xy - p.xy) * scale;
+    float det = e.x * f.y - e.y * f.x;
+    if (abs(det) <= 1e-5 * max(1.0, length(e) * length(f))) return;
+    float2 offset = r.p - (p.xy * float2(0.5, -0.5) + 0.5) / r.invSize;
+    float2 u = float2(f.y, -f.x) / det, v = float2(-e.y, e.x) / det;
+    float2 last = (t.xy - p.xy) * scale;
+    r.extent = all(c == d) ? float2(0, 1) : float2(dot(u, last), dot(v, last));
+    float outside = dot(v, offset);
+    float gap = p.z + dot(f, r.grad) - s.z;
+    // MSAA 可在像素中心落到本面外时仍覆盖部分样本。只容许半个屏幕像素的外推。
+    float halfPixel = 0.5 * (abs(dot(v, r.pixelX)) + abs(dot(v, r.pixelY)));
+    if (outside > halfPixel || gap <= 0 || -outside > 15.0 * length(v)) return;
+    r.baryU = float3(u, dot(u, offset));
+    r.baryV = float3(v, outside);
+    r.depthDelta = gap * r.baryV;
+    r.neighbor = true;
+}
 
 float SunCascadeWeight(float3 ndc, float fadeStart)
 {
@@ -31,7 +71,7 @@ float SunCascadeWeight(float3 ndc, float fadeStart)
 ShadowReceiver MakeReceiver(float3 ndc, float3 axis, float unit, float size, float2 pixelX, float2 pixelY,
                             float angularRadius, bool perspective, float bend)
 {
-    ShadowReceiver r;
+    ShadowReceiver r = (ShadowReceiver)0;
     r.p = (ndc.xy * float2(0.5, -0.5) + 0.5) * size;
     r.depth = ndc.z;
     r.invSize = 1.0 / size;
@@ -62,9 +102,19 @@ float4 ReceiverDepth(ShadowReceiver r, float2 corner)
 {
     float4 dx = corner.x - r.p.x + float4(-0.5, 0.5, 0.5, -0.5);
     float4 dy = corner.y - r.p.y + float4(0.5, 0.5, -0.5, -0.5);
-    // 凹面相邻三角形比接收平面的外推值浅。补偿随采样距离增加，限于硬阴影核半径。
-    float4 distance = min(3.0, abs(dx) + abs(dy));
-    return r.depth + dx * r.grad.x + dy * r.grad.y - r.bendBias * distance;
+    float4 plane = r.depth + dx * r.grad.x + dy * r.grad.y;
+    float4 correction = r.bendBias * min(3.0, abs(dx) + abs(dy));
+    [branch] if (r.neighbor)
+    {
+        float4 u = dx * r.baryU.x + dy * r.baryU.y + r.baryU.z;
+        float4 v = dx * r.baryV.x + dy * r.baryV.y + r.baryV.z;
+        float4 right = r.extent.y * (1.0 - u) + (r.extent.x - 1.0) * v;
+        float4 top = r.extent.x * (1.0 - v) + (r.extent.y - 1.0) * u;
+        float4 inside = step(0, min(min(u, v), min(right, top)));
+        // 仅在邻面覆盖内修正预测，更靠近光源的独立遮挡仍然有效。
+        correction = inside * max(0.0, dx * r.depthDelta.x + dy * r.depthDelta.y + r.depthDelta.z);
+    }
+    return plane - correction;
 }
 
 // 先在每个纹素中心比较，再插值可见度。用同一个深度做硬件双线性比较会在斜面产生条纹。
@@ -99,7 +149,9 @@ float FilterShadow(Texture2D<float> map, int layer, bool cube, ShadowReceiver r,
             float4 depths = GatherDepth(map, layer, cube, corner * r.invSize);
             float4 gap = min(1.0, ReceiverDepth(r, corner)) - depths;
             float4 blocked = step(2.0 * r.bias, gap);
-            sum += dot(blocked, gap);
+            // 比较修正只决定是否被遮挡，不改变真实遮挡物与接收点的深度间距。
+            float4 separation = r.neighbor ? max(0.0, r.depth - depths) : gap;
+            sum += dot(blocked, separation);
             count += dot(blocked, 1.0);
         }
         penumbra = min(14.0, r.softness * sum / max(1.0, count));
@@ -129,7 +181,8 @@ float FilterShadow(Texture2D<float> map, int layer, bool cube, ShadowReceiver r,
     [branch] if (soft < 1.0 && footprint > 0.0)
     {
         // 一个屏幕像素跨越多个纹素时，按其投影的两个方向积分，不把斜面模糊成圆斑。
-        float scale = min(1.0, 16.0 / max(span, 1e-4)) * 0.2;
+        // 拓扑路径按单像素内的 3×3 子格中心积分，避免越过共享顶点采到第二跳三角形。
+        float scale = min(1.0, 16.0 / max(span, 1e-4)) * (r.neighbor ? 1.0 / 9.0 : 0.2);
         float2 u = (3.0 * r.pixelX + r.pixelY) * scale;
         float2 v = (3.0 * r.pixelY - r.pixelX) * scale;
         float sum = 0.0;
@@ -176,6 +229,9 @@ float SampleSunCascade(Texture2D<float> map, float3 ndc, float3 axis, float4x4 v
     float2 pixelX = mul(vp, float4(surface.dx, 0.0)).xy * scale;
     float2 pixelY = mul(vp, float4(surface.dy, 0.0)).xy * scale;
     ShadowReceiver r = MakeReceiver(ndc, axis, params.y, params.z, pixelX, pixelY, angularRadius, false, surface.bend);
+    [branch] if (surface.neighbor)
+        ProjectNeighbor(r, mul(vp, float4(surface.edgeA, 1)), mul(vp, float4(surface.edgeB, 1)),
+                        mul(vp, float4(surface.opposite, 1)), mul(vp, float4(surface.fourth, 1)));
     r.bias += TerrainCascadeBias(axis, vp, params.y);
     return FilterShadow(map, -1, false, r, footprint);
 }
@@ -279,6 +335,17 @@ float3 PointBasis(float3 v, int face)
     return float3(v.x, v.y, -v.z);
 }
 
+float4 LocalClip(float3 world, GpuLight light, int slot, int layer, bool cube, float4 params)
+{
+    float4 clipPos = mul(g_localShadowVP[slot], float4(world, 1));
+    if (cube)
+    {
+        float3 p = PointBasis(world - light.posRadius.xyz, layer - slot * 7);
+        clipPos = float4(p.xy / params.y, params.z * p.z - params.w, p.z);
+    }
+    return clipPos;
+}
+
 float ReceiverLocalShadow(GpuLight light, int slot, float3 wpos, float3 normal, ShadowSurface surface)
 {
     float4 params = g_localShadowParams[slot];
@@ -329,6 +396,11 @@ float ReceiverLocalShadow(GpuLight light, int slot, float3 wpos, float3 normal, 
         angle = light.physical.w / w;
     }
     ShadowReceiver r = MakeReceiver(ndc, axis, unit, size, pixelX, pixelY, angle, perspective, surface.bend);
+    [branch] if (surface.neighbor)
+        ProjectNeighbor(r, LocalClip(surface.edgeA, light, slot, layer, cube, params),
+                        LocalClip(surface.edgeB, light, slot, layer, cube, params),
+                        LocalClip(surface.opposite, light, slot, layer, cube, params),
+                        LocalClip(surface.fourth, light, slot, layer, cube, params));
     float footprint;
     return FilterShadow(g_shadowTex, layer, cube, r, footprint);
 }

@@ -33,7 +33,7 @@ struct CEC_CORE_API MaterialSlot {
     void clearOverrides();
 };
 
-// 可绑定材质的组件接口：静态网格体 1 槽；后续骨骼网格体按材质段多槽；地形由 World 单独持有槽位。
+// 可绑定材质的组件接口：静态网格体按材质段提供槽位，地形由 World 单独持有槽位。
 class CEC_CORE_API MaterialBindable {
 public:
     virtual ~MaterialBindable() = default;

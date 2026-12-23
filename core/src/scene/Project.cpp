@@ -1,4 +1,5 @@
 #include "scene/Project.h"
+#include "scene/World.h"
 
 #include <algorithm>
 #include <cctype>
@@ -345,14 +346,7 @@ int Project::saveToFile(const std::string& path) {
             LOG_FILE_ERROR("cannot create resource directory: {}", map_file.parent_path().u8string());
             return -1;
         }
-        std::ofstream out(map_file, std::ios::binary);
-        if (!out.is_open()) {
-            LOG_FILE_ERROR("cannot open map resource for writing: {}", map_file.u8string());
-            return -1;
-        }
-        out << map.scene_text;
-        out.flush();
-        if (!out.good()) {
+        if (World::saveSceneText(map_file.u8string(), map.scene_text) != 0) {
             LOG_FILE_ERROR("failed to write map resource: {}", map_file.u8string());
             return -1;
         }

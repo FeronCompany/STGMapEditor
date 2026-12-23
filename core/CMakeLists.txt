@@ -44,6 +44,9 @@ add_library(cec_core SHARED
     src/render/MaterialCompiler.cpp
     src/render/MaterialNodeClass.cpp
     src/render/Mesh.cpp
+    src/render/MeshAsset.cpp
+    src/render/MeshTopology.cpp
+    src/render/GlbReader.cpp
     src/render/Rasterizer.cpp
     src/render/RasterizerGpu.cpp
     src/render/GpuProfiler.h
@@ -99,7 +102,7 @@ function(cec_shader file entry profile)
 endfunction()
 set(common "${shader_dir}/Common.hlsli")
 set(shadows "${shader_dir}/Shadows.hlsli" "${shader_dir}/Surface.hlsli" "${shader_dir}/MaterialShading.hlsli")
-target_link_libraries(cec_core PRIVATE windowscodecs ole32)
+target_link_libraries(cec_core PRIVATE windowscodecs ole32 windowsapp)
 cec_shader(Depth PS_Cutout ps_5_0 ${common})
 foreach(entry IN ITEMS Ambient Contact Temporal Display Bloom)
     cec_shader(Effects ${entry} ps_5_0 ${common})
@@ -122,13 +125,13 @@ file(CONFIGURE OUTPUT "${shader_gen}/ShaderPack.inc" CONTENT
     "${shader_includes}\nstatic const Program programs[] = {\n${shader_entries}};\n" @ONLY)
 # 运行时编译材质像素着色器的公共预置头（拼接公共 HLSL 并去掉 #include）。
 set(material_prelude "${shader_gen}/MaterialPrelude.inc")
-add_custom_command(OUTPUT "${material_prelude}"
+add_custom_command(OUTPUT "${material_prelude}" "${shader_gen}/MaterialPreludeKey.inc"
     COMMAND "${CMAKE_COMMAND}" "-DSHADER_DIR=${shader_dir}" "-DOUTPUT=${material_prelude}"
             -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/GenMaterialPrelude.cmake"
     DEPENDS "${shader_dir}/Common.hlsli" "${shader_dir}/Shadows.hlsli" "${shader_dir}/Surface.hlsli"
             "${shader_dir}/MaterialShading.hlsli" "${CMAKE_CURRENT_SOURCE_DIR}/cmake/GenMaterialPrelude.cmake"
     VERBATIM COMMENT "Generating material shader prelude")
-target_sources(cec_core PRIVATE "${material_prelude}")
+target_sources(cec_core PRIVATE "${material_prelude}" "${shader_gen}/MaterialPreludeKey.inc")
 target_include_directories(cec_core PRIVATE "${shader_gen}" "${CMAKE_CURRENT_SOURCE_DIR}/src")
 
 # 构建 DLL 时由导出宏切换成 dllexport；使用方不定义，自动走 dllimport。

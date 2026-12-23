@@ -1,6 +1,7 @@
 #include "editor/EditorDocument.h"
 #include "editor/EditorProjectDetail.h"
 #include "editor/EditorContext.h"
+#include "editor/EditorHistory.h"
 #include "editor/ProjectWorkflow.h"
 #include "editor/EditorStatus.h"
 #include "editor/ProjectModule.h"
@@ -80,7 +81,8 @@ std::string sanitizeFileStem(const std::string& name) {
     return out;
 }
 
-bool pickProjectFile(HWND owner, bool save, const std::string& initial, std::string* out_path) {
+bool pickDocumentFile(HWND owner, bool save, const std::string& initial, std::string* out_path,
+                      const wchar_t* filter, const wchar_t* extension, const wchar_t* directory) {
     wchar_t buffer[1024] = {};
     if (!initial.empty()) {
         const std::wstring wide = utf8ToWide(initial);
@@ -88,21 +90,26 @@ bool pickProjectFile(HWND owner, bool save, const std::string& initial, std::str
         std::memcpy(buffer, wide.c_str(), copy_len * sizeof(wchar_t));
         buffer[copy_len] = L'\0';
     }
-    const wchar_t kFilter[] = L"PDCreator Project (*.stgproj)\0*.stgproj\0All Files (*.*)\0*.*\0\0";
     OPENFILENAMEW ofn = {};
     ofn.lStructSize = sizeof(ofn);
     ofn.hwndOwner = owner;
-    ofn.lpstrFilter = kFilter;
+    ofn.lpstrFilter = filter;
+    ofn.lpstrInitialDir = directory;
     ofn.nFilterIndex = 1;
     ofn.lpstrFile = buffer;
     ofn.nMaxFile = 1024;
-    ofn.lpstrDefExt = L"stgproj";
+    ofn.lpstrDefExt = extension;
     ofn.Flags = OFN_EXPLORER | OFN_PATHMUSTEXIST | OFN_HIDEREADONLY | OFN_NOCHANGEDIR;
     ofn.Flags |= save ? OFN_OVERWRITEPROMPT : OFN_FILEMUSTEXIST;
     const BOOL ok = save ? GetSaveFileNameW(&ofn) : GetOpenFileNameW(&ofn);
     if (!ok) return false;
     if (out_path) *out_path = wideToUtf8(buffer);
     return true;
+}
+
+bool pickProjectFile(HWND owner, bool save, const std::string& initial, std::string* out_path) {
+    const wchar_t kFilter[] = L"PDCreator Project (*.stgproj)\0*.stgproj\0All Files (*.*)\0*.*\0\0";
+    return pickDocumentFile(owner, save, initial, out_path, kFilter, L"stgproj", nullptr);
 }
 
 std::string toPascalCase(const std::string& name) {
@@ -340,6 +347,33 @@ void removeMapScriptFile(const std::filesystem::path& project_dir, const core::P
                          const core::ProjectMap& map);
 }  // namespace detail_editorproject
 
+void EditorDocument::chooseMeshAsset(core::StaticMeshComponent& mesh) {
+    if (world_.asset_root.empty()) {
+        ctx_->status.setStatus(pick("请先保存工程再选择网格。", "Save the project before choosing a mesh."));
+        return;
+    }
+    namespace fs = std::filesystem;
+    const fs::path root = fs::u8path(world_.asset_root);
+    std::string selected;
+    if (!pickDocumentFile(static_cast<HWND>(ctx_->window.handle()), false, {}, &selected,
+                          L"glTF Binary (*.glb)\0*.glb\0\0", L"glb", root.c_str())) return;
+
+    std::error_code ec;
+    const fs::path relative = fs::relative(fs::u8path(selected), root, ec);
+    if (ec || relative.empty() || relative.is_absolute() || *relative.begin() == ".." ||
+        _wcsicmp(relative.extension().c_str(), L".glb") != 0) {
+        ctx_->status.setStatus(pick("请选择工程目录内的 .glb 文件。", "Choose a .glb file inside the project."));
+        return;
+    }
+    const std::string path = relative.generic_u8string();
+    std::string error;
+    if (!ctx_->history.setMeshAsset(mesh, path, &error)) {
+        ctx_->status.setStatus(std::string(pick("网格加载失败：", "Mesh load failed: ")) + error);
+        return;
+    }
+    ctx_->status.setStatusTransient(std::string(pick("已引用网格：", "Mesh assigned: ")) + path);
+}
+
 void EditorDocument::initDefaultProject() {
     project_.clear();
     project_.setName(tr(Str::DefaultProjectName));
@@ -395,6 +429,7 @@ bool EditorDocument::saveProjectToFile(const std::string& path) {
     }
     if (project_.saveToFile(path) == 0) {
         project_path_ = path;
+        world_.asset_root = project_file.parent_path().u8string();
         // 为尚无绑定脚本的地图补齐默认地图脚本（如新项目默认地图、另存为后的地图）。
         for (const core::ProjectMap& map : project_.maps()) {
             std::string script_error;
@@ -807,6 +842,7 @@ void EditorDocument::applyClassTemplateToInstances(const std::string& type_key, 
         if (temp_world.init(world_.terrain().cellsX(), world_.terrain().cellsZ(), world_.terrain().cellSize()) != 0) {
             continue;
         }
+        temp_world.asset_root = world_.asset_root;
         temp_world.setActorFactory([this](const std::string& key) { return createActorForClass(key); });
         if (temp_world.loadSceneFromString(project_.maps()[static_cast<size_t>(i)].scene_text) != 0) continue;
         bool changed = false;

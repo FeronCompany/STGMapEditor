@@ -1,6 +1,8 @@
 #pragma once
 
 #include <array>
+#include <map>
+#include <utility>
 #include <vector>
 
 #include "render/SceneRenderer.h"
@@ -47,6 +49,11 @@ private:
         Aabb bounds;
         std::string mask;
         Vec3 color;
+        unsigned long long mesh_version;
+        unsigned first_index;
+        unsigned index_count;
+        int front_winding;
+        bool touched;
     };
     std::string maskKey(const MaterialSlot& slot) const;
     const MaterialLibrary* library_ = nullptr;
@@ -58,7 +65,8 @@ private:
     void select(const OrbitCamera& camera, ShadeEnv& env);
     std::array<Entry, kSunMaps + kLocalShadowSlots * kLayersPerLight> entries_{};
     std::array<unsigned long long, kLocalShadowSlots> owners_{};
-    std::vector<Caster> casters_;
+    using CasterKey = std::pair<unsigned long long, unsigned long long>;
+    std::map<CasterKey, Caster> casters_;
     std::vector<float> heights_;
     size_t count_ = 0;
     unsigned long long generation_ = 0;

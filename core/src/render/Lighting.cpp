@@ -6,6 +6,7 @@
 #include <limits>
 #include <sstream>
 
+#include "render/MeshAsset.h"
 #include "scene/World.h"
 
 namespace cec {
@@ -71,12 +72,19 @@ unsigned long long signature(const World& world) {
     for (float h : world.terrain().heights()) k.add(h);
     k.add(world.sky().independent); k.add(world.sky().skylight); k.add(world.sky().environment_map);
     k.add(world.sky().rotation);
-    for (const auto& actor : world.actors()) {
-        auto* c = actor ? actor->getComponent<StaticMeshComponent>() : nullptr;
+    k.add(materialSlotKey(world.terrainMaterial()));
+    for (const auto& actor : world.actors()) if (actor) for (const auto& component : actor->components()) {
+        const auto* c = dynamic_cast<const StaticMeshComponent*>(component.get());
         if (!c || !c->surface.bake_static) continue;
         const auto& m = c->surface;
-        k.add(static_cast<int>(c->mesh())); k.add(actor->position()); k.add(actor->scale());
-        k.add(actor->rotation()); k.add(actor->color()); k.add(m.emission); k.add(m.metallic);
+        k.add(c->meshAssetId().empty() ? primitiveKindKey(c->mesh()) : c->meshAssetId());
+        if (const auto& asset = c->meshAsset()) k.add(std::to_string(asset->content_id));
+        const Mat4 model = c->worldTransformMatrix(*actor);
+        for (const auto& row : model.m) for (float value : row) k.add(value);
+        k.add(static_cast<float>(c->materialSlotCount()));
+        k.add(materialSlotKey(effectiveMaterialSlot(c->material, m)));
+        for (int i = 1; i < c->materialSlotCount(); ++i) k.add(materialSlotKey(*c->materialSlot(i)));
+        k.add(actor->color()); k.add(m.emission); k.add(m.metallic);
         k.add(m.roughness); k.add(m.occlusion); k.add(m.pbr); k.add(m.cutoff);
         k.add(m.color_map); k.add(m.normal_map); k.add(m.orm_map);
     }
@@ -173,10 +181,20 @@ void ProbeVolume::advance(const World& world, int budget) {
     validate(world);
     if (!baking) return;
     std::vector<detail_lighting::Block> blocks;
-    for (const auto& a : world.actors()) {
-        auto* c = a ? a->getComponent<StaticMeshComponent>() : nullptr;
+    for (const auto& a : world.actors()) if (a) for (const auto& component : a->components()) {
+        const auto* c = dynamic_cast<const StaticMeshComponent*>(component.get());
         if (!c || !c->surface.bake_static) continue;
-        blocks.push_back({world.objectBounds(*a), Vec3(1.0f), c->surface.emission});
+        const auto& asset = c->meshAsset();
+        const Aabb local = asset ? asset->bounds : world.resolveMesh(*c).bounds();
+        const Mat4 model = c->worldTransformMatrix(*a);
+        const Vec3 first = model.transformPoint(local.min);
+        Aabb box{first, first};
+        for (int i = 1; i < 8; ++i) {
+            const Vec3 corner((i & 1) ? local.max.x : local.min.x, (i & 2) ? local.max.y : local.min.y,
+                              (i & 4) ? local.max.z : local.min.z);
+            box.grow(model.transformPoint(corner));
+        }
+        blocks.push_back({box, Vec3(1.0f), c->surface.emission});
     }
     const auto env = world.makeShadeEnv(next_origin_);
     while (progress < count && budget > 0) {
@@ -243,7 +261,7 @@ void writeLighting(std::ostream& out, const World& world) {
             << ' ' << m.bake_static << ' ' << m.cutoff << ' ' << std::quoted(m.color_map) << ' ' << std::quoted(m.normal_map)
             << ' ' << std::quoted(m.orm_map) << '\n';
     }
-    // v17 材质槽段：地形 + 每个静态网格体组件（槽为空时写由旧 Surface 推导出的有效槽）。
+    // v18 沿用 v17 的材质行，组件内按槽序排列，槽 0 保留旧 Surface 回退。
     out << "terrain_material ";
     detail_lighting::writeMaterialSlot(out, world.terrainMaterial());
     out << '\n';
@@ -253,6 +271,11 @@ void writeLighting(std::ostream& out, const World& world) {
         out << "surface_material ";
         detail_lighting::writeMaterialSlot(out, effectiveMaterialSlot(mesh->material, mesh->surface));
         out << '\n';
+        for (int i = 1; i < mesh->materialSlotCount(); ++i) {
+            out << "surface_material ";
+            detail_lighting::writeMaterialSlot(out, *mesh->materialSlot(i));
+            out << '\n';
+        }
     }
     const auto& v = world.probes;
     if (!v.valid() || v.signature != detail_lighting::signature(world)) { out << "probes 0\n"; return; }
@@ -288,8 +311,11 @@ bool readLighting(std::istream& in, World& world, int version) {
         if (!(in >> tag) || tag != "terrain_material" || !detail_lighting::readMaterialSlot(in, &world.terrainMaterial()))
             return false;
         for (StaticMeshComponent* mesh : meshes) {
-            if (!(in >> tag) || tag != "surface_material" || !detail_lighting::readMaterialSlot(in, &mesh->material))
-                return false;
+            const int slots = version >= 18 ? mesh->materialSlotCount() : 1;
+            for (int i = 0; i < slots; ++i) {
+                if (!(in >> tag) || tag != "surface_material" || !detail_lighting::readMaterialSlot(in, mesh->materialSlot(i)))
+                    return false;
+            }
         }
     } else {
         world.terrainMaterial() = MaterialSlot();

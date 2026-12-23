@@ -83,6 +83,9 @@ struct VSOut
     float4 previous : TEXCOORD6;
     float2 uv : TEXCOORD7;
     float4 tangent : TEXCOORD8;
+    nointerpolation float4 model0 : TEXCOORD9;
+    nointerpolation float4 model1 : TEXCOORD10;
+    nointerpolation float4 model2 : TEXCOORD11;
 };
 
 struct MaterialSurface
@@ -293,10 +296,11 @@ std::string emitShader(const MaterialAsset& material, bool shadow, std::string* 
         out << "float4 PS_Preview(VSOut i) : SV_Target0\n{\n";
         out << "    MaterialSurface s = EvaluateMaterial(i);\n";
         out << "    if (s.cutout > 0.5) clip(s.opacity_mask - s.cutoff);\n";
-        out << "    float3 N = normalize(i.nrm);\n";
-        out << "    float3 T = i.tangent.xyz;\n";
+        out << "    float3 face = cross(ddy(i.wpos), ddx(i.wpos));\n";
+        out << "    float3 N = dot(i.nrm, i.nrm) > 0 ? normalize(i.nrm) : (dot(face,face) > 0 ? normalize(face) : float3(0,1,0));\n";
+        out << "    float3 T = i.tangent.xyz - dot(i.tangent.xyz, N) * N;\n";
         out << "    if (dot(T, T) > 1e-6 && dot(s.normal_ts, s.normal_ts) > 1e-8)\n    {\n";
-        out << "        T = normalize(T - dot(T, N) * N);\n";
+        out << "        T = normalize(T);\n";
         out << "        N = normalize(T * s.normal_ts.x + cross(N, T) * i.tangent.w * s.normal_ts.y + N * s.normal_ts.z);\n";
         out << "    }\n";
         out << "    float3 V = normalize(g_eye.xyz - i.wpos);\n";
@@ -315,12 +319,12 @@ std::string emitShader(const MaterialAsset& material, bool shadow, std::string* 
         out << "    return float4(color, s.alpha);\n}\n";
         return out.str();
     }
-    out << "float4 PS_Mesh(VSOut i, out float4 motion : SV_Target1, out float4 indirect : SV_Target2,\n";
+    out << "float4 PS_Mesh(VSOut i, uint faceId : SV_PrimitiveID, out float4 motion : SV_Target1, out float4 indirect : SV_Target2,\n";
     out << "               out float4 sunlight : SV_Target3) : SV_Target0\n{\n";
     out << "    SampleTerrainGrid(i);\n";
     out << "    MaterialSurface s = EvaluateMaterial(i);\n";
     out << "    float4 color;\n";
-    out << "    ShadeSurface(i, s, motion, indirect, sunlight, color);\n";
+    out << "    ShadeSurface(i, s, faceId, motion, indirect, sunlight, color);\n";
     out << "    return color;\n}\n";
     return out.str();
 }

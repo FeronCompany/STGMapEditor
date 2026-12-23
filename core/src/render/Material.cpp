@@ -313,21 +313,23 @@ MaterialAsset createBuiltinMaterial(const std::string& key) {
     MaterialAsset material;
     material.id = "builtin:" + key;
     material.name = key;
-    if (key == "pbr") {
+    if (key == "pbr" || key == "mesh_pbr") {
+        const bool mesh = key == "mesh_pbr";
         material.blend = MaterialBlend::Cutout;
-        material.name = "PBR";
+        material.name = mesh ? "Mesh PBR" : "PBR";
         MaterialGraph& g = material.graph;
         const int out = 100;
         add(g, makeNode(out, "output", 620.0f, 120.0f));
         add(g, makeFloatNode(1, "param_float", 40.0f, 20.0f, 0.0f, "metallic"));
         add(g, makeFloatNode(2, "param_float", 40.0f, 80.0f, 0.55f, "roughness"));
         add(g, makeFloatNode(3, "param_float", 40.0f, 140.0f, 1.0f, "occlusion"));
-        add(g, makeFloatNode(4, "param_float", 40.0f, 200.0f, 0.0f, "emission"));
+        if (!mesh) add(g, makeFloatNode(4, "param_float", 40.0f, 200.0f, 0.0f, "emission"));
         add(g, makeFloatNode(5, "param_float", 40.0f, 260.0f, 0.0f, "cutoff"));
         add(g, makeTextureNode(6, "color_map", "", true, false, 40.0f, 320.0f));
         add(g, makeTextureNode(7, "normal_map", "", false, true, 40.0f, 400.0f));
         add(g, makeTextureNode(8, "orm_map", "", false, false, 40.0f, 480.0f));
-        add(g, makeNode(9, "actor_color", 40.0f, 560.0f));
+        if (mesh) add(g, makeColorNode(9, "param_color", 40, 560, Vec4(1, 1, 1, 1), "base_color"));
+        else add(g, makeNode(9, "actor_color", 40.0f, 560.0f));
         add(g, makeNode(10, "multiply", 260.0f, 340.0f));
         bind(g, 9, 0, 10, 0);
         bind(g, 6, 0, 10, 1);
@@ -345,20 +347,43 @@ MaterialAsset createBuiltinMaterial(const std::string& key) {
         bind(g, 13, 0, 14, 1);
         add(g, makeNode(15, "channel", 240.0f, 160.0f));
         findMaterialNode(material, 15)->channel = 0.0f;
-        bind(g, 8, 0, 15, 0);
-        add(g, makeNode(16, "multiply", 420.0f, 160.0f));
-        bind(g, 3, 0, 16, 0);
-        bind(g, 15, 0, 16, 1);
-        add(g, makeNode(17, "multiply", 460.0f, 250.0f));
-        bind(g, 10, 0, 17, 0);
-        bind(g, 4, 0, 17, 1);
         bind(g, 10, 0, out, 0);
         bind(g, 12, 0, out, 1);
         bind(g, 14, 0, out, 2);
+        add(g, makeNode(17, "multiply", 460.0f, 250.0f));
+        if (mesh) {
+            add(g, makeTextureNode(18, "occlusion_map", "", false, false, 40, 640));
+            add(g, makeTextureNode(19, "emission_map", "", true, false, 40, 720));
+            add(g, makeColorNode(20, "param_color", 240, 720, Vec4(), "emission_color"));
+            add(g, makeColorNode(21, "param_color", 240, 400, Vec4(1, 1, 1, 1), "normal_scale"));
+            add(g, makeNode(22, "multiply", 440, 400));
+            add(g, makeNode(23, "channel", 440, 500));
+            findMaterialNode(material, 23)->channel = 3.0f;
+            add(g, makeFloatNode(24, "const_float", 240, 640, 1.0f));
+            add(g, makeNode(16, "lerp", 420, 160));
+            bind(g, 18, 0, 15, 0);
+            bind(g, 24, 0, 16, 0);
+            bind(g, 15, 0, 16, 1);
+            bind(g, 3, 0, 16, 2);
+            bind(g, 19, 0, 17, 0);
+            bind(g, 20, 0, 17, 1);
+            bind(g, 7, 0, 22, 0);
+            bind(g, 21, 0, 22, 1);
+            bind(g, 22, 0, out, 5);
+            bind(g, 10, 0, 23, 0);
+            bind(g, 23, 0, out, 6);
+        } else {
+            bind(g, 8, 0, 15, 0);
+            add(g, makeNode(16, "multiply", 420.0f, 160.0f));
+            bind(g, 3, 0, 16, 0);
+            bind(g, 15, 0, 16, 1);
+            bind(g, 10, 0, 17, 0);
+            bind(g, 4, 0, 17, 1);
+            bind(g, 7, 0, out, 5);
+            bind(g, 6, 1, out, 6);
+        }
         bind(g, 16, 0, out, 3);
         bind(g, 17, 0, out, 4);
-        bind(g, 7, 0, out, 5);
-        bind(g, 6, 1, out, 6);
         return material;
     }
     if (key == "classic") {
@@ -436,7 +461,7 @@ MaterialLibrary::MaterialLibrary() { ensureBuiltins(); }
 
 void MaterialLibrary::ensureBuiltins() {
     if (!builtins_.empty()) return;
-    static const char* keys[] = {"default", "pbr", "classic", "unlit", "terrain", "metal", "stone", "wood", "emissive"};
+    static const char* keys[] = {"default", "pbr", "classic", "unlit", "terrain", "metal", "stone", "wood", "emissive", "mesh_pbr"};
     for (const char* key : keys) builtins_.push_back(createBuiltinMaterial(key));
 }
 

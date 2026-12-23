@@ -48,6 +48,17 @@ void EditorHistory::pushUndo(Str label) {
     pushSnapshot(captureWorldSnapshot(label));
 }
 
+bool EditorHistory::setMeshAsset(core::StaticMeshComponent& mesh, const std::string& relative_path,
+                                 std::string* error) {
+    WorldSnapshot snapshot = captureWorldSnapshot(Str::UndoClassComponentParam);
+    auto& world = ctx_->document.world_;
+    if (mesh.meshAssetId() == relative_path) {
+        if (!world.reloadMeshAsset(relative_path, error)) return false;
+    } else if (!world.setMeshAsset(mesh, relative_path, error)) return false;
+    pushSnapshot(std::move(snapshot));
+    return true;
+}
+
 void EditorHistory::pushUndoWithSun(Str label, const core::DirectionalLight& sun) {
     WorldSnapshot snapshot = captureWorldSnapshot(label);
     snapshot.sun = sun;

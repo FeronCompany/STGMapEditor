@@ -190,6 +190,8 @@ struct Material {
     MaterialSlot slot;
 };
 
+enum class MeshShadowMode { Compatible, Plane, Adjacent };
+
 // 实例化网格的单个实例：共享一份基础网格，用逐实例变换与材质参数绘制。
 struct CEC_CORE_API MeshInstance {
     Vec3 position = Vec3(0.0f);
@@ -205,6 +207,16 @@ struct CEC_CORE_API MeshInstance {
     int actor_id = 0;
     Surface surface;
     MaterialSlot material;
+    unsigned long long instance_id = 0;
+    unsigned long long mesh_version = 0;
+    unsigned part_id = 0;
+    unsigned first_index = 0;
+    unsigned index_count = 0;  // 0 表示整张网格。
+    bool cast_shadow = true;
+    int front_winding = 0;  // 0 双面，1 逆时针正面，-1 镜像后顺时针正面。
+    MeshShadowMode shadow_mode = MeshShadowMode::Compatible;
+    const struct MeshTopology* topology = nullptr;  // 由当帧资源快照持有。
+    const struct MeshAsset* resource = nullptr;
 };
 
 // CPU framebuffer: float RGB + 1/z depth buffer.
@@ -273,6 +285,7 @@ struct RenderProfile {
     unsigned int draws = 0;
     unsigned long long triangles = 0;
     unsigned long long readback_bytes = 0;
+    unsigned long long mesh_upload_bytes = 0;  // 实例网格的顶点、索引和邻接缓冲，不含逐帧变换。
     int width = 0, height = 0;
     int instances = 0, lights = 0, sun_maps = 0, local_faces = 0;
     RenderMode mode = RenderMode::Lit;

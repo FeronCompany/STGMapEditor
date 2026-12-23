@@ -2,6 +2,8 @@
 
 #include <cmath>
 
+#include "diagnostics/Log.h"
+
 namespace cec {
 namespace core {
 
@@ -23,21 +25,86 @@ Mesh Mesh::transformed(const Vec3& position, float rotation_y_rad, const Vec3& s
 }
 
 Mesh Mesh::transformed(const Vec3& position, const Vec3& rotation_euler, const Vec3& scale) const {
+    return transformed(Mat4::translation(position) * Mat4::rotationEuler(rotation_euler) * Mat4::scaling(scale));
+}
+
+float Mesh::normalMatrix(const Mat4& model, Mat4& normal_matrix) {
+    Vec3 x = model.transformVector(Vec3(1, 0, 0));
+    Vec3 y = model.transformVector(Vec3(0, 1, 0));
+    Vec3 z = model.transformVector(Vec3(0, 0, 1));
+    normal_matrix = Mat4::scaling(Vec3(0));
+    const float scale = std::max({length(x), length(y), length(z)});
+    if (!(scale > 0) || !std::isfinite(scale)) return 0;
+    x = x / scale;
+    y = y / scale;
+    z = z / scale;
+    const Vec3 columns[] = {cross(y, z), cross(z, x), cross(x, y)};
+    const float det = dot(x, columns[0]);
+    // 用最大余子式估算相对条件，避免把均匀缩小的模型判为奇异。
+    const float cofactor = std::max({length(columns[0]), length(columns[1]), length(columns[2])});
+    if (!(std::fabs(det) > 1e-6f * cofactor)) return 0;
+    for (int c = 0; c < 3; ++c) {
+        const Vec3 column = columns[c] / (det * scale);
+        normal_matrix.m[0][c] = column.x;
+        normal_matrix.m[1][c] = column.y;
+        normal_matrix.m[2][c] = column.z;
+    }
+    return det < 0 ? -1.0f : 1.0f;
+}
+
+static Mesh bakeFlatFaces(const Mesh& mesh, const Mat4& model) {
     Mesh out;
-    out.vertices.resize(vertices.size());
-    out.indices = indices;
+    out.revision = mesh.revision;
+    size_t dropped = 0;
+    for (size_t i = 0; i + 2 < mesh.indices.size(); i += 3) {
+        Vertex face[3];
+        int count = 0;
+        for (; count < 3; ++count) {
+            const unsigned int index = mesh.indices[i + count];
+            if (index >= mesh.vertices.size()) break;
+            face[count] = mesh.vertices[index];
+            face[count].position = model.transformPoint(face[count].position);
+        }
+        if (count != 3) {
+            ++dropped;
+            continue;
+        }
+        const Vec3 a = face[1].position - face[0].position;
+        const Vec3 b = face[2].position - face[0].position;
+        const float scale = std::max(length(a), length(b));
+        const Vec3 n = scale > 0 ? cross(a / scale, b / scale) : Vec3();
+        if (!(dot(n, n) > 1e-12f)) {
+            ++dropped;
+            continue;
+        }
+        const Vec3 normal = normalize(n);
+        for (Vertex& v : face) {
+            v.normal = normal;
+            v.tangent = Vec4(0, 0, 0, 1);
+        }
+        out.addTriangle(face[0], face[1], face[2]);
+    }
+    if (dropped) LOG_FILE_WARN("Mesh transform dropped {} invalid or collapsed triangles", dropped);
+    return out;
+}
 
-    Mat4 rot = Mat4::rotationEuler(rotation_euler);
-    Vec3 inv_scale(1.0f / (std::fabs(scale.x) < 1e-6f ? 1e-6f : scale.x),
-                   1.0f / (std::fabs(scale.y) < 1e-6f ? 1e-6f : scale.y),
-                   1.0f / (std::fabs(scale.z) < 1e-6f ? 1e-6f : scale.z));
-
-    for (size_t i = 0; i < vertices.size(); ++i) {
-        const Vertex& src = vertices[i];
-        Vec3 scaled = src.position * scale;
-        Vec3 world = rot.transformVector(scaled) + position;
-        Vec3 normal = normalize(rot.transformVector(src.normal * inv_scale));
-        out.vertices[i] = Vertex(world, normal, src.color);
+Mesh Mesh::transformed(const Mat4& model) const {
+    Mat4 normals;
+    const float handedness = normalMatrix(model, normals);
+    if (!handedness) return bakeFlatFaces(*this, model);
+    Mesh out = *this;
+    for (Vertex& v : out.vertices) {
+        v.position = model.transformPoint(v.position);
+        const Vec3 normal = normals.transformVector(v.normal);
+        const float len = length(normal);
+        v.normal = len > 0 && std::isfinite(len) ? normal / len : Vec3(0, 1, 0);
+        if (v.tangent.w == 0) continue;
+        const Vec3 t = model.transformVector(v.tangent.xyz());
+        const Vec3 projected = t - v.normal * dot(t, v.normal);
+        const float tangent_length = length(projected);
+        v.tangent = tangent_length > 1e-6f * length(t) && std::isfinite(tangent_length)
+            ? Vec4(projected / tangent_length, v.tangent.w * handedness)
+            : Vec4(0, 0, 0, 1);
     }
     return out;
 }

@@ -444,6 +444,10 @@ void SettingsDialogPanel::changeGraphics(int row, int index) {
             g.aa = static_cast<core::AntiAliasing>(index);
             break;
         case EffectView: ctx_.view.effect_view_ = index; break;
+        case MeshShadows:
+            if (index >= 0 && index <= static_cast<int>(core::MeshShadowMode::Adjacent))
+                ctx_.view.mesh_shadows_ = static_cast<core::MeshShadowMode>(index);
+            return;
         case Hdr: g.hdr = index != 0; break;
         case Bloom: g.bloom = index != 0; break;
         case Ao: g.ao = static_cast<core::Occlusion>(index); break;
@@ -483,7 +487,7 @@ void SettingsDialogPanel::layoutGraphics(core::Ui& ui, int x, int y, int w, int 
     ui.text(right_x + 4, y, tr(Str::GraphicsDisplay), palette.accent, 13);
     const Str labels[] = {Str::GraphicsPreset, Str::GraphicsScale, Str::GraphicsAA, Str::GraphicsSun,
                           Str::GraphicsLocal, Str::GraphicsExposure, Str::GraphicsFps, Str::GraphicsEffectMode,
-                          Str::GraphicsHdr, Str::GraphicsBloom, Str::GraphicsAo, Str::GraphicsSoftShadows,
+                          Str::GraphicsMeshShadow, Str::GraphicsHdr, Str::GraphicsBloom, Str::GraphicsAo, Str::GraphicsSoftShadows,
                           Str::GraphicsContact, Str::GraphicsIndirect, Str::GraphicsReflections,
                           Str::GraphicsWhiteBalance, Str::GraphicsAoRadius, Str::GraphicsContactRange};
     const char* aa[] = {tr(Str::GraphicsOff), "FXAA", "MSAA 2x", "MSAA 4x", "TAA"};
@@ -527,6 +531,8 @@ void SettingsDialogPanel::layoutGraphics(core::Ui& ui, int x, int y, int w, int 
     row(EffectView, ctx_.view.effect_view_, {tr(Str::GraphicsEffectNone), tr(Str::GraphicsEffectAO),
         tr(Str::GraphicsEffectContact), tr(Str::GraphicsEffectLinear), tr(Str::GraphicsEffectIndirect),
         tr(Str::GraphicsEffectMotion)});
+    row(MeshShadows, static_cast<int>(ctx_.view.mesh_shadows_), {tr(Str::MeshShadowCompatible),
+        tr(Str::MeshShadowPlane), tr(Str::MeshShadowAdjacent)});
     row(Hdr, g.hdr, {onoff[0], onoff[1]});
     row(Bloom, g.bloom, {onoff[0], onoff[1]});
     row(Ao, static_cast<int>(g.ao), {tr(Str::GraphicsOff), "SSAO", "GTAO"});

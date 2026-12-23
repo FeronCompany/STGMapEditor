@@ -52,12 +52,14 @@ public:
     }
 
     void readback(unsigned long long bytes) { current_.readback_bytes = bytes; }
+    void meshUpload(unsigned long long bytes) { if (enabled_) current_.mesh_upload_bytes += bytes; }
 
     RenderProfile finish(ID3D11DeviceContext* context, RenderProfile info) {
         info.frame = current_.frame;
         info.draws = current_.draws;
         info.triangles = current_.triangles;
         info.readback_bytes = current_.readback_bytes;
+        info.mesh_upload_bytes = current_.mesh_upload_bytes;
         if (active_) {
             if (next_ == kPassCount) {
                 active_->sample = info;

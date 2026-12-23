@@ -161,7 +161,7 @@ void drawObjectWireBox(core::Rasterizer& rasterizer, const core::World& world, c
     core::Aabb local;
     core::Vec3 corner_scale = obj.scale();
     if (mesh_component) {
-        local = world.primitive(mesh_component->mesh()).bounds();
+        local = mesh_component->meshAsset() ? mesh_component->meshAsset()->bounds : world.resolveMesh(*mesh_component).bounds();
     } else {
         const core::ColliderComponent* collider = dynamic_cast<const core::ColliderComponent*>(root);
         if (!collider) collider = obj.getComponent<core::ColliderComponent>();
@@ -170,15 +170,13 @@ void drawObjectWireBox(core::Rasterizer& rasterizer, const core::World& world, c
         local = shape.local_bounds;
         corner_scale = core::Vec3(1.0f);
     }
-    const core::Vec3 position = obj.position();
-    const core::Vec3 rotation = obj.rotation();
-    const core::Mat4 rot = core::Mat4::rotationEuler(rotation);
+    const core::Mat4 model = mesh_component ? mesh_component->worldTransformMatrix(obj) :
+        core::Mat4::translation(obj.position()) * core::Mat4::rotationEuler(obj.rotation()) * core::Mat4::scaling(corner_scale);
     core::Vec3 c[8];
     for (int i = 0; i < 8; ++i) {
         const core::Vec3 p(((i & 1) ? local.max.x : local.min.x), ((i & 2) ? local.max.y : local.min.y),
                            ((i & 4) ? local.max.z : local.min.z));
-        const core::Vec3 scaled(p.x * corner_scale.x, p.y * corner_scale.y, p.z * corner_scale.z);
-        c[i] = rot.transformVector(scaled) + position;
+        c[i] = model.transformPoint(p);
     }
     // 顶点按 (x,y,z) 位序排列：只连接仅有一位不同的顶点，组成完整长方体。
     static const int edges[12][2] = {{0, 1}, {2, 3}, {4, 5}, {6, 7},
@@ -225,7 +223,7 @@ void ViewportOverlayRenderer::renderScene() {
     settings.mode = static_cast<core::RenderMode>(ctx_->view.render_mode_);
     settings.profile = ctx_->view.show_render_stats_;
     settings.debug_light = ctx_->selection.selected_light_ >= 0 ? ctx_->selection.selected_light_ : 0;
-    settings.effect_view = ctx_->view.effect_view_;
+    settings.mesh_shadows = ctx_->view.mesh_shadows_;
     const bool lit = settings.mode == core::RenderMode::Lit;
     settings.regions = lit && ctx_->view.show_regions_;
     settings.highlight_region = lit ? ctx_->interaction.hover_region_id_ : 0;

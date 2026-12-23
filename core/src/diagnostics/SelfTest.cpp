@@ -10,6 +10,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
@@ -24,6 +25,7 @@
 #include "render/Material.h"
 #include "render/MaterialLibrary.h"
 #include "render/MaterialNodeClass.h"
+#include "render/MeshAsset.h"
 #include "scene/ColliderComponent.h"
 #include "scene/MaterialSlot.h"
 #include "scene/Project.h"
@@ -54,6 +56,225 @@ float maxHeight(const std::vector<float>& heights) {
     return best;
 }
 
+void testMeshGeometry() {
+    Mesh quad;
+    for (int i = 0; i < 4; ++i) {
+        const float x = static_cast<float>(i % 2);
+        const float y = static_cast<float>(i / 2);
+        quad.vertices.emplace_back(Vec3(x, y, 0), Vec3(0));
+        quad.vertices.back().uv = Vec2(x, y);
+    }
+    quad.indices = {0, 1, 2, 2, 1, 3};
+    MeshTopology topology;
+    std::string error;
+    const bool ready = prepareMesh(quad, &topology, &error);
+    check(ready && topology.triangles.size() == 2 && topology.triangles[0].opposite[0] == 3 &&
+              topology.triangles[1].opposite[2] == 0 && topology.triangles[0].opposite[1] == -1,
+          "smooth neighbors use the opposite vertex; boundary edges stay open");
+    if (!ready || quad.vertices.empty()) return;
+    check(topology.patches.size() == 2 && topology.patches[0].vertices[0] == 0 &&
+              topology.patches[0].vertices[1] == 1 && topology.patches[0].vertices[2] == 3 &&
+              topology.patches[0].vertices[3] == 2 && topology.patches[1].vertices[0] == 3,
+          "coplanar convex faces retain their boundary winding");
+    Mesh strip = quad;
+    strip.vertices.emplace_back(Vec3(2, 0, 0.25f), Vec3(0, 0, 1));
+    strip.vertices.emplace_back(Vec3(2, 1, 0.25f), Vec3(0, 0, 1));
+    strip.indices.insert(strip.indices.end(), {1, 4, 3, 3, 4, 5});
+    bool paired = prepareMesh(strip, &topology, &error, false);
+    int links = 0;
+    for (const auto& patch : topology.patches) for (unsigned k = 0; k < 4; ++k) {
+        const int link = patch.neighbors[k];
+        if (link < 0) continue;
+        ++links;
+        if (static_cast<size_t>(link / 4) >= topology.patches.size()) { paired = false; continue; }
+        const auto& other = topology.patches[link / 4];
+        paired = paired && patch.vertices[k] == other.vertices[(link + 1) % 4] &&
+                 patch.vertices[(k + 1) % 4] == other.vertices[link % 4];
+    }
+    check(paired && links == 4, "shared quad edges point to reversed endpoints across either diagonal");
+    Mesh folded = quad;
+    folded.vertices[3].position.z = 0.25f;
+    check(prepareMesh(folded, &topology, &error) && topology.patches.size() == 2 &&
+              topology.patches[0].vertices[0] == topology.patches[0].vertices[3] &&
+              topology.patches[0].neighbors[1] == 4 && topology.patches[1].neighbors[0] == 1,
+          "non-coplanar faces keep reciprocal directed edge links");
+    const Vertex& v = quad.vertices.front();
+    check(v.normal.z > 0.999f && v.tangent.x > 0.999f && v.tangent.w == 1.0f,
+          "indexed UV quad generates normals and a right-handed tangent basis");
+    const Vec3 origin(0.2f, 0.2f, 1.0f), ray(0, 0, -1);
+    check(meshOccluded(quad, origin, ray, 2.0f, -1) && !meshOccluded(quad, origin, ray, 0.5f, -1) &&
+              !meshOccluded(quad, origin, ray, 2.0f, 0),
+          "mesh occlusion honors ray length and skipped triangle");
+
+    Mesh seam = quad;
+    for (auto& vertex : seam.vertices) vertex.tangent = Vec4();
+    seam.vertices[3].uv = Vec2(0, 0);
+    check(prepareMesh(seam, &topology, &error) && seam.vertices.size() == 6 &&
+              seam.vertices[seam.indices[1]].tangent.w == 1 && seam.vertices[seam.indices[4]].tangent.w == -1 &&
+              topology.triangles[0].opposite[0] == static_cast<int>(seam.indices[5]),
+          "mirrored UVs split tangent frames without breaking trusted topology");
+    Mesh hard = quad;
+    hard.vertices[3].position = Vec3(0.5f, 0.5f, 1);
+    check(prepareMesh(hard, &topology, &error, false) && topology.hard_edges == 1 &&
+              topology.patches[0].fold_masks == 0 && topology.patches[1].fold_masks == 0,
+          "hard interior crease cannot contribute an adjacent shadow correction");
+    Mesh invalid = quad;
+    invalid.indices.back() = static_cast<unsigned>(invalid.vertices.size());
+    check(!prepareMesh(invalid, &topology, &error) && !error.empty(), "out-of-range mesh index rejected");
+    invalid = quad;
+    invalid.vertices[3].position = Vec3(0.5f, 0.5f, 0);
+    check(!prepareMesh(invalid, &topology, &error), "collinear second face rejects the whole mesh");
+    invalid = quad;
+    invalid.vertices[3].uv.x = NAN;
+    check(!prepareMesh(invalid, &topology, &error), "non-finite UV rejects the whole mesh");
+    Mesh conflict = quad;
+    conflict.indices = {0, 1, 2, 1, 2, 3};
+    check(prepareMesh(conflict, &topology, &error, false) && topology.triangles.size() == 2 &&
+              topology.triangles[0].opposite[0] == -1 && topology.triangles[1].opposite[2] == -1,
+          "same-direction edge does not create a smooth neighbor");
+    Mesh crowded = quad;
+    crowded.vertices.emplace_back(Vec3(2, 1, 0), Vec3(0, 0, 1));
+    crowded.indices.insert(crowded.indices.end(), {2, 1, 4});
+    check(prepareMesh(crowded, &topology, &error, false) && topology.triangles.size() == 3 &&
+              topology.triangles[0].opposite[0] == -1 && topology.triangles[1].opposite[2] == -1 &&
+              topology.triangles[2].opposite[2] == -1,
+          "non-manifold edge never joins an arbitrary pair of faces");
+
+    for (Vertex& vertex : quad.vertices) {
+        vertex.position.z = -vertex.position.x;
+        vertex.normal = normalize(Vec3(1, 0, 1));
+        vertex.tangent = Vec4(normalize(Vec3(1, 0, -1)), 1);
+    }
+    const Mesh mirrored = quad.transformed(Mat4::scaling(Vec3(-2, 3, 1)));
+    check(mirrored.vertices.size() == quad.vertices.size(), "affine transform keeps vertex count");
+    if (mirrored.vertices.empty()) return;
+    const Vertex& result = mirrored.vertices.front();
+    const Vec3 tangent(result.tangent.x, result.tangent.y, result.tangent.z);
+    check(length(result.normal - normalize(Vec3(-1, 0, 2))) < 1e-5f &&
+              length(tangent - normalize(Vec3(-2, 0, -1))) < 1e-5f && result.tangent.w == -1.0f,
+          "non-uniform reflection uses inverse transpose normal and flips tangent handedness");
+}
+
+bool writeMeshFixture(const std::filesystem::path& file, int width, std::uint16_t last_index = 3) {
+    std::string json = R"({"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],"nodes":[{"mesh":0}],
+        "buffers":[{"byteLength":64}],
+        "bufferViews":[{"buffer":0,"byteLength":48},{"buffer":0,"byteOffset":48,"byteLength":16}],
+        "accessors":[{"bufferView":0,"componentType":5126,"count":4,"type":"VEC3","min":[0,0,0],"max":[)" +
+        std::to_string(width) + R"(,1,0]},
+        {"bufferView":1,"componentType":5123,"count":3,"type":"SCALAR"},
+        {"bufferView":1,"byteOffset":8,"componentType":5123,"count":3,"type":"SCALAR"}],
+        "materials":[{"name":"first"},{"name":"second"}],"meshes":[{"primitives":[
+        {"attributes":{"POSITION":0},"indices":1,"material":0},
+        {"attributes":{"POSITION":0},"indices":2,"material":1}]}]})";
+    while (json.size() % 4) json.push_back(' ');
+    const auto size = static_cast<std::uint32_t>(json.size());
+    const std::uint32_t header[] = {0x46546c67, 2, 28 + size + 64, size, 0x4e4f534a};
+    const std::uint32_t bin[] = {64, 0x004e4942};
+    const float x = static_cast<float>(width);
+    const float positions[] = {0, 0, 0, x, 0, 0, 0, 1, 0, x, 1, 0};
+    const std::uint16_t indices[] = {0, 1, 2, 0, 2, 1, last_index, 0};
+    std::ofstream out(file, std::ios::binary);
+    out.write(reinterpret_cast<const char*>(header), sizeof(header));
+    out << json;
+    out.write(reinterpret_cast<const char*>(bin), sizeof(bin));
+    out.write(reinterpret_cast<const char*>(positions), sizeof(positions));
+    out.write(reinterpret_cast<const char*>(indices), sizeof(indices));
+    out.close();
+    return out.good();
+}
+
+void testMeshAssets() {
+    namespace fs = std::filesystem;
+    const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+    const fs::path root = fs::absolute("selftest_mesh_" + std::to_string(GetCurrentProcessId()) + "_" +
+                                       std::to_string(stamp));
+    std::error_code ec;
+    if (!fs::create_directory(root, ec)) {
+        check(false, "create unique GLB fixture directory");
+        return;
+    }
+    const std::string id = "quad.glb";
+    const fs::path file = root / id;
+    struct Cleanup {
+        fs::path fixture;
+        ~Cleanup() {
+            std::error_code error;
+            fs::remove(fixture, error);
+            check(fs::remove(fixture.parent_path(), error), "remove isolated GLB fixture directory");
+        }
+    } cleanup{file};
+
+    World world;
+    if (world.init(8, 8, 1.0f) != 0 || !writeMeshFixture(file, 1)) {
+        check(false, "initialize GLB fixture");
+        return;
+    }
+    world.asset_root = root.u8string();
+    Actor& actor = world.spawnPrimitive(PrimitiveKind::Cube, Vec3(0));
+    auto* component = actor.getComponent<StaticMeshComponent>();
+    std::string error;
+    if (!component || !world.setMeshAsset(*component, id, &error) || !component->meshAsset()) {
+        std::printf("GLB fixture: %s\n", error.c_str());
+        check(false, "bind static GLB by relative path");
+        return;
+    }
+    const auto original = component->meshAsset();
+    check(component->meshAssetId() == id && &world.resolveMesh(*component) == &original->mesh &&
+              !original->has_uv && original->mesh.indices.size() == 6 && original->parts.size() == 2 &&
+              original->parts[0].material_slot != original->parts[1].material_slot &&
+              original->parts[1].first_index == 3 && original->parts[1].index_count == 3,
+          "GLB primitives resolve to indexed submeshes with distinct material slots");
+    check(component->materialSlotCount() == 2 && component->materialSlot(1), "GLB imports two material slots");
+    if (!component->materialSlot(1)) return;
+    component->materialSlot(1)->material_id = "fixture_override";
+    component->materialSlot(1)->setParam("roughness", Vec4(0.25f, 0, 0, 0));
+    const auto has_override = [](const StaticMeshComponent& mesh) {
+        const MaterialSlot* slot = mesh.materialSlot(1);
+        const auto* value = slot ? slot->findParam("roughness") : nullptr;
+        return slot && slot->material_id == "fixture_override" && value && value->value.x == 0.25f;
+    };
+    const std::string scene = world.saveSceneToString();
+    check(scene.find("cec_scene 18") == 0 && scene.find(id) != std::string::npos &&
+              scene.find(root.filename().u8string()) == std::string::npos,
+          "v18 serializes the relative GLB path without its host directory");
+    check(!world.setMeshAsset(*component, file.u8string(), &error) &&
+              !world.setMeshAsset(*component, "../" + root.filename().u8string() + "/" + id, &error) &&
+              component->meshAsset() == original && has_override(*component),
+          "absolute and parent paths cannot replace the bound asset");
+    error.clear();
+    check(writeMeshFixture(file, 1, 4) && !world.reloadMeshAsset(id, &error) && !error.empty() &&
+              component->meshAsset() == original && has_override(*component),
+          "invalid second primitive index aborts reload without publishing a partial mesh");
+    check(fs::remove(file, ec) && !world.reloadMeshAsset(id, &error) && component->meshAsset() == original,
+          "missing GLB leaves last good live asset intact");
+    World loaded;
+    loaded.asset_root = world.asset_root;
+    const bool ok = loaded.loadSceneFromString(scene) == 0;
+    Actor* restored = ok ? loaded.findActor(actor.id()) : nullptr;
+    auto* missing = restored ? restored->getComponent<StaticMeshComponent>() : nullptr;
+    check(missing && !missing->meshAsset() && missing->meshAssetId() == id && has_override(*missing),
+          "missing GLB on scene load retains path and per-instance material overrides");
+    check(writeMeshFixture(file, 2) && missing && loaded.reloadMeshAsset(id, &error) && missing->meshAsset() &&
+              has_override(*missing) && loaded.resolveMesh(*missing).bounds().max.x == 2.0f,
+          "restoring the file resolves a missing GLB without losing the second slot");
+    check(world.reloadMeshAsset(id, &error) && component->meshAsset() && component->meshAsset() != original &&
+              component->meshAsset()->version != original->version && original->mesh.bounds().max.x == 1.0f &&
+              world.resolveMesh(*component).bounds().max.x == 2.0f && has_override(*component),
+          "valid reload publishes new geometry and leaves the previous snapshot immutable");
+    MeshAsset reordered = *original;
+    std::swap(reordered.slot_ids[0], reordered.slot_ids[1]);
+    std::swap(reordered.materials[0], reordered.materials[1]);
+    for (auto& part : reordered.parts) part.material_slot = 1 - part.material_slot;
+    component->setMeshResource(makeMeshAsset(std::move(reordered), &error), id);
+    check(component->material.material_id == "fixture_override", "material override follows reordered GLB slot");
+    World reordered_scene;
+    reordered_scene.asset_root = world.asset_root;
+    const bool read = reordered_scene.loadSceneFromString(world.saveSceneToString()) == 0;
+    auto* target = read ? reordered_scene.findActor(actor.id()) : nullptr;
+    const auto* saved = target ? target->getComponent<StaticMeshComponent>() : nullptr;
+    check(saved && has_override(*saved), "saved named slot resolves after a source material reorder");
+}
+
 class TestActor : public Actor {
 public:
     const char* typeKey() const override { return "test_actor"; }
@@ -72,6 +293,8 @@ using namespace detail_selftest;
 
 int runCoreSelfTest() {
     g_failures = 0;
+    testMeshGeometry();
+    testMeshAssets();
 
     World world;
     check(world.init(64, 64, 4.0f) == 0, "world init");

@@ -9,6 +9,9 @@ foreach(name Common.hlsli Shadows.hlsli Surface.hlsli MaterialShading.hlsli)
     string(APPEND content "${part}\n")
 endforeach()
 string(REGEX REPLACE "#include[^\n]*\n" "" content "${content}")
+string(SHA256 prelude_key "${content}")
+get_filename_component(output_dir "${OUTPUT}" DIRECTORY)
+file(WRITE "${output_dir}/MaterialPreludeKey.inc" "static constexpr const char* kMaterialPreludeKey = \"${prelude_key}\";\n")
 # MSVC 限制单个字符串字面量的长度；在行边界分段，保留 HLSL 换行及 UTF-8 字符。
 string(REPLACE "\n" "\n)MATPRELUDE\"\nR\"MATPRELUDE(" content "${content}")
 file(WRITE "${OUTPUT}"
