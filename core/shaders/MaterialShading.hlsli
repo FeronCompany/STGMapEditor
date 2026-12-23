@@ -112,8 +112,9 @@ void ShadeSurface(VSOut i, MaterialSurface s, out float4 motion, out float4 indi
     float3 albedo = s.albedo;
     float3 dx = ddx(i.wpos), dy = ddy(i.wpos);
     float3 rawNormal = normalize(i.nrm);
+    float3 nx = ddx(rawNormal), ny = ddy(rawNormal);
     // 高度场是连续表面，不能让相邻三角形因法线导数是否恰好为零而切换明暗过渡宽度。
-    float curved = terrain ? 1.0 : smoothstep(1e-6, 1e-5, length(fwidth(rawNormal)));
+    float curved = terrain ? 1.0 : smoothstep(1e-6, 1e-5, length(abs(nx) + abs(ny)));
     if (s.cutout > 0.5) clip(s.opacity_mask - s.cutoff);
     float2 oldUV = i.previous.xy / max(i.previous.w, 0.0001) * float2(0.5, -0.5) + 0.5;
     motion = float4(oldUV - i.pos.xy / g_screen.yx, i.previous.w, i.pos.w);
@@ -129,6 +130,15 @@ void ShadeSurface(VSOut i, MaterialSurface s, out float4 motion, out float4 indi
     if (dot(shadowNormal, V) < 0.0) shadowNormal = -shadowNormal;
     float side = !terrain && dot(rawNormal, shadowNormal) < 0.0 ? -1.0 : 1.0;
     float3 baseNormal = rawNormal * side;
+    // 圆环内壁是鞍面：法线变化和位置变化的有向面积反号。忽略近零曲率的舍入误差。
+    float orientation = dot(cross(ny, nx), face);
+    float tolerance = 1e-5 * (dot(nx, nx) + dot(ny, ny)) * length(face);
+    bool concave = orientation < -tolerance || side * (dot(dx, nx) + dot(dy, ny)) < 0.0;
+    ShadowSurface receiver;
+    receiver.dx = dx;
+    receiver.dy = dy;
+    // 面中心两种法线可能重合，滤波核仍可跨过相邻面。预留一个主环分段的折角。
+    receiver.bend = inst && concave ? curved * clamp(2.0 * length(baseNormal - shadowNormal), 0.1, 0.35) : 0.0;
     float3 n = mappedNormalTS(rawNormal, i.tangent, s.normal_ts) * side;
     s.metallic = saturate(s.metallic);
     s.roughness = clamp(s.roughness, 0.045, 1);
@@ -169,7 +179,7 @@ void ShadeSurface(VSOut i, MaterialSurface s, out float4 motion, out float4 indi
         float shadow = 1.0;
         if (!terrain || dot(baseNormal, -g_sunDir.xyz) > 0.0)
         {
-            shadow = ReceiverSunShadow(i.wpos, shadowNormal, dx, dy, coverage);
+            shadow = ReceiverSunShadow(i.wpos, shadowNormal, receiver, coverage);
             if (terrain && g_flags.w > 0.0 && s.cutout < 0.5 && g_shadowParams.w > 0.5)
                 shadow = min(shadow, TerrainSunVisibility(i.wpos));
         }
@@ -242,7 +252,7 @@ void ShadeSurface(VSOut i, MaterialSurface s, out float4 motion, out float4 indi
             if (mode == 10 && (slot < 0 || slot != (int)g_fogParams.z || falloff * factor <= 0.0)) continue;
             float visibility = 1.0;
             [branch] if (slot >= 0 && (!terrain || dot(baseNormal, lDir) > 0.0))
-                visibility = ReceiverLocalShadow(lt, slot, i.wpos, shadowNormal, dx, dy);
+                visibility = ReceiverLocalShadow(lt, slot, i.wpos, shadowNormal, receiver);
             if (mode == 10) { color = float4(visibility.xxx, 1.0); return; }
             float3 radiance = lc.rgb * (lc.w * falloff * factor * visibility);
             rgb += DirectLight(s, baseNormal, n, V, lDir, radiance, curved, lighting);

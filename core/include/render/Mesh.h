@@ -60,7 +60,7 @@ CEC_CORE_API Mesh sphere(int segments = 24, int rings = 16);
 CEC_CORE_API Mesh cylinder(int segments = 24);
 CEC_CORE_API Mesh cone(int segments = 24);
 CEC_CORE_API Mesh pyramid();
-CEC_CORE_API Mesh torus(int major_segments = 32, int minor_segments = 14);
+CEC_CORE_API Mesh torus(int major_segments = 64, int minor_segments = 24);
 
 // Flat grid in the XZ plane used for helpers (light radius circles, guide planes...).
 CEC_CORE_API Mesh gridQuad(float size);

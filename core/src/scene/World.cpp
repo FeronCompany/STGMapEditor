@@ -132,7 +132,7 @@ int World::init(int cells_x, int cells_z, float cell_size) {
     primitives_[static_cast<int>(PrimitiveKind::Cylinder)] = MeshBuilder::cylinder(64);
     primitives_[static_cast<int>(PrimitiveKind::Cone)] = MeshBuilder::cone(64);
     primitives_[static_cast<int>(PrimitiveKind::Pyramid)] = MeshBuilder::pyramid();
-    primitives_[static_cast<int>(PrimitiveKind::Torus)] = MeshBuilder::torus(32, 14);
+    primitives_[static_cast<int>(PrimitiveKind::Torus)] = MeshBuilder::torus();
 
     sun_.enabled = false;  // 新地图默认不布置太阳
     sun_.direction = normalize(Vec3(-0.55f, -0.72f, -0.42f));

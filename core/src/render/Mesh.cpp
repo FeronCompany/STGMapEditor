@@ -171,24 +171,25 @@ Mesh torus(int major_segments, int minor_segments) {
     if (minor_segments < 3) minor_segments = 3;
     const float major_radius = 0.35f;
     const float minor_radius = 0.15f;
+    mesh.vertices.reserve(static_cast<size_t>(major_segments) * minor_segments);
+    mesh.indices.reserve(static_cast<size_t>(major_segments) * minor_segments * 6);
     for (int i = 0; i < major_segments; ++i) {
-        float a0 = 2.0f * kPi * static_cast<float>(i) / static_cast<float>(major_segments);
-        float a1 = 2.0f * kPi * static_cast<float>(i + 1) / static_cast<float>(major_segments);
+        const float a = 2.0f * kPi * i / major_segments;
+        const Vec3 dir(std::cos(a), 0.0f, std::sin(a));
+        const Vec3 center = dir * major_radius;
         for (int j = 0; j < minor_segments; ++j) {
-            float b0 = 2.0f * kPi * static_cast<float>(j) / static_cast<float>(minor_segments);
-            float b1 = 2.0f * kPi * static_cast<float>(j + 1) / static_cast<float>(minor_segments);
-            auto make = [&](float a, float b) {
-                Vec3 dir(std::cos(a), 0.0f, std::sin(a));
-                Vec3 center = dir * major_radius;
-                Vec3 normal = dir * std::cos(b) + Vec3(0.0f, std::sin(b), 0.0f);
-                return Vertex(center + normal * minor_radius, normalize(normal));
-            };
-            Vertex v00 = make(a0, b0);
-            Vertex v10 = make(a1, b0);
-            Vertex v11 = make(a1, b1);
-            Vertex v01 = make(a0, b1);
-            mesh.addTriangle(v00, v10, v11);
-            mesh.addTriangle(v00, v11, v01);
+            const float b = 2.0f * kPi * j / minor_segments;
+            const Vec3 normal = dir * std::cos(b) + Vec3(0.0f, std::sin(b), 0.0f);
+            mesh.vertices.emplace_back(center + normal * minor_radius, normalize(normal));
+        }
+    }
+    // 两个方向均复用首排顶点，避免 2π 处的位置和法线误差。
+    for (int i = 0; i < major_segments; ++i) {
+        const unsigned row = i * minor_segments;
+        const unsigned next = (i + 1) % major_segments * minor_segments;
+        for (int j = 0; j < minor_segments; ++j) {
+            const unsigned k = (j + 1) % minor_segments;
+            mesh.indices.insert(mesh.indices.end(), {row + j, next + j, next + k, row + j, next + k, row + k});
         }
     }
     return mesh;

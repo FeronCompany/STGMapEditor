@@ -1,3 +1,10 @@
+struct ShadowSurface
+{
+    float3 dx;
+    float3 dy;
+    float bend;
+};
+
 // 深度和梯度都在阴影图空间，像素覆盖范围与滤波半径以纹素为单位。
 struct ShadowReceiver
 {
@@ -5,6 +12,7 @@ struct ShadowReceiver
     float depth;
     float2 grad;
     float bias;
+    float bendBias;
     float2 pixelX;
     float2 pixelY;
     float invSize;
@@ -21,7 +29,7 @@ float SunCascadeWeight(float3 ndc, float fadeStart)
 
 // axis 的三个分量分别沿纹理 U、V、深度方向，正交和透视投影共用接收平面。
 ShadowReceiver MakeReceiver(float3 ndc, float3 axis, float unit, float size, float2 pixelX, float2 pixelY,
-                            float angularRadius, bool perspective)
+                            float angularRadius, bool perspective, float bend)
 {
     ShadowReceiver r;
     r.p = (ndc.xy * float2(0.5, -0.5) + 0.5) * size;
@@ -30,6 +38,8 @@ ShadowReceiver MakeReceiver(float3 ndc, float3 axis, float unit, float size, flo
     float incidence = max(abs(axis.z), 0.001);
     r.grad = -axis.xy * (sign(axis.z) * unit / incidence);
     r.bias = max(perspective ? 3.6e-7 : 1.0e-6, unit * (0.06 + 0.012 / incidence));
+    // 接收平面斜率为 tan(θ)，折角引起的斜率误差约为 Δθ / cos²(θ)。
+    r.bendBias = unit * saturate(bend / incidence) / max(incidence, 0.08);
     r.compression = 3.0 * (1.0 - smoothstep(0.08, 0.4, incidence));
     r.slope = axis.xy;
     r.pixelX = pixelX;
@@ -50,9 +60,11 @@ float4 GatherDepth(Texture2D<float> map, int layer, bool cube, float2 uv)
 
 float4 ReceiverDepth(ShadowReceiver r, float2 corner)
 {
-    float2 d = corner - r.p;
-    float center = r.depth + dot(d, r.grad);
-    return center + 0.5 * (r.grad.x * float4(-1, 1, 1, -1) + r.grad.y * float4(1, 1, -1, -1));
+    float4 dx = corner.x - r.p.x + float4(-0.5, 0.5, 0.5, -0.5);
+    float4 dy = corner.y - r.p.y + float4(0.5, 0.5, -0.5, -0.5);
+    // 凹面相邻三角形比接收平面的外推值浅。补偿随采样距离增加，限于硬阴影核半径。
+    float4 distance = min(3.0, abs(dx) + abs(dy));
+    return r.depth + dx * r.grad.x + dy * r.grad.y - r.bendBias * distance;
 }
 
 // 先在每个纹素中心比较，再插值可见度。用同一个深度做硬件双线性比较会在斜面产生条纹。
@@ -158,12 +170,12 @@ float TerrainCascadeBias(float3 axis, float4x4 vp, float unit)
 }
 
 float SampleSunCascade(Texture2D<float> map, float3 ndc, float3 axis, float4x4 vp, float4 params,
-                       float3 dx, float3 dy, float angularRadius, out float footprint)
+                       ShadowSurface surface, float angularRadius, out float footprint)
 {
     float2 scale = float2(0.5, -0.5) * params.z;
-    float2 pixelX = mul(vp, float4(dx, 0.0)).xy * scale;
-    float2 pixelY = mul(vp, float4(dy, 0.0)).xy * scale;
-    ShadowReceiver r = MakeReceiver(ndc, axis, params.y, params.z, pixelX, pixelY, angularRadius, false);
+    float2 pixelX = mul(vp, float4(surface.dx, 0.0)).xy * scale;
+    float2 pixelY = mul(vp, float4(surface.dy, 0.0)).xy * scale;
+    ShadowReceiver r = MakeReceiver(ndc, axis, params.y, params.z, pixelX, pixelY, angularRadius, false, surface.bend);
     r.bias += TerrainCascadeBias(axis, vp, params.y);
     return FilterShadow(map, -1, false, r, footprint);
 }
@@ -210,7 +222,7 @@ float TerrainSunVisibility(float3 pos)
     return 1.0 - smoothstep(0.0, clamp(2.0 * pixel, 0.02, 0.25), obstruction);
 }
 
-float ReceiverSunShadow(float3 wpos, float3 normal, float3 dx, float3 dy, out float4 coverage)
+float ReceiverSunShadow(float3 wpos, float3 normal, ShadowSurface surface, out float4 coverage)
 {
     coverage = 0.0;
     float shadow = 0.0;
@@ -226,7 +238,7 @@ float ReceiverSunShadow(float3 wpos, float3 normal, float3 dx, float3 dy, out fl
             float3 axis = normalize(float3(normal.x, -normal.z, -along));
             float angle = g_effects.y / max(0.02, abs(g_sunDir.y));
             shadow += coverage.z * SampleSunCascade(g_shadowGroundTex, ndc, axis, g_shadowGroundVP,
-                                                     g_shadowGroundParams, dx, dy, angle, footprint);
+                                                     g_shadowGroundParams, surface, angle, footprint);
             coverage.w += coverage.z * footprint;
         }
     }
@@ -237,7 +249,7 @@ float ReceiverSunShadow(float3 wpos, float3 normal, float3 dx, float3 dy, out fl
         [branch] if (coverage.y > 0.0)
         {
             shadow += coverage.y * SampleSunCascade(g_shadowNearTex, ndc, OrthoAxis(normal, g_shadowNearVP),
-                                                     g_shadowNearVP, g_shadowNearParams, dx, dy, g_effects.y, footprint);
+                                                     g_shadowNearVP, g_shadowNearParams, surface, g_effects.y, footprint);
             coverage.w += coverage.y * footprint;
         }
     }
@@ -249,7 +261,7 @@ float ReceiverSunShadow(float3 wpos, float3 normal, float3 dx, float3 dy, out fl
         [branch] if (coverage.x > 0.0)
         {
             shadow += coverage.x * SampleSunCascade(g_shadowTex, ndc, OrthoAxis(normal, g_shadowVP),
-                                                     g_shadowVP, g_shadowParams, dx, dy, g_effects.y, footprint);
+                                                     g_shadowVP, g_shadowParams, surface, g_effects.y, footprint);
             coverage.w += coverage.x * footprint;
         }
     }
@@ -267,7 +279,7 @@ float3 PointBasis(float3 v, int face)
     return float3(v.x, v.y, -v.z);
 }
 
-float ReceiverLocalShadow(GpuLight light, int slot, float3 wpos, float3 normal, float3 dx, float3 dy)
+float ReceiverLocalShadow(GpuLight light, int slot, float3 wpos, float3 normal, ShadowSurface surface)
 {
     float4 params = g_localShadowParams[slot];
     float size = params.x;
@@ -290,7 +302,7 @@ float ReceiverLocalShadow(GpuLight light, int slot, float3 wpos, float3 normal, 
         w = max(p.z, 1e-6);
         ndc = float3(p.xy / (w * params.y), params.z - params.w / w);
         axis = PointBasis(normal, face) * float3(1, -1, 1);
-        float3 x = PointBasis(dx, face), y = PointBasis(dy, face);
+        float3 x = PointBasis(surface.dx, face), y = PointBasis(surface.dy, face);
         pixelX = (x.xy / params.y - ndc.xy * x.z) * scale / w;
         pixelY = (y.xy / params.y - ndc.xy * y.z) * scale / w;
     }
@@ -301,7 +313,7 @@ float ReceiverLocalShadow(GpuLight light, int slot, float3 wpos, float3 normal, 
         if (p.w <= 1e-6) return 1.0;
         w = p.w;
         ndc = p.xyz / w;
-        float4 x = mul(vp, float4(dx, 0)), y = mul(vp, float4(dy, 0));
+        float4 x = mul(vp, float4(surface.dx, 0)), y = mul(vp, float4(surface.dy, 0));
         pixelX = (x.xy - ndc.xy * x.w) * scale / w;
         pixelY = (y.xy - ndc.xy * y.w) * scale / w;
         axis = OrthoAxis(normal, vp);
@@ -316,7 +328,7 @@ float ReceiverLocalShadow(GpuLight light, int slot, float3 wpos, float3 normal, 
         unit = 2.0 * params.y * params.w / (size * w);
         angle = light.physical.w / w;
     }
-    ShadowReceiver r = MakeReceiver(ndc, axis, unit, size, pixelX, pixelY, angle, perspective);
+    ShadowReceiver r = MakeReceiver(ndc, axis, unit, size, pixelX, pixelY, angle, perspective, surface.bend);
     float footprint;
     return FilterShadow(g_shadowTex, layer, cube, r, footprint);
 }

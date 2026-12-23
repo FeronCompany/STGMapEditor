@@ -1186,6 +1186,60 @@ void checkSteepTerrain(World& world, Viewport& view) {
     view.settings.graphics.sun = SunShadows::Ground;
 }
 
+void checkTorus() {
+    World world;
+    Viewport view;
+    require(world.init(128, 128, 4.0f) == 0, "torus: world init");
+    world.terrain().reset(0);
+    view.resize(960, 540);
+    view.settings.regions = false;
+    view.settings.debug_light = 0;
+    view.camera.yaw = 0;
+    view.camera.pitch = 0.72f;
+    const Vec3 center(0, 2, 0);
+    view.camera.focus(center, 9.0f);
+    auto& ring = world.spawnPrimitive(PrimitiveKind::Torus, center);
+    ring.scale() = Vec3(7);
+    const Vec3 front = normalize(Vec3(0, 0.9f, 1));
+    const Vec3 grazing = normalize(Vec3(0.25f, 0.32f, 1));
+    auto check = [&](RenderMode mode) {
+        for (bool soft : {false, true}) {
+            view.settings.graphics.soft_shadows = soft;
+            auto illuminate = [&](const Vec3& direction) {
+                world.sun().direction = -direction;
+                if (!world.lights().empty()) {
+                    world.lights().front().position = center + direction * 9.0f;
+                    world.lights().front().direction = -direction;
+                }
+                const auto result = view.render(world, mode);
+                require(world.sun().enabled ? result.near_shadow : result.shadows.debug_slot >= 0,
+                        "torus: missing shadow map");
+            };
+            illuminate(front);
+            // 远侧内壁正对光源，采样区不包含环孔、轮廓和地面。
+            int darkest = 255;
+            for (int y = 175; y < 235; ++y) {
+                for (int x = 390; x < 570; ++x) darkest = std::min(darkest, view.red(x, y));
+            }
+            illuminate(grazing);
+            std::printf("Torus: light=%d soft=%d lit min=%d shadow=%d\n", world.sun().enabled ? -1 :
+                        static_cast<int>(world.lights().front().type), soft, darkest, view.red(480, 235));
+            require(darkest >= 210, "torus: false shadow on lit inner wall");
+            require(view.red(480, 235) < 40 && view.red(480, 190) > 220, "torus: missing inner wall shadow edge");
+        }
+    };
+    world.sun().enabled = true;
+    check(RenderMode::SunVisibility);
+    world.sun().enabled = false;
+    for (auto type : {LightType::Point, LightType::Spot, LightType::Directional}) {
+        auto& lamp = world.addLight(type, center + front * 9.0f);
+        lamp.radius = 32;
+        lamp.source_radius = 0.1f;
+        check(RenderMode::LocalVisibility);
+        world.lights().clear();
+    }
+}
+
 void checkBacklitTerrain() {
     World world;
     require(world.loadScene("C:/Users/mowen/Documents/TestProject1/TestProject1_data/maps/主地图.stgmap") == 0,
@@ -1230,6 +1284,7 @@ int main(int argc, char** argv) {
             checkBacklitTerrain();
             return 0;
         }
+        checkTorus();
         checkRaisedTerrain();
         checkSculptedGrid(world, view);
         checkSteepTerrain(world, view);

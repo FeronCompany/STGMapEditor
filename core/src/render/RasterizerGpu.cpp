@@ -1390,7 +1390,8 @@ std::filesystem::path materialShaderCacheFile(const std::string& key, const char
     std::filesystem::path dir = std::filesystem::temp_directory_path(ec);
     if (ec) return {};
     dir /= "PDCreatorShaderCache";
-    const std::string cache_key = key + "|" + entry + "|ps_5_0|v1";
+    const char* version = std::strcmp(entry, "PS_Mesh") == 0 ? "v2-concave" : "v1";
+    const std::string cache_key = key + "|" + entry + "|ps_5_0|" + version;
     return dir / (std::to_string(fnv1a64(cache_key)) + "_" + entry + ".cso");
 }
 
