@@ -33,6 +33,7 @@ constexpr int kIdCropReset = 2160012;
 constexpr int kIdReimport = 2160013;
 constexpr int kIdUndo = 2160014;
 constexpr int kIdRedo = 2160015;
+constexpr int kIdSharpen = 2160016;
 constexpr int kPreviewBaseImage = 2660001;
 constexpr int kPreviewNormalImage = 2660002;
 constexpr int kPreviewRoughnessImage = 2660003;
@@ -454,7 +455,8 @@ void TextureEditorWorkbench::drawSidePanel(core::Ui& ui) {
     cy += 12;
     ui.numberField(kIdResizeWidth, cx, cy, cw, &resize_size_field_, 1.0f, 8192.0f);
     cy += 24;
-    if (ui.button(kIdResizeApply, cx, cy, cw, 26, pick("应用尺寸", "Apply Size"), false)) {
+    const int resize_half = (cw - 6) / 2;
+    if (ui.button(kIdResizeApply, cx, cy, resize_half, 26, pick("应用尺寸", "Apply Size"), false)) {
         if (blocked) {
             error_ = pick("请先手动裁剪为正方形后再调整大小",
                           "Crop to square before resizing");
@@ -474,6 +476,24 @@ void TextureEditorWorkbench::drawSidePanel(core::Ui& ui) {
                 } else {
                     rebuildPreviews();
                 }
+            }
+        }
+    }
+    if (ui.button(kIdSharpen, cx + resize_half + 6, cy, cw - resize_half - 6, 26, pick("清晰化", "Sharpen"),
+                  false)) {
+        if (blocked) {
+            error_ = pick("请先手动裁剪为正方形后再清晰化", "Crop to square before sharpening");
+        } else {
+            pushUndoSnapshot();
+            core::textureAssetEnsureSource(&data_);
+            core::sharpenTextureRgba(&data_.pixels, data_.width, data_.height);
+            if (!data_.source_pixels.empty() && data_.source_width > 0 && data_.source_height > 0) {
+                core::sharpenTextureRgba(&data_.source_pixels, data_.source_width, data_.source_height);
+            }
+            if (commitCurrent(pick("已清晰化（尺寸未改变）", "Sharpened without resizing"))) {
+                rebuildPreviews();
+            } else {
+                rebuildPreviews();
             }
         }
     }

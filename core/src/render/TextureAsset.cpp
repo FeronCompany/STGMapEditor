@@ -571,6 +571,61 @@ void resampleTextureRgba(const std::vector<unsigned char>& src, int src_width, i
     }
 }
 
+void sharpenTextureRgba(std::vector<unsigned char>* rgba, int width, int height) {
+    if (!rgba || !validDims(width, height)) return;
+    const size_t pixel_count = static_cast<size_t>(width) * static_cast<size_t>(height);
+    if (rgba->size() < pixel_count * 4u) return;
+    std::vector<float> luma(pixel_count);
+    for (size_t i = 0; i < pixel_count; ++i) {
+        const unsigned char* p = rgba->data() + i * 4u;
+        luma[i] = 0.299f * static_cast<float>(p[0]) + 0.587f * static_cast<float>(p[1]) +
+                  0.114f * static_cast<float>(p[2]);
+    }
+    std::vector<float> temp(pixel_count);
+    for (int y = 0; y < height; ++y) {
+        const size_t row = static_cast<size_t>(y) * static_cast<size_t>(width);
+        for (int x = 0; x < width; ++x) {
+            const int xl = std::max(0, x - 1);
+            const int xr = std::min(width - 1, x + 1);
+            temp[row + static_cast<size_t>(x)] =
+                (luma[row + static_cast<size_t>(xl)] + 2.0f * luma[row + static_cast<size_t>(x)] +
+                 luma[row + static_cast<size_t>(xr)]) *
+                0.25f;
+        }
+    }
+    std::vector<float> blurred(pixel_count);
+    for (int y = 0; y < height; ++y) {
+        const int yu = std::max(0, y - 1);
+        const int yd = std::min(height - 1, y + 1);
+        const size_t row = static_cast<size_t>(y) * static_cast<size_t>(width);
+        const size_t row_u = static_cast<size_t>(yu) * static_cast<size_t>(width);
+        const size_t row_d = static_cast<size_t>(yd) * static_cast<size_t>(width);
+        for (int x = 0; x < width; ++x) {
+            blurred[row + static_cast<size_t>(x)] =
+                (temp[row_u + static_cast<size_t>(x)] + 2.0f * temp[row + static_cast<size_t>(x)] +
+                 temp[row_d + static_cast<size_t>(x)]) *
+                0.25f;
+        }
+    }
+    constexpr float kNoiseThreshold = 2.0f;
+    constexpr float kAmount = 0.95f;
+    constexpr float kMaxDelta = 24.0f;
+    for (size_t i = 0; i < pixel_count; ++i) {
+        float detail = luma[i] - blurred[i];
+        const float magnitude = std::fabs(detail);
+        float delta = 0.0f;
+        if (magnitude > kNoiseThreshold) {
+            delta = (magnitude - kNoiseThreshold) * (detail >= 0.0f ? 1.0f : -1.0f) * kAmount;
+            delta = std::clamp(delta, -kMaxDelta, kMaxDelta);
+        }
+        if (delta == 0.0f) continue;
+        unsigned char* p = rgba->data() + i * 4u;
+        p[0] = static_cast<unsigned char>(std::clamp(static_cast<int>(std::lround(static_cast<float>(p[0]) + delta)), 0, 255));
+        p[1] = static_cast<unsigned char>(std::clamp(static_cast<int>(std::lround(static_cast<float>(p[1]) + delta)), 0, 255));
+        p[2] = static_cast<unsigned char>(std::clamp(static_cast<int>(std::lround(static_cast<float>(p[2]) + delta)), 0, 255));
+    }
+}
+
 bool resizeTextureAsset(TextureAssetData* data, int width, int height) {
     if (!data || !validDims(width, height)) return false;
     if (!textureAssetEnsureSource(data)) return false;

@@ -368,6 +368,23 @@ void testTextureAssets() {
     check(cropTextureAsset(&cropped_region, 0.25f, 0.25f, 0.75f, 0.75f) && cropped_region.width == 2 &&
               cropped_region.height == 2 && cropped_region.source_width == 2 && cropped_region.source_height == 2,
           "texture crop selection from source");
+    std::vector<unsigned char> edge_pixels(static_cast<size_t>(8 * 4) * 4u, 255u);
+    for (int y = 0; y < 4; ++y) {
+        for (int x = 0; x < 8; ++x) {
+            const unsigned char value = x < 4 ? 100u : 140u;
+            unsigned char* p = edge_pixels.data() + (static_cast<size_t>(y) * 8u + static_cast<size_t>(x)) * 4u;
+            p[0] = value;
+            p[1] = value;
+            p[2] = value;
+            p[3] = 200u;
+        }
+    }
+    const std::vector<unsigned char> edge_before = edge_pixels;
+    sharpenTextureRgba(&edge_pixels, 8, 4);
+    check(edge_pixels.size() == edge_before.size() && edge_pixels != edge_before &&
+              edge_pixels[3u * 4u] < edge_before[3u * 4u] && edge_pixels[4u * 4u] > edge_before[4u * 4u] &&
+              edge_pixels[3u * 4u + 3u] == 200u,
+          "texture sharpen preserves size and enhances edge without alpha change");
     fs::remove_all(dir, ec);
 }
 

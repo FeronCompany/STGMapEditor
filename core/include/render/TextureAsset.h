@@ -64,6 +64,8 @@ CEC_CORE_API bool textureAssetEnsureSource(TextureAssetData* data);
 // 高质量 RGBA8 重采样（缩小使用区域平均，放大使用双线性）。
 CEC_CORE_API void resampleTextureRgba(const std::vector<unsigned char>& src, int src_width, int src_height,
                                       int dst_width, int dst_height, std::vector<unsigned char>* out_rgba);
+// 清晰化（不改变尺寸）：基于模糊亮度的温和 USM 锐化，带噪声阈值与过冲限制，避免明显锯齿/噪波。
+CEC_CORE_API void sharpenTextureRgba(std::vector<unsigned char>* rgba, int width, int height);
 // 调整当前纹理尺寸：始终从原始像素母版重采样，法线/粗糙度层同步缩放。
 CEC_CORE_API bool resizeTextureAsset(TextureAssetData* data, int width, int height);
 // 将非正方形纹理处理为正方形：crop=true 居中裁剪，crop=false 非等比拉伸变形；均基于原始母版重采样。
