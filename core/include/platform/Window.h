@@ -52,7 +52,7 @@ struct InputState {
 };
 
 // 标准鼠标指针形状（由窗口在 WM_SETCURSOR 时应用）。
-enum class CursorKind { Arrow = 0, Hand, SizeWE };
+enum class CursorKind { Arrow = 0, Hand, SizeWE, SizeNS, SizeNWSE, SizeNESW, SizeAll };
 
 // 将 UTF-8 文本写入 Windows 剪贴板（CF_UNICODETEXT），供文本框复制快捷键使用。
 CEC_CORE_API bool setClipboardTextUtf8(const std::string& text);

@@ -87,7 +87,11 @@ bool EditorInputRouter::handleGlobalShortcuts() {
     }
     if (!ctx_->ui.isEditingText() &&
         ctx_->preferences.shortcuts_.pressed(ShortcutAction::Undo, ctx_->input)) {
-        ctx_->history.undo();
+        if (ctx_->workbenches.activeWorkbench() == WorkbenchKind::TextureEditor) {
+            ctx_->workbench_runtime.handleActiveWorkbenchUndo();
+        } else {
+            ctx_->history.undo();
+        }
         return true;
     }
     return false;

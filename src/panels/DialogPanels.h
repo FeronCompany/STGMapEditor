@@ -204,6 +204,8 @@ public:
 
     // 以初始目录打开对话框并重新枚举条目。
     void open(const std::filesystem::path& initial_dir);
+    // 以替换模式打开：选择图片后覆盖已有纹理（保持原路径与名称）。
+    void openForReplace(const std::string& relative_path, const std::filesystem::path& initial_dir);
     // 重新枚举当前目录下的子目录与可导入图片文件。
     void refreshEntries();
     // 导入选中的图片并打开纹理编辑器工作台。
@@ -217,6 +219,7 @@ private:
     static constexpr int kMaxRows = 64;
 
     void refreshPreview();
+    void rememberDirectory(bool save);
 
     EditorContext& ctx_;
     std::filesystem::path dir_;
@@ -226,6 +229,8 @@ private:
     std::string path_input_;
     std::string error_;
     std::string selected_name_;
+    std::string replace_target_;
+    int import_mode_ = 0;
     std::string preview_path_;
     std::string preview_error_;
     std::vector<unsigned char> preview_bgra_;
@@ -238,6 +243,8 @@ private:
     core::UiTextField* path_field_ = nullptr;
     core::UiButton* up_btn_ = nullptr;
     core::UiButton* refresh_btn_ = nullptr;
+    core::UiButton* mode_compress_btn_ = nullptr;
+    core::UiButton* mode_crop_btn_ = nullptr;
     core::UiLabel* empty_label_ = nullptr;
     core::UiLabel* error_label_ = nullptr;
     core::UiLabel* selection_label_ = nullptr;

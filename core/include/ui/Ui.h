@@ -14,6 +14,9 @@ namespace core {
 
 class UiRenderer;
 
+// 鼠标指针形状请求：由 EditorApp 映射为系统光标（裁剪框方向提示等）。
+enum class UiCursor { Arrow = 0, Hand, SizeWE, SizeNS, SizeNWSE, SizeNESW, SizeAll };
+
 // 菜单一级子菜单数据：items/count 由使用方持有且地址稳定。
 struct MenuSubmenu {
     const char* const* items = nullptr;
@@ -138,6 +141,11 @@ public:
 
     void setCursorHand(bool hand) { cursor_hand_ = hand; }
     bool wantsHandCursor() const { return cursor_hand_; }
+    void setCursorShape(UiCursor shape) { cursor_shape_ = shape; }
+    UiCursor cursorShape() const {
+        if (cursor_shape_ != UiCursor::Arrow) return cursor_shape_;
+        return cursor_hand_ ? UiCursor::Hand : UiCursor::Arrow;
+    }
     void suppressInputForBackground();
     void restoreInputAfterBackground();
 
@@ -173,6 +181,7 @@ private:
     int active_id_ = 0;
     bool over_ui_ = false;
     bool cursor_hand_ = false;
+    UiCursor cursor_shape_ = UiCursor::Arrow;
     std::vector<int> blocked_;
     struct ImageCache {
         unsigned int version = 0;

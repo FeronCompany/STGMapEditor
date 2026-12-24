@@ -310,8 +310,9 @@ void testTextureAssets() {
     check(saveTextureAsset(path, data, &error), "texture asset saved");
     TextureAssetData loaded;
     check(loadTextureAsset(path, &loaded, &error) && loaded.width == 4 && loaded.height == 4 &&
-              loaded.pixels == data.pixels,
-          "texture asset round trip");
+              loaded.pixels == data.pixels && loaded.source_width == 4 && loaded.source_height == 4 &&
+              loaded.source_pixels == data.pixels,
+          "texture asset round trip keeps original pixels");
     generateNormalMapPixels(data.pixels.data(), data.width, data.height, 1.5f, &data.normal_pixels);
     generateRoughnessMapPixels(data.pixels.data(), data.width, data.height, &data.roughness_pixels);
     check(data.normal_pixels.size() == data.pixels.size() && data.roughness_pixels.size() == data.pixels.size(),
@@ -340,6 +341,33 @@ void testTextureAssets() {
                                   "data/textures/b.pdtexture", &replaced) &&
               replaced == "data/textures/b.pdtexture#normal",
           "texture reference rename keeps layer suffix");
+    const std::vector<unsigned char> original_pixels = data.pixels;
+    check(resizeTextureAsset(&data, 2, 2) && data.width == 2 && data.height == 2 &&
+              data.source_width == 4 && data.source_height == 4,
+          "texture resize keeps original source");
+    check(resizeTextureAsset(&data, 4, 4) && data.pixels == original_pixels,
+          "texture resize down then up restores original detail");
+    TextureAssetData wide;
+    wide.width = 4;
+    wide.height = 2;
+    wide.pixels.assign(static_cast<size_t>(4 * 2) * 4u, 200u);
+    check(makeTextureSquare(&wide, true) && wide.width == 2 && wide.height == 2 && wide.source_width == 2 &&
+              wide.source_height == 2,
+          "texture center crop to square");
+    TextureAssetData stretched;
+    stretched.width = 2;
+    stretched.height = 4;
+    stretched.pixels.assign(static_cast<size_t>(2 * 4) * 4u, 180u);
+    check(makeTextureSquare(&stretched, false) && stretched.width == 4 && stretched.height == 4 &&
+              stretched.source_width == 4 && stretched.source_height == 4,
+          "texture stretch to square");
+    TextureAssetData cropped_region;
+    cropped_region.width = 4;
+    cropped_region.height = 4;
+    cropped_region.pixels.assign(static_cast<size_t>(4 * 4) * 4u, 123u);
+    check(cropTextureAsset(&cropped_region, 0.25f, 0.25f, 0.75f, 0.75f) && cropped_region.width == 2 &&
+              cropped_region.height == 2 && cropped_region.source_width == 2 && cropped_region.source_height == 2,
+          "texture crop selection from source");
     fs::remove_all(dir, ec);
 }
 

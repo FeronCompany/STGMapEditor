@@ -114,6 +114,7 @@ void Ui::beginFrame(unsigned char* pixels, int width, int height, InputState& in
     press_ = mouse_pressed_ && !popupContains(mouse_.x, mouse_.y);
     over_ui_ = false;
     cursor_hand_ = false;
+    cursor_shape_ = UiCursor::Arrow;
     blocked_.clear();
 
     HDC dc = static_cast<HDC>(device_context_);

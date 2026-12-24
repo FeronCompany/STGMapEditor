@@ -8,6 +8,7 @@
 
 #include "editor/EditorContext.h"
 #include "editor/EditorDocument.h"
+#include "editor/EditorPreferences.h"
 #include "editor/ProjectWorkflow.h"
 #include "editor/EditorStatus.h"
 #include "i18n/I18n.h"
@@ -94,11 +95,36 @@ void DialogRouter::openTextureImport() {
     if (active_modal_ == ModalKind::TextureImport) return;
     std::error_code ec;
     std::filesystem::path dir;
-    if (!ctx_->document.project_path_.empty()) {
+    const std::string& last_dir = ctx_->preferences.settings_.last_import_dir;
+    if (!last_dir.empty()) {
+        const std::filesystem::path remembered = std::filesystem::u8path(last_dir);
+        if (std::filesystem::is_directory(remembered, ec)) dir = remembered;
+    }
+    if (dir.empty() && !ctx_->document.project_path_.empty()) {
         dir = std::filesystem::u8path(ctx_->document.project_path_).parent_path();
     }
     if (dir.empty() || !std::filesystem::is_directory(dir, ec)) dir = std::filesystem::current_path(ec);
     texture_import_panel_->open(dir);
+    setActive(ModalKind::TextureImport);
+    ctx_->ui.closePopup();
+    ctx_->ui.cancelEditing();
+}
+
+void DialogRouter::openTextureReimport(const std::string& relative_path) {
+    if (!ctx_ || !texture_import_panel_ || relative_path.empty()) return;
+    if (active_modal_ == ModalKind::TextureImport) return;
+    std::error_code ec;
+    std::filesystem::path dir;
+    const std::string& last_dir = ctx_->preferences.settings_.last_import_dir;
+    if (!last_dir.empty()) {
+        const std::filesystem::path remembered = std::filesystem::u8path(last_dir);
+        if (std::filesystem::is_directory(remembered, ec)) dir = remembered;
+    }
+    if (dir.empty() && !ctx_->document.project_path_.empty()) {
+        dir = std::filesystem::u8path(ctx_->document.project_path_).parent_path();
+    }
+    if (dir.empty() || !std::filesystem::is_directory(dir, ec)) dir = std::filesystem::current_path(ec);
+    texture_import_panel_->openForReplace(relative_path, dir);
     setActive(ModalKind::TextureImport);
     ctx_->ui.closePopup();
     ctx_->ui.cancelEditing();

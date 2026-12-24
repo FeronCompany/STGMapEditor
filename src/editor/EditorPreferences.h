@@ -37,6 +37,7 @@ public:
         bool right_panel_collapsed = false;
         std::string theme_id = "dark";
         std::string last_project;
+        std::string last_import_dir;
         float camera_speed = 1.0f;
         float class_editor_camera_speed = 1.0f;
         float screen_log_lifetime = 3.0f;

@@ -130,8 +130,64 @@ bool TextureService::exists(const std::string& relative_path) const {
     return std::filesystem::is_regular_file(abs, ec);
 }
 
-std::string TextureService::importTexture(const std::string& source_path, std::string* error) {
+bool TextureService::decodeImportImage(const std::string& source_path, TextureImportMode mode,
+                                       core::TextureAssetData* out_data, std::string* error) const {
+    if (!out_data) return false;
+    core::TextureAssetData data;
+    std::string decode_error;
+    if (!core::decodeImageFile(source_path, &data.pixels, &data.width, &data.height, &decode_error)) {
+        if (error) *error = std::string(pick("图片读取失败：", "Failed to decode image: ")) + decode_error;
+        return false;
+    }
+    if (mode == TextureImportMode::CompressSquare && data.width != data.height) {
+        if (!core::makeTextureSquare(&data, false)) {
+            if (error) *error = pick("压缩为正方形失败", "Failed to compress image to square");
+            return false;
+        }
+    }
+    *out_data = std::move(data);
+    return true;
+}
+
+std::string TextureService::makeUniqueTexturePath(const std::string& source_path) const {
     namespace fs = std::filesystem;
+    if (!ctx_ || projectRoot().empty()) return std::string();
+    const fs::path source = fs::u8path(source_path);
+    const std::string stem = sanitizeTextureStem(source.stem().u8string());
+    const fs::path texture_dir = fs::u8path(textureResourceDir());
+    std::error_code ec;
+    std::string file_name = stem + core::textureAssetExtension();
+    for (int i = 2; i < 10000; ++i) {
+        if (!fs::exists(texture_dir / fs::u8path(file_name), ec)) break;
+        file_name = stem + "_" + std::to_string(i) + core::textureAssetExtension();
+    }
+    return (fs::u8path(resourceDirName()) / fs::u8path("textures") / fs::u8path(file_name)).generic_u8string();
+}
+
+bool TextureService::commitAsset(const std::string& relative_path, const core::TextureAssetData& data,
+                                 std::string* error) {
+    if (!ctx_ || relative_path.empty()) {
+        if (error) *error = pick("纹理路径无效", "Invalid texture path");
+        return false;
+    }
+    if (!saveAsset(relative_path, data, error)) return false;
+    ++revision_;
+    if (ctx_) ctx_->materials.materials_.touch();
+    LOG_FILE_INFO("texture saved: {} ({}x{})", relative_path, data.width, data.height);
+    return true;
+}
+
+void TextureService::discardTextureFile(const std::string& relative_path) {
+    if (!ctx_ || relative_path.empty() || projectRoot().empty()) return;
+    std::error_code ec;
+    const std::filesystem::path abs = absolutePath(relative_path);
+    std::filesystem::remove(abs, ec);
+    ++revision_;
+    if (ctx_) ctx_->materials.materials_.touch();
+    LOG_FILE_INFO("texture discarded: {}", relative_path);
+}
+
+std::string TextureService::importTexture(const std::string& source_path, TextureImportMode mode, std::string* error) {
     auto fail = [&](const std::string& message) {
         if (error) *error = message;
         return std::string();
@@ -140,29 +196,10 @@ std::string TextureService::importTexture(const std::string& source_path, std::s
         return fail(pick("请先保存项目后再导入纹理", "Save the project before importing textures"));
     }
     core::TextureAssetData data;
-    std::string decode_error;
-    if (!core::decodeImageFile(source_path, &data.pixels, &data.width, &data.height, &decode_error)) {
-        return fail(std::string(pick("图片读取失败：", "Failed to decode image: ")) + decode_error);
-    }
-    const fs::path source = fs::u8path(source_path);
-    const std::string stem = sanitizeTextureStem(source.stem().u8string());
-    const fs::path texture_dir = fs::u8path(textureResourceDir());
-    std::error_code ec;
-    fs::create_directories(texture_dir, ec);
-    if (ec) return fail(pick("无法创建纹理目录", "Cannot create texture directory"));
-    std::string file_name = stem + core::textureAssetExtension();
-    for (int i = 2; i < 10000; ++i) {
-        if (!fs::exists(texture_dir / fs::u8path(file_name), ec)) break;
-        file_name = stem + "_" + std::to_string(i) + core::textureAssetExtension();
-    }
-    const fs::path abs_path = texture_dir / fs::u8path(file_name);
-    std::string save_error;
-    if (!core::saveTextureAsset(abs_path.u8string(), data, &save_error)) {
-        return fail(std::string(pick("纹理写入失败：", "Failed to write texture: ")) + save_error);
-    }
-    const std::string relative_path =
-        (fs::u8path(resourceDirName()) / fs::u8path("textures") / fs::u8path(file_name)).generic_u8string();
-    ++revision_;
+    if (!decodeImportImage(source_path, mode, &data, error)) return std::string();
+    const std::string relative_path = makeUniqueTexturePath(source_path);
+    if (relative_path.empty()) return fail(pick("无法生成纹理文件名", "Cannot generate texture path"));
+    if (!commitAsset(relative_path, data, error)) return std::string();
     LOG_FILE_INFO("texture imported: {} ({}x{}) -> {}", source_path, data.width, data.height, relative_path);
     return relative_path;
 }
@@ -231,6 +268,60 @@ bool TextureService::generateRoughnessMap(const std::string& relative_path, std:
     if (!saveAsset(relative_path, data, error)) return false;
     ++revision_;
     if (ctx_) ctx_->materials.materials_.touch();
+    return true;
+}
+
+bool TextureService::resizeTexture(const std::string& relative_path, int width, int height, std::string* error) {
+    core::TextureAssetData data;
+    if (!loadAsset(relative_path, &data, error)) return false;
+    if (!core::resizeTextureAsset(&data, width, height)) {
+        if (error) *error = pick("纹理尺寸无效或调整失败", "Invalid texture size or resize failed");
+        return false;
+    }
+    if (!saveAsset(relative_path, data, error)) return false;
+    ++revision_;
+    if (ctx_) ctx_->materials.materials_.touch();
+    return true;
+}
+
+bool TextureService::makeTextureSquare(const std::string& relative_path, bool crop, std::string* error) {
+    core::TextureAssetData data;
+    if (!loadAsset(relative_path, &data, error)) return false;
+    if (!core::makeTextureSquare(&data, crop)) {
+        if (error) *error = pick("纹理正方形处理失败", "Texture square processing failed");
+        return false;
+    }
+    if (!saveAsset(relative_path, data, error)) return false;
+    ++revision_;
+    if (ctx_) ctx_->materials.materials_.touch();
+    return true;
+}
+
+bool TextureService::cropTexture(const std::string& relative_path, float u0, float v0, float u1, float v1,
+                                 std::string* error) {
+    core::TextureAssetData data;
+    if (!loadAsset(relative_path, &data, error)) return false;
+    if (!core::cropTextureAsset(&data, u0, v0, u1, v1)) {
+        if (error) *error = pick("裁剪选区无效或截取失败", "Invalid crop region or crop failed");
+        return false;
+    }
+    if (!saveAsset(relative_path, data, error)) return false;
+    ++revision_;
+    if (ctx_) ctx_->materials.materials_.touch();
+    return true;
+}
+
+bool TextureService::reimportTexture(const std::string& relative_path, const std::string& source_path,
+                                     TextureImportMode mode, std::string* error) {
+    auto fail = [&](const std::string& message) {
+        if (error) *error = message;
+        return false;
+    };
+    if (!ctx_ || relative_path.empty()) return fail(pick("纹理路径无效", "Invalid texture path"));
+    core::TextureAssetData data;
+    if (!decodeImportImage(source_path, mode, &data, error)) return false;
+    if (!commitAsset(relative_path, data, error)) return false;
+    LOG_FILE_INFO("texture reimported: {} -> {} ({}x{})", source_path, relative_path, data.width, data.height);
     return true;
 }
 

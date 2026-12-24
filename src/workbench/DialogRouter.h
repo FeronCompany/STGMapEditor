@@ -29,6 +29,7 @@ public:
     void openCreateClass() override;
     void openProject(ProjectDialogMode mode) override;
     void openTextureImport() override;
+    void openTextureReimport(const std::string& relative_path) override;
     void showError(const std::string& path, const std::string& reason) override;
     void requestDeleteMap() override;
     void requestDeleteClass(const std::string& type_key) override;

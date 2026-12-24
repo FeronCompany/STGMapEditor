@@ -33,6 +33,10 @@ const wchar_t* cursorResource(CursorKind kind) {
     switch (kind) {
         case CursorKind::Hand: return MAKEINTRESOURCEW(32649);    // IDC_HAND
         case CursorKind::SizeWE: return MAKEINTRESOURCEW(32644);  // IDC_SIZEWE
+        case CursorKind::SizeNS: return MAKEINTRESOURCEW(32645);  // IDC_SIZENS
+        case CursorKind::SizeNWSE: return MAKEINTRESOURCEW(32642);  // IDC_SIZENWSE
+        case CursorKind::SizeNESW: return MAKEINTRESOURCEW(32643);  // IDC_SIZENESW
+        case CursorKind::SizeAll: return MAKEINTRESOURCEW(32646);   // IDC_SIZEALL
         default: return MAKEINTRESOURCEW(32512);                  // IDC_ARROW
     }
 }

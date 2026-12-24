@@ -255,14 +255,16 @@ int WorkbenchHost::createMaterialEditorTab(const std::string& material_id) {
     return static_cast<int>(tabs_.size()) - 1;
 }
 
-int WorkbenchHost::createTextureEditorTab(const std::string& relative_path) {
+int WorkbenchHost::createTextureEditorTab(const std::string& relative_path, core::TextureAssetData* pending_data) {
     if (!ctx_ || relative_path.empty()) return -1;
     const std::string tab_id = textureTabId(relative_path);
     const int existing = findTabIndex(tab_id);
     if (existing >= 0) return existing;
     const auto t_create = std::chrono::steady_clock::now();
     std::unique_ptr<TextureEditorWorkbench> workbench = std::make_unique<TextureEditorWorkbench>(*ctx_);
-    if (workbench->openForTexture(relative_path) != 0) {
+    if (pending_data) {
+        workbench->openForPendingTexture(relative_path, std::move(*pending_data));
+    } else if (workbench->openForTexture(relative_path) != 0) {
         LOG_FILE_WARN("texture editor open failed: {}", relative_path);
         ctx_->status.setStatusTransient(pick("纹理不存在或无法打开", "Texture not found"), 3.0f);
         return -1;
@@ -399,11 +401,30 @@ void WorkbenchHost::openTextureEditor(const std::string& relative_path) {
     if (!ctx_ || relative_path.empty()) return;
     const int existing = findTabIndex(textureTabId(relative_path));
     if (existing >= 0) {
+        if (tabs_[static_cast<size_t>(existing)].texture_editor) {
+            tabs_[static_cast<size_t>(existing)].texture_editor->reloadFromDisk();
+        }
         prepareTab(existing);
         activateTabIndex(existing);
         return;
     }
     const int index = createTextureEditorTab(relative_path);
+    if (index >= 0) {
+        prepareTab(index);
+        activateTabIndex(index);
+    }
+}
+
+void WorkbenchHost::openPendingTextureEditor(const std::string& relative_path, core::TextureAssetData data) {
+    if (!ctx_ || relative_path.empty()) return;
+    const int existing = findTabIndex(textureTabId(relative_path));
+    if (existing >= 0 && tabs_[static_cast<size_t>(existing)].texture_editor) {
+        tabs_[static_cast<size_t>(existing)].texture_editor->openForPendingTexture(relative_path, std::move(data));
+        prepareTab(existing);
+        activateTabIndex(existing);
+        return;
+    }
+    const int index = createTextureEditorTab(relative_path, &data);
     if (index >= 0) {
         prepareTab(index);
         activateTabIndex(index);
@@ -629,6 +650,17 @@ void WorkbenchHost::handleActiveWorkbenchInput() {
     if (!tab) return;
     if (tab->class_editor) tab->class_editor->handleInput();
     else if (tab->material_editor) tab->material_editor->handleInput();
+    else if (tab->texture_editor) tab->texture_editor->handleInput();
+}
+
+bool WorkbenchHost::handleActiveWorkbenchUndo() {
+    TabEntry* tab = activeTab();
+    if (!tab) return false;
+    if (tab->texture_editor) {
+        tab->texture_editor->undo();
+        return true;
+    }
+    return false;
 }
 
 bool WorkbenchHost::renderActiveWorkbenchViewport() {

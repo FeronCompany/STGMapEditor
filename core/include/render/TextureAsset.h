@@ -12,12 +12,16 @@ namespace core {
 enum TextureLayer { kTextureLayerColor = 0, kTextureLayerNormal = 1, kTextureLayerRoughness = 2 };
 
 // 纹理资产数据：固定 RGBA8、行主序、左上原点；法线/粗糙度层为空表示尚未生成。
+// source_pixels 保存全分辨率原始像素母版，缩放/正方形处理均从母版重采样，避免缩小后再放大丢失细节。
 struct TextureAssetData {
     int width = 0;
     int height = 0;
     std::vector<unsigned char> pixels;
     std::vector<unsigned char> normal_pixels;
     std::vector<unsigned char> roughness_pixels;
+    int source_width = 0;
+    int source_height = 0;
+    std::vector<unsigned char> source_pixels;
 
     bool hasNormal() const { return !normal_pixels.empty(); }
     bool hasRoughness() const { return !roughness_pixels.empty(); }
@@ -29,6 +33,9 @@ struct TextureAssetHeader {
     int height = 0;
     bool has_normal = false;
     bool has_roughness = false;
+    bool has_source = false;
+    int source_width = 0;
+    int source_height = 0;
 };
 
 // 导入纹理固定后缀。
@@ -51,6 +58,18 @@ CEC_CORE_API void generateNormalMapPixels(const unsigned char* rgba, int width, 
                                           std::vector<unsigned char>* out_rgba);
 CEC_CORE_API void generateRoughnessMapPixels(const unsigned char* rgba, int width, int height,
                                              std::vector<unsigned char>* out_rgba);
+
+// 保证纹理资产具备有效的原始像素母版（缺失时用当前基础层作为母版）。
+CEC_CORE_API bool textureAssetEnsureSource(TextureAssetData* data);
+// 高质量 RGBA8 重采样（缩小使用区域平均，放大使用双线性）。
+CEC_CORE_API void resampleTextureRgba(const std::vector<unsigned char>& src, int src_width, int src_height,
+                                      int dst_width, int dst_height, std::vector<unsigned char>* out_rgba);
+// 调整当前纹理尺寸：始终从原始像素母版重采样，法线/粗糙度层同步缩放。
+CEC_CORE_API bool resizeTextureAsset(TextureAssetData* data, int width, int height);
+// 将非正方形纹理处理为正方形：crop=true 居中裁剪，crop=false 非等比拉伸变形；均基于原始母版重采样。
+CEC_CORE_API bool makeTextureSquare(TextureAssetData* data, bool crop);
+// 按归一化选区（0~1）裁剪纹理：从原始母版截取选区并重采样，法线/粗糙度层同步裁剪缩放。
+CEC_CORE_API bool cropTextureAsset(TextureAssetData* data, float u0, float v0, float u1, float v1);
 
 // 解析纹理引用：支持 "xxx.pdtexture#normal" 与 "xxx.pdtexture#roughness" 层后缀。
 CEC_CORE_API void splitTextureReference(const std::string& reference, std::string* out_path, int* out_layer);

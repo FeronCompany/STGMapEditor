@@ -602,7 +602,21 @@ void EditorApp::updateCursor() {
     const bool resize_cursor =
         active_kind == WorkbenchKind::Main && (dock_->resizing_left_panel_ || dock_->left_panel_resize_hover_);
     const bool splitter_cursor = active_kind == WorkbenchKind::MaterialEditor && workbench_host_->splitterHot();
-    window_.setCursorKind(resize_cursor || splitter_cursor ? core::CursorKind::SizeWE : core::CursorKind::Arrow);
+    core::CursorKind kind = core::CursorKind::Arrow;
+    if (resize_cursor || splitter_cursor) {
+        kind = core::CursorKind::SizeWE;
+    } else {
+        switch (ui_.cursorShape()) {
+            case core::UiCursor::Hand: kind = core::CursorKind::Hand; break;
+            case core::UiCursor::SizeWE: kind = core::CursorKind::SizeWE; break;
+            case core::UiCursor::SizeNS: kind = core::CursorKind::SizeNS; break;
+            case core::UiCursor::SizeNWSE: kind = core::CursorKind::SizeNWSE; break;
+            case core::UiCursor::SizeNESW: kind = core::CursorKind::SizeNESW; break;
+            case core::UiCursor::SizeAll: kind = core::CursorKind::SizeAll; break;
+            default: kind = core::CursorKind::Arrow; break;
+        }
+    }
+    window_.setCursorKind(kind);
 }
 
 void EditorApp::renderActiveViewport() {

@@ -178,6 +178,8 @@ void EditorPreferences::loadSettings() {
             s.theme_id = val;
         } else if (key == "last_project") {
             s.last_project = val;
+        } else if (key == "last_import_dir") {
+            s.last_import_dir = val;
         } else if (key == "camera_speed") {
             s.camera_speed = std::strtof(val.c_str(), nullptr);
         } else if (key == "class_editor_camera_speed") {
@@ -233,6 +235,7 @@ void EditorPreferences::saveSettings() const {
     out << "right_panel_collapsed " << (ctx_->dock.right_panel_collapsed_ ? 1 : 0) << "\n";
     out << "theme " << theme::id(theme::currentIndex()) << "\n";
     out << "last_project " << std::quoted(ctx_->document.project_path_) << "\n";
+    out << "last_import_dir " << std::quoted(settings_.last_import_dir) << "\n";
     out << std::setprecision(9);
     out << "camera_speed " << ctx_->view.camera_move_speed_ << "\n";
     out << "class_editor_camera_speed " << ctx_->workbench_runtime.classEditorCameraSpeed() << "\n";

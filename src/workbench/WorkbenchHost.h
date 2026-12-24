@@ -34,6 +34,7 @@ public:
     void openMaterialEditor(const std::string& material_id) override;
     void openMaterialBrowser() override;
     void openTextureEditor(const std::string& relative_path) override;
+    void openPendingTextureEditor(const std::string& relative_path, core::TextureAssetData data) override;
     void notifyTexturePathRenamed(const std::string& old_path, const std::string& new_path) override;
     void resetMaterialEditorForDeletedMaterial(const std::string& material_id) override;
     void returnToMainWorkbench() override;
@@ -60,6 +61,7 @@ public:
     void setClassEditorCameraSpeed(float speed) override;
     void layoutWorkbenches(int width, int height) override;
     void handleActiveWorkbenchInput() override;
+    bool handleActiveWorkbenchUndo() override;
     bool renderActiveWorkbenchViewport() override;
     bool splitterHot() const override;
 
@@ -81,7 +83,7 @@ private:
     int findTabIndex(const std::string& tab_id) const;
     int createClassEditorTab(const core::Actor& actor);
     int createMaterialEditorTab(const std::string& material_id);
-    int createTextureEditorTab(const std::string& relative_path);
+    int createTextureEditorTab(const std::string& relative_path, core::TextureAssetData* pending_data = nullptr);
     void prepareTab(int index);
     void activateTabIndex(int index);
     void removeTabAt(int index, bool persist);

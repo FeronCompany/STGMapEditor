@@ -10,6 +10,7 @@
 #include <memory>
 #include <string>
 
+#include "diagnostics/Log.h"
 #include "editor/EditorContext.h"
 #include "editor/EditorDocument.h"
 #include "editor/EditorStatus.h"
@@ -1075,7 +1076,7 @@ void ProjectDialogPanel::drawSelf(core::Ui& ui) {
 // ---------------------------------------------------------------- TextureImport --
 
 TextureImportDialogPanel::TextureImportDialogPanel(EditorContext& ctx) : ctx_(ctx) {
-    setDialogSize(980, 600);
+    setDialogSize(980, 640);
     title_label_ = static_cast<core::UiLabel*>(addChild(std::make_unique<core::UiLabel>("", 16, true)));
     sep_ = static_cast<core::UiSeparator*>(addChild(std::make_unique<core::UiSeparator>()));
     thispc_btn_ = static_cast<core::UiButton*>(addChild(std::make_unique<core::UiButton>("")));
@@ -1115,6 +1116,16 @@ TextureImportDialogPanel::TextureImportDialogPanel(EditorContext& ctx) : ctx_(ct
         error_.clear();
         refreshEntries();
     });
+    mode_compress_btn_ = static_cast<core::UiButton*>(addChild(std::make_unique<core::UiButton>("")));
+    mode_compress_btn_->setOnClick([this]() {
+        import_mode_ = 0;
+        error_.clear();
+    });
+    mode_crop_btn_ = static_cast<core::UiButton*>(addChild(std::make_unique<core::UiButton>("")));
+    mode_crop_btn_->setOnClick([this]() {
+        import_mode_ = 1;
+        error_.clear();
+    });
     empty_label_ = static_cast<core::UiLabel*>(addChild(std::make_unique<core::UiLabel>("", 12)));
     selection_label_ = static_cast<core::UiLabel*>(addChild(std::make_unique<core::UiLabel>("", 12)));
     error_label_ = static_cast<core::UiLabel*>(addChild(std::make_unique<core::UiLabel>("", 12)));
@@ -1136,7 +1147,17 @@ TextureImportDialogPanel::TextureImportDialogPanel(EditorContext& ctx) : ctx_(ct
     ok_btn_ = static_cast<core::UiButton*>(addChild(std::make_unique<core::UiButton>("")));
     ok_btn_->setOnClick([this]() { confirm(); });
     cancel_btn_ = static_cast<core::UiButton*>(addChild(std::make_unique<core::UiButton>("")));
-    cancel_btn_->setOnClick([this]() { ctx_.dialogs.closeActive(); });
+    cancel_btn_->setOnClick([this]() {
+        rememberDirectory(true);
+        ctx_.dialogs.closeActive();
+    });
+}
+
+void TextureImportDialogPanel::rememberDirectory(bool save) {
+    std::error_code ec;
+    if (dir_.empty() || !std::filesystem::is_directory(dir_, ec)) return;
+    ctx_.preferences.settings_.last_import_dir = dir_.u8string();
+    if (save) ctx_.preferences.saveSettings();
 }
 
 void TextureImportDialogPanel::open(const std::filesystem::path& initial_dir) {
@@ -1144,10 +1165,17 @@ void TextureImportDialogPanel::open(const std::filesystem::path& initial_dir) {
     scroll_ = 0.0f;
     error_.clear();
     selected_name_.clear();
+    replace_target_.clear();
+    import_mode_ = 0;
     std::error_code ec;
     dir_ = initial_dir;
     if (dir_.empty() || !std::filesystem::is_directory(dir_, ec)) dir_ = std::filesystem::current_path(ec);
     refreshEntries();
+}
+
+void TextureImportDialogPanel::openForReplace(const std::string& relative_path, const std::filesystem::path& initial_dir) {
+    open(initial_dir);
+    replace_target_ = relative_path;
 }
 
 void TextureImportDialogPanel::refreshEntries() {
@@ -1174,6 +1202,7 @@ void TextureImportDialogPanel::refreshEntries() {
         return;
     }
     path_input_ = dir_.u8string();
+    rememberDirectory(false);
     for (std::filesystem::directory_iterator it(dir_, ec), end; !ec && it != end; it.increment(ec)) {
         if (it->is_directory(ec)) {
             const std::string name = it->path().filename().u8string();
@@ -1229,19 +1258,73 @@ void TextureImportDialogPanel::confirm() {
     const auto& entry = entries_[static_cast<size_t>(selected_)];
     if (entry.second) return;
     const std::string source = (dir_ / std::filesystem::u8path(entry.first)).u8string();
-    std::string error;
-    const std::string imported = ctx_.textures.importTexture(source, &error);
-    if (imported.empty()) {
-        error_ = error.empty() ? pick("纹理导入失败", "Texture import failed") : error;
+    const bool is_replace = !replace_target_.empty();
+    auto reportFailure = [&](const std::string& message) {
+        error_ = message.empty()
+                     ? pick("纹理导入失败", "Texture import failed")
+                     : message;
+        LOG_FILE_WARN("texture {} failed: {} ({})", is_replace ? "reimport" : "import", source, error_);
+        rememberDirectory(true);
+        ctx_.status.setStatusTransient(std::string(pick("纹理导入失败：", "Texture import failed: ")) + error_, 5.0f);
+        ctx_.dialogs.showError(entry.first, error_);
+    };
+    if (ctx_.textures.textureResourceDir().empty()) {
+        reportFailure(pick("请先保存项目后再导入纹理", "Save the project before importing textures"));
         return;
     }
+    const std::string target =
+        is_replace ? replace_target_ : ctx_.textures.makeUniqueTexturePath(source);
+    if (target.empty()) {
+        reportFailure(pick("无法生成纹理文件路径", "Cannot generate texture path"));
+        return;
+    }
+    const TextureImportMode mode =
+        import_mode_ == 1 ? TextureImportMode::ManualCrop : TextureImportMode::CompressSquare;
+    core::TextureAssetData data;
+    std::string error;
+    if (!ctx_.textures.decodeImportImage(source, mode, &data, &error)) {
+        reportFailure(error);
+        return;
+    }
+    if (mode == TextureImportMode::ManualCrop) {
+        rememberDirectory(true);
+        ctx_.dialogs.closeActive();
+        ctx_.workbenches.openPendingTextureEditor(target, std::move(data));
+        if (ctx_.workbenches.activeWorkbench() != WorkbenchKind::TextureEditor ||
+            ctx_.workbenches.editingTexturePath() != target) {
+            LOG_FILE_WARN("pending texture editor open failed after import: {}", target);
+            ctx_.dialogs.showError(target, pick("纹理已导入但纹理编辑器打开失败", "Texture imported but editor failed to open"));
+            return;
+        }
+        ctx_.status.setStatusTransient(
+            pick("裁剪模式下请先手动裁剪为正方形后保存", "Crop mode: crop to square before saving"), 5.0f);
+        return;
+    }
+    if (!ctx_.textures.commitAsset(target, data, &error)) {
+        reportFailure(error.empty() ? pick("纹理写入失败", "Failed to write texture") : error);
+        return;
+    }
+    rememberDirectory(true);
     ctx_.dialogs.closeActive();
-    ctx_.workbenches.openTextureEditor(imported);
-    ctx_.status.setStatusTransient(std::string(pick("已导入纹理：", "Texture imported: ")) + imported, 3.0f);
+    ctx_.workbenches.openTextureEditor(target);
+    if (ctx_.workbenches.activeWorkbench() != WorkbenchKind::TextureEditor ||
+        ctx_.workbenches.editingTexturePath() != target) {
+        LOG_FILE_WARN("texture editor open failed after import: {}", target);
+        ctx_.dialogs.showError(target, pick("纹理已导入但纹理编辑器打开失败", "Texture imported but editor failed to open"));
+        return;
+    }
+    ctx_.status.setStatusTransient(
+        std::string(is_replace ? pick("已重新导入纹理：", "Texture reimported: ")
+                               : pick("已导入纹理：", "Texture imported: ")) +
+            target,
+        3.0f);
 }
 
 void TextureImportDialogPanel::handleModalInput() {
-    if (ctx_.input.key_pressed[VK_ESCAPE] && !ctx_.ui.isEditingText()) ctx_.dialogs.closeActive();
+    if (ctx_.input.key_pressed[VK_ESCAPE] && !ctx_.ui.isEditingText()) {
+        rememberDirectory(true);
+        ctx_.dialogs.closeActive();
+    }
 }
 
 void TextureImportDialogPanel::drawSelf(core::Ui& ui) {
@@ -1252,7 +1335,8 @@ void TextureImportDialogPanel::drawSelf(core::Ui& ui) {
     const int by = frameY();
 
     title_label_->setBounds(bx + 24, by + 18, box_w - 48, 0);
-    title_label_->setText(pick("导入纹理", "Import Texture"));
+    title_label_->setText(replace_target_.empty() ? pick("导入纹理", "Import Texture")
+                                                  : pick("重新导入纹理", "Reimport Texture"));
     sep_->setBounds(bx + 24, by + 50, box_w - 48, 1);
 
     const int tpc_w = 76;
@@ -1267,10 +1351,19 @@ void TextureImportDialogPanel::drawSelf(core::Ui& ui) {
     refresh_btn_->setBounds(path_x + path_w + 8 + up_w + 8, by + 56, refresh_w, 26);
     refresh_btn_->setLabel(pick("刷新", "Refresh"));
 
+    ui.text(bx + 24, by + 93, pick("导入模式：", "Import mode:"), theme::palette().text_dim, 11);
+    const int mode_x = bx + 118;
+    mode_compress_btn_->setBounds(mode_x, by + 88, 168, 24);
+    mode_compress_btn_->setLabel(pick("压缩为正方形（默认）", "Compress to Square"));
+    mode_compress_btn_->setActive(import_mode_ == 0);
+    mode_crop_btn_->setBounds(mode_x + 174, by + 88, 198, 24);
+    mode_crop_btn_->setLabel(pick("裁剪模式（手动裁剪）", "Crop Mode (Manual)"));
+    mode_crop_btn_->setActive(import_mode_ == 1);
+
     const int list_x = bx + 24;
-    const int list_y = by + 92;
+    const int list_y = by + 120;
     const int list_w = 440;
-    const int list_h = 372;
+    const int list_h = 360;
     ui.fill(list_x, list_y, list_w, list_h, theme::palette().panel_bg);
     ui.stroke(list_x, list_y, list_w, list_h, theme::palette().panel_border);
     ui.blockRect(list_x, list_y, list_w, list_h);
@@ -1360,7 +1453,7 @@ void TextureImportDialogPanel::drawSelf(core::Ui& ui) {
     cancel_btn_->setBounds(bx + box_w - 24 - cw, footer_y, cw, 30);
     cancel_btn_->setLabel(tr(Str::ConfirmCancel));
     ok_btn_->setBounds(bx + box_w - 24 - cw - 116, footer_y, cw, 30);
-    ok_btn_->setLabel(pick("导入", "Import"));
+    ok_btn_->setLabel(replace_target_.empty() ? pick("导入", "Import") : pick("重新导入", "Reimport"));
 }
 
 }  // namespace editor
