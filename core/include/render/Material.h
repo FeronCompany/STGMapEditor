@@ -47,6 +47,12 @@ struct CEC_CORE_API MaterialParamOverride {
     Vec4 value = Vec4(0.0f, 0.0f, 0.0f, 0.0f);
 };
 
+// 纹理槽覆盖项：纹理槽名 → 贴图相对路径（支持 #normal/#roughness 层后缀）。
+struct MaterialTextureOverride {
+    std::string name;
+    std::string path;
+};
+
 // 材质资产：渲染状态 + 节点图；id 为 builtin:<key>、project:<name> 或 instance:<name>。
 struct MaterialAsset {
     std::string id;
@@ -56,10 +62,11 @@ struct MaterialAsset {
     bool two_sided = false;
     bool classic = false;  // 旧非 PBR 经典光照兼容标记（内置 classic/terrain 使用）
     MaterialGraph graph;
-    // 材质实例：引用基础材质，只保存开放参数的覆盖值；graph 为解析后的基础图副本。
+    // 材质实例：引用基础材质，只保存开放参数 / 纹理槽的覆盖值；graph 为解析后的基础图副本。
     bool is_instance = false;
     std::string base_material_id;
     std::vector<MaterialParamOverride> instance_overrides;
+    std::vector<MaterialTextureOverride> instance_texture_overrides;
 };
 
 struct MaterialParamInfo {

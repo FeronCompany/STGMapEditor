@@ -216,6 +216,19 @@ void applyMaterialInstanceOverrides(MaterialAsset* material) {
             node->value = Vec4(scalar, scalar, scalar, 1.0f);
         }
     }
+    const std::vector<MaterialTextureInfo> textures = enumerateMaterialTextures(*material);
+    for (const MaterialTextureInfo& info : textures) {
+        const MaterialTextureOverride* override_value = nullptr;
+        for (const MaterialTextureOverride& item : material->instance_texture_overrides) {
+            if (item.name == info.name) {
+                override_value = &item;
+                break;
+            }
+        }
+        if (!override_value) continue;
+        MaterialNode* node = findMaterialNode(*material, info.node_id);
+        if (node) node->texture = override_value->path;
+    }
 }
 
 std::string serializeMaterial(const MaterialAsset& material) {
@@ -227,6 +240,9 @@ std::string serializeMaterial(const MaterialAsset& material) {
         for (const MaterialParamOverride& item : material.instance_overrides) {
             out << "param " << std::quoted(item.name) << ' ' << item.value.x << ' ' << item.value.y << ' '
                 << item.value.z << ' ' << item.value.w << "\n";
+        }
+        for (const MaterialTextureOverride& item : material.instance_texture_overrides) {
+            out << "texture " << std::quoted(item.name) << ' ' << std::quoted(item.path) << "\n";
         }
         return out.str();
     }
@@ -261,6 +277,10 @@ bool parseMaterial(const std::string& text, MaterialAsset* out, std::string* err
         if (error) *error = "empty material file";
         return false;
     }
+    if (line.size() >= 3 && static_cast<unsigned char>(line[0]) == 0xEF &&
+        static_cast<unsigned char>(line[1]) == 0xBB && static_cast<unsigned char>(line[2]) == 0xBF) {
+        line.erase(0, 3);
+    }
     std::istringstream header(line);
     std::string magic;
     int version = 0;
@@ -288,6 +308,13 @@ bool parseMaterial(const std::string& text, MaterialAsset* out, std::string* err
                     return false;
                 }
                 instance.instance_overrides.push_back(item);
+            } else if (key == "texture" || key == "tex") {
+                MaterialTextureOverride item;
+                if (!(row >> std::quoted(item.name) >> std::quoted(item.path))) {
+                    if (error) *error = "malformed instance texture line";
+                    return false;
+                }
+                instance.instance_texture_overrides.push_back(item);
             }
         }
         instance.id = "instance:" + instance.name;
@@ -627,6 +654,7 @@ int MaterialLibrary::loadProject(const std::string& resource_dir) {
         instance.is_instance = true;
         instance.base_material_id = descriptor.base_material_id;
         instance.instance_overrides = descriptor.instance_overrides;
+        instance.instance_texture_overrides = descriptor.instance_texture_overrides;
         applyMaterialInstanceOverrides(&instance);
         bool duplicate = false;
         for (const MaterialAsset& existing : instances_) {
@@ -687,6 +715,7 @@ int MaterialLibrary::saveProjectMaterial(const MaterialAsset& material, const st
     saved.id = "project:" + saved.name;
     saved.is_instance = false;
     saved.instance_overrides.clear();
+    saved.instance_texture_overrides.clear();
     const fs::path file = dir / fs::u8path(saved.name + ".mat");
     std::ofstream out(file, std::ios::binary);
     if (!out.is_open()) return -1;
@@ -714,6 +743,7 @@ int MaterialLibrary::saveProjectMaterial(const MaterialAsset& material, const st
         refreshed.is_instance = true;
         refreshed.base_material_id = instance.base_material_id;
         refreshed.instance_overrides = instance.instance_overrides;
+        refreshed.instance_texture_overrides = instance.instance_texture_overrides;
         applyMaterialInstanceOverrides(&refreshed);
         instance = std::move(refreshed);
     }
@@ -860,6 +890,7 @@ int MaterialLibrary::replaceTextureReferences(const std::string& old_path, const
         }
         if (changed) changed_project.push_back(material);
     }
+    std::vector<std::string> changed_instance_names;
     for (MaterialAsset& instance : instances_) {
         for (MaterialNode& node : instance.graph.nodes) {
             std::string replaced;
@@ -868,11 +899,27 @@ int MaterialLibrary::replaceTextureReferences(const std::string& old_path, const
                 ++replaced_count;
             }
         }
+        bool instance_override_changed = false;
+        for (MaterialTextureOverride& item : instance.instance_texture_overrides) {
+            std::string replaced;
+            if (replaceTextureReference(item.path, old_path, new_path, &replaced)) {
+                item.path = replaced;
+                ++replaced_count;
+                instance_override_changed = true;
+            }
+        }
+        if (instance_override_changed) changed_instance_names.push_back(instance.name);
     }
     const std::string dir_arg = resource_dir.empty() ? resource_dir_ : resource_dir;
     for (const MaterialAsset& material : changed_project) {
         if (saveProjectMaterial(material, dir_arg) != 0) {
             LOG_FILE_WARN("failed to save material after texture rename: {}", material.name);
+        }
+    }
+    for (const std::string& instance_name : changed_instance_names) {
+        const MaterialAsset* instance = findInstance(instance_name);
+        if (instance && saveProjectMaterial(*instance, dir_arg) != 0) {
+            LOG_FILE_WARN("failed to save material instance after texture rename: {}", instance_name);
         }
     }
     if (replaced_count > 0) ++revision_;

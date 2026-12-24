@@ -157,7 +157,7 @@ private:
     core::Rasterizer preview_rasterizer_;
     core::OrbitCamera preview_camera_;
     ViewportCameraController viewport_camera_;
-    const core::Mesh* preview_meshes_[6] = {};
+    const core::Mesh* preview_meshes_[7] = {};
 
     WorkbenchRect header_rect_;
     WorkbenchRect graph_rect_;
@@ -207,8 +207,8 @@ private:
     float component_rotation_deg_[3] = {0.0f, 0.0f, 0.0f};
     float component_scale_[3] = {1.0f, 1.0f, 1.0f};
     int mesh_dropdown_index_ = 0;
-    std::string mesh_items_storage_[6];
-    const char* mesh_items_ptrs_[6] = {};
+    std::string mesh_items_storage_[7];
+    const char* mesh_items_ptrs_[7] = {};
     std::vector<std::string> material_items_storage_;
     std::vector<std::string> material_items_ids_;
     std::vector<const char*> material_items_ptrs_;

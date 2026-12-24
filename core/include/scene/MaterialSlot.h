@@ -10,11 +10,6 @@
 namespace cec {
 namespace core {
 
-struct MaterialTextureOverride {
-    std::string name;
-    std::string path;
-};
-
 // 组件/地形上的材质槽：材质引用 + 实例级参数/贴图覆盖（旧档 Surface 迁移后也落在覆盖中）。
 struct CEC_CORE_API MaterialSlot {
     std::string material_id;

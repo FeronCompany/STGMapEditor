@@ -51,6 +51,8 @@ constexpr int kIdNormalMap = 2130103;
 constexpr int kIdDisconnect = 2130104;
 constexpr int kIdInlineField = 2130120;
 constexpr int kIdExposedParamField = 2140000;
+constexpr int kIdTextureSlotDropdown = 2130160;
+constexpr int kIdTextureSlotReset = 2130180;
 constexpr int kIdInlineColor = 2130130;
 constexpr int kIdNodePalette = 2130131;
 constexpr int kIdLinkMenuItem = 2130200;
@@ -474,6 +476,11 @@ int MaterialEditorWorkbench::openForMaterial(const std::string& material_id) {
     texture_choices_dirty_ = true;
     texture_dropdown_node_ = -1;
     texture_dropdown_value_.clear();
+    for (int i = 0; i < core::kMaxMaterialTextures; ++i) {
+        texture_slot_selected_[i] = 0;
+        texture_slot_last_[i] = -1;
+        texture_slot_value_[i].clear();
+    }
     return 0;
 }
 
@@ -541,6 +548,13 @@ void MaterialEditorWorkbench::replaceTexturePath(const std::string& old_path, co
             changed = true;
         }
     }
+    for (core::MaterialTextureOverride& item : material_.instance_texture_overrides) {
+        std::string replaced;
+        if (core::replaceTextureReference(item.path, old_path, new_path, &replaced)) {
+            item.path = replaced;
+            changed = true;
+        }
+    }
     if (changed) {
         compile_error_.clear();
         std::string error;
@@ -568,6 +582,45 @@ void MaterialEditorWorkbench::recordInstanceOverride(const std::string& name, co
         }
     }
     material_.instance_overrides.push_back(core::MaterialParamOverride{name, value});
+}
+
+void MaterialEditorWorkbench::recordInstanceTextureOverride(const std::string& name, const std::string& path) {
+    if (!is_instance_) return;
+    for (core::MaterialTextureOverride& item : material_.instance_texture_overrides) {
+        if (item.name == name) {
+            item.path = path;
+            return;
+        }
+    }
+    material_.instance_texture_overrides.push_back(core::MaterialTextureOverride{name, path});
+}
+
+bool MaterialEditorWorkbench::isInstanceTextureOverridden(const std::string& name) const {
+    for (const core::MaterialTextureOverride& item : material_.instance_texture_overrides) {
+        if (item.name == name) return true;
+    }
+    return false;
+}
+
+void MaterialEditorWorkbench::resetInstanceTextureOverride(const std::string& name, int node_id) {
+    if (!is_instance_) return;
+    material_.instance_texture_overrides.erase(
+        std::remove_if(material_.instance_texture_overrides.begin(), material_.instance_texture_overrides.end(),
+                       [&](const core::MaterialTextureOverride& item) { return item.name == name; }),
+        material_.instance_texture_overrides.end());
+    const core::MaterialAsset* base = ctx_.materials.materials_.find(material_.base_material_id);
+    core::MaterialNode* node = core::findMaterialNode(material_, node_id);
+    if (base && node) {
+        const std::vector<core::MaterialTextureInfo> base_textures = core::enumerateMaterialTextures(*base);
+        for (const core::MaterialTextureInfo& info : base_textures) {
+            if (info.name != name) continue;
+            node->texture = info.path;
+            node->srgb = info.srgb;
+            node->normal_map = info.normal_map;
+            break;
+        }
+    }
+    commitMaterial(false);
 }
 
 int MaterialEditorWorkbench::nextNodeId() const {
@@ -1261,8 +1314,8 @@ void MaterialEditorWorkbench::drawProperties(core::Ui& ui) {
             }
             y += 22;
             if (is_instance_ && rowVisible(y, 18)) {
-                ui.text(row_x, y, pick("材质实例仅允许修改下方开放参数，节点与其它属性只读。",
-                                       "Material instance only allows editing exposed parameters; nodes and other properties are read-only."),
+                ui.text(row_x, y, pick("材质实例仅允许修改下方开放参数与纹理槽，节点与其它属性只读。",
+                                       "Material instance only allows editing exposed parameters and texture slots; nodes and other properties are read-only."),
                         theme::palette().text_faint, 10, false, row_w);
             }
             y += 22;
@@ -1351,12 +1404,65 @@ void MaterialEditorWorkbench::drawProperties(core::Ui& ui) {
                 theme::palette().text_dim, 11);
     }
     y += 20;
-    for (const core::MaterialTextureInfo& info : textures) {
-        if (rowVisible(y, 16)) {
-            const std::string label = "· " + info.name + (info.path.empty() ? std::string() : (" = " + info.path));
-            ui.text(row_x, y, label.c_str(), theme::palette().text, 11, false, row_w);
+    if ((texture_choices_dirty_ || texture_choice_ptrs_.empty()) && !ctx_.ui.popupOpen()) refreshTextureChoices();
+    for (size_t ti = 0; ti < textures.size(); ++ti) {
+        const core::MaterialTextureInfo& info = textures[ti];
+        const int slot_index = static_cast<int>(ti);
+        if (is_instance_) {
+            core::MaterialNode* node = core::findMaterialNode(material_, info.node_id);
+            const bool overridden = isInstanceTextureOverridden(info.name);
+            const int row_h = 46;
+            if (node && rowVisible(y, row_h)) {
+                const int item_count = static_cast<int>(texture_choice_ptrs_.size());
+                auto findChoiceIndex = [&](const std::string& current_value) {
+                    for (int k = 0; k < item_count; ++k) {
+                        if (texture_choice_values_[static_cast<size_t>(k)] == current_value) return k;
+                    }
+                    return -1;
+                };
+                const std::string label =
+                    "· " + info.name + (overridden ? pick("（已覆盖）", " (Overridden)") : std::string());
+                const int reset_w = 52;
+                ui.text(row_x, y, label.c_str(), overridden ? theme::palette().accent : theme::palette().text, 11,
+                        false, row_w - (overridden ? reset_w + 4 : 0));
+                if (overridden && ui.button(kIdTextureSlotReset + slot_index, row_x + row_w - reset_w, y - 2,
+                                            reset_w, 18, pick("重置", "Reset"), false)) {
+                    resetInstanceTextureOverride(info.name, info.node_id);
+                }
+                int& selected = texture_slot_selected_[slot_index];
+                int& last = texture_slot_last_[slot_index];
+                std::string& pending_value = texture_slot_value_[slot_index];
+                const std::string current = node->texture;
+                const int current_index = std::max(0, findChoiceIndex(current));
+                if (last < 0 || pending_value != current) {
+                    selected = current_index;
+                    last = current_index;
+                    pending_value = current;
+                }
+                if (selected < 0 || selected >= item_count) {
+                    selected = current_index;
+                    last = selected;
+                    pending_value = current;
+                }
+                ui.dropdown(kIdTextureSlotDropdown + slot_index, row_x, y + 16, row_w, 22,
+                            texture_choice_ptrs_.data(), item_count, &selected);
+                if (selected != last && selected >= 0 && selected < item_count) {
+                    const std::string chosen = texture_choice_values_[static_cast<size_t>(selected)];
+                    node->texture = chosen;
+                    recordInstanceTextureOverride(info.name, chosen);
+                    last = selected;
+                    pending_value = chosen;
+                    commitMaterial(false);
+                }
+            }
+            y += row_h;
+        } else {
+            if (rowVisible(y, 16)) {
+                const std::string label = "· " + info.name + (info.path.empty() ? std::string() : (" = " + info.path));
+                ui.text(row_x, y, label.c_str(), theme::palette().text, 11, false, row_w);
+            }
+            y += 18;
         }
-        y += 18;
     }
     ui.clearClipRect();
     props_content_height_ = static_cast<float>(std::max(0, y - scroll_top + scroll_px));

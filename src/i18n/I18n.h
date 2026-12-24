@@ -118,6 +118,7 @@ enum class Str {
     PrimitiveCone,
     PrimitivePyramid,
     PrimitiveTorus,
+    PrimitivePlane,
 
     HeaderSun,
     ButtonPlaceSun,

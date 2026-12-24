@@ -126,7 +126,7 @@ ObjectSectionPanel::ObjectSectionPanel(EditorContext& ctx) : ctx_(ctx) {
         ctx_.preferences.saveSettings();
     });
 
-    for (int i = 0; i < 6; ++i) {
+    for (int i = 0; i < core::primitiveKindCount(); ++i) {
         core::UiListRow* row = static_cast<core::UiListRow*>(addChild(std::make_unique<core::UiListRow>("")));
         primitive_rows_[i] = row;
         row->setOnClick([this, i]() {
@@ -217,7 +217,7 @@ void ObjectSectionPanel::drawSelf(core::Ui& ui) {
     // 基础物体区可见性（受分类展开/折叠状态控制）
     const bool geometry_open = is_basic && ctx_.preferences.settings_.primitives_geometry_expanded;
     const bool physics_open = is_basic && ctx_.preferences.settings_.primitives_physics_expanded;
-    for (int i = 0; i < 6; ++i) {
+    for (int i = 0; i < core::primitiveKindCount(); ++i) {
         primitive_rows_[i]->visible = geometry_open;
         primitive_icons_[i]->visible = geometry_open;
     }
@@ -308,13 +308,14 @@ void ObjectSectionPanel::drawSelf(core::Ui& ui) {
     }
 
     const int row_h = 26;
-    // 几何体分类：原有 6 种基础图元
+    // 几何体分类：基础图元（含平面）
     cat_geometry_->setBounds(cx, cy, cw, 22);
     cat_geometry_->setLabel(tr(Str::CategoryGeometry));
     cat_geometry_->setExpanded(ctx_.preferences.settings_.primitives_geometry_expanded);
     cy += 26;
     if (ctx_.preferences.settings_.primitives_geometry_expanded) {
-        for (int i = 0; i < 6; ++i) {
+        const int primitive_count = core::primitiveKindCount();
+        for (int i = 0; i < primitive_count; ++i) {
             const int ry = cy + i * (row_h + 3);
             const core::PrimitiveKind kind = static_cast<core::PrimitiveKind>(i);
             const bool active = ctx_.placement.place_enabled_ && ctx_.tool.object_category_ == ObjectCategory::Basic &&

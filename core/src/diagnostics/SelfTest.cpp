@@ -1952,6 +1952,31 @@ void stop_lambda_timers() { ::cancelTimer(lambda_periodic_id); }
                   materialGraphKey(parsed) == materialGraphKey(custom) && parsed.blend == MaterialBlend::Cutout,
               "material serialization round trip");
 
+        MaterialAsset instance = custom;
+        instance.name = "Inst";
+        instance.id = "instance:Inst";
+        instance.is_instance = true;
+        instance.base_material_id = "project:Custom";
+        instance.instance_texture_overrides.push_back(
+            MaterialTextureOverride{"base_map", "data/textures/b.pdtexture#normal"});
+        const std::string instance_text = serializeMaterial(instance);
+        MaterialAsset parsed_instance;
+        error.clear();
+        check(parseMaterial(instance_text, &parsed_instance, &error) && parsed_instance.is_instance &&
+                  parsed_instance.instance_texture_overrides.size() == 1 &&
+                  parsed_instance.instance_texture_overrides[0].name == "base_map" &&
+                  parsed_instance.instance_texture_overrides[0].path == "data/textures/b.pdtexture#normal",
+              "material instance texture override round trip");
+        MaterialAsset resolved = custom;
+        resolved.is_instance = true;
+        resolved.instance_texture_overrides = parsed_instance.instance_texture_overrides;
+        applyMaterialInstanceOverrides(&resolved);
+        const MaterialNode* resolved_tex = findMaterialNode(resolved, 301);
+        const MaterialNode* base_tex = findMaterialNode(custom, 301);
+        check(resolved_tex && resolved_tex->texture == "data/textures/b.pdtexture#normal" && base_tex &&
+                  base_tex->texture == "textures/a.png",
+              "material instance texture override applies without changing base");
+
         Surface pbr_surface;
         pbr_surface.pbr = true;
         pbr_surface.metallic = 0.7f;

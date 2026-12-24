@@ -438,8 +438,11 @@ void ViewportOverlayRenderer::drawLightPlacementGhost() {
 }
 
 void ViewportOverlayRenderer::drawPrimitivePlacementGhost() {
+    const bool flat_plane =
+        !ctx_->placement.place_collision_volume_ && ctx_->placement.place_kind_ == core::PrimitiveKind::Plane;
     const core::Vec3 ghost_pos =
-        ctx_->interaction.hover_point_ + core::Vec3(0.0f, ctx_->placement.place_size_ * 0.5f, 0.0f);
+        ctx_->interaction.hover_point_ +
+        core::Vec3(0.0f, flat_plane ? 0.0f : ctx_->placement.place_size_ * 0.5f, 0.0f);
     const core::Vec3 ghost_rot(0.0f, ctx_->placement.place_rotation_y_, 0.0f);
     core::Mesh mesh;
     core::Vec3 ghost_color(0.45f, 0.82f, 1.0f);

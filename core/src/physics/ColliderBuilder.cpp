@@ -254,6 +254,18 @@ ColliderShape buildPrimitiveColliderShape(PrimitiveKind kind, const ColliderBuil
             shape.parts.push_back(part);
             break;
         }
+        case PrimitiveKind::Plane: {
+            ConvexPart part;
+            part.kind = ColliderShapeKind::Box;
+            const float thickness = std::max(0.01f, std::fabs(scale.y) * 0.01f);
+            part.half = Vec3(std::max(1e-3f, std::fabs(scale.x * 0.5f)), thickness,
+                             std::max(1e-3f, std::fabs(scale.z * 0.5f)));
+            part.offset = local_offset;
+            part.rotation = rot;
+            shape.kind = ColliderShapeKind::Box;
+            shape.parts.push_back(part);
+            break;
+        }
         case PrimitiveKind::Torus:
         default: {
             const std::vector<Vec3> unit_points = meshUniquePoints(MeshBuilder::torus(32, 14));

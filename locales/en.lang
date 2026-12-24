@@ -105,6 +105,7 @@ PrimitiveCylinder = Cylinder
 PrimitiveCone = Cone
 PrimitivePyramid = Pyramid
 PrimitiveTorus = Torus
+PrimitivePlane = Plane
 HeaderSun = Sun
 ButtonPlaceSun = Place sun
 StatusSunPlaced = Sun placed

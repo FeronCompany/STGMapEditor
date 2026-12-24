@@ -71,6 +71,7 @@ std::string MaterialService::duplicateMaterialToProject(const std::string& sourc
     copy.is_instance = false;
     copy.base_material_id.clear();
     copy.instance_overrides.clear();
+    copy.instance_texture_overrides.clear();
     if (materials_.saveProjectMaterial(copy, materialResourceDir()) != 0) return std::string();
     return copy.id;
 }
@@ -101,6 +102,7 @@ std::string MaterialService::createMaterialInstance(const std::string& source_ma
     instance.is_instance = true;
     instance.base_material_id = source->id;
     instance.instance_overrides.clear();
+    instance.instance_texture_overrides.clear();
     if (materials_.saveProjectMaterial(instance, materialResourceDir()) != 0) {
         ctx_->status.setStatusTransient(pick("创建材质实例失败：无法写入材质目录", "Failed to save material instance"),
                                         3.0f);

@@ -79,7 +79,7 @@ constexpr int kIdCompOffset = 2050000;
 constexpr int kIdCompRotation = 2050003;
 constexpr int kIdCompScale = 2050006;
 
-constexpr int kMeshes = 6;
+constexpr int kMeshes = 7;
 constexpr int kContextMenuItems = 2;
 constexpr int kContextMenuWidth = 200;
 constexpr int kContextMenuItemHeight = 26;
@@ -135,11 +135,12 @@ bool searchEntryMatches(const SearchCatalogEntry& entry, const std::string& quer
 const char* searchEntryLabel(const SearchCatalogEntry& entry) { return tr(entry.label); }
 
 const core::Mesh& sharedPreviewMesh(int kind) {
-    static const core::Mesh meshes[6] = {
+    static const core::Mesh meshes[7] = {
         core::MeshBuilder::cube(),      core::MeshBuilder::sphere(28, 18), core::MeshBuilder::cylinder(64),
         core::MeshBuilder::cone(64),    core::MeshBuilder::pyramid(),      core::MeshBuilder::torus(32, 14),
+        core::MeshBuilder::plane(),
     };
-    return meshes[std::clamp(kind, 0, 5)];
+    return meshes[std::clamp(kind, 0, 6)];
 }
 
 void collectSubtreeRows(core::Component* component, int depth, std::vector<core::Component*>* out_components,

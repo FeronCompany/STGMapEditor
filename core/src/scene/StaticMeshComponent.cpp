@@ -10,8 +10,8 @@ namespace core {
 
 namespace detail_meshcomponent {
 
-const char* kKindNames[] = {"Cube", "Sphere", "Cylinder", "Cone", "Pyramid", "Torus"};
-const char* kKindKeys[] = {"cube", "sphere", "cylinder", "cone", "pyramid", "torus"};
+const char* kKindNames[] = {"Cube", "Sphere", "Cylinder", "Cone", "Pyramid", "Torus", "Plane"};
+const char* kKindKeys[] = {"cube", "sphere", "cylinder", "cone", "pyramid", "torus", "plane"};
 
 }  // namespace detail_meshcomponent
 using namespace detail_meshcomponent;

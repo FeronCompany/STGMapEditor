@@ -149,10 +149,26 @@ Mesh cube() {
         Vec3 n = normalize(cross(b - a, c - a));
         const Vec3 u_dir = b - a;
         const Vec3 v_dir = d - a;
-        Vertex va = detail_mesh::makeTexturedVertex(a, n, Vec2(0.0f, 0.0f), u_dir, v_dir);
-        Vertex vb = detail_mesh::makeTexturedVertex(b, n, Vec2(1.0f, 0.0f), u_dir, v_dir);
-        Vertex vc = detail_mesh::makeTexturedVertex(c, n, Vec2(1.0f, 1.0f), u_dir, v_dir);
-        Vertex vd = detail_mesh::makeTexturedVertex(d, n, Vec2(0.0f, 1.0f), u_dir, v_dir);
+        Vertex va, vb, vc, vd;
+        if (f < 4) {
+            // Side faces: D3D texture origin is top-left, so v=0 at upper vertices and v=1 at lower ones.
+            const Vec3 down_dir = a - d;
+            va = detail_mesh::makeTexturedVertex(a, n, Vec2(0.0f, 1.0f), u_dir, down_dir);
+            vb = detail_mesh::makeTexturedVertex(b, n, Vec2(1.0f, 1.0f), u_dir, down_dir);
+            vc = detail_mesh::makeTexturedVertex(c, n, Vec2(1.0f, 0.0f), u_dir, down_dir);
+            vd = detail_mesh::makeTexturedVertex(d, n, Vec2(0.0f, 0.0f), u_dir, down_dir);
+        } else if (f == 4) {
+            // Top face: +X right, +Z down (same convention as horizontal plane UVs).
+            va = detail_mesh::makeTexturedVertex(a, n, Vec2(0.0f, 0.0f), v_dir, u_dir);
+            vb = detail_mesh::makeTexturedVertex(b, n, Vec2(0.0f, 1.0f), v_dir, u_dir);
+            vc = detail_mesh::makeTexturedVertex(c, n, Vec2(1.0f, 1.0f), v_dir, u_dir);
+            vd = detail_mesh::makeTexturedVertex(d, n, Vec2(1.0f, 0.0f), v_dir, u_dir);
+        } else {
+            va = detail_mesh::makeTexturedVertex(a, n, Vec2(0.0f, 0.0f), u_dir, v_dir);
+            vb = detail_mesh::makeTexturedVertex(b, n, Vec2(1.0f, 0.0f), u_dir, v_dir);
+            vc = detail_mesh::makeTexturedVertex(c, n, Vec2(1.0f, 1.0f), u_dir, v_dir);
+            vd = detail_mesh::makeTexturedVertex(d, n, Vec2(0.0f, 1.0f), u_dir, v_dir);
+        }
         mesh.addTriangle(va, vb, vc);
         mesh.addTriangle(va, vc, vd);
     }
@@ -303,6 +319,24 @@ Mesh torus(int major_segments, int minor_segments) {
             mesh.indices.insert(mesh.indices.end(), {row + j, next + j, next + k, row + j, next + k, row + k});
         }
     }
+    return mesh;
+}
+
+Mesh plane() {
+    Mesh mesh;
+    const Vec3 up(0.0f, 1.0f, 0.0f);
+    const Vec3 tangent(1.0f, 0.0f, 0.0f);
+    const Vec3 bitangent(0.0f, 0.0f, 1.0f);
+    const Vec3 a(-0.5f, 0.0f, -0.5f);
+    const Vec3 b(-0.5f, 0.0f, 0.5f);
+    const Vec3 c(0.5f, 0.0f, 0.5f);
+    const Vec3 d(0.5f, 0.0f, -0.5f);
+    Vertex va = detail_mesh::makeTexturedVertex(a, up, Vec2(0.0f, 0.0f), tangent, bitangent);
+    Vertex vb = detail_mesh::makeTexturedVertex(b, up, Vec2(0.0f, 1.0f), tangent, bitangent);
+    Vertex vc = detail_mesh::makeTexturedVertex(c, up, Vec2(1.0f, 1.0f), tangent, bitangent);
+    Vertex vd = detail_mesh::makeTexturedVertex(d, up, Vec2(1.0f, 0.0f), tangent, bitangent);
+    mesh.addTriangle(va, vb, vc);
+    mesh.addTriangle(va, vc, vd);
     return mesh;
 }
 

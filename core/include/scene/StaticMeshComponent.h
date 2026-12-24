@@ -13,7 +13,7 @@ namespace cec {
 namespace core {
 
 // 基础物体的网格体类型。
-enum class PrimitiveKind { Cube = 0, Sphere, Cylinder, Cone, Pyramid, Torus, Count };
+enum class PrimitiveKind { Cube = 0, Sphere, Cylinder, Cone, Pyramid, Torus, Plane, Count };
 
 CEC_CORE_API int primitiveKindCount();
 CEC_CORE_API const char* primitiveKindName(PrimitiveKind kind);

@@ -56,7 +56,9 @@ bool PlacementController::placeAtHover(int hover_object_kind, bool hover_valid) 
         return true;
     }
     ctx_->history.pushUndo(Str::UndoPlaceObject);
-    const core::Vec3 position = ctx_->interaction.hover_point_ + core::Vec3(0.0f, place_size_ * 0.5f, 0.0f);
+    const bool flat_plane = !place_collision_volume_ && place_kind_ == core::PrimitiveKind::Plane;
+    const core::Vec3 position =
+        ctx_->interaction.hover_point_ + core::Vec3(0.0f, flat_plane ? 0.0f : place_size_ * 0.5f, 0.0f);
     const char* placed_label = primitiveLabel(static_cast<int>(place_kind_));
     core::Actor* placed_actor = nullptr;
     if (place_collision_volume_) {

@@ -105,6 +105,7 @@ PrimitiveCylinder = 圆柱
 PrimitiveCone = 圆锥
 PrimitivePyramid = 棱锥
 PrimitiveTorus = 圆环
+PrimitivePlane = 平面
 HeaderSun = 太阳光
 ButtonPlaceSun = 布置太阳
 StatusSunPlaced = 已布置太阳

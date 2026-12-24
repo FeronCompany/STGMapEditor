@@ -100,6 +100,7 @@ const char* const kStrKeys[kStrCount] = {
     "PrimitiveCone",
     "PrimitivePyramid",
     "PrimitiveTorus",
+    "PrimitivePlane",
     "HeaderSun",
     "ButtonPlaceSun",
     "StatusSunPlaced",

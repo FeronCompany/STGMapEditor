@@ -75,9 +75,12 @@ private:
     void clearNodeSelection();
     bool isNodeSelected(int node_id) const;
     void pruneNodeSelection();
-    // 材质实例仅允许编辑开放参数，节点图与渲染状态等保持只读。
+    // 材质实例仅允许编辑开放参数与纹理槽，节点图与渲染状态等保持只读。
     bool canEditGraph() const { return !read_only_ && !is_instance_; }
     void recordInstanceOverride(const std::string& name, const core::Vec4& value);
+    void recordInstanceTextureOverride(const std::string& name, const std::string& path);
+    bool isInstanceTextureOverridden(const std::string& name) const;
+    void resetInstanceTextureOverride(const std::string& name, int node_id);
 
 public:
     // 纹理改名后同步更新当前材质图中的贴图引用。
@@ -199,6 +202,10 @@ private:
     int texture_dropdown_last_index_ = 0;
     int texture_dropdown_node_ = -1;
     std::string texture_dropdown_value_;
+    // 材质实例纹理槽下拉状态（按纹理槽顺序索引，最多 8 个槽位）。
+    int texture_slot_selected_[core::kMaxMaterialTextures] = {};
+    int texture_slot_last_[core::kMaxMaterialTextures] = {};
+    std::string texture_slot_value_[core::kMaxMaterialTextures];
     std::map<std::string, NodeTexturePreview> node_texture_previews_;
     int next_node_preview_image_id_ = 200000;
 };
