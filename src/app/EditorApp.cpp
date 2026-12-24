@@ -277,6 +277,7 @@ void EditorApp::prewarmMaterialShaders() {
     };
     add_batch(materials_->materials_.builtinMaterials());
     add_batch(materials_->materials_.projectMaterials());
+    add_batch(materials_->materials_.instanceMaterials());
     std::vector<const core::MaterialAsset*> unique;
     std::unordered_set<std::string> seen;
     for (const core::MaterialAsset* material : candidates) {

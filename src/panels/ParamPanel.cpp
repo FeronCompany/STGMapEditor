@@ -428,6 +428,12 @@ void ParamPanel::rebuildMaterialItems() {
         mat_item_labels_.push_back(material->name);
         mat_item_ids_.push_back(material->id);
     }
+    const std::string instance_tag = std::string(" [") + pick("实例", "Instance") + "]";
+    for (const core::MaterialAsset* material : ctx_.materials.materials_.instanceMaterials()) {
+        if (!material) continue;
+        mat_item_labels_.push_back(material->name + instance_tag);
+        mat_item_ids_.push_back(material->id);
+    }
     mat_item_ptrs_.clear();
     for (const std::string& label : mat_item_labels_) mat_item_ptrs_.push_back(label.c_str());
 }

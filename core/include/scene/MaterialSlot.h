@@ -10,11 +10,6 @@
 namespace cec {
 namespace core {
 
-struct MaterialParamOverride {
-    std::string name;
-    Vec4 value = Vec4(0.0f, 0.0f, 0.0f, 0.0f);
-};
-
 struct MaterialTextureOverride {
     std::string name;
     std::string path;

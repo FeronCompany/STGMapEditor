@@ -41,7 +41,13 @@ struct MaterialGraph {
     std::vector<MaterialLink> links;
 };
 
-// 材质资产：渲染状态 + 节点图；id 为 builtin:<key> 或 project:<name>。
+// 材质参数覆盖项：供材质槽实例覆盖和材质实例保存开放参数使用。
+struct CEC_CORE_API MaterialParamOverride {
+    std::string name;
+    Vec4 value = Vec4(0.0f, 0.0f, 0.0f, 0.0f);
+};
+
+// 材质资产：渲染状态 + 节点图；id 为 builtin:<key>、project:<name> 或 instance:<name>。
 struct MaterialAsset {
     std::string id;
     std::string name;
@@ -50,6 +56,10 @@ struct MaterialAsset {
     bool two_sided = false;
     bool classic = false;  // 旧非 PBR 经典光照兼容标记（内置 classic/terrain 使用）
     MaterialGraph graph;
+    // 材质实例：引用基础材质，只保存开放参数的覆盖值；graph 为解析后的基础图副本。
+    bool is_instance = false;
+    std::string base_material_id;
+    std::vector<MaterialParamOverride> instance_overrides;
 };
 
 struct MaterialParamInfo {
@@ -86,6 +96,8 @@ CEC_CORE_API const MaterialLink* findMaterialLink(const MaterialAsset& material,
 
 CEC_CORE_API std::vector<MaterialParamInfo> enumerateMaterialParams(const MaterialAsset& material);
 CEC_CORE_API std::vector<MaterialTextureInfo> enumerateMaterialTextures(const MaterialAsset& material);
+// 将材质实例的 instance_overrides 写回其 graph 中对应参数节点（不改变基础材质）。
+CEC_CORE_API void applyMaterialInstanceOverrides(MaterialAsset* material);
 
 // 图校验（输出节点、连线有效性、端口范围、环路、参数/纹理上限）。失败返回 false 并写 error。
 CEC_CORE_API bool validateMaterialGraph(const MaterialAsset& material, std::string* error);

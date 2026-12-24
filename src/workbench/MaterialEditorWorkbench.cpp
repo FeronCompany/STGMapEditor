@@ -340,6 +340,7 @@ void MaterialEditorWorkbench::resetMaterial() {
     material_ = core::MaterialAsset();
     material_id_.clear();
     read_only_ = true;
+    is_instance_ = false;
     dirty_ = false;
     selected_node_ = -1;
     selected_nodes_.clear();
@@ -384,7 +385,8 @@ int MaterialEditorWorkbench::openForMaterial(const std::string& material_id) {
     if (!found) return -1;
     material_ = *found;
     material_id_ = material_.id;
-    read_only_ = ctx_.materials.materials_.isReadOnly(material_id_);
+    is_instance_ = material_.is_instance;
+    read_only_ = !is_instance_ && ctx_.materials.materials_.isReadOnly(material_id_);
     dirty_ = false;
     selected_node_ = -1;
     selected_nodes_.clear();
@@ -434,11 +436,23 @@ int MaterialEditorWorkbench::openForMaterial(const std::string& material_id) {
 }
 
 void MaterialEditorWorkbench::persistMaterialData() {
-    if (read_only_ || material_id_.rfind("project:", 0) != 0) return;
+    if (read_only_) return;
+    if (material_id_.rfind("project:", 0) != 0 && material_id_.rfind("instance:", 0) != 0) return;
     if (material_id_.empty()) return;
     const std::string resource_dir = ctx_.materials.materialResourceDir();
     if (resource_dir.empty()) return;
     if (ctx_.materials.materials_.saveProjectMaterial(material_, resource_dir) == 0) dirty_ = false;
+}
+
+void MaterialEditorWorkbench::recordInstanceOverride(const std::string& name, const core::Vec4& value) {
+    if (!is_instance_) return;
+    for (core::MaterialParamOverride& item : material_.instance_overrides) {
+        if (item.name == name) {
+            item.value = value;
+            return;
+        }
+    }
+    material_.instance_overrides.push_back(core::MaterialParamOverride{name, value});
 }
 
 int MaterialEditorWorkbench::nextNodeId() const {
@@ -487,10 +501,12 @@ void MaterialEditorWorkbench::commitMaterial(bool save_file) {
     compile_error_.clear();
     std::string error;
     if (core::generateMaterialPixelShader(material_, &error).empty()) compile_error_ = error;
+    const bool project_material = material_id_.rfind("project:", 0) == 0;
+    const bool instance_material = material_id_.rfind("instance:", 0) == 0;
     if (!save_file) {
         if (!read_only_) {
             // 仅更新内存中的材质库以便预览与缩略图实时刷新，不写入磁盘。
-            if (material_id_.rfind("project:", 0) == 0) {
+            if (project_material || instance_material) {
                 if (core::MaterialAsset* cached = ctx_.materials.materials_.findMutable(material_id_)) {
                     *cached = material_;
                 }
@@ -500,12 +516,12 @@ void MaterialEditorWorkbench::commitMaterial(bool save_file) {
         }
         return;
     }
-    if (save_file && !read_only_ && material_id_.rfind("project:", 0) == 0) {
+    if (save_file && !read_only_ && (project_material || instance_material)) {
         const std::string resource_dir = ctx_.materials.materialResourceDir();
         if (!resource_dir.empty() &&
             ctx_.materials.materials_.saveProjectMaterial(material_, resource_dir) == 0) {
             dirty_ = false;
-            status_text_ = pick("已保存", "Saved");
+            status_text_ = is_instance_ ? pick("实例已保存", "Instance saved") : pick("已保存", "Saved");
         } else {
             status_text_ = pick("保存失败：请先保存项目", "Save failed: save the project first");
         }
@@ -513,7 +529,7 @@ void MaterialEditorWorkbench::commitMaterial(bool save_file) {
 }
 
 void MaterialEditorWorkbench::addNodeOfType(const char* type, float graph_x, float graph_y) {
-    if (read_only_ || !type) return;
+    if (!canEditGraph() || !type) return;
     const int id = nextNodeId();
     core::MaterialNode node = makeMaterialNode(type, id, graph_x, graph_y);
     material_.graph.nodes.push_back(node);
@@ -553,7 +569,7 @@ void MaterialEditorWorkbench::fitGraphToView(int canvas_x, int canvas_y, int can
 }
 
 void MaterialEditorWorkbench::deleteNode(int node_id) {
-    if (read_only_ || node_id < 0) return;
+    if (!canEditGraph() || node_id < 0) return;
     const core::MaterialNode* node = core::findMaterialNode(material_, node_id);
     if (!node || node->type == "output") return;
     if (color_palette_node_ == node_id) {
@@ -574,7 +590,7 @@ void MaterialEditorWorkbench::deleteNode(int node_id) {
 }
 
 void MaterialEditorWorkbench::removeNodeLinks(int node_id) {
-    if (read_only_ || node_id < 0) return;
+    if (!canEditGraph() || node_id < 0) return;
     material_.graph.links.erase(
         std::remove_if(material_.graph.links.begin(), material_.graph.links.end(),
                        [node_id](const core::MaterialLink& link) {
@@ -771,14 +787,15 @@ void MaterialEditorWorkbench::drawHeader(core::Ui& ui) {
     const std::string title = std::string(pick("材质编辑器", "Material Editor")) + " · " +
                               (material_.name.empty() ? material_id_ : material_.name);
     ui.text(r.x + 16, r.y + 4, title.c_str(), theme::palette().text, 15, true);
-    if (read_only_) {
-        const char* tag = tr(Str::ClassEditorReadOnlyTag);
+    if (is_instance_ || read_only_) {
+        const char* tag = is_instance_ ? pick("材质实例", "Material Instance") : tr(Str::ClassEditorReadOnlyTag);
+        const core::Rgba tag_color = is_instance_ ? theme::palette().accent : theme::palette().warning;
         const int title_w = ui.textWidth(title.c_str(), 15, true);
         const int tag_w = ui.textWidth(tag, 11, true);
         const int tx = r.x + 16 + title_w + 12;
         ui.fill(tx, r.y + 4, tag_w + 14, 20, theme::palette().panel_bg_soft);
-        ui.stroke(tx, r.y + 4, tag_w + 14, 20, theme::palette().warning);
-        ui.text(tx + 7, r.y + 7, tag, theme::palette().warning, 11, true);
+        ui.stroke(tx, r.y + 4, tag_w + 14, 20, tag_color);
+        ui.text(tx + 7, r.y + 7, tag, tag_color, 11, true);
     }
     const std::string sub = compile_error_.empty()
                                 ? std::string(pick("材质图编译就绪", "Material graph ready"))
@@ -810,14 +827,26 @@ void MaterialEditorWorkbench::drawProperties(core::Ui& ui) {
         if (ui.textField(kIdNameField, cx, cy, cw, 22, &name_edit_)) {
             if (!name_edit_.empty() && name_edit_ != material_.name) {
                 const std::string old_id = material_id_;
-                const std::string new_id = "project:" + name_edit_;
-                if (ctx_.materials.materials_.renameProjectMaterial(material_.name, name_edit_, ctx_.materials.materialResourceDir()) == 0) {
+                const std::string new_id = (is_instance_ ? "instance:" : "project:") + name_edit_;
+                const int rename_result =
+                    is_instance_
+                        ? ctx_.materials.materials_.renameProjectInstance(material_.name, name_edit_,
+                                                                          ctx_.materials.materialResourceDir())
+                        : ctx_.materials.materials_.renameProjectMaterial(material_.name, name_edit_,
+                                                                          ctx_.materials.materialResourceDir());
+                if (rename_result == 0) {
                     material_.name = name_edit_;
                     material_.id = new_id;
                     material_id_ = new_id;
                     ctx_.materials.renameMaterialReferences(old_id, new_id);
                     ctx_.workbenches.notifyMaterialEditorIdChanged(old_id, new_id);
-                    commitMaterial(false);
+                    if (is_instance_) {
+                        dirty_ = false;
+                        status_text_ = pick("实例已重命名", "Instance renamed");
+                        ctx_.materials.materials_.touch();
+                    } else {
+                        commitMaterial(false);
+                    }
                 } else {
                     name_edit_ = material_.name;
                     status_text_ = pick("重命名失败：名称为空或已存在", "Rename failed: empty or duplicate name");
@@ -825,6 +854,14 @@ void MaterialEditorWorkbench::drawProperties(core::Ui& ui) {
             }
         }
         cy += 26;
+        if (is_instance_) {
+            const core::MaterialAsset* base = ctx_.materials.materials_.find(material_.base_material_id);
+            const std::string base_name = base ? base->name : material_.base_material_id;
+            ui.text(cx, cy,
+                    (std::string(pick("基础材质：", "Base material: ")) + base_name).c_str(),
+                    theme::palette().text_dim, 10, false, cw);
+            cy += 16;
+        }
     } else {
         ui.text(cx, cy + 3, material_.name.c_str(), theme::palette().text, 12);
         cy += 24;
@@ -835,19 +872,19 @@ void MaterialEditorWorkbench::drawProperties(core::Ui& ui) {
         const int qw = (cw - 18) / 4;
         const bool opaque = material_.blend == core::MaterialBlend::Opaque;
         const bool lit = material_.shading == core::MaterialShading::Lit;
-        if (ui.button(kIdBlendOpaque, cx, cy, qw, 22, "Opaque", opaque) && !read_only_ && !opaque) {
+        if (ui.button(kIdBlendOpaque, cx, cy, qw, 22, "Opaque", opaque) && canEditGraph() && !opaque) {
             material_.blend = core::MaterialBlend::Opaque;
             commitMaterial(false);
         }
-        if (ui.button(kIdBlendCutout, cx + qw + 6, cy, qw, 22, "Cutout", !opaque) && !read_only_ && opaque) {
+        if (ui.button(kIdBlendCutout, cx + qw + 6, cy, qw, 22, "Cutout", !opaque) && canEditGraph() && opaque) {
             material_.blend = core::MaterialBlend::Cutout;
             commitMaterial(false);
         }
-        if (ui.button(kIdShadingLit, cx + (qw + 6) * 2, cy, qw, 22, "Lit", lit) && !read_only_ && !lit) {
+        if (ui.button(kIdShadingLit, cx + (qw + 6) * 2, cy, qw, 22, "Lit", lit) && canEditGraph() && !lit) {
             material_.shading = core::MaterialShading::Lit;
             commitMaterial(false);
         }
-        if (ui.button(kIdShadingUnlit, cx + (qw + 6) * 3, cy, qw, 22, "Unlit", !lit) && !read_only_ && lit) {
+        if (ui.button(kIdShadingUnlit, cx + (qw + 6) * 3, cy, qw, 22, "Unlit", !lit) && canEditGraph() && lit) {
             material_.shading = core::MaterialShading::Unlit;
             commitMaterial(false);
         }
@@ -857,12 +894,13 @@ void MaterialEditorWorkbench::drawProperties(core::Ui& ui) {
     {
         const int bw = cw / 2 - 4;
         bool two_sided = material_.two_sided;
-        if (ui.checkbox(kIdTwoSided, cx, cy, bw, pick("双面", "Two-sided"), &two_sided) && !read_only_) {
+        if (ui.checkbox(kIdTwoSided, cx, cy, bw, pick("双面", "Two-sided"), &two_sided) && canEditGraph()) {
             material_.two_sided = two_sided;
             commitMaterial(false);
         }
         if (!read_only_) {
-            if (ui.button(kIdSave, cx + bw + 8, cy, bw, 24, pick("保存材质", "Save Material"), false)) {
+            if (ui.button(kIdSave, cx + bw + 8, cy, bw, 24,
+                          is_instance_ ? pick("保存实例", "Save Instance") : pick("保存材质", "Save Material"), false)) {
                 commitMaterial(true);
             }
         } else if (ui.button(kIdCopyBuiltin, cx + bw + 8, cy, bw, 24,
@@ -910,7 +948,7 @@ void MaterialEditorWorkbench::drawProperties(core::Ui& ui) {
             ui.text(row_x, y, head.c_str(), theme::palette().text, 12, true, row_w);
         }
         y += 24;
-        if (!read_only_) {
+        if (canEditGraph()) {
             const core::MaterialNodePropertyKind prop = core::materialNodePropertyKind(node->type);
             // 所有节点都可以命名，参数节点名称同时作为暴露参数名称。
             if (rowVisible(y, 38)) {
@@ -1032,9 +1070,15 @@ void MaterialEditorWorkbench::drawProperties(core::Ui& ui) {
                 }
             }
             y += 26;
-        } else if (!node->name.empty()) {
-            if (rowVisible(y, 18)) {
+        } else {
+            if (!node->name.empty() && rowVisible(y, 18)) {
                 ui.text(row_x, y, node->name.c_str(), theme::palette().text, 11, false, row_w);
+            }
+            y += 22;
+            if (is_instance_ && rowVisible(y, 18)) {
+                ui.text(row_x, y, pick("材质实例仅允许修改下方开放参数，节点与其它属性只读。",
+                                       "Material instance only allows editing exposed parameters; nodes and other properties are read-only."),
+                        theme::palette().text_faint, 10, false, row_w);
             }
             y += 22;
         }
@@ -1092,6 +1136,7 @@ void MaterialEditorWorkbench::drawProperties(core::Ui& ui) {
                         param_node->value.y = rgb[1];
                         param_node->value.z = rgb[2];
                         param_node->value.w = 1.0f;
+                        recordInstanceOverride(info.name, param_node->value);
                         commitMaterial(false);
                     }
                 }
@@ -1106,6 +1151,7 @@ void MaterialEditorWorkbench::drawProperties(core::Ui& ui) {
                     if (ui.numberField(kIdExposedParamField + static_cast<int>(i) * 4, row_x + label_w, y,
                                        row_w - label_w, &value, -1000.0f, 1000.0f)) {
                         param_node->value = core::Vec4(value, value, value, 1.0f);
+                        recordInstanceOverride(info.name, param_node->value);
                         commitMaterial(false);
                     }
                 }
@@ -1153,7 +1199,7 @@ void MaterialEditorWorkbench::drawNodeGraph(core::Ui& ui) {
     ui.setClipRect(canvas_x, canvas_y, canvas_w, canvas_h);
 
     // 节点调色盘的颜色变化实时写回节点并落盘。
-    if (color_palette_node_ >= 0) {
+    if (color_palette_node_ >= 0 && canEditGraph()) {
         if (ui.paletteChanged(kIdNodePalette)) {
             if (core::MaterialNode* node = core::findMaterialNode(material_, color_palette_node_)) {
                 node->value = core::Vec4(inline_color_.x, inline_color_.y, inline_color_.z, 1.0f);
@@ -1164,12 +1210,14 @@ void MaterialEditorWorkbench::drawNodeGraph(core::Ui& ui) {
     }
 
     // 工具栏：添加节点 / 删除节点 / 操作提示。
-    if (ui.button(kIdAddNode, r.x + 8, r.y + 5, 86, 24, pick("+ 添加节点", "+ Add Node"), show_add_menu_)) {
+    if (ui.button(kIdAddNode, r.x + 8, r.y + 5, 86, 24, pick("+ 添加节点", "+ Add Node"),
+                  show_add_menu_ && canEditGraph()) &&
+        canEditGraph()) {
         show_add_menu_ = !show_add_menu_;
     }
     if (ui.button(kIdDeleteNode, r.x + 100, r.y + 5, 86, 24, pick("删除节点", "Delete Node"),
-                  !selected_nodes_.empty() || selected_node_ >= 0) &&
-        !read_only_) {
+                  canEditGraph() && (!selected_nodes_.empty() || selected_node_ >= 0)) &&
+        canEditGraph()) {
         std::vector<int> ids = selected_nodes_;
         if (ids.empty() && selected_node_ >= 0) ids.push_back(selected_node_);
         for (int id : ids) deleteNode(id);
@@ -1198,7 +1246,7 @@ void MaterialEditorWorkbench::drawNodeGraph(core::Ui& ui) {
             const std::string label = materialNodeTypeLabel(addable_types[static_cast<size_t>(i)]);
             if (ui.button(kIdAddItem + i, mx + 4, my + 4 + i * (item_h + 2), menu_w - 8, item_h, label.c_str(),
                           false)) {
-                if (!read_only_) {
+                if (canEditGraph()) {
                     const int new_id = nextNodeId();
                     addNodeOfType(addable_types[static_cast<size_t>(i)].c_str(),
                                   40.0f + static_cast<float>((new_id * 37) % 220),
@@ -1243,7 +1291,7 @@ void MaterialEditorWorkbench::drawNodeGraph(core::Ui& ui) {
         }
     }
     if (right_pan_candidate_ && !mouse.right) {
-        if (!right_pan_dragging_ && over_canvas && !read_only_) right_menu_pending_ = true;
+        if (!right_pan_dragging_ && over_canvas && canEditGraph()) right_menu_pending_ = true;
         right_pan_candidate_ = false;
         right_pan_dragging_ = false;
     }
@@ -1430,7 +1478,7 @@ void MaterialEditorWorkbench::drawNodeGraph(core::Ui& ui) {
     };
     bool inline_in_node = false;
     WorkbenchRect inline_rect{0, 0, 0, 0};
-    if (inline_edit_node_ >= 0 && !read_only_) {
+    if (inline_edit_node_ >= 0 && canEditGraph()) {
         const core::MaterialNode* inline_node = core::findMaterialNode(material_, inline_edit_node_);
         int iw = 0, ih = 0;
         const core::MaterialNodePropertyKind inline_kind =
@@ -1637,7 +1685,7 @@ void MaterialEditorWorkbench::drawNodeGraph(core::Ui& ui) {
                 // 双击节点：常量数值节点直接在节点内数字处编辑，其余节点打开内联面板。
                 selectSingleNode(hover_box->id);
                 box_selecting_ = false;
-                if (!read_only_) {
+                if (canEditGraph()) {
                     inline_edit_node_ = hover_box->id;
                     inline_color_node_ = hover_box->id;
                     inline_in_node = false;
@@ -1654,13 +1702,13 @@ void MaterialEditorWorkbench::drawNodeGraph(core::Ui& ui) {
                 linking_ = false;
                 link_press_active_ = false;
                 link_dragging_ = false;
-            } else if (hover_reroute && mouse.middle) {
+            } else if (hover_reroute && mouse.middle && canEditGraph()) {
                 eraseReroute(hover_reroute->link_index, hover_reroute->point_index);
                 hover_reroute = nullptr;
-            } else if (mouse.double_click && hover_reroute) {
+            } else if (mouse.double_click && hover_reroute && canEditGraph()) {
                 eraseReroute(hover_reroute->link_index, hover_reroute->point_index);
                 hover_reroute = nullptr;
-            } else if (mouse.left_pressed && hover_pin) {
+            } else if (mouse.left_pressed && hover_pin && canEditGraph()) {
                 clearInlineEdit();
                 if (hover_pin->output) {
                     linking_ = true;
@@ -1694,7 +1742,7 @@ void MaterialEditorWorkbench::drawNodeGraph(core::Ui& ui) {
                     drag_reroute_link_ = -1;
                     drag_reroute_point_ = -1;
                 }
-            } else if (mouse.left_pressed && hover_reroute) {
+            } else if (mouse.left_pressed && hover_reroute && canEditGraph()) {
                 clearNodeSelection();
                 drag_node_ = -1;
                 drag_reroute_link_ = hover_reroute->link_index;
@@ -1717,7 +1765,7 @@ void MaterialEditorWorkbench::drawNodeGraph(core::Ui& ui) {
                     selected_node_ = hover_box->id;
                 }
                 if (!isNodeSelected(hover_box->id)) selectSingleNode(hover_box->id);
-                drag_node_ = hover_box->id;
+                drag_node_ = canEditGraph() ? hover_box->id : -1;
                 drag_group_ = selected_nodes_.size() > 1;
                 box_selecting_ = false;
                 drag_node_moved_ = false;
@@ -1757,7 +1805,7 @@ void MaterialEditorWorkbench::drawNodeGraph(core::Ui& ui) {
                         }
                     }
                 }
-                if (best_link >= 0) {
+                if (best_link >= 0 && canEditGraph()) {
                     core::MaterialLink& link = material_.graph.links[static_cast<size_t>(best_link)];
                     const int insert_index = std::clamp(best_segment + (best_t > 0.5f ? 1 : 0), 0,
                                                         static_cast<int>(link.points.size()));
@@ -2085,7 +2133,7 @@ void MaterialEditorWorkbench::drawNodeGraph(core::Ui& ui) {
                 drag_group_ = false;
                 drag_guide_v_ = false;
                 drag_guide_h_ = false;
-                if (clicked_only && clicked_node >= 0 && !read_only_) {
+                if (clicked_only && clicked_node >= 0 && canEditGraph()) {
                     if (core::MaterialNode* node = core::findMaterialNode(material_, clicked_node)) {
                         if (core::materialNodePropertyKind(node->type) == core::MaterialNodePropertyKind::Color) {
                             // 单击 RGB 颜色节点直接打开调色盘。
@@ -2315,7 +2363,7 @@ void MaterialEditorWorkbench::drawNodeGraph(core::Ui& ui) {
     }
 
     // 双击节点后的内联编辑：常量数值节点在节点内数字处编辑，其余节点弹出内联面板。
-    if (inline_edit_node_ >= 0 && !read_only_ && inline_rect.w > 0) {
+    if (inline_edit_node_ >= 0 && canEditGraph() && inline_rect.w > 0) {
         if (core::MaterialNode* node = core::findMaterialNode(material_, inline_edit_node_)) {
             if (inline_in_node) {
                 float value = node->value.x;

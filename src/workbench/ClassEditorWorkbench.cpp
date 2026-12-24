@@ -1936,6 +1936,12 @@ void ClassEditorWorkbench::refreshMaterialItems(const std::string& current_id) {
             material_items_storage_.push_back(material->name);
             material_items_ids_.push_back(material->id);
         }
+        const std::string instance_tag = std::string(" [") + pick("实例", "Instance") + "]";
+        for (const core::MaterialAsset* material : ctx_.materials.materials_.instanceMaterials()) {
+            if (!material) continue;
+            material_items_storage_.push_back(material->name + instance_tag);
+            material_items_ids_.push_back(material->id);
+        }
         material_items_ptrs_.clear();
         for (const std::string& label : material_items_storage_) material_items_ptrs_.push_back(label.c_str());
     }

@@ -30,7 +30,10 @@ namespace detail_material_browser {
 constexpr int kIdNew = 2140000;
 constexpr int kIdDuplicate = 2140001;
 constexpr int kIdDelete = 2140002;
+constexpr int kIdCreateInstance = 2140003;
+constexpr int kIdDeleteInstance = 2140004;
 constexpr int kIdTabMaterials = 2140010;
+constexpr int kIdTabInstances = 2140012;
 constexpr int kIdTabNodes = 2140011;
 constexpr int kIdNewNode = 2140020;
 constexpr int kIdNodeNameField = 2140021;
@@ -156,11 +159,15 @@ MaterialBrowserPanel::MaterialBrowserPanel(EditorContext& ctx) : ctx_(ctx) {}
 
 void MaterialBrowserPanel::refreshRows() {
     rows_.clear();
+    instance_rows_.clear();
     std::vector<const core::MaterialAsset*> builtins = ctx_.materials.materials_.builtinMaterials();
     std::vector<const core::MaterialAsset*> projects = ctx_.materials.materials_.projectMaterials();
+    std::vector<const core::MaterialAsset*> instances = ctx_.materials.materials_.instanceMaterials();
     rows_.reserve(builtins.size() + projects.size());
+    instance_rows_.reserve(instances.size());
     const std::string builtin_tag = pick("内置", "Built-in");
     const std::string project_tag = pick("项目", "Project");
+    const std::string instance_tag = pick("实例", "Instance");
     for (const core::MaterialAsset* material : builtins) {
         if (!material) continue;
         rows_.push_back(Row{material->id, material->name, builtin_tag, true, 0, 0, 0, 0});
@@ -168,6 +175,10 @@ void MaterialBrowserPanel::refreshRows() {
     for (const core::MaterialAsset* material : projects) {
         if (!material) continue;
         rows_.push_back(Row{material->id, material->name, project_tag, false, 0, 0, 0, 0});
+    }
+    for (const core::MaterialAsset* material : instances) {
+        if (!material) continue;
+        instance_rows_.push_back(Row{material->id, material->name, instance_tag, false, 0, 0, 0, 0});
     }
     for (auto it = thumbnails_.begin(); it != thumbnails_.end();) {
         if (!ctx_.materials.materials_.find(it->first)) {
@@ -460,11 +471,6 @@ void MaterialBrowserPanel::drawMaterialsTab(core::Ui& ui, int cx, int cy, int cw
     cy += 30;
 
     const core::MouseState& mouse = ctx_.input.mouse;
-    if (ctx_.materials.materials_.revision() != seen_revision_) {
-        seen_revision_ = ctx_.materials.materials_.revision();
-        refreshRows();
-    }
-    if (rows_.empty()) refreshRows();
     if (!menu_material_id_.empty() && !ctx_.materials.materials_.find(menu_material_id_)) menu_material_id_.clear();
 
     const int view_h = std::max(20, bottom - cy);
@@ -504,7 +510,7 @@ void MaterialBrowserPanel::drawMaterialsTab(core::Ui& ui, int cx, int cy, int cw
     if (!menu_material_id_.empty()) {
         const bool builtin = ctx_.materials.materials_.isBuiltin(menu_material_id_);
         const int menu_w = 170;
-        const int items = builtin ? 1 : 2;
+        const int items = builtin ? 2 : 3;
         const int menu_h = items * 28 + 8;
         const int mx = std::clamp(menu_x_, cx, std::max(cx, cx + cw - menu_w));
         const int my = std::clamp(menu_y_, cy, std::max(cy, bottom - menu_h));
@@ -526,8 +532,86 @@ void MaterialBrowserPanel::drawMaterialsTab(core::Ui& ui, int cx, int cy, int cw
             if (!created.empty()) ctx_.workbenches.openMaterialEditor(created);
         }
         item_y += 28;
+        if (ui.button(kIdCreateInstance, mx + 4, item_y, menu_w - 8, 24,
+                      pick("创建材质实例", "Create Material Instance"), false)) {
+            const std::string source = menu_material_id_;
+            menu_material_id_.clear();
+            const std::string created = ctx_.materials.createMaterialInstance(source);
+            if (!created.empty()) {
+                active_tab_ = 1;
+                instance_scroll_ = 0.0f;
+            }
+        }
+        item_y += 28;
         if (!builtin &&
             ui.button(kIdDelete, mx + 4, item_y, menu_w - 8, 24, pick("删除材质", "Delete Material"), false)) {
+            const std::string target = menu_material_id_;
+            menu_material_id_.clear();
+            ctx_.materials.deleteProjectMaterial(target);
+        }
+        const bool inside_menu = mouse.x >= mx && mouse.x < mx + menu_w && mouse.y >= my && mouse.y < my + menu_h;
+        if (mouse.left_pressed && !inside_menu) menu_material_id_.clear();
+    }
+}
+
+void MaterialBrowserPanel::drawInstancesTab(core::Ui& ui, int cx, int cy, int cw, int bottom) {
+    const core::MouseState& mouse = ctx_.input.mouse;
+    if (!menu_material_id_.empty() && !ctx_.materials.materials_.find(menu_material_id_)) menu_material_id_.clear();
+
+    const int view_h = std::max(20, bottom - cy);
+    const int row_h = 26;
+    const int row_gap = 3;
+    const int row_step = row_h + row_gap;
+    const int total = static_cast<int>(instance_rows_.size());
+    if (total == 0) {
+        ui.text(cx, cy + 4,
+                pick("暂无材质实例。在“材质”页签右键材质并选择“创建材质实例”。",
+                     "No material instances yet. Right-click a material in the Materials tab and choose Create Material Instance."),
+                theme::palette().text_faint, 11, false, cw);
+        return;
+    }
+    instance_scroll_ = core::UiScroll::update(ctx_.input, cx, cy, cw, view_h, instance_scroll_,
+                                              static_cast<float>(total * row_step), static_cast<float>(view_h),
+                                              static_cast<float>(row_step));
+    int thumbnail_budget = 1;
+    for (int i = 0; i < total; ++i) {
+        Row& row = instance_rows_[static_cast<size_t>(i)];
+        const int ry = cy + i * row_step - static_cast<int>(instance_scroll_);
+        row.x = cx;
+        row.y = ry;
+        row.w = cw;
+        row.h = row_h;
+        if (ry + row_h <= cy || ry >= bottom) continue;
+        const bool active = ctx_.workbenches.editingMaterialId() == row.id;
+        const ThumbnailCache* thumbnail = prepareThumbnail(row.id, &thumbnail_budget);
+        if (drawTaggedRow(ui, kRowIdBase + 1000 + i, cx, ry, cw, row_h, row.label, row.tag, true, active, true,
+                          thumbnail) &&
+            menu_material_id_.empty()) {
+            ctx_.workbenches.openMaterialEditor(row.id);
+        }
+        if (mouse.right_pressed && mouse.x >= cx && mouse.y >= ry && mouse.x < cx + cw && mouse.y < ry + row_h) {
+            menu_material_id_ = row.id;
+            menu_x_ = mouse.x;
+            menu_y_ = mouse.y;
+        }
+    }
+    core::UiScroll::drawBar(ui, cx + cw - 4, cy, 4, view_h, instance_scroll_,
+                            static_cast<float>(total * row_step), static_cast<float>(view_h));
+
+    if (!menu_material_id_.empty() && ctx_.materials.materials_.isInstance(menu_material_id_)) {
+        const int menu_w = 170;
+        const int menu_h = 28 + 8;
+        const int mx = std::clamp(menu_x_, cx, std::max(cx, cx + cw - menu_w));
+        const int my = std::clamp(menu_y_, cy, std::max(cy, bottom - menu_h));
+        menu_rect_x_ = mx;
+        menu_rect_y_ = my;
+        menu_rect_w_ = menu_w;
+        menu_rect_h_ = menu_h;
+        ui.fill(mx, my, menu_w, menu_h, theme::palette().panel_bg_soft);
+        ui.stroke(mx, my, menu_w, menu_h, theme::palette().panel_border);
+        ui.blockRect(mx, my, menu_w, menu_h);
+        if (ui.button(kIdDeleteInstance, mx + 4, my + 4, menu_w - 8, 24,
+                      pick("删除实例", "Delete Instance"), false)) {
             const std::string target = menu_material_id_;
             menu_material_id_.clear();
             ctx_.materials.deleteProjectMaterial(target);
@@ -670,15 +754,28 @@ void MaterialBrowserPanel::drawSelf(core::Ui& ui) {
     ui.header(cx, cy, cw, pick("材质浏览器", "Material Browser"));
     cy += 22;
 
+    if (ctx_.materials.materials_.revision() != seen_revision_) {
+        seen_revision_ = ctx_.materials.materials_.revision();
+        refreshRows();
+    }
+    if (rows_.empty() && instance_rows_.empty()) refreshRows();
+
     const int tab_gap = 4;
-    const int tab_w = (cw - tab_gap) / 2;
-    if (ui.button(kIdTabMaterials, cx, cy, tab_w, 24, pick("材质", "Materials"), active_tab_ == 0)) {
+    const int tab_w = (cw - tab_gap * 2) / 3;
+    const int tab_x0 = cx;
+    const int tab_x1 = cx + tab_w + tab_gap;
+    const int tab_x2 = cx + (tab_w + tab_gap) * 2;
+    if (ui.button(kIdTabMaterials, tab_x0, cy, tab_w, 24, pick("材质", "Materials"), active_tab_ == 0)) {
         active_tab_ = 0;
         menu_material_id_.clear();
     }
-    if (ui.button(kIdTabNodes, cx + tab_w + tab_gap, cy, cw - tab_w - tab_gap, 24,
-                  pick("自定义材质节点", "Custom Nodes"), active_tab_ == 1)) {
+    if (ui.button(kIdTabInstances, tab_x1, cy, tab_w, 24, pick("材质实例", "Instances"), active_tab_ == 1)) {
         active_tab_ = 1;
+        menu_material_id_.clear();
+    }
+    if (ui.button(kIdTabNodes, tab_x2, cy, cw - (tab_w + tab_gap) * 2, 24,
+                  pick("自定义节点", "Custom Nodes"), active_tab_ == 2)) {
+        active_tab_ = 2;
         menu_material_id_.clear();
     }
     cy += 30;
@@ -686,6 +783,8 @@ void MaterialBrowserPanel::drawSelf(core::Ui& ui) {
     const int bottom = ctx_.layout.left_panel_.y + ctx_.layout.left_panel_.h - 8;
     if (active_tab_ == 0) {
         drawMaterialsTab(ui, cx, cy, cw, bottom);
+    } else if (active_tab_ == 1) {
+        drawInstancesTab(ui, cx, cy, cw, bottom);
     } else {
         drawCustomNodesTab(ui, cx, cy, cw, bottom);
     }

@@ -22,6 +22,8 @@ public:
     void reloadMaterials();
     void createProjectMaterial();
     std::string duplicateMaterialToProject(const std::string& source_id);
+    // 基于基础材质创建材质实例并保存到项目材质实例目录，返回实例 id（失败为空）。
+    std::string createMaterialInstance(const std::string& source_material_id);
     void deleteProjectMaterial(const std::string& material_id);
     void renameMaterialReferences(const std::string& old_id, const std::string& new_id);
 

@@ -872,6 +872,66 @@ void checkMaterials() {
     loaded.loadProject(temp_dir.u8string());
     require(loaded.find("project:TestMat") != nullptr, "material test: load failed");
 
+    MaterialAsset instance = *loaded.find("project:TestMat");
+    instance.name = "TestInst";
+    instance.id = "instance:TestInst";
+    instance.is_instance = true;
+    instance.base_material_id = "project:TestMat";
+    instance.instance_overrides.clear();
+    instance.instance_overrides.push_back(MaterialParamOverride{"tint", Vec4(0.1f, 0.2f, 1.0f, 1.0f)});
+    require(library.saveProjectMaterial(instance, temp_dir.u8string()) == 0, "material test: instance save failed");
+    MaterialLibrary loaded_instances;
+    loaded_instances.loadProject(temp_dir.u8string());
+    const MaterialAsset* loaded_instance = loaded_instances.find("instance:TestInst");
+    require(loaded_instance != nullptr && loaded_instance->is_instance &&
+                loaded_instance->base_material_id == "project:TestMat",
+            "material test: instance load failed");
+    require(loaded_instances.instanceMaterials().size() == 1, "material test: instance list missing");
+    if (loaded_instance) {
+        const auto instance_params = enumerateMaterialParams(*loaded_instance);
+        const auto it = std::find_if(instance_params.begin(), instance_params.end(), [](const MaterialParamInfo& info) {
+            return info.name == "tint";
+        });
+        require(it != instance_params.end() && std::fabs(it->default_value.x - 0.1f) < 1e-5f &&
+                    std::fabs(it->default_value.z - 1.0f) < 1e-5f,
+                "material test: instance override not resolved");
+    }
+    const MaterialAsset* loaded_base = loaded_instances.find("project:TestMat");
+    const auto base_params = loaded_base ? enumerateMaterialParams(*loaded_base) : std::vector<MaterialParamInfo>{};
+    const auto base_tint = std::find_if(base_params.begin(), base_params.end(), [](const MaterialParamInfo& info) {
+        return info.name == "tint";
+    });
+    require(base_tint != base_params.end() && std::fabs(base_tint->default_value.x - 0.9f) < 1e-5f,
+            "material test: instance override leaked into base material");
+    // 修改基础材质时，实例保留自身覆盖值并重新解析基础图。
+    if (loaded_base) {
+        MaterialAsset base_updated = *loaded_base;
+        if (MaterialNode* tint_node = findMaterialNode(base_updated, 1)) {
+            tint_node->value = Vec4(0.2f, 0.8f, 0.2f, 1.0f);
+        }
+        require(loaded_instances.saveProjectMaterial(base_updated, temp_dir.u8string()) == 0,
+                "material test: base update failed");
+        const MaterialAsset* refreshed = loaded_instances.find("instance:TestInst");
+        require(refreshed != nullptr && std::fabs(enumerateMaterialParams(*refreshed).front().default_value.x - 0.1f) < 1e-5f,
+                "material test: instance override lost after base update");
+    }
+    require(loaded_instances.renameProjectInstance("TestInst", "TestInstRenamed", temp_dir.u8string()) == 0,
+            "material test: instance rename failed");
+    require(loaded_instances.find("instance:TestInst") == nullptr &&
+                loaded_instances.find("instance:TestInstRenamed") != nullptr,
+            "material test: renamed instance id not updated");
+    MaterialLibrary reload_renamed;
+    reload_renamed.loadProject(temp_dir.u8string());
+    const MaterialAsset* renamed = reload_renamed.find("instance:TestInstRenamed");
+    require(renamed != nullptr && renamed->is_instance && renamed->base_material_id == "project:TestMat" &&
+                reload_renamed.find("instance:TestInst") == nullptr,
+            "material test: renamed instance reload failed");
+    if (renamed) {
+        const auto renamed_params = enumerateMaterialParams(*renamed);
+        require(!renamed_params.empty() && std::fabs(renamed_params.front().default_value.x - 0.1f) < 1e-5f,
+                "material test: renamed instance overrides lost");
+    }
+
     World world;
     require(world.init(32, 32, 4.0f) == 0, "material test: world init");
     world.terrain().reset(0.0f);

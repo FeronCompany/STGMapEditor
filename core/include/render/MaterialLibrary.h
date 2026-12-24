@@ -23,16 +23,24 @@ public:
     int deleteProjectMaterial(const std::string& name, const std::string& resource_dir);
     int renameProjectMaterial(const std::string& old_name, const std::string& new_name,
                               const std::string& resource_dir);
+    int renameProjectInstance(const std::string& old_name, const std::string& new_name,
+                              const std::string& resource_dir);
+    // 项目材质重命名后同步更新基于它创建的材质实例引用。
+    void updateInstanceBaseIds(const std::string& old_id, const std::string& new_id,
+                               const std::string& resource_dir);
 
     const MaterialAsset* find(const std::string& id) const;
     const MaterialAsset* findBuiltin(const std::string& key) const;
     const MaterialAsset* findProject(const std::string& name) const;
+    const MaterialAsset* findInstance(const std::string& name) const;
     MaterialAsset* findMutable(const std::string& id);
     std::vector<const MaterialAsset*> builtinMaterials() const;
     std::vector<const MaterialAsset*> projectMaterials() const;
+    std::vector<const MaterialAsset*> instanceMaterials() const;
     std::vector<std::string> projectMaterialNames() const;
 
     bool isBuiltin(const std::string& id) const;
+    bool isInstance(const std::string& id) const;
     bool isReadOnly(const std::string& id) const;
     // 材质内容编辑后调用，通知依赖方（渲染缓存/浏览器）刷新。
     void touch() { ++revision_; }
@@ -43,6 +51,7 @@ public:
 private:
     std::vector<MaterialAsset> builtins_;
     std::vector<MaterialAsset> project_;
+    std::vector<MaterialAsset> instances_;
     std::string resource_dir_;
     unsigned long long revision_ = 1;
 };

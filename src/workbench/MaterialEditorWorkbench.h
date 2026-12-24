@@ -74,10 +74,14 @@ private:
     void clearNodeSelection();
     bool isNodeSelected(int node_id) const;
     void pruneNodeSelection();
+    // 材质实例仅允许编辑开放参数，节点图与渲染状态等保持只读。
+    bool canEditGraph() const { return !read_only_ && !is_instance_; }
+    void recordInstanceOverride(const std::string& name, const core::Vec4& value);
 
     std::string material_id_;
     core::MaterialAsset material_;
     bool read_only_ = false;
+    bool is_instance_ = false;
     bool dirty_ = false;
     std::string compile_error_;
     std::string status_text_;
