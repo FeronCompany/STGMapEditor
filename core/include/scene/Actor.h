@@ -52,7 +52,10 @@ public:
 
     Vec3& rotation() { return rotation_; }
     const Vec3& rotation() const { return rotation_; }
-    void setRotation(const Vec3& rotation) { rotation_ = rotation; }
+    void setRotation(const Vec3& rotation);
+    // 角度制欧拉角（双精度）：编辑器读写与整数角度保持精确，内部弧度值由其派生。
+    const Vec3d& rotationDegrees() const;
+    void setRotationDegrees(const Vec3d& degrees);
 
     Vec3& scale() { return scale_; }
     const Vec3& scale() const { return scale_; }
@@ -118,6 +121,8 @@ private:
     Vec3 position_ = Vec3(0.0f);
     Vec3 rotation_ = Vec3(0.0f);
     Vec3 scale_ = Vec3(1.0f);
+    mutable Vec3d rotation_deg_ = Vec3d(0.0, 0.0, 0.0);
+    mutable Vec3 rotation_deg_synced_rad_ = Vec3(0.0f);
     Vec3 color_ = Vec3(0.85f, 0.85f, 0.88f);
     ActorPhysics physics_;
     std::vector<std::shared_ptr<Component>> components_;

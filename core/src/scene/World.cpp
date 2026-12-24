@@ -484,7 +484,7 @@ Aabb actorColliderBounds(const Actor& actor, const Vec3& position) {
     box.min = Vec3(1e30f);
     box.max = Vec3(-1e30f);
     bool found = false;
-    const Mat4 rot = Mat4::rotationEuler(actor.rotation());
+    const Mat4 rot = Mat4::rotationEulerDegrees(actor.rotationDegrees());
     const ColliderComponent* root_collider = dynamic_cast<const ColliderComponent*>(actor.rootComponent());
     for (const std::shared_ptr<Component>& component : actor.components()) {
         const ColliderComponent* collider = component ? dynamic_cast<const ColliderComponent*>(component.get()) : nullptr;

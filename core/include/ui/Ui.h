@@ -111,8 +111,10 @@ public:
     void setColorPickerRandomLabel(const char* label) { color_picker_random_label_ = label ? label : "Random color"; }
     // 可折叠区域的标题栏；expanded 表示展开状态，点击返回 true。
     bool collapseHeader(int id, int x, int y, int w, const char* label, bool expanded);
-    // 数值输入框；value 为编辑值，范围 [lo, hi]，suffix 为显示后缀。
-    bool numberField(int id, int x, int y, int w, float* value, float lo, float hi, const char* suffix = "");
+    // 数值输入框；value 为编辑值，范围 [lo, hi]，suffix 为显示后缀；
+    // border 的 alpha 非 0 时用作输入框边框颜色（变换输入框按轴色高亮）。
+    bool numberField(int id, int x, int y, int w, float* value, float lo, float hi, const char* suffix = "",
+                     Rgba border = Rgba{0, 0, 0, 0});
     // 文本输入框；out_text 为编辑文本。
     bool textField(int id, int x, int y, int w, int h, std::string* out_text);
     bool isEditingText() const { return edit_id_ != 0 || text_id_ != 0 || palette_edit_channel_ >= 0; }
@@ -127,16 +129,22 @@ public:
         open_id_ = 0;
         popup_kind_ = PopupKind::None;
         palette_edit_channel_ = -1;
+        palette_edit_selection_anchor_ = -1;
+        palette_edit_dragging_ = false;
         menu_submenus_ = nullptr;
         menu_sub_open_ = -1;
         menu_sub_pending_ = -1;
     }
     void cancelEditing() {
         edit_id_ = 0;
+        edit_selection_anchor_ = -1;
+        edit_dragging_ = false;
         text_id_ = 0;
         text_edit_selection_anchor_ = -1;
         text_dragging_ = false;
         palette_edit_channel_ = -1;
+        palette_edit_selection_anchor_ = -1;
+        palette_edit_dragging_ = false;
     }
 
     void setCursorHand(bool hand) { cursor_hand_ = hand; }
@@ -225,6 +233,8 @@ private:
     char palette_edit_text_[8] = {};
     int palette_edit_len_ = 0;
     int palette_edit_cursor_ = 0;
+    int palette_edit_selection_anchor_ = -1;
+    bool palette_edit_dragging_ = false;
     bool palette_edit_fresh_ = false;
     bool popup_just_opened_ = false;
 
@@ -238,11 +248,15 @@ private:
     char edit_text_[32] = {};
     int edit_len_ = 0;
     int edit_cursor_ = 0;  // 光标位置（0..edit_len_），点击后默认放在最右侧
+    int edit_selection_anchor_ = -1;
+    bool edit_dragging_ = false;
     bool edit_fresh_ = false;  // 刚点开：第一次输入直接覆盖原值，省得手动清空
     int pending_focus_id_ = 0;  // 点击另一个数值框时延迟到帧尾切换，先让旧框提交本帧值
     char pending_text_[32] = {};
     int pending_len_ = 0;
     int pending_cursor_ = 0;
+    int pending_anchor_ = -1;
+    bool pending_dragging_ = false;
     bool pending_fresh_ = false;
     int text_id_ = 0;
     char text_edit_[512] = {};

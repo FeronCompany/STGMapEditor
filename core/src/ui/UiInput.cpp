@@ -1,6 +1,7 @@
 #include "ui/Ui.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -8,6 +9,25 @@
 
 namespace cec {
 namespace core {
+
+namespace detail_uiinput {
+
+// 数值显示格式化：接近整数的值按整数输出，避免浮点误差把 90 显示成 89.99 或 90.000001。
+inline void formatNumberValue(float value, char* out, size_t out_size) {
+    if (!out || out_size == 0) return;
+    const double d = static_cast<double>(value);
+    const double nearest = std::round(d);
+    if (std::fabs(d - nearest) < 5e-4) {
+        const long long integer = static_cast<long long>(nearest);
+        std::snprintf(out, out_size, "%lld", integer == 0 ? 0 : integer);
+        return;
+    }
+    const double rounded = std::round(d * 100.0) / 100.0;
+    std::snprintf(out, out_size, "%.2f", rounded);
+}
+
+}  // namespace detail_uiinput
+using namespace detail_uiinput;
 
 int Ui::caretIndexForX(const char* text, int len, int origin_x, int click_x, int font_size) {
     if (!text || len <= 0) return 0;
@@ -31,7 +51,8 @@ int Ui::caretIndexForX(const char* text, int len, int origin_x, int click_x, int
     return best_index;
 }
 
-bool Ui::numberField(int id, int x, int y, int w, float* value, float lo, float hi, const char* suffix) {
+bool Ui::numberField(int id, int x, int y, int w, float* value, float lo, float hi, const char* suffix,
+                     Rgba border) {
     const bool inside = mouse_.x >= x && mouse_.y >= y && mouse_.x < x + w && mouse_.y < y + 18;
     blockRect(x, y, w, 18);
 
@@ -46,6 +67,27 @@ bool Ui::numberField(int id, int x, int y, int w, float* value, float lo, float 
             }
         }
         edit_id_ = 0;
+        edit_selection_anchor_ = -1;
+        edit_dragging_ = false;
+    };
+    auto selectionStart = [&]() {
+        return edit_selection_anchor_ >= 0 ? std::min(edit_selection_anchor_, edit_cursor_) : edit_cursor_;
+    };
+    auto selectionEnd = [&]() {
+        return edit_selection_anchor_ >= 0 ? std::max(edit_selection_anchor_, edit_cursor_) : edit_cursor_;
+    };
+    auto hasSelection = [&]() { return edit_selection_anchor_ >= 0 && edit_selection_anchor_ != edit_cursor_; };
+    auto eraseSelection = [&]() {
+        if (!hasSelection()) return false;
+        const int start = std::clamp(selectionStart(), 0, edit_len_);
+        const int end = std::clamp(selectionEnd(), 0, edit_len_);
+        if (end <= start) return false;
+        std::memmove(&edit_text_[start], &edit_text_[end], static_cast<size_t>(edit_len_ - end) + 1);
+        edit_len_ -= end - start;
+        edit_cursor_ = start;
+        edit_selection_anchor_ = start;
+        edit_dragging_ = false;
+        return true;
     };
     // 数值框文字右对齐（含后缀），按点击位置计算可编辑文本中的字符边界索引。
     auto cursorForNumber = [&](const char* editable, int editable_len) {
@@ -58,19 +100,25 @@ bool Ui::numberField(int id, int x, int y, int w, float* value, float lo, float 
     if (inside && press_) {
         if (edit_id_ == id) {
             edit_cursor_ = cursorForNumber(edit_text_, edit_len_);
+            edit_selection_anchor_ = edit_cursor_;
+            edit_dragging_ = true;
             // 已聚焦时再次点击只移动光标，不重新进入覆盖输入状态。
             edit_fresh_ = false;
         } else if (edit_id_ == 0) {
             edit_id_ = id;
-            std::snprintf(edit_text_, sizeof(edit_text_), "%.2f", static_cast<double>(*value));
+            formatNumberValue(*value, edit_text_, sizeof(edit_text_));
             edit_len_ = static_cast<int>(std::strlen(edit_text_));
             edit_cursor_ = cursorForNumber(edit_text_, edit_len_);
+            edit_selection_anchor_ = edit_cursor_;
+            edit_dragging_ = true;
             edit_fresh_ = (edit_cursor_ == edit_len_);
         } else {
             pending_focus_id_ = id;
-            std::snprintf(pending_text_, sizeof(pending_text_), "%.2f", static_cast<double>(*value));
+            formatNumberValue(*value, pending_text_, sizeof(pending_text_));
             pending_len_ = static_cast<int>(std::strlen(pending_text_));
             pending_cursor_ = cursorForNumber(pending_text_, pending_len_);
+            pending_anchor_ = pending_cursor_;
+            pending_dragging_ = true;
             pending_fresh_ = (pending_cursor_ == pending_len_);
         }
     } else if (press_ && edit_id_ == id && !inside) {
@@ -80,6 +128,33 @@ bool Ui::numberField(int id, int x, int y, int w, float* value, float lo, float 
     if (edit_id_ == id) {
         if (edit_cursor_ > edit_len_) edit_cursor_ = edit_len_;
         if (edit_cursor_ < 0) edit_cursor_ = 0;
+        if (edit_selection_anchor_ > edit_len_) edit_selection_anchor_ = edit_len_;
+        if (edit_selection_anchor_ < -1) edit_selection_anchor_ = -1;
+        if (edit_selection_anchor_ < 0) edit_selection_anchor_ = edit_cursor_;
+
+        // 鼠标按住拖动扩大选区；松开后保留选区供复制或替换。
+        if (edit_dragging_ && mouse_down_) {
+            const int next_cursor = cursorForNumber(edit_text_, edit_len_);
+            if (next_cursor != edit_cursor_) {
+                edit_cursor_ = next_cursor;
+                edit_fresh_ = false;
+            }
+        } else if (!mouse_down_) {
+            edit_dragging_ = false;
+        }
+        if (inside && mouse_.double_click) {
+            edit_selection_anchor_ = 0;
+            edit_cursor_ = edit_len_;
+            edit_dragging_ = false;
+            edit_fresh_ = false;
+        }
+        if (key_select_all_) {
+            edit_selection_anchor_ = 0;
+            edit_cursor_ = edit_len_;
+            edit_dragging_ = false;
+            edit_fresh_ = false;
+        }
+
         for (int i = 0; i < typed_count_; ++i) {
             char c = typed_[i];
             bool ok = (c >= '0' && c <= '9') || c == '.' || c == '-';
@@ -88,8 +163,10 @@ bool Ui::numberField(int id, int x, int y, int w, float* value, float lo, float 
                 edit_text_[0] = 0;
                 edit_len_ = 0;
                 edit_cursor_ = 0;
+                edit_selection_anchor_ = 0;
                 edit_fresh_ = false;
             }
+            if (hasSelection()) eraseSelection();
             if (c == '-' && edit_cursor_ != 0) continue;
             if (c == '.' && std::strchr(edit_text_, '.') != nullptr) continue;
             if (edit_len_ < static_cast<int>(sizeof(edit_text_)) - 1) {
@@ -98,53 +175,125 @@ bool Ui::numberField(int id, int x, int y, int w, float* value, float lo, float 
                 edit_text_[edit_cursor_] = c;
                 ++edit_len_;
                 ++edit_cursor_;
+                edit_selection_anchor_ = edit_cursor_;
             }
         }
-        if (key_left_ && edit_cursor_ > 0) {
-            --edit_cursor_;
+        if (key_left_) {
+            edit_cursor_ = hasSelection() ? selectionStart() : std::max(0, edit_cursor_ - 1);
+            edit_selection_anchor_ = edit_cursor_;
+            edit_dragging_ = false;
             edit_fresh_ = false;
         }
-        if (key_right_ && edit_cursor_ < edit_len_) {
-            ++edit_cursor_;
+        if (key_right_) {
+            edit_cursor_ = hasSelection() ? selectionEnd() : std::min(edit_len_, edit_cursor_ + 1);
+            edit_selection_anchor_ = edit_cursor_;
+            edit_dragging_ = false;
             edit_fresh_ = false;
         }
         if (key_home_) {
             edit_cursor_ = 0;
+            edit_selection_anchor_ = 0;
+            edit_dragging_ = false;
             edit_fresh_ = false;
         }
         if (key_end_) {
             edit_cursor_ = edit_len_;
+            edit_selection_anchor_ = edit_cursor_;
+            edit_dragging_ = false;
             edit_fresh_ = false;
         }
-        if (key_backspace_ && edit_cursor_ > 0) {
-            std::memmove(&edit_text_[edit_cursor_ - 1], &edit_text_[edit_cursor_],
-                         static_cast<size_t>(edit_len_ - edit_cursor_) + 1);
-            --edit_cursor_;
-            --edit_len_;
+        if (key_backspace_) {
+            if (!eraseSelection() && edit_cursor_ > 0) {
+                std::memmove(&edit_text_[edit_cursor_ - 1], &edit_text_[edit_cursor_],
+                             static_cast<size_t>(edit_len_ - edit_cursor_) + 1);
+                --edit_cursor_;
+                --edit_len_;
+                edit_selection_anchor_ = edit_cursor_;
+            }
             edit_fresh_ = false;
         }
-        if (key_delete_ && edit_cursor_ < edit_len_) {
-            std::memmove(&edit_text_[edit_cursor_], &edit_text_[edit_cursor_ + 1],
-                         static_cast<size_t>(edit_len_ - edit_cursor_));
-            --edit_len_;
+        if (key_delete_) {
+            if (!eraseSelection() && edit_cursor_ < edit_len_) {
+                std::memmove(&edit_text_[edit_cursor_], &edit_text_[edit_cursor_ + 1],
+                             static_cast<size_t>(edit_len_ - edit_cursor_));
+                --edit_len_;
+                edit_selection_anchor_ = edit_cursor_;
+            }
             edit_fresh_ = false;
+        }
+        if (key_copy_) {
+            if (hasSelection()) {
+                (void)setClipboardTextUtf8(std::string(edit_text_ + selectionStart(),
+                                                       static_cast<size_t>(selectionEnd() - selectionStart())));
+            } else {
+                (void)setClipboardTextUtf8(std::string(edit_text_, static_cast<size_t>(edit_len_)));
+            }
+        }
+        if (key_paste_) {
+            std::string clipboard;
+            if (getClipboardTextUtf8(&clipboard) && !clipboard.empty()) {
+                if (hasSelection()) eraseSelection();
+                if (edit_fresh_) {
+                    edit_text_[0] = 0;
+                    edit_len_ = 0;
+                    edit_cursor_ = 0;
+                    edit_selection_anchor_ = 0;
+                    edit_fresh_ = false;
+                }
+                for (char c : clipboard) {
+                    const bool ok = (c >= '0' && c <= '9') || c == '.' || c == '-';
+                    if (!ok) continue;
+                    if (c == '-' && edit_cursor_ != 0) continue;
+                    if (c == '.' && std::strchr(edit_text_, '.') != nullptr) continue;
+                    if (edit_len_ < static_cast<int>(sizeof(edit_text_)) - 1) {
+                        std::memmove(&edit_text_[edit_cursor_ + 1], &edit_text_[edit_cursor_],
+                                     static_cast<size_t>(edit_len_ - edit_cursor_) + 1);
+                        edit_text_[edit_cursor_++] = c;
+                        ++edit_len_;
+                        edit_selection_anchor_ = edit_cursor_;
+                    }
+                }
+            }
         }
         if (key_return_) commit();
-        if (key_escape_) edit_id_ = 0;
+        if (key_escape_) {
+            edit_id_ = 0;
+            edit_selection_anchor_ = -1;
+            edit_dragging_ = false;
+        }
     }
 
     const bool focused = (edit_id_ == id);
     fill(x, y, w, 18, focused ? style().input_bg_focus : style().input_bg);
-    stroke(x, y, w, 18, focused ? style().accent : style().button_border);
+    const Rgba border_color = border.a != 0 ? border : (focused ? style().accent : style().button_border);
+    stroke(x, y, w, 18, border_color);
 
     char buffer[48];
     if (!focused) {
-        std::snprintf(buffer, sizeof(buffer), "%.2f%s", static_cast<double>(*value), suffix ? suffix : "");
+        char number[24];
+        formatNumberValue(*value, number, sizeof(number));
+        std::snprintf(buffer, sizeof(buffer), "%s%s", number, suffix ? suffix : "");
     } else {
         std::snprintf(buffer, sizeof(buffer), "%s%s", edit_text_, suffix ? suffix : "");
     }
     int text_w = textWidth(buffer, 12);
     const int text_x = x + w - text_w - 6;
+    if (focused && hasSelection()) {
+        const int start = std::clamp(selectionStart(), 0, edit_len_);
+        const int end = std::clamp(selectionEnd(), 0, edit_len_);
+        if (end > start) {
+            char prefix[sizeof(edit_text_)];
+            std::memcpy(prefix, edit_text_, static_cast<size_t>(start));
+            prefix[start] = 0;
+            const int sel_x1 = text_x + textWidth(prefix, 12);
+            std::memcpy(prefix, edit_text_, static_cast<size_t>(end));
+            prefix[end] = 0;
+            const int sel_x2 = text_x + textWidth(prefix, 12);
+            Rgba selection_color = style().accent;
+            selection_color.a = 140;
+            fill(sel_x1, y + 2, std::max(1, sel_x2 - sel_x1), 14, selection_color);
+        }
+    }
     text(text_x, y + 1, buffer, style().text, 12);
     if (focused) {
         char prefix[32];

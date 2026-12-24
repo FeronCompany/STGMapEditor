@@ -357,6 +357,11 @@ public:
     }
     void setOnChange(std::function<void(float)> callback) { on_change_ = std::move(callback); }
     void setValue(float* value) { value_ = value; }
+    // 设置边框颜色；alpha 为 0 时恢复默认边框色。
+    void setBorderColor(Rgba border) {
+        border_color_ = border;
+        has_border_color_ = border.a != 0;
+    }
 
 protected:
     void drawSelf(Ui& ui) override;
@@ -368,6 +373,8 @@ private:
     float hi_ = 1.0f;
     std::string suffix_;
     std::function<void(float)> on_change_;
+    Rgba border_color_{0, 0, 0, 0};
+    bool has_border_color_ = false;
 };
 
 class CEC_CORE_API UiTextField : public UiControl {

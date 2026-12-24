@@ -220,7 +220,8 @@ UiNumberField::UiNumberField(float* value, float lo, float hi)
 
 void UiNumberField::drawSelf(Ui& ui) {
     if (!value_) return;
-    if (ui.numberField(widget_id_, x(), y(), width(), value_, lo_, hi_, suffix_.c_str())) {
+    const Rgba border = has_border_color_ ? border_color_ : rgba(0, 0, 0, 0);
+    if (ui.numberField(widget_id_, x(), y(), width(), value_, lo_, hi_, suffix_.c_str(), border)) {
         if (on_change_) on_change_(*value_);
     }
 }

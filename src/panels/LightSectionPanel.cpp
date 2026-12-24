@@ -14,6 +14,7 @@
 #include "editor/EditorViewState.h"
 #include "editor/SunSkyController.h"
 #include "editor/InteractionController.h"
+#include "editor/TransformGizmo.h"
 #include "app/EditorFormat.h"
 #include "panels/EditorSectionShared.h"
 #include "ui/Theme.h"
@@ -135,6 +136,7 @@ LightSectionPanel::LightSectionPanel(EditorContext& ctx) : ctx_(ctx) {
         core::UiNumberField* field = static_cast<core::UiNumberField*>(
             addChild(std::make_unique<core::UiNumberField>(&light_pos_value_[i], -2048.0f, 2048.0f)));
         light_pos_fields_[i] = field;
+        field->setBorderColor(core::toRgba(transformGizmoAxisColor(i)));
         field->setOnChange([this](float) {
             if (core::Light* light = selectedLight()) {
                 light->position = core::axisVectorToInternal(

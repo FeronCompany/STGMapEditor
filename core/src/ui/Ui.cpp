@@ -234,6 +234,8 @@ void Ui::endFrame() {
         std::memcpy(edit_text_, pending_text_, sizeof(edit_text_));
         edit_len_ = pending_len_;
         edit_cursor_ = std::clamp(pending_cursor_, 0, edit_len_);
+        edit_selection_anchor_ = std::clamp(pending_anchor_, 0, edit_len_);
+        edit_dragging_ = pending_dragging_;
         pending_focus_id_ = 0;
     }
 }

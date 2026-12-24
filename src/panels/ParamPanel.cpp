@@ -18,6 +18,7 @@
 #include "editor/ToolState.h"
 #include "editor/DockState.h"
 #include "editor/InteractionController.h"
+#include "editor/TransformGizmo.h"
 #include "app/EditorFormat.h"
 #include "panels/EditorSectionShared.h"
 #include "panels/LightSectionPanel.h"
@@ -102,6 +103,7 @@ ParamPanel::ParamPanel(EditorContext& ctx) : ctx_(ctx) {
         core::UiNumberField* field = static_cast<core::UiNumberField*>(
             addChild(std::make_unique<core::UiNumberField>(&obj_pos_value_[i], -2048.0f, 2048.0f)));
         pos_fields_[i] = field;
+        field->setBorderColor(core::toRgba(transformGizmoAxisColor(i)));
         field->setOnChange([this](float) {
             core::Actor* actor = ctx_.document.world_.findActor(ctx_.selection.selected_object_id_);
             if (!actor) return;
@@ -115,12 +117,12 @@ ParamPanel::ParamPanel(EditorContext& ctx) : ctx_(ctx) {
         core::UiNumberField* field = static_cast<core::UiNumberField*>(
             addChild(std::make_unique<core::UiNumberField>(&rot_deg_[i], -720.0f, 720.0f)));
         rot_fields_[i] = field;
+        field->setBorderColor(core::toRgba(transformGizmoAxisColor(i)));
         field->setOnChange([this](float) {
             core::Actor* actor = ctx_.document.world_.findActor(ctx_.selection.selected_object_id_);
             if (!actor) return;
-            const core::Vec3 user_rot(rot_deg_[0] * core::kDegToRad, rot_deg_[1] * core::kDegToRad,
-                                      rot_deg_[2] * core::kDegToRad);
-            actor->setRotation(core::axisRotationToInternal(ctx_.document.axisMode(), user_rot));
+            const core::Vec3d user_deg(rot_deg_[0], rot_deg_[1], rot_deg_[2]);
+            actor->setRotationDegrees(core::axisRotationToInternalDegrees(ctx_.document.axisMode(), user_deg));
         });
     }
 
@@ -129,6 +131,7 @@ ParamPanel::ParamPanel(EditorContext& ctx) : ctx_(ctx) {
         core::UiNumberField* field = static_cast<core::UiNumberField*>(
             addChild(std::make_unique<core::UiNumberField>(&obj_scale_value_[i], 0.05f, 200.0f)));
         scale_fields_[i] = field;
+        field->setBorderColor(core::toRgba(transformGizmoAxisColor(i)));
         field->setOnChange([this](float) {
             core::Actor* actor = ctx_.document.world_.findActor(ctx_.selection.selected_object_id_);
             if (!actor) return;
@@ -586,7 +589,8 @@ void ParamPanel::drawComponentTree(core::Ui& ui, core::Actor* actor, int cx, int
                 float values[3] = {value.x, value.y, value.z};
                 bool changed = false;
                 for (int i = 0; i < 3; ++i) {
-                    if (ui.numberField(id_base + id_offset + i, field_x + i * (fw3 + 4), cy, fw3, &values[i], lo, hi)) {
+                    if (ui.numberField(id_base + id_offset + i, field_x + i * (fw3 + 4), cy, fw3, &values[i], lo, hi,
+                                       "", core::toRgba(transformGizmoAxisColor(i)))) {
                         changed = true;
                     }
                 }
@@ -609,20 +613,18 @@ void ParamPanel::drawComponentTree(core::Ui& ui, core::Actor* actor, int cx, int
                  default_comp != nullptr, -1000.0f, 1000.0f, nullptr,
                  [&](const core::Vec3& value) { comp->setLocalOffset(value); },
                  [&, default_offset]() { comp->setLocalOffset(default_offset); });
-        const core::Vec3 rot_rad = comp->localRotation();
-        const float kRadToDeg = 57.29577951308232f;
-        const float kDegToRad = 0.017453292519943295f;
-        const core::Vec3 default_rot_rad = default_comp ? default_comp->localRotation() : core::Vec3();
-        const core::Vec3 default_rot_deg(default_rot_rad.x * kRadToDeg, default_rot_rad.y * kRadToDeg,
-                                         default_rot_rad.z * kRadToDeg);
+        const core::Vec3d rot_deg = comp->localRotationDegrees();
+        const core::Vec3d default_rot_deg = default_comp ? default_comp->localRotationDegrees() : core::Vec3d();
         vec3_row(kCompRotation, kCompRevertRotation, pick("局部旋转", "Rotation"),
-                 core::Vec3(rot_rad.x * kRadToDeg, rot_rad.y * kRadToDeg, rot_rad.z * kRadToDeg), default_rot_deg,
-                 default_comp != nullptr, -360.0f, 360.0f,
-                 [kDegToRad](const core::Vec3& degrees) {
-                     return core::Vec3(degrees.x * kDegToRad, degrees.y * kDegToRad, degrees.z * kDegToRad);
+                 core::Vec3(static_cast<float>(rot_deg.x), static_cast<float>(rot_deg.y),
+                            static_cast<float>(rot_deg.z)),
+                 core::Vec3(static_cast<float>(default_rot_deg.x), static_cast<float>(default_rot_deg.y),
+                            static_cast<float>(default_rot_deg.z)),
+                 default_comp != nullptr, -360.0f, 360.0f, nullptr,
+                 [&](const core::Vec3& value) {
+                     comp->setLocalRotationDegrees(core::Vec3d(value.x, value.y, value.z));
                  },
-                 [&](const core::Vec3& value) { comp->setLocalRotation(value); },
-                 [&, default_rot_rad]() { comp->setLocalRotation(default_rot_rad); });
+                 [&, default_rot_deg]() { comp->setLocalRotationDegrees(default_rot_deg); });
         const core::Vec3 default_scale = default_comp ? default_comp->localScale() : core::Vec3(1.0f);
         vec3_row(kCompScale, kCompRevertScale, pick("局部缩放", "Scale"), comp->localScale(), default_scale,
                  default_comp != nullptr, 0.01f, 100.0f, nullptr,
@@ -985,10 +987,10 @@ void ParamPanel::drawSelf(core::Ui& ui) {
     header_rotation_->setText(tr(Str::HeaderRotation));
     cy += 16;
     {
-        const core::Vec3 rotation = core::axisRotationFromInternal(axis_mode, obj->rotation());
-        rot_deg_[0] = rotation.x * core::kRadToDeg;
-        rot_deg_[1] = rotation.y * core::kRadToDeg;
-        rot_deg_[2] = rotation.z * core::kRadToDeg;
+        const core::Vec3d rotation = core::axisRotationFromInternalDegrees(axis_mode, obj->rotationDegrees());
+        rot_deg_[0] = static_cast<float>(rotation.x);
+        rot_deg_[1] = static_cast<float>(rotation.y);
+        rot_deg_[2] = static_cast<float>(rotation.z);
         for (int i = 0; i < 3; ++i) {
             rot_fields_[i]->visible = true;
             rot_fields_[i]->setBounds(cx + i * (fw + 6), cy, fw, 18);

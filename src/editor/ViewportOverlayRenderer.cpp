@@ -171,7 +171,7 @@ void drawObjectWireBox(core::Rasterizer& rasterizer, const core::World& world, c
         corner_scale = core::Vec3(1.0f);
     }
     const core::Mat4 model = mesh_component ? mesh_component->worldTransformMatrix(obj) :
-        core::Mat4::translation(obj.position()) * core::Mat4::rotationEuler(obj.rotation()) * core::Mat4::scaling(corner_scale);
+        core::Mat4::translation(obj.position()) * core::Mat4::rotationEulerDegrees(obj.rotationDegrees()) * core::Mat4::scaling(corner_scale);
     core::Vec3 c[8];
     for (int i = 0; i < 8; ++i) {
         const core::Vec3 p(((i & 1) ? local.max.x : local.min.x), ((i & 2) ? local.max.y : local.min.y),
@@ -190,7 +190,7 @@ void drawObjectWireBox(core::Rasterizer& rasterizer, const core::World& world, c
 // 绘制 Actor 上所有碰撞体组件的局部包围盒线框（世界坐标）。
 void drawColliderWireBox(core::Rasterizer& rasterizer, const core::Actor& obj, const core::Vec3& color,
                          float alpha, int width_px) {
-    const core::Mat4 rot = core::Mat4::rotationEuler(obj.rotation());
+    const core::Mat4 rot = core::Mat4::rotationEulerDegrees(obj.rotationDegrees());
     const core::Vec3 position = obj.position();
     static const int edges[12][2] = {{0, 1}, {2, 3}, {4, 5}, {6, 7},
                                      {0, 2}, {1, 3}, {4, 6}, {5, 7},
