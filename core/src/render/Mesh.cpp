@@ -113,6 +113,29 @@ namespace MeshBuilder {
 
 namespace detail_mesh {
 constexpr float kInvSqrt3 = 0.577350269f;
+
+// 为程序化图元补充显式 UV 与切线，避免球体等曲面退化为常量 UV。
+Vertex makeTexturedVertex(const Vec3& position, const Vec3& normal, const Vec2& uv, const Vec3& tangent_hint,
+                          const Vec3& bitangent_hint) {
+    Vertex vertex(position, normal);
+    vertex.uv = uv;
+    Vec3 t = tangent_hint - normal * dot(tangent_hint, normal);
+    float t_len = length(t);
+    if (!(t_len > 1e-6f) || !std::isfinite(t_len)) {
+        const Vec3 axis = std::fabs(normal.y) > 0.75f ? Vec3(0.0f, 0.0f, 1.0f) : Vec3(0.0f, 1.0f, 0.0f);
+        t = cross(axis, normal);
+        t_len = length(t);
+    }
+    if (!(t_len > 1e-6f) || !std::isfinite(t_len)) {
+        vertex.tangent = Vec4(1.0f, 0.0f, 0.0f, 1.0f);
+        return vertex;
+    }
+    t = t / t_len;
+    const Vec3 b = bitangent_hint - normal * dot(bitangent_hint, normal);
+    const float handedness = dot(cross(normal, t), b) >= 0.0f ? 1.0f : -1.0f;
+    vertex.tangent = Vec4(t, handedness);
+    return vertex;
+}
 }
 
 Mesh cube() {
@@ -124,8 +147,14 @@ Mesh cube() {
     for (int f = 0; f < 6; ++f) {
         Vec3 a = p[faces[f][0]], b = p[faces[f][1]], c = p[faces[f][2]], d = p[faces[f][3]];
         Vec3 n = normalize(cross(b - a, c - a));
-        mesh.addTriangle(Vertex(a, n), Vertex(b, n), Vertex(c, n));
-        mesh.addTriangle(Vertex(a, n), Vertex(c, n), Vertex(d, n));
+        const Vec3 u_dir = b - a;
+        const Vec3 v_dir = d - a;
+        Vertex va = detail_mesh::makeTexturedVertex(a, n, Vec2(0.0f, 0.0f), u_dir, v_dir);
+        Vertex vb = detail_mesh::makeTexturedVertex(b, n, Vec2(1.0f, 0.0f), u_dir, v_dir);
+        Vertex vc = detail_mesh::makeTexturedVertex(c, n, Vec2(1.0f, 1.0f), u_dir, v_dir);
+        Vertex vd = detail_mesh::makeTexturedVertex(d, n, Vec2(0.0f, 1.0f), u_dir, v_dir);
+        mesh.addTriangle(va, vb, vc);
+        mesh.addTriangle(va, vc, vd);
     }
     return mesh;
 }
@@ -145,14 +174,17 @@ Mesh sphere(int segments, int rings) {
             float th0 = u0 * 2.0f * kPi;
             float th1 = u1 * 2.0f * kPi;
 
-            auto make = [](float phi, float theta) {
+            auto make = [](float phi, float theta, float u, float v) {
                 Vec3 n(std::sin(phi) * std::cos(theta), std::cos(phi), std::sin(phi) * std::sin(theta));
-                return Vertex(n * 0.5f, normalize(n));
+                const Vec3 tangent(-std::sin(theta), 0.0f, std::cos(theta));
+                const Vec3 bitangent(std::cos(phi) * std::cos(theta), -std::sin(phi),
+                                     std::cos(phi) * std::sin(theta));
+                return detail_mesh::makeTexturedVertex(n * 0.5f, normalize(n), Vec2(u, v), tangent, bitangent);
             };
-            Vertex a = make(phi0, th0);
-            Vertex b = make(phi0, th1);
-            Vertex c = make(phi1, th1);
-            Vertex d = make(phi1, th0);
+            Vertex a = make(phi0, th0, u0, v0);
+            Vertex b = make(phi0, th1, u1, v0);
+            Vertex c = make(phi1, th1, u1, v1);
+            Vertex d = make(phi1, th0, u0, v1);
 
             if (r == 0) {
                 mesh.addTriangle(a, c, d);
@@ -170,9 +202,13 @@ Mesh sphere(int segments, int rings) {
 Mesh cylinder(int segments) {
     Mesh mesh;
     if (segments < 3) segments = 3;
+    const Vec3 down(0.0f, -1.0f, 0.0f);
+    const Vec3 up(0.0f, 1.0f, 0.0f);
     for (int s = 0; s < segments; ++s) {
-        float th0 = 2.0f * kPi * static_cast<float>(s) / static_cast<float>(segments);
-        float th1 = 2.0f * kPi * static_cast<float>(s + 1) / static_cast<float>(segments);
+        float u0 = static_cast<float>(s) / static_cast<float>(segments);
+        float u1 = static_cast<float>(s + 1) / static_cast<float>(segments);
+        float th0 = 2.0f * kPi * u0;
+        float th1 = 2.0f * kPi * u1;
         Vec3 d0(std::cos(th0), 0.0f, std::sin(th0));
         Vec3 d1(std::cos(th1), 0.0f, std::sin(th1));
 
@@ -180,16 +216,24 @@ Mesh cylinder(int segments) {
         Vec3 b1 = d1 * 0.5f - Vec3(0.0f, 0.5f, 0.0f);
         Vec3 t0 = d0 * 0.5f + Vec3(0.0f, 0.5f, 0.0f);
         Vec3 t1 = d1 * 0.5f + Vec3(0.0f, 0.5f, 0.0f);
+        const Vec3 tangent0(-std::sin(th0), 0.0f, std::cos(th0));
+        const Vec3 tangent1(-std::sin(th1), 0.0f, std::cos(th1));
+        // 顶部 v=0，底部 v=1；沿 v 增大方向为 -Y。
+        Vertex vb0 = detail_mesh::makeTexturedVertex(b0, d0, Vec2(u0, 1.0f), tangent0, -up);
+        Vertex vb1 = detail_mesh::makeTexturedVertex(b1, d1, Vec2(u1, 1.0f), tangent1, -up);
+        Vertex vt0 = detail_mesh::makeTexturedVertex(t0, d0, Vec2(u0, 0.0f), tangent0, -up);
+        Vertex vt1 = detail_mesh::makeTexturedVertex(t1, d1, Vec2(u1, 0.0f), tangent1, -up);
+        mesh.addTriangle(vb0, vb1, vt1);
+        mesh.addTriangle(vb0, vt1, vt0);
 
-        mesh.addTriangle(Vertex(b0, d0), Vertex(b1, d1), Vertex(t1, d1));
-        mesh.addTriangle(Vertex(b0, d0), Vertex(t1, d1), Vertex(t0, d0));
-
-        Vec3 down(0.0f, -1.0f, 0.0f);
-        Vec3 up(0.0f, 1.0f, 0.0f);
+        auto capVertex = [](const Vec3& pos, const Vec3& normal) {
+            return detail_mesh::makeTexturedVertex(pos, normal, Vec2(0.5f + pos.x, 0.5f + pos.z),
+                                                   Vec3(1.0f, 0.0f, 0.0f), Vec3(0.0f, 0.0f, 1.0f));
+        };
         Vec3 cb(0.0f, -0.5f, 0.0f);
         Vec3 ct(0.0f, 0.5f, 0.0f);
-        mesh.addTriangle(Vertex(cb, down), Vertex(b1, down), Vertex(b0, down));
-        mesh.addTriangle(Vertex(ct, up), Vertex(t0, up), Vertex(t1, up));
+        mesh.addTriangle(capVertex(cb, down), capVertex(b1, down), capVertex(b0, down));
+        mesh.addTriangle(capVertex(ct, up), capVertex(t0, up), capVertex(t1, up));
     }
     return mesh;
 }

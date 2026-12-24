@@ -530,6 +530,108 @@ public:
     MaterialNodePropertyKind propertyKind() const override { return MaterialNodePropertyKind::Float; }
 };
 
+class UvTransformNodeClass : public MaterialNodeClass {
+public:
+    const char* typeKey() const override { return "uv_transform"; }
+    int inputCount() const override { return 4; }
+    int outputCount() const override { return 1; }
+    std::string inputLabel(int pin) const override {
+        if (pin == 0) return "UV";
+        if (pin == 1) return "Scale";
+        if (pin == 2) return "Offset X";
+        if (pin == 3) return "Offset Y";
+        return std::string();
+    }
+    void applyDefaults(MaterialNode& node) const override {
+        node.type = typeKey();
+        node.name = "uv_transform";
+        node.value = Vec4(1.0f, 0.0f, 0.0f, 0.0f);
+    }
+    bool emitHlsl(const MaterialNode& node, const MaterialNodeEmitContext& ctx, const std::string& out_var,
+                  std::string* out_code, std::string*) const override {
+        const std::string uv_fallback = "float4(" + ctx.uv_expr + ", 0.0, 1.0)";
+        const std::string coord = inputExpr(ctx, node, 0, uv_fallback.c_str());
+        const std::string scale = inputExpr(ctx, node, 1, "float4(1.0, 1.0, 1.0, 1.0)");
+        const std::string offset_x = inputExpr(ctx, node, 2, "float4(0.0, 0.0, 0.0, 0.0)");
+        const std::string offset_y = inputExpr(ctx, node, 3, "float4(0.0, 0.0, 0.0, 0.0)");
+        const std::string id = std::to_string(node.id);
+        std::ostringstream code;
+        code << "    float2 uvT" << id << " = ((" << coord << ").xy - 0.5) * (" << scale << ").x + 0.5 + float2(("
+             << offset_x << ").x, (" << offset_y << ").x);\n";
+        code << "    float4 " << out_var << " = float4(uvT" << id << ", 0.0, 1.0);\n";
+        if (out_code) *out_code = code.str();
+        return true;
+    }
+    MaterialNodePropertyKind propertyKind() const override { return MaterialNodePropertyKind::None; }
+};
+
+class WoodRingsNodeClass : public MaterialNodeClass {
+public:
+    const char* typeKey() const override { return "wood_rings"; }
+    int inputCount() const override { return 2; }
+    int outputCount() const override { return 1; }
+    std::string inputLabel(int pin) const override {
+        if (pin == 0) return "UV";
+        if (pin == 1) return "Density";
+        return std::string();
+    }
+    void applyDefaults(MaterialNode& node) const override {
+        node.type = typeKey();
+        node.name = "wood_rings";
+        node.value = Vec4(14.0f, 14.0f, 14.0f, 1.0f);
+    }
+    bool emitHlsl(const MaterialNode& node, const MaterialNodeEmitContext& ctx, const std::string& out_var,
+                  std::string* out_code, std::string*) const override {
+        const std::string uv_fallback = "float4(" + ctx.uv_expr + ", 0.0, 1.0)";
+        const std::string coord = inputExpr(ctx, node, 0, uv_fallback.c_str());
+        const float fallback_density = std::fabs(node.value.x) > 1e-4f ? node.value.x : 14.0f;
+        const std::string density_fallback =
+            vec4Text(Vec4(fallback_density, fallback_density, fallback_density, fallback_density));
+        const std::string density = inputExpr(ctx, node, 1, density_fallback.c_str());
+        const std::string id = std::to_string(node.id);
+        std::ostringstream code;
+        code << "    float2 wp" << id << " = (" << coord << ").xy;\n";
+        code << "    float wden" << id << " = max(abs((" << density << ").x), 0.01);\n";
+        code << "    float wwarp" << id << " = CecFbm3(float3(wp" << id << ".x * 1.1, wp" << id
+             << ".y * 1.7, 3.1), 3.0, 0.5);\n";
+        code << "    float wwarp2" << id << " = CecFbm3(float3(wp" << id << ".x * 3.2, wp" << id
+             << ".y * 4.5, 8.4), 2.0, 0.5);\n";
+        // 年轮中心放在木板外侧，形成沿木纹方向延伸的轻微弧形条纹。
+        code << "    float2 wc" << id << " = float2((wp" << id << ".x - 0.5) * 0.55 + (wwarp" << id
+             << " - 0.5) * 0.14, wp" << id << ".y + 1.6 + (wwarp" << id << " - 0.5) * 0.34);\n";
+        code << "    float wrad" << id << " = length(wc" << id << ");\n";
+        code << "    float wring" << id << " = wrad" << id << " * wden" << id << " + (wwarp" << id
+             << " - 0.5) * 0.42 + (wwarp2" << id << " - 0.5) * 0.14;\n";
+        code << "    float wt" << id << " = frac(wring" << id << ");\n";
+        // 每个年轮周期内：宽浅色早材 → 深色晚材带 → 快速过渡回下一轮。
+        code << "    float wlate" << id << " = smoothstep(0.42, 0.80, wt" << id << ") * (1.0 - smoothstep(0.90, 1.0, wt"
+             << id << "));\n";
+        // 沿木纹方向的细纤维与整体色差。
+        code << "    float wgrain" << id << " = CecFbm3(float3(wp" << id << ".x * 1.8, wp" << id
+             << ".y * 36.0 + (wwarp" << id << " - 0.5) * 1.5, 17.0), 3.0, 0.55);\n";
+        code << "    wgrain" << id << " = saturate((wgrain" << id << " - 0.5) * 1.6 + 0.5);\n";
+        code << "    float wtone" << id << " = CecFbm3(float3(wp" << id << ".x * 1.5, wp" << id
+             << ".y * 2.2, 23.0), 3.0, 0.55);\n";
+        // 不同年轮的深浅与宽度有自然差异，避免完全均匀的规则条纹。
+        code << "    wlate" << id << " = wlate" << id << " * lerp(0.60, 1.0, wtone" << id << ");\n";
+        if (!ctx.shadow) {
+            // 年轮与纤维纹理在远处低于像素尺度时平滑淡出，避免高频走样。
+            code << "    float wringFoot" << id << " = fwidth(wring" << id << ");\n";
+            code << "    float wringFade" << id << " = 1.0 - smoothstep(0.30, 0.85, wringFoot" << id << ");\n";
+            code << "    wlate" << id << " = lerp(0.22, wlate" << id << ", wringFade" << id << ");\n";
+            code << "    float wgrainFoot" << id << " = max(fwidth(wp" << id << ".x * 1.8), fwidth(wp" << id
+                 << ".y * 36.0));\n";
+            code << "    float wgrainFade" << id << " = 1.0 - smoothstep(0.30, 0.85, wgrainFoot" << id << ");\n";
+            code << "    wgrain" << id << " = lerp(0.5, wgrain" << id << ", wgrainFade" << id << ");\n";
+        }
+        code << "    float4 " << out_var << " = float4(saturate(wlate" << id << "), saturate(wgrain" << id
+             << "), saturate(wtone" << id << "), 1.0);\n";
+        if (out_code) *out_code = code.str();
+        return true;
+    }
+    MaterialNodePropertyKind propertyKind() const override { return MaterialNodePropertyKind::Float; }
+};
+
 struct RegistryEntry {
     MaterialNodeClassInfo info;
     MaterialNodeClassPtr node_class;
@@ -564,6 +666,8 @@ MaterialNodeClassPtr builtinNodeClass(const std::string& key) {
     if (key == "worley_noise") return std::make_shared<WorleyNoiseNodeClass>();
     if (key == "smoothstep") return std::make_shared<SmoothStepNodeClass>();
     if (key == "bump_normal") return std::make_shared<BumpNormalNodeClass>();
+    if (key == "uv_transform") return std::make_shared<UvTransformNodeClass>();
+    if (key == "wood_rings") return std::make_shared<WoodRingsNodeClass>();
     return nullptr;
 }
 
@@ -600,6 +704,8 @@ void ensureBuiltins() {
     registerBuiltin("worley_noise", "Worley Noise", "material_node");
     registerBuiltin("smoothstep", "Smoothstep", "material_node");
     registerBuiltin("bump_normal", "Bump Normal", "material_node");
+    registerBuiltin("uv_transform", "UV Transform", "material_node");
+    registerBuiltin("wood_rings", "Wood Rings", "material_node");
     registerBuiltin("param_color", "Color Parameter", "const_color");
     registerBuiltin("param_float", "Float Parameter", "const_float");
 }

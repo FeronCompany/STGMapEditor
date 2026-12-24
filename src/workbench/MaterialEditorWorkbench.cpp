@@ -59,8 +59,8 @@ constexpr int kIdContextRemoveLinks = 2130401;
 const char* const kBuiltinAddableOrder[] = {"const_color",  "const_float",  "param_color",   "param_float",
                                             "texcoord",     "vertex_color", "actor_color",   "texture_sample",
                                             "world_position", "normal_ws",  "value_noise",   "fbm_noise",
-                                            "worley_noise", "smoothstep",   "bump_normal",   "add",
-                                            "subtract",
+                                            "worley_noise", "smoothstep",   "bump_normal",   "uv_transform",
+                                            "wood_rings",   "add",          "subtract",
                                             "multiply",     "divide",       "lerp",          "clamp",
                                             "channel"};
 
@@ -107,8 +107,9 @@ std::vector<MaterialNodeCategory> materialNodeCategories() {
     pushCategory("常量", "Constants", {"const_color", "const_float"});
     pushCategory("参数", "Parameters", {"param_color", "param_float"});
     pushCategory("输入", "Inputs", {"texcoord", "vertex_color", "actor_color", "texture_sample", "world_position",
-                                    "normal_ws"});
-    pushCategory("程序化", "Procedural", {"value_noise", "fbm_noise", "worley_noise", "smoothstep", "bump_normal"});
+                                    "normal_ws", "uv_transform"});
+    pushCategory("程序化", "Procedural", {"value_noise", "fbm_noise", "worley_noise", "smoothstep", "bump_normal",
+                                         "wood_rings"});
     pushCategory("运算", "Math", {"add", "subtract", "multiply", "divide", "lerp", "clamp", "channel"});
     MaterialNodeCategory custom;
     custom.label = pick("自定义", "Custom");
@@ -207,6 +208,8 @@ std::string materialNodeTypeLabelLocalized(const std::string& type, bool chinese
     if (type == "worley_noise") return choose("细胞噪声", "Worley Noise");
     if (type == "smoothstep") return choose("平滑阶梯", "Smoothstep");
     if (type == "bump_normal") return choose("凹凸法线", "Bump Normal");
+    if (type == "uv_transform") return choose("UV 变换", "UV Transform");
+    if (type == "wood_rings") return choose("木纹年轮", "Wood Rings");
     if (type == "output") return choose("材质输出", "Material Output");
     return type;
 }
