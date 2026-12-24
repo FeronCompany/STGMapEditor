@@ -1,5 +1,6 @@
 #pragma once
 
+#include <map>
 #include <string>
 #include <vector>
 
@@ -83,7 +84,18 @@ public:
     void replaceTexturePath(const std::string& old_path, const std::string& new_path);
 
 private:
+    struct NodeTexturePreview {
+        int image_id = 0;
+        unsigned int version = 0;
+        int width = 0;
+        int height = 0;
+        unsigned long long revision = 0;
+        std::string root;
+        std::vector<unsigned char> bgra;
+    };
+
     void refreshTextureChoices();
+    const NodeTexturePreview* prepareNodeTexturePreview(const std::string& reference);
 
     std::string material_id_;
     core::MaterialAsset material_;
@@ -187,6 +199,8 @@ private:
     int texture_dropdown_last_index_ = 0;
     int texture_dropdown_node_ = -1;
     std::string texture_dropdown_value_;
+    std::map<std::string, NodeTexturePreview> node_texture_previews_;
+    int next_node_preview_image_id_ = 200000;
 };
 
 }  // namespace editor

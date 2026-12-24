@@ -178,9 +178,46 @@ void drawNodeSurface(core::Ui& ui, int x, int y, int w, int h, int radius, int h
 
 int nodeWidth() { return 168; }
 int nodePinSpacing(const std::string& type) { return core::materialNodeIsOutput(type) ? 22 : 16; }
+constexpr int kNodeTexturePreviewCanvas = 96;
+int nodePreviewExtraHeight(const core::MaterialNode& node) {
+    return core::materialNodeIsTextureSample(node.type) ? 100 : 0;
+}
 int nodeHeight(const core::MaterialNode& node) {
     const int pins = std::max(1, core::materialNodeInputCount(node.type));
-    return 34 + pins * nodePinSpacing(node.type);
+    return 34 + pins * nodePinSpacing(node.type) + nodePreviewExtraHeight(node);
+}
+
+void buildNodePreviewBgra(const std::vector<unsigned char>& rgba, int width, int height, core::Rgba background,
+                          std::vector<unsigned char>* out_bgra) {
+    out_bgra->assign(static_cast<size_t>(kNodeTexturePreviewCanvas) * kNodeTexturePreviewCanvas * 4u, 255u);
+    for (size_t i = 0; i < out_bgra->size(); i += 4u) {
+        (*out_bgra)[i + 0] = background.b;
+        (*out_bgra)[i + 1] = background.g;
+        (*out_bgra)[i + 2] = background.r;
+        (*out_bgra)[i + 3] = 255u;
+    }
+    if (rgba.empty() || width <= 0 || height <= 0) return;
+    if (static_cast<size_t>(width) * static_cast<size_t>(height) * 4u > rgba.size()) return;
+    const float scale = std::min(static_cast<float>(kNodeTexturePreviewCanvas) / static_cast<float>(width),
+                                 static_cast<float>(kNodeTexturePreviewCanvas) / static_cast<float>(height));
+    const int dst_w = std::clamp(static_cast<int>(static_cast<float>(width) * scale), 1, kNodeTexturePreviewCanvas);
+    const int dst_h = std::clamp(static_cast<int>(static_cast<float>(height) * scale), 1, kNodeTexturePreviewCanvas);
+    const int offset_x = (kNodeTexturePreviewCanvas - dst_w) / 2;
+    const int offset_y = (kNodeTexturePreviewCanvas - dst_h) / 2;
+    for (int y = 0; y < dst_h; ++y) {
+        const int sy = std::min(height - 1, (y * height) / dst_h);
+        for (int x = 0; x < dst_w; ++x) {
+            const int sx = std::min(width - 1, (x * width) / dst_w);
+            const unsigned char* src = rgba.data() +
+                                       (static_cast<size_t>(sy) * static_cast<size_t>(width) + static_cast<size_t>(sx)) * 4u;
+            unsigned char* dst = out_bgra->data() +
+                                 (static_cast<size_t>(offset_y + y) * kNodeTexturePreviewCanvas + (offset_x + x)) * 4u;
+            dst[0] = src[2];
+            dst[1] = src[1];
+            dst[2] = src[0];
+            dst[3] = src[3];
+        }
+    }
 }
 
 std::string materialNodeTypeLabelLocalized(const std::string& type, bool chinese) {
@@ -465,6 +502,36 @@ void MaterialEditorWorkbench::refreshTextureChoices() {
     texture_dropdown_node_ = -1;
 }
 
+const MaterialEditorWorkbench::NodeTexturePreview* MaterialEditorWorkbench::prepareNodeTexturePreview(
+    const std::string& reference) {
+    if (reference.empty() || !core::isTextureAssetReference(reference)) return nullptr;
+    std::string path;
+    int layer = core::kTextureLayerColor;
+    core::splitTextureReference(reference, &path, &layer);
+    const std::string abs = ctx_.textures.absolutePath(path).u8string();
+    const std::string root = ctx_.textures.textureResourceDir();
+    const unsigned long long rev = core::textureAssetRevision();
+    auto it = node_texture_previews_.find(reference);
+    if (it != node_texture_previews_.end() && it->second.revision == rev && it->second.root == root) {
+        return it->second.bgra.empty() ? nullptr : &it->second;
+    }
+    NodeTexturePreview& cache = node_texture_previews_[reference];
+    if (cache.image_id == 0) cache.image_id = next_node_preview_image_id_++;
+    cache.version = cache.version == 0 ? 1u : cache.version + 1u;
+    cache.width = kNodeTexturePreviewCanvas;
+    cache.height = kNodeTexturePreviewCanvas;
+    cache.revision = rev;
+    cache.root = root;
+    cache.bgra.clear();
+    std::vector<unsigned char> rgba;
+    int width = 0;
+    int height = 0;
+    std::string error;
+    if (!core::loadTextureLayer(abs, layer, &rgba, &width, &height, &error)) return nullptr;
+    buildNodePreviewBgra(rgba, width, height, theme::palette().panel_bg, &cache.bgra);
+    return cache.bgra.empty() ? nullptr : &cache;
+}
+
 void MaterialEditorWorkbench::replaceTexturePath(const std::string& old_path, const std::string& new_path) {
     bool changed = false;
     for (core::MaterialNode& node : material_.graph.nodes) {
@@ -693,6 +760,19 @@ void MaterialEditorWorkbench::handleInput() {
         return;
     }
     if (typing) return;
+    if (!ctx_.ui.popupOpen() && canEditGraph() &&
+        ctx_.preferences.shortcuts_.pressed(ShortcutAction::Delete, input)) {
+        std::vector<int> ids = selected_nodes_;
+        if (ids.empty() && selected_node_ >= 0) ids.push_back(selected_node_);
+        bool deleted = false;
+        for (int id : ids) {
+            const core::MaterialNode* node = core::findMaterialNode(material_, id);
+            if (!node || node->type == "output") continue;
+            deleteNode(id);
+            deleted = true;
+        }
+        if (deleted) commitMaterial(false);
+    }
     const bool over_popup = ctx_.ui.popupOpen() && ctx_.ui.popupContains(mouse.x, mouse.y);
     const bool over_splitter = !over_popup && mouse.x >= splitter_rect_.x - 2 &&
                                mouse.x < splitter_rect_.x + splitter_rect_.w + 2 &&
@@ -2352,6 +2432,35 @@ void MaterialEditorWorkbench::drawNodeGraph(core::Ui& ui) {
             const core::Rgba swatch = core::toRgba(core::Vec3(node.value.x, node.value.y, node.value.z));
             ui.roundedRect(sx, sy, sw, sh, 2, swatch);
             ui.fill(sx + 1, sy + 1, std::max(0, sw - 2), std::max(1, sh / 3), core::rgba(255, 255, 255, 46));
+        }
+
+        if (core::materialNodeIsTextureSample(node.type)) {
+            const int margin_x = std::max(2, static_cast<int>(std::lround(8.0f * zoom_)));
+            const int preview_top = box->y + static_cast<int>(std::lround(56.0f * zoom_));
+            const int preview_bottom = box->y + box->h - std::max(2, static_cast<int>(std::lround(8.0f * zoom_)));
+            const int avail_w = std::max(1, box->w - margin_x * 2);
+            const int avail_h = std::max(1, preview_bottom - preview_top);
+            const int side = std::min(avail_w, avail_h);
+            if (side >= 8) {
+                const int px = box->x + (box->w - side) / 2;
+                const int py = preview_top + (avail_h - side) / 2;
+                ui.fill(px - 1, py - 1, side + 2, side + 2, core::rgba(10, 12, 16, 220));
+                ui.stroke(px - 1, py - 1, side + 2, side + 2, selected ? accent : core::rgba(96, 108, 126, 210));
+                const NodeTexturePreview* preview = prepareNodeTexturePreview(node.texture);
+                if (preview && !preview->bgra.empty()) {
+                    ui.drawImage(preview->image_id, px, py, side, side, preview->bgra.data(), preview->width,
+                                 preview->height, preview->version);
+                } else {
+                    ui.fill(px, py, side, side, core::rgba(22, 26, 34, 255));
+                    if (side >= 28) {
+                        const char* placeholder =
+                            node.texture.empty() ? pick("无贴图", "No texture") : pick("无预览", "No preview");
+                        const int tw = ui.textWidth(placeholder, 9);
+                        ui.text(px + std::max(2, (side - tw) / 2), py + (side - 12) / 2, placeholder,
+                                theme::palette().text_faint, 9, false);
+                    }
+                }
+            }
         }
 
         const int pin_r = std::max(3, static_cast<int>(std::lround(4.0f * zoom_)));
