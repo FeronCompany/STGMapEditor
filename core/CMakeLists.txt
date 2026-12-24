@@ -40,6 +40,7 @@ add_library(cec_core SHARED
     src/render/GpuMaterials.h
     src/render/GpuEffects.h
     src/render/Image.cpp
+    src/render/TextureAsset.cpp
     src/render/Material.cpp
     src/render/MaterialCompiler.cpp
     src/render/MaterialNodeClass.cpp

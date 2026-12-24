@@ -31,6 +31,9 @@ TopBarPanel::TopBarPanel(EditorContext& ctx) : ctx_(ctx) {
         else if (index == 2) ctx_.project_workflow.saveProject();
         else if (index == 3) ctx_.dialogs.openProject(ProjectDialogMode::Save);
     });
+    file_menu_->setOnSubSelect([this](int index, int sub_index) {
+        if (index == 4 && sub_index == 0) ctx_.dialogs.openTextureImport();
+    });
     edit_menu_ = static_cast<core::UiMenu*>(addChild(std::make_unique<core::UiMenu>("")));
     edit_menu_->setOnSelect([this](int index) {
         if (index == 0) ctx_.history.undo();
@@ -140,9 +143,14 @@ void TopBarPanel::drawSelf(core::Ui& ui) {
     file_menu_items_[1] = tr(Str::ButtonLoad);
     file_menu_items_[2] = tr(Str::ButtonSave);
     file_menu_items_[3] = tr(Str::MenuSaveAs);
+    file_menu_items_[4] = pick("导入", "Import");
+    import_menu_items_[0] = pick("导入纹理", "Import Texture");
+    for (int i = 0; i < 4; ++i) file_menu_submenus_[i] = core::MenuSubmenu{};
+    file_menu_submenus_[4] = core::MenuSubmenu{import_menu_items_, 1};
     file_menu_->setBounds(file_menu_x, 10, file_menu_w, 26);
     file_menu_->setLabel(tr(Str::MenuFile));
-    file_menu_->setItems(file_menu_items_, nullptr, 4);
+    file_menu_->setSubmenus(file_menu_submenus_);
+    file_menu_->setItems(file_menu_items_, nullptr, 5);
 
     edit_menu_items_[0] = tr(Str::MenuUndo);
     edit_menu_items_[1] = tr(Str::MenuRedo);

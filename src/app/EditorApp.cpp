@@ -11,6 +11,7 @@
 #include "editor/EditorViewState.h"
 #include "editor/InteractionController.h"
 #include "editor/MaterialService.h"
+#include "editor/TextureService.h"
 #include "editor/PlacementController.h"
 #include "editor/ProjectWorkflow.h"
 #include "editor/ScenePicker.h"
@@ -83,6 +84,7 @@ EditorApp::EditorApp()
     : document_(std::make_unique<EditorDocument>()),
       project_workflow_(std::make_unique<ProjectWorkflow>()),
       materials_(std::make_unique<MaterialService>()),
+      textures_(std::make_unique<TextureService>()),
       history_(std::make_unique<EditorHistory>()),
       preferences_(std::make_unique<EditorPreferences>()),
       status_(std::make_unique<EditorStatus>()),
@@ -106,11 +108,13 @@ EditorApp::~EditorApp() = default;
 void EditorApp::bindServices() {
     context_ = std::make_unique<EditorContext>(
         options_, ui_, input_, window_, frame_, rasterizer_, layout_, stats_, *document_, *project_workflow_, *materials_,
-        *history_, *preferences_, *status_, *selection_, *tool_, *placement_, *view_, *sun_sky_, *interaction_, *dock_,
-        *session_, *picker_, *gizmo_, *overlay_, *diagnostics_, *workbench_host_, *workbench_host_, *dialog_router_);
+        *textures_, *history_, *preferences_, *status_, *selection_, *tool_, *placement_, *view_, *sun_sky_, *interaction_,
+        *dock_, *session_, *picker_, *gizmo_, *overlay_, *diagnostics_, *workbench_host_, *workbench_host_,
+        *dialog_router_);
     document_->bindContext(*context_);
     project_workflow_->bindContext(*context_);
     materials_->bindContext(*context_);
+    textures_->bindContext(*context_);
     history_->bindContext(*context_);
     preferences_->bindContext(*context_);
     sun_sky_->bindContext(*context_);
@@ -746,7 +750,9 @@ void EditorApp::buildUiTree() {
         static_cast<AboutDialogPanel*>(ui_modal_->addChild(std::make_unique<AboutDialogPanel>(*context_)));
     CreateClassDialogPanel* create_class =
         static_cast<CreateClassDialogPanel*>(ui_modal_->addChild(std::make_unique<CreateClassDialogPanel>(*context_)));
-    dialog_router_->registerDialogs(confirm, error, about, settings, project, create_class);
+    TextureImportDialogPanel* texture_import =
+        static_cast<TextureImportDialogPanel*>(ui_modal_->addChild(std::make_unique<TextureImportDialogPanel>(*context_)));
+    dialog_router_->registerDialogs(confirm, error, about, settings, project, create_class, texture_import);
 }
 
 void EditorApp::drawUi() {

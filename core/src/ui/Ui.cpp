@@ -151,6 +151,7 @@ void Ui::beginFrame(unsigned char* pixels, int width, int height, InputState& in
     key_return_ = input.key_pressed[VK_RETURN];
     key_escape_ = input.key_pressed[VK_ESCAPE];
     key_copy_ = input.ctrl && input.key_pressed['C'];
+    key_paste_ = input.ctrl && input.key_pressed['V'];
     key_select_all_ = input.ctrl && input.key_pressed['A'];
     pending_focus_id_ = 0;
 }
@@ -180,6 +181,7 @@ void Ui::suppressInputForBackground() {
     saved_key_return_ = key_return_;
     saved_key_escape_ = key_escape_;
     saved_key_copy_ = key_copy_;
+    saved_key_paste_ = key_paste_;
     saved_key_select_all_ = key_select_all_;
     mouse_.x = -100000;
     mouse_.y = -100000;
@@ -198,6 +200,7 @@ void Ui::suppressInputForBackground() {
     key_return_ = false;
     key_escape_ = false;
     key_copy_ = false;
+    key_paste_ = false;
     key_select_all_ = false;
 }
 
@@ -218,6 +221,7 @@ void Ui::restoreInputAfterBackground() {
     key_return_ = saved_key_return_;
     key_escape_ = saved_key_escape_;
     key_copy_ = saved_key_copy_;
+    key_paste_ = saved_key_paste_;
     key_select_all_ = saved_key_select_all_;
 }
 

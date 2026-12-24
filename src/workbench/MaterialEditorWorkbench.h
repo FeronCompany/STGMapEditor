@@ -78,6 +78,13 @@ private:
     bool canEditGraph() const { return !read_only_ && !is_instance_; }
     void recordInstanceOverride(const std::string& name, const core::Vec4& value);
 
+public:
+    // 纹理改名后同步更新当前材质图中的贴图引用。
+    void replaceTexturePath(const std::string& old_path, const std::string& new_path);
+
+private:
+    void refreshTextureChoices();
+
     std::string material_id_;
     core::MaterialAsset material_;
     bool read_only_ = false;
@@ -171,7 +178,15 @@ private:
     float zoom_ = 1.0f;
     bool fit_graph_pending_ = true;
     std::string name_edit_;
-    std::string texture_edit_;
+    // 纹理节点仅可选择导入后的 .pdtexture：下拉候选项缓存（地址需在下拉浮层打开期间保持稳定）。
+    std::vector<std::string> texture_choice_items_;
+    std::vector<std::string> texture_choice_values_;
+    std::vector<const char*> texture_choice_ptrs_;
+    bool texture_choices_dirty_ = true;
+    int texture_dropdown_selected_ = 0;
+    int texture_dropdown_last_index_ = 0;
+    int texture_dropdown_node_ = -1;
+    std::string texture_dropdown_value_;
 };
 
 }  // namespace editor

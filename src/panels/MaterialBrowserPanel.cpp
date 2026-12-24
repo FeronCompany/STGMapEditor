@@ -7,10 +7,12 @@
 #include <filesystem>
 #include <fstream>
 #include <memory>
+#include <set>
 
 #include "editor/EditorContext.h"
 #include "editor/EditorDocument.h"
 #include "editor/MaterialService.h"
+#include "editor/TextureService.h"
 #include "editor/EditorTypes.h"
 #include "editor/DockState.h"
 #include "editor/ProjectModule.h"
@@ -19,6 +21,7 @@
 #include "render/MaterialLibrary.h"
 #include "render/MaterialNodeClass.h"
 #include "render/Mesh.h"
+#include "render/TextureAsset.h"
 #include "script/ScriptInterpreter.h"
 #include "ui/Theme.h"
 #include "ui/UiScroll.h"
@@ -35,6 +38,7 @@ constexpr int kIdDeleteInstance = 2140004;
 constexpr int kIdTabMaterials = 2140010;
 constexpr int kIdTabInstances = 2140012;
 constexpr int kIdTabNodes = 2140011;
+constexpr int kIdTabTextures = 2140013;
 constexpr int kIdNewNode = 2140020;
 constexpr int kIdNodeNameField = 2140021;
 constexpr int kIdNodeDisplayField = 2140022;
@@ -43,6 +47,7 @@ constexpr int kIdNodeCreate = 2140024;
 constexpr int kIdNodeCancel = 2140025;
 constexpr int kRowIdBase = 2140100;
 constexpr int kNodeRowIdBase = 2140200;
+constexpr int kTextureRowIdBase = 2140400;
 
 std::string trimText(const std::string& text) {
     const size_t first = text.find_first_not_of(" \t\r\n");
@@ -746,6 +751,119 @@ void MaterialBrowserPanel::drawCustomNodesTab(core::Ui& ui, int cx, int cy, int 
     }
 }
 
+void MaterialBrowserPanel::refreshTextureRows() {
+    texture_rows_.clear();
+    std::set<std::string> live_paths;
+    const std::string root = ctx_.textures.textureResourceDir();
+    if (root != seen_texture_root_) {
+        texture_thumbnails_.clear();
+        seen_texture_root_ = root;
+    }
+    const std::vector<TextureAssetEntry> assets = ctx_.textures.listTextures();
+    for (const TextureAssetEntry& asset : assets) {
+        TextureRow row;
+        row.relative_path = asset.relative_path;
+        row.label = asset.display_name;
+        std::string tag = std::to_string(asset.width) + "x" + std::to_string(asset.height);
+        if (asset.has_normal || asset.has_roughness) {
+            tag += " · ";
+            if (asset.has_normal) tag += "N";
+            if (asset.has_normal && asset.has_roughness) tag += "+";
+            if (asset.has_roughness) tag += "R";
+        }
+        row.tag = tag;
+        live_paths.insert(row.relative_path);
+        texture_rows_.push_back(std::move(row));
+    }
+    for (auto it = texture_thumbnails_.begin(); it != texture_thumbnails_.end();) {
+        if (live_paths.count(it->first) == 0) it = texture_thumbnails_.erase(it);
+        else ++it;
+    }
+    seen_texture_revision_ = ctx_.textures.revision();
+}
+
+const MaterialBrowserPanel::ThumbnailCache* MaterialBrowserPanel::prepareTextureThumbnail(const TextureRow& row,
+                                                                                          int* budget) {
+    auto it = texture_thumbnails_.find(row.relative_path);
+    if (it != texture_thumbnails_.end()) {
+        if (it->second.bgra.empty()) return nullptr;
+        return &it->second;
+    }
+    if (!budget || *budget <= 0) return nullptr;
+    ThumbnailCache& cache = texture_thumbnails_[row.relative_path];
+    cache.version = 1;
+    int image_id = 0;
+    auto id_it = texture_thumbnail_image_ids_.find(row.relative_path);
+    if (id_it != texture_thumbnail_image_ids_.end()) {
+        image_id = id_it->second;
+    } else {
+        image_id = next_texture_thumbnail_image_id_++;
+        texture_thumbnail_image_ids_[row.relative_path] = image_id;
+    }
+    cache.image_id = image_id;
+    std::vector<unsigned char> rgba;
+    int width = 0;
+    int height = 0;
+    std::string error;
+    const std::string abs = ctx_.textures.absolutePath(row.relative_path).u8string();
+    if (!core::loadTextureLayer(abs, core::kTextureLayerColor, &rgba, &width, &height, &error) || width <= 0 ||
+        height <= 0 || rgba.size() < static_cast<size_t>(width) * static_cast<size_t>(height) * 4u) {
+        --(*budget);
+        return nullptr;
+    }
+    constexpr int kTexThumb = 24;
+    cache.bgra.assign(kTexThumb * kTexThumb * 4, 0);
+    for (int y = 0; y < kTexThumb; ++y) {
+        const int sy = std::min(height - 1, (y * height) / kTexThumb);
+        for (int x = 0; x < kTexThumb; ++x) {
+            const int sx = std::min(width - 1, (x * width) / kTexThumb);
+            const unsigned char* src = rgba.data() + (static_cast<size_t>(sy) * static_cast<size_t>(width) + sx) * 4u;
+            unsigned char* dst = cache.bgra.data() + (static_cast<size_t>(y) * kTexThumb + x) * 4u;
+            dst[0] = src[2];
+            dst[1] = src[1];
+            dst[2] = src[0];
+            dst[3] = src[3];
+        }
+    }
+    --(*budget);
+    return &cache;
+}
+
+void MaterialBrowserPanel::drawTexturesTab(core::Ui& ui, int cx, int cy, int cw, int bottom) {
+    const std::string root = ctx_.textures.textureResourceDir();
+    if (ctx_.textures.revision() != seen_texture_revision_ || root != seen_texture_root_) refreshTextureRows();
+    const int view_h = std::max(20, bottom - cy);
+    const int row_h = 30;
+    const int row_gap = 4;
+    const int row_step = row_h + row_gap;
+    const int total = static_cast<int>(texture_rows_.size());
+    if (total == 0) {
+        ui.text(cx, cy + 4,
+                pick("暂无导入纹理。通过“文件 → 导入 → 导入纹理”添加。",
+                     "No imported textures yet. Use File > Import > Import Texture."),
+                theme::palette().text_faint, 11, false, cw);
+        return;
+    }
+    texture_scroll_ = core::UiScroll::update(ctx_.input, cx, cy, cw, view_h, texture_scroll_,
+                                             static_cast<float>(total * row_step), static_cast<float>(view_h),
+                                             static_cast<float>(row_step));
+    const std::string editing = ctx_.workbenches.editingTexturePath();
+    int thumbnail_budget = 1;
+    for (int i = 0; i < total; ++i) {
+        const TextureRow& row = texture_rows_[static_cast<size_t>(i)];
+        const int ry = cy + i * row_step - static_cast<int>(texture_scroll_);
+        if (ry + row_h <= cy || ry >= bottom) continue;
+        const bool active = editing == row.relative_path;
+        const ThumbnailCache* thumbnail = prepareTextureThumbnail(row, &thumbnail_budget);
+        if (drawTaggedRow(ui, kTextureRowIdBase + i, cx, ry, cw, row_h, row.label, row.tag, true, active, true,
+                          thumbnail)) {
+            ctx_.workbenches.openTextureEditor(row.relative_path);
+        }
+    }
+    core::UiScroll::drawBar(ui, cx + cw - 4, cy, 4, view_h, texture_scroll_,
+                            static_cast<float>(total * row_step), static_cast<float>(view_h));
+}
+
 void MaterialBrowserPanel::drawSelf(core::Ui& ui) {
     const int cx = ctx_.layout.left_panel_.x + 14;
     const int cw = ctx_.layout.left_panel_.w - 28;
@@ -761,21 +879,24 @@ void MaterialBrowserPanel::drawSelf(core::Ui& ui) {
     if (rows_.empty() && instance_rows_.empty()) refreshRows();
 
     const int tab_gap = 4;
-    const int tab_w = (cw - tab_gap * 2) / 3;
-    const int tab_x0 = cx;
-    const int tab_x1 = cx + tab_w + tab_gap;
-    const int tab_x2 = cx + (tab_w + tab_gap) * 2;
-    if (ui.button(kIdTabMaterials, tab_x0, cy, tab_w, 24, pick("材质", "Materials"), active_tab_ == 0)) {
+    const int tab_w = (cw - tab_gap) / 2;
+    if (ui.button(kIdTabMaterials, cx, cy, tab_w, 24, pick("材质", "Materials"), active_tab_ == 0)) {
         active_tab_ = 0;
         menu_material_id_.clear();
     }
-    if (ui.button(kIdTabInstances, tab_x1, cy, tab_w, 24, pick("材质实例", "Instances"), active_tab_ == 1)) {
+    if (ui.button(kIdTabInstances, cx + tab_w + tab_gap, cy, cw - tab_w - tab_gap, 24,
+                  pick("材质实例", "Instances"), active_tab_ == 1)) {
         active_tab_ = 1;
         menu_material_id_.clear();
     }
-    if (ui.button(kIdTabNodes, tab_x2, cy, cw - (tab_w + tab_gap) * 2, 24,
-                  pick("自定义节点", "Custom Nodes"), active_tab_ == 2)) {
+    cy += 28;
+    if (ui.button(kIdTabNodes, cx, cy, tab_w, 24, pick("自定义节点", "Custom Nodes"), active_tab_ == 2)) {
         active_tab_ = 2;
+        menu_material_id_.clear();
+    }
+    if (ui.button(kIdTabTextures, cx + tab_w + tab_gap, cy, cw - tab_w - tab_gap, 24,
+                  pick("纹理浏览器", "Textures"), active_tab_ == 3)) {
+        active_tab_ = 3;
         menu_material_id_.clear();
     }
     cy += 30;
@@ -785,8 +906,10 @@ void MaterialBrowserPanel::drawSelf(core::Ui& ui) {
         drawMaterialsTab(ui, cx, cy, cw, bottom);
     } else if (active_tab_ == 1) {
         drawInstancesTab(ui, cx, cy, cw, bottom);
-    } else {
+    } else if (active_tab_ == 2) {
         drawCustomNodesTab(ui, cx, cy, cw, bottom);
+    } else {
+        drawTexturesTab(ui, cx, cy, cw, bottom);
     }
 }
 

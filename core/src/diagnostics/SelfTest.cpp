@@ -26,6 +26,7 @@
 #include "render/MaterialLibrary.h"
 #include "render/MaterialNodeClass.h"
 #include "render/MeshAsset.h"
+#include "render/TextureAsset.h"
 #include "scene/ColliderComponent.h"
 #include "scene/MaterialSlot.h"
 #include "scene/Project.h"
@@ -288,6 +289,60 @@ public:
     int tag = 0;
 };
 
+void testTextureAssets() {
+    namespace fs = std::filesystem;
+    const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+    const fs::path dir = fs::absolute("texture_asset_test_" + std::to_string(stamp));
+    std::error_code ec;
+    fs::create_directories(dir, ec);
+    TextureAssetData data;
+    data.width = 4;
+    data.height = 4;
+    data.pixels.resize(4u * 4u * 4u);
+    for (int i = 0; i < 16; ++i) {
+        data.pixels[static_cast<size_t>(i) * 4u + 0] = static_cast<unsigned char>(i * 13);
+        data.pixels[static_cast<size_t>(i) * 4u + 1] = static_cast<unsigned char>(255 - i * 9);
+        data.pixels[static_cast<size_t>(i) * 4u + 2] = static_cast<unsigned char>((i * 7) % 256);
+        data.pixels[static_cast<size_t>(i) * 4u + 3] = 255;
+    }
+    const std::string path = (dir / "sample.pdtexture").u8string();
+    std::string error;
+    check(saveTextureAsset(path, data, &error), "texture asset saved");
+    TextureAssetData loaded;
+    check(loadTextureAsset(path, &loaded, &error) && loaded.width == 4 && loaded.height == 4 &&
+              loaded.pixels == data.pixels,
+          "texture asset round trip");
+    generateNormalMapPixels(data.pixels.data(), data.width, data.height, 1.5f, &data.normal_pixels);
+    generateRoughnessMapPixels(data.pixels.data(), data.width, data.height, &data.roughness_pixels);
+    check(data.normal_pixels.size() == data.pixels.size() && data.roughness_pixels.size() == data.pixels.size(),
+          "texture maps generated with matching size");
+    check(saveTextureAsset(path, data, &error), "texture asset layers saved");
+    TextureAssetHeader header;
+    check(readTextureAssetHeader(path, &header, &error) && header.width == 4 && header.has_normal &&
+              header.has_roughness,
+          "texture asset header flags");
+    std::vector<unsigned char> normal;
+    int nw = 0;
+    int nh = 0;
+    check(loadTextureLayer(path, kTextureLayerNormal, &normal, &nw, &nh, &error) && nw == 4 && nh == 4 &&
+              normal == data.normal_pixels,
+          "texture normal layer read");
+    std::string layer_path;
+    int layer = 0;
+    splitTextureReference("data/textures/sample.pdtexture#roughness", &layer_path, &layer);
+    check(layer_path == "data/textures/sample.pdtexture" && layer == kTextureLayerRoughness,
+          "texture layer reference parsed");
+    check(isTextureAssetReference("data/textures/sample.pdtexture#normal") &&
+              !isTextureAssetReference("data/textures/sample.png"),
+          "texture asset reference validation");
+    std::string replaced;
+    check(replaceTextureReference("data/textures/a.pdtexture#normal", "data/textures/a.pdtexture",
+                                  "data/textures/b.pdtexture", &replaced) &&
+              replaced == "data/textures/b.pdtexture#normal",
+          "texture reference rename keeps layer suffix");
+    fs::remove_all(dir, ec);
+}
+
 }  // namespace detail_selftest
 using namespace detail_selftest;
 
@@ -295,6 +350,7 @@ int runCoreSelfTest() {
     g_failures = 0;
     testMeshGeometry();
     testMeshAssets();
+    testTextureAssets();
 
     World world;
     check(world.init(64, 64, 4.0f) == 0, "world init");

@@ -324,9 +324,17 @@ UiMenu::UiMenu(std::string label) : widget_id_(nextWidgetId()), label_(std::move
 
 void UiMenu::drawSelf(Ui& ui) {
     if (!items_ || count_ <= 0) return;
+    int sub_picked = -1;
     const int picked =
-        ui.menu(widget_id_, x(), y(), width(), height(), label_.c_str(), items_, checked_, count_);
-    if (picked >= 0 && on_select_) on_select_(picked);
+        ui.menu(widget_id_, x(), y(), width(), height(), label_.c_str(), items_, checked_, count_, submenus_,
+                &sub_picked);
+    if (picked >= 0) {
+        if (sub_picked >= 0) {
+            if (on_sub_select_) on_sub_select_(picked, sub_picked);
+        } else if (on_select_) {
+            on_select_(picked);
+        }
+    }
 }
 
 }  // namespace core

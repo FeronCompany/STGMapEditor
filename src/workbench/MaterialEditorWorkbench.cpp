@@ -13,11 +13,13 @@
 #include "editor/EditorContext.h"
 #include "editor/EditorDocument.h"
 #include "editor/MaterialService.h"
+#include "editor/TextureService.h"
 #include "editor/EditorPreferences.h"
 #include "editor/ViewportGrid.h"
 #include "i18n/I18n.h"
 #include "render/MaterialLibrary.h"
 #include "render/MaterialNodeClass.h"
+#include "render/TextureAsset.h"
 #include "scene/MaterialSlot.h"
 #include "ui/Theme.h"
 #include "ui/UiScroll.h"
@@ -432,7 +434,53 @@ int MaterialEditorWorkbench::openForMaterial(const std::string& material_id) {
     zoom_ = 1.0f;
     fit_graph_pending_ = true;
     viewport_camera_.reset();
+    texture_choices_dirty_ = true;
+    texture_dropdown_node_ = -1;
+    texture_dropdown_value_.clear();
     return 0;
+}
+
+void MaterialEditorWorkbench::refreshTextureChoices() {
+    texture_choice_items_.clear();
+    texture_choice_values_.clear();
+    texture_choice_ptrs_.clear();
+    texture_choice_items_.push_back(pick("（未选择）", "(None)"));
+    texture_choice_values_.push_back(std::string());
+    const std::vector<TextureAssetEntry> assets = ctx_.textures.listTextures();
+    for (const TextureAssetEntry& asset : assets) {
+        texture_choice_items_.push_back(asset.display_name + pick("（基础颜色）", " (Base Color)"));
+        texture_choice_values_.push_back(asset.relative_path);
+        if (asset.has_normal) {
+            texture_choice_items_.push_back(asset.display_name + pick("（法线）", " (Normal)"));
+            texture_choice_values_.push_back(asset.relative_path + "#normal");
+        }
+        if (asset.has_roughness) {
+            texture_choice_items_.push_back(asset.display_name + pick("（粗糙度）", " (Roughness)"));
+            texture_choice_values_.push_back(asset.relative_path + "#roughness");
+        }
+    }
+    texture_choice_ptrs_.reserve(texture_choice_items_.size());
+    for (const std::string& item : texture_choice_items_) texture_choice_ptrs_.push_back(item.c_str());
+    texture_choices_dirty_ = false;
+    texture_dropdown_node_ = -1;
+}
+
+void MaterialEditorWorkbench::replaceTexturePath(const std::string& old_path, const std::string& new_path) {
+    bool changed = false;
+    for (core::MaterialNode& node : material_.graph.nodes) {
+        std::string replaced;
+        if (core::replaceTextureReference(node.texture, old_path, new_path, &replaced)) {
+            node.texture = replaced;
+            changed = true;
+        }
+    }
+    if (changed) {
+        compile_error_.clear();
+        std::string error;
+        if (core::generateMaterialPixelShader(material_, &error).empty()) compile_error_ = error;
+        texture_choices_dirty_ = true;
+        texture_dropdown_node_ = -1;
+    }
 }
 
 void MaterialEditorWorkbench::persistMaterialData() {
@@ -1040,28 +1088,85 @@ void MaterialEditorWorkbench::drawProperties(core::Ui& ui) {
                 }
                 y += 26;
             } else if (prop == core::MaterialNodePropertyKind::TexturePath) {
-                if (rowVisible(y, 90)) {
-                    ui.text(row_x, y, pick("贴图路径", "Texture path"), theme::palette().text_dim, 10);
-                    texture_edit_ = node->texture;
-                    if (ui.textField(kIdTextureField, row_x, y + 14, row_w, 20, &texture_edit_) &&
-                        texture_edit_ != node->texture) {
-                        node->texture = texture_edit_;
+                if (rowVisible(y, 126)) {
+                    if (texture_choices_dirty_ && !ctx_.ui.popupOpen()) refreshTextureChoices();
+                    if (texture_choice_ptrs_.empty()) refreshTextureChoices();
+                    const int item_count = static_cast<int>(texture_choice_ptrs_.size());
+                    auto findChoiceIndex = [&](const std::string& value) {
+                        for (int i = 0; i < item_count; ++i) {
+                            if (texture_choice_values_[static_cast<size_t>(i)] == value) return i;
+                        }
+                        return -1;
+                    };
+                    ui.text(row_x, y, pick("导入纹理", "Imported texture"), theme::palette().text_dim, 10);
+                    if (texture_dropdown_node_ != node->id) {
+                        texture_dropdown_node_ = node->id;
+                        texture_dropdown_selected_ = std::max(0, findChoiceIndex(node->texture));
+                        texture_dropdown_last_index_ = texture_dropdown_selected_;
+                        texture_dropdown_value_ = node->texture;
+                    } else if (texture_dropdown_value_ != node->texture) {
+                        texture_dropdown_selected_ = std::max(0, findChoiceIndex(node->texture));
+                        texture_dropdown_last_index_ = texture_dropdown_selected_;
+                        texture_dropdown_value_ = node->texture;
+                    }
+                    if (texture_dropdown_selected_ < 0 || texture_dropdown_selected_ >= item_count) {
+                        texture_dropdown_selected_ = 0;
+                        texture_dropdown_last_index_ = 0;
+                    }
+                    ui.dropdown(kIdTextureField, row_x, y + 14, row_w, 22, texture_choice_ptrs_.data(), item_count,
+                                &texture_dropdown_selected_);
+                    if (texture_dropdown_selected_ != texture_dropdown_last_index_ &&
+                        texture_dropdown_selected_ >= 0 && texture_dropdown_selected_ < item_count) {
+                        const std::string value =
+                            texture_choice_values_[static_cast<size_t>(texture_dropdown_selected_)];
+                        node->texture = value;
+                        std::string path;
+                        int layer = core::kTextureLayerColor;
+                        core::splitTextureReference(value, &path, &layer);
+                        if (layer == core::kTextureLayerNormal) {
+                            node->normal_map = true;
+                            node->srgb = false;
+                        } else if (layer == core::kTextureLayerRoughness) {
+                            node->normal_map = false;
+                            node->srgb = false;
+                        } else if (!value.empty()) {
+                            node->normal_map = false;
+                            node->srgb = true;
+                        }
+                        texture_dropdown_last_index_ = texture_dropdown_selected_;
+                        texture_dropdown_value_ = node->texture;
                         commitMaterial(false);
                     }
+                    const bool invalid_ref = !node->texture.empty() && !core::isTextureAssetReference(node->texture);
+                    int offset = 40;
+                    if (invalid_ref) {
+                        ui.text(row_x, y + offset,
+                                pick("当前贴图不是导入纹理，不允许直接读取图片文件，请重新选择。",
+                                     "Current texture is not an imported texture; direct image files are not allowed."),
+                                theme::palette().warning, 10, false, row_w);
+                        offset += 30;
+                    } else {
+                        if (!node->texture.empty()) {
+                            ui.text(row_x, y + offset, node->texture.c_str(), theme::palette().text_dim, 10, false,
+                                    row_w);
+                        }
+                        offset += 18;
+                    }
                     bool srgb = node->srgb;
-                    if (ui.checkbox(kIdSrgb, row_x, y + 40, row_w, pick("sRGB 颜色贴图", "sRGB color map"), &srgb) &&
+                    if (ui.checkbox(kIdSrgb, row_x, y + offset, row_w, pick("sRGB 颜色贴图", "sRGB color map"), &srgb) &&
                         srgb != node->srgb) {
                         node->srgb = srgb;
                         commitMaterial(false);
                     }
+                    offset += 20;
                     bool normal_map = node->normal_map;
-                    if (ui.checkbox(kIdNormalMap, row_x, y + 60, row_w, pick("法线贴图", "Normal map"), &normal_map) &&
+                    if (ui.checkbox(kIdNormalMap, row_x, y + offset, row_w, pick("法线贴图", "Normal map"), &normal_map) &&
                         normal_map != node->normal_map) {
                         node->normal_map = normal_map;
                         commitMaterial(false);
                     }
                 }
-                y += 86;
+                y += 126;
             }
             if (rowVisible(y, 20)) {
                 if (ui.button(kIdDisconnect, row_x, y, row_w, 20,
@@ -2736,7 +2841,7 @@ void MaterialEditorWorkbench::drawSelf(core::Ui& ui) {
             splitter_hot ? theme::palette().accent : theme::palette().accent_soft);
 }
 
-void MaterialEditorWorkbench::onActivated() {}
+void MaterialEditorWorkbench::onActivated() { texture_choices_dirty_ = true; }
 
 void MaterialEditorWorkbench::onDeactivated() {}
 }  // namespace editor

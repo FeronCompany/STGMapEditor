@@ -60,6 +60,7 @@ add_executable(STGMapEditor WIN32
     src/editor/EditorStatus.cpp
     src/editor/InteractionController.cpp
     src/editor/MaterialService.cpp
+    src/editor/TextureService.cpp
     src/editor/SunSkyController.cpp
     src/editor/TransformGizmo.cpp
     src/editor/EditorContext.cpp
@@ -87,6 +88,7 @@ add_executable(STGMapEditor WIN32
     src/workbench/MainWorkbench.cpp
     src/workbench/ClassEditorWorkbench.cpp
     src/workbench/MaterialEditorWorkbench.cpp
+    src/workbench/TextureEditorWorkbench.cpp
     src/workbench/WorkbenchHost.cpp
     src/workbench/DialogRouter.cpp
     src/workbench/ViewportCameraController.cpp

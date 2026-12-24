@@ -56,6 +56,8 @@ enum class CursorKind { Arrow = 0, Hand, SizeWE };
 
 // 将 UTF-8 文本写入 Windows 剪贴板（CF_UNICODETEXT），供文本框复制快捷键使用。
 CEC_CORE_API bool setClipboardTextUtf8(const std::string& text);
+// 从 Windows 剪贴板读取 UTF-8 文本（CF_UNICODETEXT），供文本框粘贴快捷键使用。
+CEC_CORE_API bool getClipboardTextUtf8(std::string* out_text);
 
 // Thin Win32 window with a 32bpp top-down DIB surface (also used as the GDI overlay target).
 class CEC_CORE_API Win32Window {

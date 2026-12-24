@@ -28,6 +28,9 @@ public:
     // 项目材质重命名后同步更新基于它创建的材质实例引用。
     void updateInstanceBaseIds(const std::string& old_id, const std::string& new_id,
                                const std::string& resource_dir);
+    // 纹理改名后批量替换材质/实例中的贴图引用（保留 #normal/#roughness 层后缀），写回变更材质并返回替换数量。
+    int replaceTextureReferences(const std::string& old_path, const std::string& new_path,
+                                 const std::string& resource_dir);
 
     const MaterialAsset* find(const std::string& id) const;
     const MaterialAsset* findBuiltin(const std::string& key) const;

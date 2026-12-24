@@ -106,8 +106,8 @@ bool UiRenderer::init(void* device, void* context) {
         return false;
     }
 
-    image_w_ = 512;
-    image_h_ = 512;
+    image_w_ = 1024;
+    image_h_ = 1024;
     image_pixels_.assign(static_cast<size_t>(image_w_) * static_cast<size_t>(image_h_), 0u);
     D3D11_TEXTURE2D_DESC itd = td;
     itd.Width = static_cast<UINT>(image_w_);

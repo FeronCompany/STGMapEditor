@@ -14,6 +14,12 @@ namespace core {
 
 class UiRenderer;
 
+// 菜单一级子菜单数据：items/count 由使用方持有且地址稳定。
+struct MenuSubmenu {
+    const char* const* items = nullptr;
+    int count = 0;
+};
+
 // 轻量立即模式 UI 工具集：直接写入 BGRA 表面（文字走 GDI），可选 GPU 批渲染后端。
 class CEC_CORE_API Ui {
 public:
@@ -76,8 +82,9 @@ public:
     bool dockTabClipped(int id, int x, int y, int w, int h, const char* label, bool active, bool* closed, int clip_x,
                         int clip_w);
     // 顶部菜单按钮；items 为菜单项，checked 为勾选状态（可空），返回本帧被点击的条目下标（无则 -1）。
+    // submenus 为可空的一级子菜单数组（长度与 items 相同），点击子项时 out_sub_item 写入子项下标。
     int menu(int id, int x, int y, int w, int h, const char* label, const char* const* items, const bool* checked,
-             int count);
+             int count, const MenuSubmenu* submenus = nullptr, int* out_sub_item = nullptr);
     // 垂直列表行；active 表示当前选中项。
     bool listRow(int id, int x, int y, int w, int h, const char* label, bool active = false);
     // 滑条；log_scale 为 true 时按指数曲线映射（越靠右增量越大，要求 lo > 0 且 hi > lo）。
@@ -117,6 +124,9 @@ public:
         open_id_ = 0;
         popup_kind_ = PopupKind::None;
         palette_edit_channel_ = -1;
+        menu_submenus_ = nullptr;
+        menu_sub_open_ = -1;
+        menu_sub_pending_ = -1;
     }
     void cancelEditing() {
         edit_id_ = 0;
@@ -192,6 +202,13 @@ private:
     const bool* menu_checked_ = nullptr;
     int menu_pending_ = -1;
     int menu_pending_id_ = 0;
+    const MenuSubmenu* menu_submenus_ = nullptr;
+    int menu_sub_open_ = -1;
+    int menu_sub_pending_ = -1;
+    int menu_sub_x_ = 0;
+    int menu_sub_y_ = 0;
+    int menu_sub_w_ = 0;
+    int menu_sub_h_ = 0;
     Vec3* popup_color_ = nullptr;
     int color_pick_event_id_ = 0;
     int palette_slider_ = -1;
@@ -219,7 +236,7 @@ private:
     int pending_cursor_ = 0;
     bool pending_fresh_ = false;
     int text_id_ = 0;
-    char text_edit_[64] = {};
+    char text_edit_[512] = {};
     int text_edit_len_ = 0;
     int text_edit_cursor_ = 0;
     int text_edit_selection_anchor_ = -1;
@@ -235,6 +252,7 @@ private:
     bool key_return_ = false;
     bool key_escape_ = false;
     bool key_copy_ = false;
+    bool key_paste_ = false;
     bool key_select_all_ = false;
     float key_backspace_repeat_timer_ = 0.0f;
     float key_delete_repeat_timer_ = 0.0f;
@@ -255,6 +273,7 @@ private:
     bool saved_key_return_ = false;
     bool saved_key_escape_ = false;
     bool saved_key_copy_ = false;
+    bool saved_key_paste_ = false;
     bool saved_key_select_all_ = false;
 };
 

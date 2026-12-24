@@ -325,6 +325,35 @@ bool Ui::textField(int id, int x, int y, int w, int h, std::string* out_text) {
             text_edit_selection_anchor_ = text_edit_cursor_;
             text_dragging_ = false;
         }
+        if (key_paste_) {
+            if (hasSelection()) eraseSelection();
+            std::string clipboard;
+            if (getClipboardTextUtf8(&clipboard) && !clipboard.empty()) {
+                std::string filtered;
+                filtered.reserve(clipboard.size());
+                for (char c : clipboard) {
+                    if (c == '\r' || c == '\n' || c == '\t') continue;
+                    if (static_cast<unsigned char>(c) < 0x20) continue;
+                    filtered.push_back(c);
+                }
+                const int room = static_cast<int>(sizeof(text_edit_)) - 1 - text_edit_len_;
+                int insert_len = std::min(static_cast<int>(filtered.size()), std::max(0, room));
+                while (insert_len > 0 && insert_len < static_cast<int>(filtered.size()) &&
+                       (static_cast<unsigned char>(filtered[static_cast<size_t>(insert_len)]) & 0xC0) == 0x80) {
+                    --insert_len;
+                }
+                if (insert_len > 0) {
+                    std::memmove(&text_edit_[text_edit_cursor_ + insert_len], &text_edit_[text_edit_cursor_],
+                                 static_cast<size_t>(text_edit_len_ - text_edit_cursor_) + 1);
+                    for (int k = 0; k < insert_len; ++k) {
+                        text_edit_[text_edit_cursor_ + k] = filtered[static_cast<size_t>(k)];
+                    }
+                    text_edit_len_ += insert_len;
+                    text_edit_cursor_ += insert_len;
+                }
+            }
+            text_edit_selection_anchor_ = text_edit_cursor_;
+        }
         if (key_copy_) {
             if (hasSelection()) {
                 const int start = selectionStart();
@@ -355,7 +384,7 @@ bool Ui::textField(int id, int x, int y, int w, int h, std::string* out_text) {
             const int start = std::clamp(selectionStart(), 0, text_edit_len_);
             const int end = std::clamp(selectionEnd(), 0, text_edit_len_);
             if (end > start) {
-                char prefix[64];
+                char prefix[sizeof(text_edit_)];
                 std::memcpy(prefix, text_edit_, static_cast<size_t>(start));
                 prefix[start] = 0;
                 const int sel_x1 = x + 6 + textWidth(prefix, 12);
@@ -368,7 +397,7 @@ bool Ui::textField(int id, int x, int y, int w, int h, std::string* out_text) {
             }
         }
         text(x + 6, ty, text_edit_, style().text, 12);
-        char prefix[64];
+        char prefix[sizeof(text_edit_)];
         const int cursor = std::clamp(text_edit_cursor_, 0, text_edit_len_);
         std::memcpy(prefix, text_edit_, static_cast<size_t>(cursor));
         prefix[cursor] = 0;

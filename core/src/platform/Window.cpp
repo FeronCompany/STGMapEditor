@@ -14,6 +14,7 @@
 #include <chrono>
 #include <thread>
 #include <cstring>
+#include <cwchar>
 #include <string>
 
 #include "diagnostics/Log.h"
@@ -367,6 +368,41 @@ bool setClipboardTextUtf8(const std::string& text) {
         CloseClipboard();
         return false;
     }
+    CloseClipboard();
+    return true;
+}
+
+bool getClipboardTextUtf8(std::string* out_text) {
+    if (!out_text) return false;
+    out_text->clear();
+    bool opened = false;
+    for (int attempt = 0; attempt < 5; ++attempt) {
+        if (OpenClipboard(nullptr)) {
+            opened = true;
+            break;
+        }
+        Sleep(5);
+    }
+    if (!opened) return false;
+    HANDLE data = GetClipboardData(CF_UNICODETEXT);
+    if (!data) {
+        CloseClipboard();
+        return false;
+    }
+    const wchar_t* wide = static_cast<const wchar_t*>(GlobalLock(data));
+    if (!wide) {
+        CloseClipboard();
+        return false;
+    }
+    const int len = static_cast<int>(wcslen(wide));
+    if (len > 0) {
+        const int size = WideCharToMultiByte(CP_UTF8, 0, wide, len, nullptr, 0, nullptr, nullptr);
+        if (size > 0) {
+            out_text->resize(static_cast<size_t>(size));
+            WideCharToMultiByte(CP_UTF8, 0, wide, len, &(*out_text)[0], size, nullptr, nullptr);
+        }
+    }
+    GlobalUnlock(data);
     CloseClipboard();
     return true;
 }

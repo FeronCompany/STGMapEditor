@@ -25,7 +25,9 @@ private:
     core::UiMenu* edit_menu_ = nullptr;
     core::UiMenu* window_menu_ = nullptr;
     core::UiMenu* package_menu_ = nullptr;
-    const char* file_menu_items_[4] = {};
+    const char* file_menu_items_[5] = {};
+    const char* import_menu_items_[1] = {};
+    core::MenuSubmenu file_menu_submenus_[5] = {};
     const char* edit_menu_items_[2] = {};
     const char* window_menu_items_[5] = {};
     bool window_menu_checked_[5] = {};

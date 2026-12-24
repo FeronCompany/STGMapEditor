@@ -11,6 +11,7 @@
 
 #include "diagnostics/Log.h"
 #include "render/MaterialLibrary.h"
+#include "render/TextureAsset.h"
 #include "scene/MaterialSlot.h"
 
 namespace cec {
@@ -840,6 +841,42 @@ void MaterialLibrary::updateInstanceBaseIds(const std::string& old_id, const std
         saveProjectMaterial(saved, dir_arg);
     }
     ++revision_;
+}
+
+int MaterialLibrary::replaceTextureReferences(const std::string& old_path, const std::string& new_path,
+                                              const std::string& resource_dir) {
+    if (old_path.empty() || new_path.empty() || old_path == new_path) return 0;
+    int replaced_count = 0;
+    std::vector<MaterialAsset> changed_project;
+    for (MaterialAsset& material : project_) {
+        bool changed = false;
+        for (MaterialNode& node : material.graph.nodes) {
+            std::string replaced;
+            if (replaceTextureReference(node.texture, old_path, new_path, &replaced)) {
+                node.texture = replaced;
+                changed = true;
+                ++replaced_count;
+            }
+        }
+        if (changed) changed_project.push_back(material);
+    }
+    for (MaterialAsset& instance : instances_) {
+        for (MaterialNode& node : instance.graph.nodes) {
+            std::string replaced;
+            if (replaceTextureReference(node.texture, old_path, new_path, &replaced)) {
+                node.texture = replaced;
+                ++replaced_count;
+            }
+        }
+    }
+    const std::string dir_arg = resource_dir.empty() ? resource_dir_ : resource_dir;
+    for (const MaterialAsset& material : changed_project) {
+        if (saveProjectMaterial(material, dir_arg) != 0) {
+            LOG_FILE_WARN("failed to save material after texture rename: {}", material.name);
+        }
+    }
+    if (replaced_count > 0) ++revision_;
+    return replaced_count;
 }
 
 const MaterialAsset* MaterialLibrary::find(const std::string& id) const {
