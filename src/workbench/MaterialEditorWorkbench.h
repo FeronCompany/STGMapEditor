@@ -70,6 +70,10 @@ private:
     void deleteNode(int node_id);
     void removeNodeLinks(int node_id);
     core::MaterialNode* selectedNode();
+    void selectSingleNode(int node_id);
+    void clearNodeSelection();
+    bool isNodeSelected(int node_id) const;
+    void pruneNodeSelection();
 
     std::string material_id_;
     core::MaterialAsset material_;
@@ -96,9 +100,22 @@ private:
     bool resizing_splitter_ = false;
 
     int selected_node_ = -1;
+    std::vector<int> selected_nodes_;
     int drag_node_ = -1;
+    bool drag_group_ = false;
     float drag_last_x_ = 0.0f;
     float drag_last_y_ = 0.0f;
+    // 框选状态（屏幕坐标）。
+    bool box_selecting_ = false;
+    bool box_select_moved_ = false;
+    int box_select_x0_ = 0;
+    int box_select_y0_ = 0;
+    int box_select_x1_ = 0;
+    int box_select_y1_ = 0;
+    std::vector<int> box_select_base_;
+    // 左侧属性/暴露参数区域的滚动状态。
+    float props_scroll_ = 0.0f;
+    float props_content_height_ = 0.0f;
     bool linking_ = false;
     int link_from_node_ = 0;
     int link_from_pin_ = 0;

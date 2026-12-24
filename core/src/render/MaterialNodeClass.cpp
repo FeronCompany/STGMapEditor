@@ -568,11 +568,12 @@ public:
 class WoodRingsNodeClass : public MaterialNodeClass {
 public:
     const char* typeKey() const override { return "wood_rings"; }
-    int inputCount() const override { return 2; }
+    int inputCount() const override { return 3; }
     int outputCount() const override { return 1; }
     std::string inputLabel(int pin) const override {
         if (pin == 0) return "UV";
         if (pin == 1) return "Density";
+        if (pin == 2) return "Warp";
         return std::string();
     }
     void applyDefaults(MaterialNode& node) const override {
@@ -588,27 +589,31 @@ public:
         const std::string density_fallback =
             vec4Text(Vec4(fallback_density, fallback_density, fallback_density, fallback_density));
         const std::string density = inputExpr(ctx, node, 1, density_fallback.c_str());
+        const std::string warp = inputExpr(ctx, node, 2, "float4(1.0, 1.0, 1.0, 1.0)");
         const std::string id = std::to_string(node.id);
         std::ostringstream code;
         code << "    float2 wp" << id << " = (" << coord << ").xy;\n";
         code << "    float wden" << id << " = max(abs((" << density << ").x), 0.01);\n";
+        code << "    float wwarpAmt" << id << " = max(abs((" << warp << ").x), 0.0);\n";
         code << "    float wwarp" << id << " = CecFbm3(float3(wp" << id << ".x * 1.1, wp" << id
              << ".y * 1.7, 3.1), 3.0, 0.5);\n";
         code << "    float wwarp2" << id << " = CecFbm3(float3(wp" << id << ".x * 3.2, wp" << id
              << ".y * 4.5, 8.4), 2.0, 0.5);\n";
         // 年轮中心放在木板外侧，形成沿木纹方向延伸的轻微弧形条纹。
         code << "    float2 wc" << id << " = float2((wp" << id << ".x - 0.5) * 0.55 + (wwarp" << id
-             << " - 0.5) * 0.14, wp" << id << ".y + 1.6 + (wwarp" << id << " - 0.5) * 0.34);\n";
+             << " - 0.5) * 0.14 * wwarpAmt" << id << ", wp" << id << ".y + 1.6 + (wwarp" << id
+             << " - 0.5) * 0.34 * wwarpAmt" << id << ");\n";
         code << "    float wrad" << id << " = length(wc" << id << ");\n";
         code << "    float wring" << id << " = wrad" << id << " * wden" << id << " + (wwarp" << id
-             << " - 0.5) * 0.42 + (wwarp2" << id << " - 0.5) * 0.14;\n";
+             << " - 0.5) * 0.42 * wwarpAmt" << id << " + (wwarp2" << id << " - 0.5) * 0.14 * wwarpAmt" << id
+             << ";\n";
         code << "    float wt" << id << " = frac(wring" << id << ");\n";
         // 每个年轮周期内：宽浅色早材 → 深色晚材带 → 快速过渡回下一轮。
         code << "    float wlate" << id << " = smoothstep(0.42, 0.80, wt" << id << ") * (1.0 - smoothstep(0.90, 1.0, wt"
              << id << "));\n";
         // 沿木纹方向的细纤维与整体色差。
         code << "    float wgrain" << id << " = CecFbm3(float3(wp" << id << ".x * 1.8, wp" << id
-             << ".y * 36.0 + (wwarp" << id << " - 0.5) * 1.5, 17.0), 3.0, 0.55);\n";
+             << ".y * 36.0 + (wwarp" << id << " - 0.5) * 1.5 * wwarpAmt" << id << ", 17.0), 3.0, 0.55);\n";
         code << "    wgrain" << id << " = saturate((wgrain" << id << " - 0.5) * 1.6 + 0.5);\n";
         code << "    float wtone" << id << " = CecFbm3(float3(wp" << id << ".x * 1.5, wp" << id
              << ".y * 2.2, 23.0), 3.0, 0.55);\n";

@@ -20,6 +20,7 @@
 #include "render/MaterialNodeClass.h"
 #include "scene/MaterialSlot.h"
 #include "ui/Theme.h"
+#include "ui/UiScroll.h"
 
 namespace cec {
 namespace editor {
@@ -47,6 +48,7 @@ constexpr int kIdSrgb = 2130102;
 constexpr int kIdNormalMap = 2130103;
 constexpr int kIdDisconnect = 2130104;
 constexpr int kIdInlineField = 2130120;
+constexpr int kIdExposedParamField = 2140000;
 constexpr int kIdInlineColor = 2130130;
 constexpr int kIdNodePalette = 2130131;
 constexpr int kIdLinkMenuItem = 2130200;
@@ -340,7 +342,14 @@ void MaterialEditorWorkbench::resetMaterial() {
     read_only_ = true;
     dirty_ = false;
     selected_node_ = -1;
+    selected_nodes_.clear();
     drag_node_ = -1;
+    drag_group_ = false;
+    box_selecting_ = false;
+    box_select_moved_ = false;
+    box_select_base_.clear();
+    props_scroll_ = 0.0f;
+    props_content_height_ = 0.0f;
     linking_ = false;
     link_press_active_ = false;
     link_dragging_ = false;
@@ -378,7 +387,14 @@ int MaterialEditorWorkbench::openForMaterial(const std::string& material_id) {
     read_only_ = ctx_.materials.materials_.isReadOnly(material_id_);
     dirty_ = false;
     selected_node_ = -1;
+    selected_nodes_.clear();
     drag_node_ = -1;
+    drag_group_ = false;
+    box_selecting_ = false;
+    box_select_moved_ = false;
+    box_select_base_.clear();
+    props_scroll_ = 0.0f;
+    props_content_height_ = 0.0f;
     linking_ = false;
     link_press_active_ = false;
     link_dragging_ = false;
@@ -436,6 +452,36 @@ core::MaterialNode* MaterialEditorWorkbench::selectedNode() {
     return core::findMaterialNode(material_, selected_node_);
 }
 
+void MaterialEditorWorkbench::clearNodeSelection() {
+    selected_node_ = -1;
+    selected_nodes_.clear();
+}
+
+void MaterialEditorWorkbench::selectSingleNode(int node_id) {
+    selected_nodes_.clear();
+    if (node_id >= 0 && core::findMaterialNode(material_, node_id)) {
+        selected_node_ = node_id;
+        selected_nodes_.push_back(node_id);
+    } else {
+        selected_node_ = -1;
+    }
+}
+
+bool MaterialEditorWorkbench::isNodeSelected(int node_id) const {
+    return std::find(selected_nodes_.begin(), selected_nodes_.end(), node_id) != selected_nodes_.end();
+}
+
+void MaterialEditorWorkbench::pruneNodeSelection() {
+    selected_nodes_.erase(
+        std::remove_if(selected_nodes_.begin(), selected_nodes_.end(),
+                       [this](int id) { return core::findMaterialNode(material_, id) == nullptr; }),
+        selected_nodes_.end());
+    if (selected_node_ >= 0 && !isNodeSelected(selected_node_)) {
+        selected_node_ = selected_nodes_.empty() ? -1 : selected_nodes_.back();
+    }
+    if (selected_nodes_.empty()) selected_node_ = -1;
+}
+
 void MaterialEditorWorkbench::commitMaterial(bool save_file) {
     dirty_ = true;
     compile_error_.clear();
@@ -471,7 +517,7 @@ void MaterialEditorWorkbench::addNodeOfType(const char* type, float graph_x, flo
     const int id = nextNodeId();
     core::MaterialNode node = makeMaterialNode(type, id, graph_x, graph_y);
     material_.graph.nodes.push_back(node);
-    selected_node_ = node.id;
+    selectSingleNode(node.id);
     commitMaterial(false);
 }
 
@@ -519,7 +565,8 @@ void MaterialEditorWorkbench::deleteNode(int node_id) {
                        [node_id](const core::MaterialNode& item) { return item.id == node_id; }),
         material_.graph.nodes.end());
     removeNodeLinks(node_id);
-    if (selected_node_ == node_id) selected_node_ = -1;
+    selected_nodes_.erase(std::remove(selected_nodes_.begin(), selected_nodes_.end(), node_id), selected_nodes_.end());
+    if (selected_node_ == node_id) selected_node_ = selected_nodes_.empty() ? -1 : selected_nodes_.back();
     if (drag_node_ == node_id) drag_node_ = -1;
     if (inline_edit_node_ == node_id) inline_edit_node_ = -1;
     if (inline_color_node_ == node_id) inline_color_node_ = -1;
@@ -755,10 +802,10 @@ void MaterialEditorWorkbench::drawProperties(core::Ui& ui) {
     const int cw = r.w - 24;
     int cy = r.y + 10;
     ui.header(cx, cy, cw, tr(Str::MaterialHeader));
-    cy += 24;
+    cy += 22;
 
-    ui.text(cx, cy, pick("材质名称", "Material name"), theme::palette().text_dim, 11);
-    cy += 16;
+    ui.text(cx, cy, pick("材质名称", "Material name"), theme::palette().text_dim, 10);
+    cy += 14;
     if (!read_only_) {
         if (ui.textField(kIdNameField, cx, cy, cw, 22, &name_edit_)) {
             if (!name_edit_.empty() && name_edit_ != material_.name) {
@@ -777,213 +824,315 @@ void MaterialEditorWorkbench::drawProperties(core::Ui& ui) {
                 }
             }
         }
+        cy += 26;
     } else {
         ui.text(cx, cy + 3, material_.name.c_str(), theme::palette().text, 12);
-        cy += 22;
+        cy += 24;
     }
-    cy += 28;
 
-    ui.text(cx, cy, pick("混合模式", "Blend mode"), theme::palette().text_dim, 11);
-    cy += 16;
+    // 混合模式与光照模型合并为一行，腾出空间展示节点属性与暴露参数。
     {
-        const int bw = cw / 2 - 4;
+        const int qw = (cw - 18) / 4;
         const bool opaque = material_.blend == core::MaterialBlend::Opaque;
-        if (ui.button(kIdBlendOpaque, cx, cy, bw, 24, "Opaque", opaque) && !read_only_ && !opaque) {
+        const bool lit = material_.shading == core::MaterialShading::Lit;
+        if (ui.button(kIdBlendOpaque, cx, cy, qw, 22, "Opaque", opaque) && !read_only_ && !opaque) {
             material_.blend = core::MaterialBlend::Opaque;
             commitMaterial(false);
         }
-        if (ui.button(kIdBlendCutout, cx + bw + 8, cy, bw, 24, "Cutout", !opaque) && !read_only_ && opaque) {
+        if (ui.button(kIdBlendCutout, cx + qw + 6, cy, qw, 22, "Cutout", !opaque) && !read_only_ && opaque) {
             material_.blend = core::MaterialBlend::Cutout;
             commitMaterial(false);
         }
-    }
-    cy += 32;
-
-    ui.text(cx, cy, pick("光照模型", "Shading"), theme::palette().text_dim, 11);
-    cy += 16;
-    {
-        const int bw = cw / 2 - 4;
-        const bool lit = material_.shading == core::MaterialShading::Lit;
-        if (ui.button(kIdShadingLit, cx, cy, bw, 24, "Lit", lit) && !read_only_ && !lit) {
+        if (ui.button(kIdShadingLit, cx + (qw + 6) * 2, cy, qw, 22, "Lit", lit) && !read_only_ && !lit) {
             material_.shading = core::MaterialShading::Lit;
             commitMaterial(false);
         }
-        if (ui.button(kIdShadingUnlit, cx + bw + 8, cy, bw, 24, "Unlit", !lit) && !read_only_ && lit) {
+        if (ui.button(kIdShadingUnlit, cx + (qw + 6) * 3, cy, qw, 22, "Unlit", !lit) && !read_only_ && lit) {
             material_.shading = core::MaterialShading::Unlit;
             commitMaterial(false);
         }
     }
-    cy += 32;
+    cy += 28;
 
-    bool two_sided = material_.two_sided;
-    if (ui.checkbox(kIdTwoSided, cx, cy, cw, pick("双面", "Two-sided"), &two_sided) && !read_only_) {
-        material_.two_sided = two_sided;
-        commitMaterial(false);
-    }
-    cy += 26;
-
-    if (!read_only_) {
-        if (ui.button(kIdSave, cx, cy, cw, 24, pick("保存材质", "Save Material"), false)) {
-            commitMaterial(true);
+    {
+        const int bw = cw / 2 - 4;
+        bool two_sided = material_.two_sided;
+        if (ui.checkbox(kIdTwoSided, cx, cy, bw, pick("双面", "Two-sided"), &two_sided) && !read_only_) {
+            material_.two_sided = two_sided;
+            commitMaterial(false);
         }
-        cy += 30;
-    } else {
-        if (ui.button(kIdCopyBuiltin, cx, cy, cw, 26, pick("复制为项目材质", "Duplicate as Project Material"), false)) {
+        if (!read_only_) {
+            if (ui.button(kIdSave, cx + bw + 8, cy, bw, 24, pick("保存材质", "Save Material"), false)) {
+                commitMaterial(true);
+            }
+        } else if (ui.button(kIdCopyBuiltin, cx + bw + 8, cy, bw, 24,
+                              pick("复制为项目材质", "Duplicate as Project Material"), false)) {
             const std::string new_id = ctx_.materials.duplicateMaterialToProject(material_id_);
             if (!new_id.empty()) ctx_.workbenches.openMaterialEditor(new_id);
             return;
         }
-        cy += 32;
+        cy += 28;
     }
 
     if (!status_text_.empty()) {
-        ui.text(cx, cy, status_text_.c_str(), theme::palette().text_faint, 11, false, cw);
-        cy += 18;
+        ui.text(cx, cy, status_text_.c_str(), theme::palette().text_faint, 10, false, cw);
+        cy += 16;
     }
+
+    // 下方区域统一滚动：选中节点属性、暴露参数、纹理槽。
+    const int scroll_top = cy + 2;
+    const int scroll_h = r.y + r.h - 8 - scroll_top;
+    if (scroll_h < 32) {
+        props_content_height_ = 0.0f;
+        return;
+    }
+    ui.fill(cx, scroll_top - 2, cw, 1, theme::palette().panel_border);
+    props_scroll_ = core::UiScroll::update(ctx_.input, r.x + 1, scroll_top, r.w - 2, scroll_h, props_scroll_,
+                                           props_content_height_, static_cast<float>(scroll_h), 44.0f);
+    ui.setClipRect(r.x + 1, scroll_top, r.w - 2, scroll_h);
+    const int view_bottom = scroll_top + scroll_h;
+    const int scroll_px = static_cast<int>(std::lround(props_scroll_));
+    int y = scroll_top - scroll_px;
+    const int row_x = cx;
+    const int row_w = cw - 10;
+    auto rowVisible = [&](int top, int height) { return top >= scroll_top && top + height <= view_bottom; };
 
     // 选中节点参数。
     core::MaterialNode* node = selectedNode();
     if (node) {
-        ui.fill(cx, cy, cw, 1, theme::palette().panel_border);
-        cy += 8;
-        const std::string head =
-            std::string(pick("节点 #", "Node #")) + std::to_string(node->id) + " · " + materialNodeTypeLabel(node->type);
-        ui.text(cx, cy, head.c_str(), theme::palette().text, 12, true, cw);
-        cy += 22;
+        if (rowVisible(y, 22)) {
+            std::string head =
+                std::string(pick("节点 #", "Node #")) + std::to_string(node->id) + " · " +
+                materialNodeTypeLabel(node->type);
+            if (selected_nodes_.size() > 1) {
+                head += " · " + std::string(pick("已选 ", "Selected ")) + std::to_string(selected_nodes_.size());
+            }
+            ui.text(row_x, y, head.c_str(), theme::palette().text, 12, true, row_w);
+        }
+        y += 24;
         if (!read_only_) {
             const core::MaterialNodePropertyKind prop = core::materialNodePropertyKind(node->type);
-            if (core::materialNodeIsParameter(node->type) || prop == core::MaterialNodePropertyKind::TexturePath) {
-                ui.text(cx, cy, pick("参数名", "Parameter name"), theme::palette().text_dim, 11);
-                cy += 16;
+            // 所有节点都可以命名，参数节点名称同时作为暴露参数名称。
+            if (rowVisible(y, 38)) {
+                ui.text(row_x, y,
+                        core::materialNodeIsParameter(node->type) ? pick("参数名", "Parameter name")
+                                                                  : pick("节点名称", "Node name"),
+                        theme::palette().text_dim, 10);
                 std::string node_name = node->name;
-                if (ui.textField(kIdNodeNameField, cx, cy, cw, 20, &node_name) && node_name != node->name) {
+                if (ui.textField(kIdNodeNameField, row_x, y + 14, row_w, 20, &node_name) && node_name != node->name) {
                     node->name = node_name;
                     commitMaterial(false);
                 }
-                cy += 26;
             }
+            y += 42;
             if (prop == core::MaterialNodePropertyKind::Color) {
-                float rgb[3] = {node->value.x, node->value.y, node->value.z};
-                bool changed = false;
-                const int fw = (cw - 12) / 3;
-                for (int i = 0; i < 3; ++i) {
-                    if (ui.numberField(kIdNodeField + i, cx + i * (fw + 6), cy, fw, &rgb[i], 0.0f, 1.0f)) changed = true;
-                }
-                if (changed) {
-                    node->value.x = rgb[0];
-                    node->value.y = rgb[1];
-                    node->value.z = rgb[2];
-                    node->value.w = 1.0f;
-                    commitMaterial(false);
-                }
-                cy += 26;
-            } else if (prop == core::MaterialNodePropertyKind::Float) {
-                float value = node->value.x;
-                if (ui.numberField(kIdNodeField, cx, cy, cw, &value, 0.0f, 20.0f)) {
-                    if (node->type == "value_noise" || node->type == "worley_noise") {
-                        node->value.x = value;
-                    } else {
-                        node->value = core::Vec4(value, value, value, 1.0f);
+                if (rowVisible(y, 20)) {
+                    float rgb[3] = {node->value.x, node->value.y, node->value.z};
+                    bool changed = false;
+                    const int fw = (row_w - 12) / 3;
+                    for (int i = 0; i < 3; ++i) {
+                        if (ui.numberField(kIdNodeField + i, row_x + i * (fw + 6), y, fw, &rgb[i], 0.0f, 1.0f)) {
+                            changed = true;
+                        }
                     }
-                    commitMaterial(false);
+                    if (changed) {
+                        node->value.x = rgb[0];
+                        node->value.y = rgb[1];
+                        node->value.z = rgb[2];
+                        node->value.w = 1.0f;
+                        commitMaterial(false);
+                    }
                 }
-                cy += 26;
+                y += 26;
+            } else if (prop == core::MaterialNodePropertyKind::Float) {
+                if (rowVisible(y, 20)) {
+                    float value = node->value.x;
+                    if (ui.numberField(kIdNodeField, row_x, y, row_w, &value, -1000.0f, 1000.0f)) {
+                        if (node->type == "value_noise" || node->type == "worley_noise") {
+                            node->value.x = value;
+                        } else {
+                            node->value = core::Vec4(value, value, value, 1.0f);
+                        }
+                        commitMaterial(false);
+                    }
+                }
+                y += 26;
             } else if (prop == core::MaterialNodePropertyKind::Vector4) {
-                const auto labels = vector4ParameterLabels(node->type);
-                float values[4] = {node->value.x, node->value.y, node->value.z, node->value.w};
-                bool changed = false;
-                const int fw = (cw - 8) / 2;
-                for (int i = 0; i < 4; ++i) {
-                    float lo = -100.0f, hi = 100.0f;
-                    vector4ParameterRange(node->type, i, &lo, &hi);
-                    const int fx = cx + (i % 2) * (fw + 8);
-                    const int fy = cy + (i / 2) * 40;
-                    ui.text(fx, fy, labels[static_cast<size_t>(i)].c_str(), theme::palette().text_dim, 10);
-                    if (ui.numberField(kIdNodeField + i, fx, fy + 12, fw, &values[i], lo, hi)) changed = true;
+                if (rowVisible(y, 80)) {
+                    const auto labels = vector4ParameterLabels(node->type);
+                    float values[4] = {node->value.x, node->value.y, node->value.z, node->value.w};
+                    bool changed = false;
+                    const int fw = (row_w - 8) / 2;
+                    for (int i = 0; i < 4; ++i) {
+                        float lo = -100.0f, hi = 100.0f;
+                        vector4ParameterRange(node->type, i, &lo, &hi);
+                        const int fx = row_x + (i % 2) * (fw + 8);
+                        const int fy = y + (i / 2) * 40;
+                        ui.text(fx, fy, labels[static_cast<size_t>(i)].c_str(), theme::palette().text_dim, 10);
+                        if (ui.numberField(kIdNodeField + i, fx, fy + 12, fw, &values[i], lo, hi)) changed = true;
+                    }
+                    if (changed) {
+                        node->value = core::Vec4(values[0], values[1], values[2], values[3]);
+                        commitMaterial(false);
+                    }
                 }
-                if (changed) {
-                    node->value = core::Vec4(values[0], values[1], values[2], values[3]);
-                    commitMaterial(false);
-                }
-                cy += 80;
+                y += 82;
             } else if (prop == core::MaterialNodePropertyKind::ClampRange) {
-                float lo = node->value.x;
-                float hi = node->value.y;
-                bool changed = false;
-                const int fw = cw / 2 - 4;
-                if (ui.numberField(kIdNodeField, cx, cy, fw, &lo, -10.0f, 10.0f)) changed = true;
-                if (ui.numberField(kIdNodeField + 1, cx + fw + 8, cy, fw, &hi, -10.0f, 10.0f)) changed = true;
-                if (changed) {
-                    node->value.x = lo;
-                    node->value.y = hi;
-                    commitMaterial(false);
+                if (rowVisible(y, 20)) {
+                    float lo = node->value.x;
+                    float hi = node->value.y;
+                    bool changed = false;
+                    const int fw = row_w / 2 - 4;
+                    if (ui.numberField(kIdNodeField, row_x, y, fw, &lo, -10.0f, 10.0f)) changed = true;
+                    if (ui.numberField(kIdNodeField + 1, row_x + fw + 8, y, fw, &hi, -10.0f, 10.0f)) changed = true;
+                    if (changed) {
+                        node->value.x = lo;
+                        node->value.y = hi;
+                        commitMaterial(false);
+                    }
                 }
-                cy += 26;
+                y += 26;
             } else if (prop == core::MaterialNodePropertyKind::ChannelIndex) {
-                float channel = node->channel;
-                if (ui.numberField(kIdNodeField, cx, cy, cw, &channel, 0.0f, 3.0f)) {
-                    node->channel = std::round(channel);
-                    commitMaterial(false);
+                if (rowVisible(y, 20)) {
+                    float channel = node->channel;
+                    if (ui.numberField(kIdNodeField, row_x, y, row_w, &channel, 0.0f, 3.0f)) {
+                        node->channel = std::round(channel);
+                        commitMaterial(false);
+                    }
                 }
-                cy += 26;
+                y += 26;
             } else if (prop == core::MaterialNodePropertyKind::TexturePath) {
-                ui.text(cx, cy, pick("贴图路径", "Texture path"), theme::palette().text_dim, 11);
-                cy += 16;
-                texture_edit_ = node->texture;
-                if (ui.textField(kIdTextureField, cx, cy, cw, 20, &texture_edit_) && texture_edit_ != node->texture) {
-                    node->texture = texture_edit_;
-                    commitMaterial(false);
+                if (rowVisible(y, 90)) {
+                    ui.text(row_x, y, pick("贴图路径", "Texture path"), theme::palette().text_dim, 10);
+                    texture_edit_ = node->texture;
+                    if (ui.textField(kIdTextureField, row_x, y + 14, row_w, 20, &texture_edit_) &&
+                        texture_edit_ != node->texture) {
+                        node->texture = texture_edit_;
+                        commitMaterial(false);
+                    }
+                    bool srgb = node->srgb;
+                    if (ui.checkbox(kIdSrgb, row_x, y + 40, row_w, pick("sRGB 颜色贴图", "sRGB color map"), &srgb) &&
+                        srgb != node->srgb) {
+                        node->srgb = srgb;
+                        commitMaterial(false);
+                    }
+                    bool normal_map = node->normal_map;
+                    if (ui.checkbox(kIdNormalMap, row_x, y + 60, row_w, pick("法线贴图", "Normal map"), &normal_map) &&
+                        normal_map != node->normal_map) {
+                        node->normal_map = normal_map;
+                        commitMaterial(false);
+                    }
                 }
-                cy += 24;
-                bool srgb = node->srgb;
-                if (ui.checkbox(kIdSrgb, cx, cy, cw, pick("sRGB 颜色贴图", "sRGB color map"), &srgb) && srgb != node->srgb) {
-                    node->srgb = srgb;
-                    commitMaterial(false);
-                }
-                cy += 20;
-                bool normal_map = node->normal_map;
-                if (ui.checkbox(kIdNormalMap, cx, cy, cw, pick("法线贴图", "Normal map"), &normal_map) &&
-                    normal_map != node->normal_map) {
-                    node->normal_map = normal_map;
-                    commitMaterial(false);
-                }
-                cy += 24;
+                y += 86;
             }
-            if (ui.button(kIdDisconnect, cx, cy, cw, 22, pick("断开该节点连线", "Disconnect node links"), false)) {
-                removeNodeLinks(node->id);
+            if (rowVisible(y, 20)) {
+                if (ui.button(kIdDisconnect, row_x, y, row_w, 20,
+                              pick("断开该节点连线", "Disconnect node links"), false)) {
+                    removeNodeLinks(node->id);
+                }
             }
-            cy += 28;
+            y += 26;
+        } else if (!node->name.empty()) {
+            if (rowVisible(y, 18)) {
+                ui.text(row_x, y, node->name.c_str(), theme::palette().text, 11, false, row_w);
+            }
+            y += 22;
         }
     } else {
-        ui.text(cx, cy, pick("点击节点查看/编辑参数；点击输出端口再点击输入端口连线。",
-                            "Click a node to edit; click an output pin then an input pin to link."),
-                theme::palette().text_faint, 11, false, cw);
-        cy += 32;
+        if (rowVisible(y, 34)) {
+            ui.text(row_x, y,
+                    pick("点击节点查看/编辑参数；点击输出端口再点击输入端口连线。",
+                         "Click a node to edit; click an output pin then an input pin to link."),
+                    theme::palette().text_faint, 11, false, row_w);
+        }
+        y += 38;
     }
 
-    // 暴露参数与纹理槽摘要。
-    ui.fill(cx, cy, cw, 1, theme::palette().panel_border);
-    cy += 8;
+    // 暴露参数（可直接编辑材质默认值，等价于修改对应参数节点数值）与纹理槽。
+    if (rowVisible(y, 8)) ui.fill(row_x, y, row_w, 1, theme::palette().panel_border);
+    y += 10;
     const auto params = core::enumerateMaterialParams(material_);
     const auto textures = core::enumerateMaterialTextures(material_);
-    ui.text(cx, cy, (std::string(pick("暴露参数", "Parameters")) + " (" + std::to_string(params.size()) + "/16)").c_str(),
-            theme::palette().text_dim, 11);
-    cy += 18;
-    for (const core::MaterialParamInfo& info : params) {
-        if (cy > r.y + r.h - 20) break;
-        ui.text(cx, cy, ("· " + info.name).c_str(), theme::palette().text, 12);
-        cy += 18;
+    if (rowVisible(y, 18)) {
+        ui.text(row_x, y, (std::string(pick("暴露参数", "Parameters")) + " (" + std::to_string(params.size()) + "/16)").c_str(),
+                theme::palette().text_dim, 11);
     }
-    if (cy > r.y + r.h - 20) return;
-    ui.text(cx, cy, (std::string(pick("纹理槽", "Textures")) + " (" + std::to_string(textures.size()) + "/8)").c_str(),
-            theme::palette().text_dim, 11);
-    cy += 18;
+    y += 20;
+    if (params.empty()) {
+        if (rowVisible(y, 18)) {
+            ui.text(row_x, y, pick("当前材质没有暴露参数", "No exposed parameters"), theme::palette().text_faint, 11);
+        }
+        y += 22;
+    }
+    for (size_t i = 0; i < params.size(); ++i) {
+        const core::MaterialParamInfo& info = params[i];
+        core::MaterialNode* param_node = core::findMaterialNode(material_, info.node_id);
+        const int row_h = info.is_color ? 44 : 26;
+        if (param_node && rowVisible(y, row_h - 2)) {
+            const int label_w = std::min(150, std::max(76, row_w / 2));
+            if (info.is_color) {
+                ui.text(row_x, y, info.name.c_str(), theme::palette().text, 11, false, row_w);
+                if (read_only_) {
+                    char buf[96];
+                    std::snprintf(buf, sizeof(buf), "R %.3f   G %.3f   B %.3f", static_cast<double>(param_node->value.x),
+                                  static_cast<double>(param_node->value.y), static_cast<double>(param_node->value.z));
+                    ui.text(row_x, y + 16, buf, theme::palette().text_dim, 11);
+                } else {
+                    float rgb[3] = {param_node->value.x, param_node->value.y, param_node->value.z};
+                    bool changed = false;
+                    const int fw = (row_w - 12) / 3;
+                    for (int c = 0; c < 3; ++c) {
+                        if (ui.numberField(kIdExposedParamField + static_cast<int>(i) * 4 + c,
+                                           row_x + c * (fw + 6), y + 16, fw, &rgb[c], 0.0f, 1.0f)) {
+                            changed = true;
+                        }
+                    }
+                    if (changed) {
+                        param_node->value.x = rgb[0];
+                        param_node->value.y = rgb[1];
+                        param_node->value.z = rgb[2];
+                        param_node->value.w = 1.0f;
+                        commitMaterial(false);
+                    }
+                }
+            } else {
+                ui.text(row_x, y + 3, info.name.c_str(), theme::palette().text, 11, false, label_w - 6);
+                if (read_only_) {
+                    char buf[40];
+                    std::snprintf(buf, sizeof(buf), "%.4g", static_cast<double>(param_node->value.x));
+                    ui.text(row_x + label_w, y + 3, buf, theme::palette().text_dim, 11);
+                } else {
+                    float value = param_node->value.x;
+                    if (ui.numberField(kIdExposedParamField + static_cast<int>(i) * 4, row_x + label_w, y,
+                                       row_w - label_w, &value, -1000.0f, 1000.0f)) {
+                        param_node->value = core::Vec4(value, value, value, 1.0f);
+                        commitMaterial(false);
+                    }
+                }
+            }
+        }
+        y += row_h;
+    }
+    if (rowVisible(y, 8)) ui.fill(row_x, y, row_w, 1, theme::palette().panel_border);
+    y += 10;
+    if (rowVisible(y, 18)) {
+        ui.text(row_x, y, (std::string(pick("纹理槽", "Textures")) + " (" + std::to_string(textures.size()) + "/8)").c_str(),
+                theme::palette().text_dim, 11);
+    }
+    y += 20;
     for (const core::MaterialTextureInfo& info : textures) {
-        if (cy > r.y + r.h - 18) break;
-        const std::string label = "· " + info.name + (info.path.empty() ? std::string() : (" = " + info.path));
-        ui.text(cx, cy, label.c_str(), theme::palette().text, 11, false, cw);
-        cy += 16;
+        if (rowVisible(y, 16)) {
+            const std::string label = "· " + info.name + (info.path.empty() ? std::string() : (" = " + info.path));
+            ui.text(row_x, y, label.c_str(), theme::palette().text, 11, false, row_w);
+        }
+        y += 18;
     }
+    ui.clearClipRect();
+    props_content_height_ = static_cast<float>(std::max(0, y - scroll_top + scroll_px));
+    const float max_scroll = std::max(0.0f, props_content_height_ - static_cast<float>(scroll_h));
+    props_scroll_ = std::clamp(props_scroll_, 0.0f, max_scroll);
+    core::UiScroll::drawBar(ui, r.x + r.w - 8, scroll_top, 5, scroll_h, props_scroll_, props_content_height_,
+                            static_cast<float>(scroll_h));
 }
 
 void MaterialEditorWorkbench::drawNodeGraph(core::Ui& ui) {
@@ -1019,16 +1168,19 @@ void MaterialEditorWorkbench::drawNodeGraph(core::Ui& ui) {
         show_add_menu_ = !show_add_menu_;
     }
     if (ui.button(kIdDeleteNode, r.x + 100, r.y + 5, 86, 24, pick("删除节点", "Delete Node"),
-                  selected_node_ >= 0) &&
+                  !selected_nodes_.empty() || selected_node_ >= 0) &&
         !read_only_) {
-        if (core::MaterialNode* node = selectedNode()) deleteNode(node->id);
+        std::vector<int> ids = selected_nodes_;
+        if (ids.empty() && selected_node_ >= 0) ids.push_back(selected_node_);
+        for (int id : ids) deleteNode(id);
+        if (!ids.empty()) commitMaterial(false);
     }
     if (ui.button(kIdFitGraph, r.x + 192, r.y + 5, 86, 24, pick("适应全图", "Fit All"), false)) {
         fitGraphToView(canvas_x, canvas_y, canvas_w, canvas_h);
     }
     ui.text(r.x + 286, r.y + 10,
-            pick("滚轮缩放 · 右键空白添加节点 / 右键节点删除 · 拖动节点 · 双击连线加中继点（中键删除）",
-                 "Wheel zoom · RMB blank to add / RMB node to manage · Drag nodes · Double-click wire for reroute (MMB removes)"),
+            pick("滚轮缩放 · 左键空白框选 / 拖动节点 · 右键空白添加 / 右键节点删除 · 双击连线加中继点（中键删除）",
+                 "Wheel zoom · LMB blank box-select / drag nodes · RMB blank add / RMB node manage · Double-click wire for reroute (MMB removes)"),
             theme::palette().text_faint, 11, false, std::max(40, r.w - 294));
 
     if (show_add_menu_) {
@@ -1172,6 +1324,8 @@ void MaterialEditorWorkbench::drawNodeGraph(core::Ui& ui) {
         context_create_x_ = graphX(right_press_x_) - 20.0f;
         context_create_y_ = graphY(right_press_y_) - 16.0f;
         drag_node_ = -1;
+        box_selecting_ = false;
+        box_select_base_.clear();
         linking_ = false;
         link_press_active_ = false;
         link_dragging_ = false;
@@ -1481,7 +1635,8 @@ void MaterialEditorWorkbench::drawNodeGraph(core::Ui& ui) {
             };
             if (mouse.double_click && hover_box) {
                 // 双击节点：常量数值节点直接在节点内数字处编辑，其余节点打开内联面板。
-                selected_node_ = hover_box->id;
+                selectSingleNode(hover_box->id);
+                box_selecting_ = false;
                 if (!read_only_) {
                     inline_edit_node_ = hover_box->id;
                     inline_color_node_ = hover_box->id;
@@ -1540,7 +1695,7 @@ void MaterialEditorWorkbench::drawNodeGraph(core::Ui& ui) {
                     drag_reroute_point_ = -1;
                 }
             } else if (mouse.left_pressed && hover_reroute) {
-                selected_node_ = -1;
+                clearNodeSelection();
                 drag_node_ = -1;
                 drag_reroute_link_ = hover_reroute->link_index;
                 drag_reroute_point_ = hover_reroute->point_index;
@@ -1551,8 +1706,20 @@ void MaterialEditorWorkbench::drawNodeGraph(core::Ui& ui) {
                 link_dragging_ = false;
                 clearInlineEdit();
             } else if (mouse.left_pressed && hover_box) {
-                selected_node_ = hover_box->id;
+                const bool additive = ctx_.input.ctrl || ctx_.input.shift;
+                if (additive) {
+                    if (!isNodeSelected(hover_box->id)) selected_nodes_.push_back(hover_box->id);
+                    selected_node_ = hover_box->id;
+                } else if (!isNodeSelected(hover_box->id)) {
+                    selectSingleNode(hover_box->id);
+                } else {
+                    // 保持当前多选组，便于直接拖动任一已选节点整体移动。
+                    selected_node_ = hover_box->id;
+                }
+                if (!isNodeSelected(hover_box->id)) selectSingleNode(hover_box->id);
                 drag_node_ = hover_box->id;
+                drag_group_ = selected_nodes_.size() > 1;
+                box_selecting_ = false;
                 drag_node_moved_ = false;
                 drag_last_x_ = static_cast<float>(mouse.x);
                 drag_last_y_ = static_cast<float>(mouse.y);
@@ -1596,20 +1763,54 @@ void MaterialEditorWorkbench::drawNodeGraph(core::Ui& ui) {
                                                         static_cast<int>(link.points.size()));
                     link.points.insert(link.points.begin() + insert_index,
                                        core::Vec2{graphX(mouse.x), graphY(mouse.y)});
-                    selected_node_ = -1;
+                    clearNodeSelection();
                     linking_ = false;
                     commitMaterial(false);
                 } else {
-                    selected_node_ = -1;
+                    clearNodeSelection();
                     linking_ = false;
                 }
                 clearInlineEdit();
             } else if (mouse.left_pressed) {
-                selected_node_ = -1;
+                // 左键拖动画布空白区域开始框选节点；按住 Ctrl/Shift 可追加框选。
                 linking_ = false;
                 link_press_active_ = false;
                 link_dragging_ = false;
                 clearInlineEdit();
+                if (!(ctx_.input.ctrl || ctx_.input.shift)) clearNodeSelection();
+                box_selecting_ = true;
+                box_select_moved_ = false;
+                box_select_x0_ = box_select_x1_ = mouse.x;
+                box_select_y0_ = box_select_y1_ = mouse.y;
+                box_select_base_ = selected_nodes_;
+            }
+            if (box_selecting_) {
+                if (!mouse.left) {
+                    box_selecting_ = false;
+                    box_select_base_.clear();
+                } else {
+                    box_select_x1_ = mouse.x;
+                    box_select_y1_ = mouse.y;
+                    if (std::abs(box_select_x1_ - box_select_x0_) > 3 ||
+                        std::abs(box_select_y1_ - box_select_y0_) > 3) {
+                        box_select_moved_ = true;
+                    }
+                    if (box_select_moved_) {
+                        const int sel_left = std::clamp(std::min(box_select_x0_, box_select_x1_), canvas_x, canvas_x + canvas_w);
+                        const int sel_right = std::clamp(std::max(box_select_x0_, box_select_x1_), canvas_x, canvas_x + canvas_w);
+                        const int sel_top = std::clamp(std::min(box_select_y0_, box_select_y1_), canvas_y, canvas_y + canvas_h);
+                        const int sel_bottom = std::clamp(std::max(box_select_y0_, box_select_y1_), canvas_y, canvas_y + canvas_h);
+                        selected_nodes_ = box_select_base_;
+                        selected_node_ = selected_nodes_.empty() ? -1 : selected_nodes_.back();
+                        for (const NodeBox& box : boxes) {
+                            if (box.x < sel_right && box.x + box.w > sel_left && box.y < sel_bottom &&
+                                box.y + box.h > sel_top) {
+                                if (!isNodeSelected(box.id)) selected_nodes_.push_back(box.id);
+                                selected_node_ = box.id;
+                            }
+                        }
+                    }
+                }
             }
             if (!mouse.left) {
                 if (drag_reroute_link_ >= 0 && drag_reroute_point_ >= 0 && dirty_) commitMaterial(false);
@@ -1633,11 +1834,28 @@ void MaterialEditorWorkbench::drawNodeGraph(core::Ui& ui) {
             }
             if (drag_node_ >= 0 && mouse.left) {
                 if (core::MaterialNode* node = core::findMaterialNode(material_, drag_node_)) {
+                    auto moveSelectedNodes = [&](float mx, float my) {
+                        if (selected_nodes_.empty()) {
+                            node->x += mx;
+                            node->y += my;
+                            return;
+                        }
+                        for (int id : selected_nodes_) {
+                            if (core::MaterialNode* selected = core::findMaterialNode(material_, id)) {
+                                selected->x += mx;
+                                selected->y += my;
+                            }
+                        }
+                        if (!isNodeSelected(drag_node_)) {
+                            // 容错：拖动节点必须始终属于选择集合。
+                            node->x += mx;
+                            node->y += my;
+                        }
+                    };
                     const float dx = (static_cast<float>(mouse.x) - drag_last_x_) / zoom_;
                     const float dy = (static_cast<float>(mouse.y) - drag_last_y_) / zoom_;
                     if (dx != 0.0f || dy != 0.0f) {
-                        node->x += dx;
-                        node->y += dy;
+                        moveSelectedNodes(dx, dy);
                         drag_last_x_ = static_cast<float>(mouse.x);
                         drag_last_y_ = static_cast<float>(mouse.y);
                         drag_node_moved_ = true;
@@ -1669,7 +1887,7 @@ void MaterialEditorWorkbench::drawNodeGraph(core::Ui& ui) {
                         const float own_xs[3] = {node->x, node->x + own_w * 0.5f, node->x + own_w};
                         const float own_ys[3] = {node->y, node->y + own_h * 0.5f, node->y + own_h};
                         for (const core::MaterialNode& other : material_.graph.nodes) {
-                            if (other.id == node->id) continue;
+                            if (other.id == node->id || isNodeSelected(other.id)) continue;
                             const float other_w = static_cast<float>(nodeWidth());
                             const float other_h = static_cast<float>(nodeHeight(other));
                             if (!isNearbyNode(other, other_h)) continue;
@@ -1697,12 +1915,12 @@ void MaterialEditorWorkbench::drawNodeGraph(core::Ui& ui) {
                         const bool x_edge_snapped = best_x_dist <= snap_dist;
                         const bool y_edge_snapped = best_y_dist <= snap_dist;
                         if (best_x_dist <= hint_dist) {
-                            if (x_edge_snapped) node->x += best_x_shift;
+                            if (x_edge_snapped) moveSelectedNodes(best_x_shift, 0.0f);
                             drag_guide_v_ = true;
                             drag_guide_x_ = best_x_guide;
                         }
                         if (best_y_dist <= hint_dist) {
-                            if (y_edge_snapped) node->y += best_y_shift;
+                            if (y_edge_snapped) moveSelectedNodes(0.0f, best_y_shift);
                             drag_guide_h_ = true;
                             drag_guide_y_ = best_y_guide;
                         }
@@ -1719,7 +1937,7 @@ void MaterialEditorWorkbench::drawNodeGraph(core::Ui& ui) {
                         if (!x_edge_snapped) {
                             std::vector<SpacingNodeBox> row;
                             for (const core::MaterialNode& other : material_.graph.nodes) {
-                                if (other.id == node->id) continue;
+                                if (other.id == node->id || isNodeSelected(other.id)) continue;
                                 const float oh = static_cast<float>(nodeHeight(other));
                                 if (!isNearbyNode(other, oh)) continue;
                                 if (spacingOverlap(node->y, own_h, other.y, oh) <= 1.0f) continue;
@@ -1779,7 +1997,7 @@ void MaterialEditorWorkbench::drawNodeGraph(core::Ui& ui) {
                                 }
                             }
                             if (!best_guides.empty()) {
-                                node->x += best_shift;
+                                moveSelectedNodes(best_shift, 0.0f);
                                 drag_guide_v_ = false;
                                 for (const SpacingGuideLine& guide : best_guides) spacing_guides.push_back(guide);
                             }
@@ -1788,7 +2006,7 @@ void MaterialEditorWorkbench::drawNodeGraph(core::Ui& ui) {
                         if (!y_edge_snapped) {
                             std::vector<SpacingNodeBox> column;
                             for (const core::MaterialNode& other : material_.graph.nodes) {
-                                if (other.id == node->id) continue;
+                                if (other.id == node->id || isNodeSelected(other.id)) continue;
                                 const float oh = static_cast<float>(nodeHeight(other));
                                 if (!isNearbyNode(other, oh)) continue;
                                 if (spacingOverlap(node->x, own_w, other.x, own_w) <= 1.0f) continue;
@@ -1848,7 +2066,7 @@ void MaterialEditorWorkbench::drawNodeGraph(core::Ui& ui) {
                                 }
                             }
                             if (!best_guides.empty()) {
-                                node->y += best_shift;
+                                moveSelectedNodes(0.0f, best_shift);
                                 drag_guide_h_ = false;
                                 for (const SpacingGuideLine& guide : best_guides) spacing_guides.push_back(guide);
                             }
@@ -1864,6 +2082,7 @@ void MaterialEditorWorkbench::drawNodeGraph(core::Ui& ui) {
                 const bool clicked_only = drag_node_ >= 0 && !drag_node_moved_;
                 if (drag_node_ >= 0 && dirty_) commitMaterial(false);
                 drag_node_ = -1;
+                drag_group_ = false;
                 drag_guide_v_ = false;
                 drag_guide_h_ = false;
                 if (clicked_only && clicked_node >= 0 && !read_only_) {
@@ -1904,7 +2123,7 @@ void MaterialEditorWorkbench::drawNodeGraph(core::Ui& ui) {
             box->y > canvas_y + canvas_h || box->y + box->h + type_tag_extra < canvas_y) {
             continue;
         }
-        const bool selected = node.id == selected_node_;
+        const bool selected = isNodeSelected(node.id);
         const bool hovered = hover_box && hover_box->id == node.id;
         const core::Rgba accent = theme::palette().accent;
         const core::Rgba soft = theme::palette().panel_bg_soft;
@@ -2034,6 +2253,18 @@ void MaterialEditorWorkbench::drawNodeGraph(core::Ui& ui) {
             if (reroute_r >= 4) {
                 ui.disk(px, py, std::max(1, reroute_r - 3), theme::palette().accent_soft);
             }
+        }
+    }
+
+    // 框选矩形。
+    if (box_selecting_ && box_select_moved_) {
+        const int bx0 = std::clamp(std::min(box_select_x0_, box_select_x1_), canvas_x, canvas_x + canvas_w);
+        const int bx1 = std::clamp(std::max(box_select_x0_, box_select_x1_), canvas_x, canvas_x + canvas_w);
+        const int by0 = std::clamp(std::min(box_select_y0_, box_select_y1_), canvas_y, canvas_y + canvas_h);
+        const int by1 = std::clamp(std::max(box_select_y0_, box_select_y1_), canvas_y, canvas_y + canvas_h);
+        if (bx1 > bx0 && by1 > by0) {
+            ui.fill(bx0, by0, bx1 - bx0, by1 - by0, core::rgba(255, 190, 60, 34));
+            ui.stroke(bx0, by0, bx1 - bx0, by1 - by0, core::rgba(255, 208, 120, 220));
         }
     }
 
@@ -2232,7 +2463,7 @@ void MaterialEditorWorkbench::drawNodeGraph(core::Ui& ui) {
                         link.to_pin = link_from_pin_;
                         material_.graph.links.push_back(link);
                     }
-                    selected_node_ = new_id;
+                    selectSingleNode(new_id);
                     linking_ = false;
                     link_press_active_ = false;
                     link_dragging_ = false;
