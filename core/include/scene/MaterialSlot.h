@@ -10,16 +10,6 @@
 namespace cec {
 namespace core {
 
-struct MaterialParamOverride {
-    std::string name;
-    Vec4 value = Vec4(0.0f, 0.0f, 0.0f, 0.0f);
-};
-
-struct MaterialTextureOverride {
-    std::string name;
-    std::string path;
-};
-
 // 组件/地形上的材质槽：材质引用 + 实例级参数/贴图覆盖（旧档 Surface 迁移后也落在覆盖中）。
 struct CEC_CORE_API MaterialSlot {
     std::string material_id;
@@ -33,7 +23,7 @@ struct CEC_CORE_API MaterialSlot {
     void clearOverrides();
 };
 
-// 可绑定材质的组件接口：静态网格体 1 槽；后续骨骼网格体按材质段多槽；地形由 World 单独持有槽位。
+// 可绑定材质的组件接口：静态网格体按材质段提供槽位，地形由 World 单独持有槽位。
 class CEC_CORE_API MaterialBindable {
 public:
     virtual ~MaterialBindable() = default;

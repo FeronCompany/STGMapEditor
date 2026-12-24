@@ -35,6 +35,7 @@ public:
     void setDefaultMapIndex(int index);
 
     void initDefaultProject();
+    void chooseMeshAsset(core::StaticMeshComponent& mesh);
     void syncActiveMap();
     bool saveProjectToFile(const std::string& path);
     void loadProjectResourcesFor(const std::filesystem::path& project_dir, const core::Project& project,

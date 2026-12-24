@@ -9,6 +9,9 @@ namespace core {
 constexpr float kPi = 3.14159265358979323846f;
 constexpr float kDegToRad = kPi / 180.0f;
 constexpr float kRadToDeg = 180.0f / kPi;
+constexpr double kPiD = 3.14159265358979323846;
+constexpr double kDegToRadD = kPiD / 180.0;
+constexpr double kRadToDegD = 180.0 / kPiD;
 
 inline float clampf(float v, float lo, float hi) { return v < lo ? lo : (v > hi ? hi : v); }
 inline float lerpf(float a, float b, float t) { return a + (b - a) * t; }
@@ -61,6 +64,44 @@ inline Vec3 lerp(const Vec3& a, const Vec3& b, float t) { return a + (b - a) * t
 inline float maxComponent(const Vec3& v) { return std::max(v.x, std::max(v.y, v.z)); }
 inline Vec3 reflect(const Vec3& i, const Vec3& n) { return i - n * (2.0f * dot(i, n)); }
 inline Vec3 decodeColor(const Vec3& c) { return Vec3(c.x * c.x, c.y * c.y, c.z * c.z); }
+
+// 双精度三维向量：欧拉角（角度制）存储与换算使用，避免 float 弧度往返破坏整数角度。
+struct Vec3d {
+    double x = 0.0;
+    double y = 0.0;
+    double z = 0.0;
+
+    Vec3d() = default;
+    Vec3d(double vx, double vy, double vz) : x(vx), y(vy), z(vz) {}
+    explicit Vec3d(double s) : x(s), y(s), z(s) {}
+
+    Vec3d operator+(const Vec3d& o) const { return Vec3d(x + o.x, y + o.y, z + o.z); }
+    Vec3d operator-(const Vec3d& o) const { return Vec3d(x - o.x, y - o.y, z - o.z); }
+    Vec3d operator*(double s) const { return Vec3d(x * s, y * s, z * s); }
+    Vec3d operator/(double s) const { return Vec3d(x / s, y / s, z / s); }
+};
+
+inline Vec3d toVec3d(const Vec3& v) { return Vec3d(v.x, v.y, v.z); }
+inline Vec3 toVec3(const Vec3d& v) {
+    return Vec3(static_cast<float>(v.x), static_cast<float>(v.y), static_cast<float>(v.z));
+}
+
+// 接近整数的角度吸附到整数，消除角度制与浮点弧度互转产生的微小尾差。
+inline double snapNearWholeDegree(double value) {
+    const double nearest = std::round(value);
+    if (std::fabs(value - nearest) < 1e-4) return nearest == 0.0 ? 0.0 : nearest;
+    return value;
+}
+
+inline Vec3d radiansToDegreesVec3d(const Vec3& rad) {
+    return Vec3d(snapNearWholeDegree(rad.x * kRadToDegD), snapNearWholeDegree(rad.y * kRadToDegD),
+                 snapNearWholeDegree(rad.z * kRadToDegD));
+}
+
+inline Vec3 degreesToRadiansVec3(const Vec3d& deg) {
+    return Vec3(static_cast<float>(deg.x * kDegToRadD), static_cast<float>(deg.y * kDegToRadD),
+                static_cast<float>(deg.z * kDegToRadD));
+}
 
 struct Vec4 {
     float x = 0.0f;
@@ -128,6 +169,34 @@ struct Mat4 {
     // 欧拉角（X/Y/Z 弧度）→ 旋转矩阵，按 Z→X→Y 顺序应用（yaw-pitch-roll 的常用约定）。
     static Mat4 rotationEuler(const Vec3& euler) {
         return rotationY(euler.y) * rotationX(euler.x) * rotationZ(euler.z);
+    }
+
+    // 欧拉角（X/Y/Z 角度制）→ 旋转矩阵：内部用双精度三角计算，整数角度（如 90°）得到精确矩阵。
+    static Mat4 rotationEulerDegrees(const Vec3d& euler_deg) {
+        const double rx = euler_deg.x * kDegToRadD;
+        const double ry = euler_deg.y * kDegToRadD;
+        const double rz = euler_deg.z * kDegToRadD;
+        const double sx = std::sin(rx), cx = std::cos(rx);
+        const double sy = std::sin(ry), cy = std::cos(ry);
+        const double sz = std::sin(rz), cz = std::cos(rz);
+        Mat4 o;
+        o.m[0][0] = static_cast<float>(cy * cz + sy * sx * sz);
+        o.m[0][1] = static_cast<float>(-cy * sz + sy * sx * cz);
+        o.m[0][2] = static_cast<float>(sy * cx);
+        o.m[0][3] = 0.0f;
+        o.m[1][0] = static_cast<float>(cx * sz);
+        o.m[1][1] = static_cast<float>(cx * cz);
+        o.m[1][2] = static_cast<float>(-sx);
+        o.m[1][3] = 0.0f;
+        o.m[2][0] = static_cast<float>(-sy * cz + cy * sx * sz);
+        o.m[2][1] = static_cast<float>(sy * sz + cy * sx * cz);
+        o.m[2][2] = static_cast<float>(cy * cx);
+        o.m[2][3] = 0.0f;
+        o.m[3][0] = 0.0f;
+        o.m[3][1] = 0.0f;
+        o.m[3][2] = 0.0f;
+        o.m[3][3] = 1.0f;
+        return o;
     }
 
     static Mat4 perspective(float fovYRad, float aspect, float zNear, float zFar) {
@@ -298,8 +367,10 @@ inline Vec3 eulerFromQuat(const Quat& q_in) {
     const float r02 = 2.0f * (q.x * q.z + q.w * q.y);
     const float r20 = 2.0f * (q.x * q.z - q.w * q.y);
     const float r22 = 1.0f - 2.0f * (q.x * q.x + q.y * q.y);
-    const float px = std::asin(clampf(-r12, -1.0f, 1.0f));
-    const float cx = std::sqrt(std::max(0.0f, 1.0f - r12 * r12));
+    // 用 hypot(r02, r22) 计算 |cos(x)|，避免 |r12| 接近 1 时 1 - r12^2 的精度灾难，
+    // 保证 90° 等整数角度经四元数往返后仍能还原为精确角度。
+    const float cx = std::sqrt(r02 * r02 + r22 * r22);
+    const float px = std::atan2(-r12, cx);
     float py = 0.0f;
     float pz = 0.0f;
     if (cx > 1e-5f) {

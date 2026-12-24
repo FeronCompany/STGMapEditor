@@ -14,12 +14,14 @@
 #include "editor/EditorTypes.h"
 #include "editor/MaterialService.h"
 #include "editor/SelectionState.h"
+#include "editor/TextureService.h"
 #include "i18n/I18n.h"
 #include "scene/Actor.h"
 #include "scene/ActorClasses.h"
 #include "workbench/ClassEditorWorkbench.h"
 #include "workbench/MainWorkbench.h"
 #include "workbench/MaterialEditorWorkbench.h"
+#include "workbench/TextureEditorWorkbench.h"
 
 namespace cec {
 namespace editor {
@@ -29,11 +31,16 @@ namespace detail_workbenchhost {
 constexpr const char* kMainTabId = "main";
 constexpr const char* kClassTabPrefix = "class:";
 constexpr const char* kMaterialTabPrefix = "material:";
+constexpr const char* kTextureTabPrefix = "texture:";
 
 std::string classTabId(const std::string& type_key) { return std::string(kClassTabPrefix) + type_key; }
 
 std::string materialTabId(const std::string& material_id) {
     return std::string(kMaterialTabPrefix) + material_id;
+}
+
+std::string textureTabId(const std::string& relative_path) {
+    return std::string(kTextureTabPrefix) + relative_path;
 }
 
 bool parseTabId(const std::string& tab_id, WorkbenchKind* kind, std::string* key) {
@@ -52,6 +59,12 @@ bool parseTabId(const std::string& tab_id, WorkbenchKind* kind, std::string* key
     if (tab_id.rfind(material_prefix, 0) == 0) {
         if (kind) *kind = WorkbenchKind::MaterialEditor;
         if (key) *key = tab_id.substr(material_prefix.size());
+        return true;
+    }
+    const std::string texture_prefix = kTextureTabPrefix;
+    if (tab_id.rfind(texture_prefix, 0) == 0) {
+        if (kind) *kind = WorkbenchKind::TextureEditor;
+        if (key) *key = tab_id.substr(texture_prefix.size());
         return true;
     }
     return false;
@@ -130,8 +143,10 @@ void WorkbenchHost::prepareTab(int index) {
     tab.workbench->layoutWorkbench(ctx_->window.width(), ctx_->layout.bottom_bar_.y);
     if (tab.class_editor) tab.class_editor->prepare();
     else if (tab.material_editor) tab.material_editor->prepare();
-    LOG_FILE_INFO("workbench prepare timing: {} {} {} ms",
-                  tab.kind == WorkbenchKind::ClassEditor ? "class" : "material", tab.key,
+    const char* kind_name = tab.kind == WorkbenchKind::ClassEditor
+                                ? "class"
+                                : (tab.kind == WorkbenchKind::MaterialEditor ? "material" : "texture");
+    LOG_FILE_INFO("workbench prepare timing: {} {} {} ms", kind_name, tab.key,
                   formatString("%.1f", msSince(t_prepare)));
 }
 
@@ -149,6 +164,9 @@ void WorkbenchHost::activateTabIndex(int index) {
         if (tabs_[static_cast<size_t>(old_index)].material_editor) {
             tabs_[static_cast<size_t>(old_index)].material_editor->onDeactivated();
         }
+        if (tabs_[static_cast<size_t>(old_index)].texture_editor) {
+            tabs_[static_cast<size_t>(old_index)].texture_editor->onDeactivated();
+        }
         previous_tab_id_ = tabs_[static_cast<size_t>(old_index)].id;
         has_previous_tab_ = true;
     }
@@ -162,6 +180,8 @@ void WorkbenchHost::activateTabIndex(int index) {
         tabs_[static_cast<size_t>(index)].class_editor->onActivated();
     } else if (tabs_[static_cast<size_t>(index)].material_editor) {
         tabs_[static_cast<size_t>(index)].material_editor->onActivated();
+    } else if (tabs_[static_cast<size_t>(index)].texture_editor) {
+        tabs_[static_cast<size_t>(index)].texture_editor->onActivated();
     }
 }
 
@@ -235,6 +255,34 @@ int WorkbenchHost::createMaterialEditorTab(const std::string& material_id) {
     return static_cast<int>(tabs_.size()) - 1;
 }
 
+int WorkbenchHost::createTextureEditorTab(const std::string& relative_path, core::TextureAssetData* pending_data) {
+    if (!ctx_ || relative_path.empty()) return -1;
+    const std::string tab_id = textureTabId(relative_path);
+    const int existing = findTabIndex(tab_id);
+    if (existing >= 0) return existing;
+    const auto t_create = std::chrono::steady_clock::now();
+    std::unique_ptr<TextureEditorWorkbench> workbench = std::make_unique<TextureEditorWorkbench>(*ctx_);
+    if (pending_data) {
+        workbench->openForPendingTexture(relative_path, std::move(*pending_data));
+    } else if (workbench->openForTexture(relative_path) != 0) {
+        LOG_FILE_WARN("texture editor open failed: {}", relative_path);
+        ctx_->status.setStatusTransient(pick("纹理不存在或无法打开", "Texture not found"), 3.0f);
+        return -1;
+    }
+    workbench->visible = false;
+    TextureEditorWorkbench* raw = workbench.get();
+    TabEntry tab;
+    tab.id = tab_id;
+    tab.kind = WorkbenchKind::TextureEditor;
+    tab.key = relative_path;
+    tab.workbench = raw;
+    tab.texture_editor = raw;
+    tab.owned = std::move(workbench);
+    tabs_.push_back(std::move(tab));
+    LOG_FILE_INFO("workbench create timing: texture {} {} ms", relative_path, formatString("%.1f", msSince(t_create)));
+    return static_cast<int>(tabs_.size()) - 1;
+}
+
 void WorkbenchHost::removeTabAt(int index, bool persist) {
     if (index <= 0 || index >= static_cast<int>(tabs_.size())) return;
     TabEntry& closing = tabs_[static_cast<size_t>(index)];
@@ -275,6 +323,8 @@ void WorkbenchHost::removeTabAt(int index, bool persist) {
         tabs_[static_cast<size_t>(fallback_index)].class_editor->onActivated();
     } else if (tabs_[static_cast<size_t>(fallback_index)].material_editor) {
         tabs_[static_cast<size_t>(fallback_index)].material_editor->onActivated();
+    } else if (tabs_[static_cast<size_t>(fallback_index)].texture_editor) {
+        tabs_[static_cast<size_t>(fallback_index)].texture_editor->onActivated();
     }
 }
 
@@ -347,6 +397,55 @@ void WorkbenchHost::openMaterialBrowser() {
     if (ctx_) ctx_->dock.openMaterialBrowser();
 }
 
+void WorkbenchHost::openTextureEditor(const std::string& relative_path) {
+    if (!ctx_ || relative_path.empty()) return;
+    const int existing = findTabIndex(textureTabId(relative_path));
+    if (existing >= 0) {
+        if (tabs_[static_cast<size_t>(existing)].texture_editor) {
+            tabs_[static_cast<size_t>(existing)].texture_editor->reloadFromDisk();
+        }
+        prepareTab(existing);
+        activateTabIndex(existing);
+        return;
+    }
+    const int index = createTextureEditorTab(relative_path);
+    if (index >= 0) {
+        prepareTab(index);
+        activateTabIndex(index);
+    }
+}
+
+void WorkbenchHost::openPendingTextureEditor(const std::string& relative_path, core::TextureAssetData data) {
+    if (!ctx_ || relative_path.empty()) return;
+    const int existing = findTabIndex(textureTabId(relative_path));
+    if (existing >= 0 && tabs_[static_cast<size_t>(existing)].texture_editor) {
+        tabs_[static_cast<size_t>(existing)].texture_editor->openForPendingTexture(relative_path, std::move(data));
+        prepareTab(existing);
+        activateTabIndex(existing);
+        return;
+    }
+    const int index = createTextureEditorTab(relative_path, &data);
+    if (index >= 0) {
+        prepareTab(index);
+        activateTabIndex(index);
+    }
+}
+
+void WorkbenchHost::notifyTexturePathRenamed(const std::string& old_path, const std::string& new_path) {
+    if (old_path.empty() || new_path.empty() || old_path == new_path) return;
+    const std::string old_tab_id = textureTabId(old_path);
+    const std::string new_tab_id = textureTabId(new_path);
+    for (TabEntry& tab : tabs_) {
+        if (tab.texture_editor && tab.key == old_path) {
+            tab.id = new_tab_id;
+            tab.key = new_path;
+            if (previous_tab_id_ == old_tab_id) previous_tab_id_ = new_tab_id;
+            tab.texture_editor->onTexturePathRenamed(old_path, new_path);
+        }
+        if (tab.material_editor) tab.material_editor->replaceTexturePath(old_path, new_path);
+    }
+}
+
 void WorkbenchHost::resetMaterialEditorForDeletedMaterial(const std::string& material_id) {
     const int index = findTabIndex(materialTabId(material_id));
     if (index >= 0) removeTabAt(index, false);
@@ -369,6 +468,13 @@ std::string WorkbenchHost::editingMaterialId() const {
     if (active_tab_index_ < 0 || active_tab_index_ >= static_cast<int>(tabs_.size())) return std::string();
     const TabEntry& tab = tabs_[static_cast<size_t>(active_tab_index_)];
     if (tab.kind != WorkbenchKind::MaterialEditor) return std::string();
+    return tab.key;
+}
+
+std::string WorkbenchHost::editingTexturePath() const {
+    if (active_tab_index_ < 0 || active_tab_index_ >= static_cast<int>(tabs_.size())) return std::string();
+    const TabEntry& tab = tabs_[static_cast<size_t>(active_tab_index_)];
+    if (tab.kind != WorkbenchKind::TextureEditor) return std::string();
     return tab.key;
 }
 
@@ -408,6 +514,9 @@ WorkbenchTabInfo WorkbenchHost::workbenchTabAt(int index) const {
     } else if (tab.kind == WorkbenchKind::MaterialEditor && tab.material_editor) {
         info.title = tab.material_editor->displayName().empty() ? tab.key : tab.material_editor->displayName();
         info.dirty = tab.material_editor->modified();
+    } else if (tab.kind == WorkbenchKind::TextureEditor && tab.texture_editor) {
+        info.title = tab.texture_editor->displayName().empty() ? tab.key : tab.texture_editor->displayName();
+        info.dirty = tab.texture_editor->modified();
     }
     return info;
 }
@@ -472,6 +581,10 @@ void WorkbenchHost::restoreWorkbenchTabs(const std::vector<std::string>& tab_ids
             if (!ctx_->materials.materials_.find(key)) continue;
             if (findTabIndex(materialTabId(key)) >= 0) continue;
             createMaterialEditorTab(key);
+        } else if (kind == WorkbenchKind::TextureEditor) {
+            if (!ctx_->textures.exists(key)) continue;
+            if (findTabIndex(textureTabId(key)) >= 0) continue;
+            createTextureEditorTab(key);
         }
     }
     int focus = findTabIndex(focused_id);
@@ -491,6 +604,8 @@ void WorkbenchHost::restoreWorkbenchTabs(const std::vector<std::string>& tab_ids
         tabs_[static_cast<size_t>(focus)].class_editor->onActivated();
     } else if (tabs_[static_cast<size_t>(focus)].material_editor) {
         tabs_[static_cast<size_t>(focus)].material_editor->onActivated();
+    } else if (tabs_[static_cast<size_t>(focus)].texture_editor) {
+        tabs_[static_cast<size_t>(focus)].texture_editor->onActivated();
     }
 }
 
@@ -535,6 +650,17 @@ void WorkbenchHost::handleActiveWorkbenchInput() {
     if (!tab) return;
     if (tab->class_editor) tab->class_editor->handleInput();
     else if (tab->material_editor) tab->material_editor->handleInput();
+    else if (tab->texture_editor) tab->texture_editor->handleInput();
+}
+
+bool WorkbenchHost::handleActiveWorkbenchUndo() {
+    TabEntry* tab = activeTab();
+    if (!tab) return false;
+    if (tab->texture_editor) {
+        tab->texture_editor->undo();
+        return true;
+    }
+    return false;
 }
 
 bool WorkbenchHost::renderActiveWorkbenchViewport() {
@@ -546,6 +672,9 @@ bool WorkbenchHost::renderActiveWorkbenchViewport() {
     }
     if (tab->material_editor) {
         tab->material_editor->renderViewport();
+        return true;
+    }
+    if (tab->texture_editor) {
         return true;
     }
     return false;

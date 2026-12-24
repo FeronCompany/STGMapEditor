@@ -27,6 +27,7 @@ private:
     std::vector<std::string> map_label_storage_;
     std::vector<const char*> map_label_ptrs_;
     int map_selector_index_ = 0;
+    int last_active_map_ = -1;
 
     core::UiNode* content_group_ = nullptr;
     core::UiNode* overview_group_ = nullptr;

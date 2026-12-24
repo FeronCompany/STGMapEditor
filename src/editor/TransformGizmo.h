@@ -66,6 +66,9 @@ bool gizmoDualAxis(int handle, int* out_a, int* out_b);
 bool projectToGizmoViewport(const core::Camera& camera, const GizmoViewport& viewport, const core::Vec3& world,
                             float* out_x, float* out_y);
 
+// 用户坐标轴（0/1/2 对应 X/Y/Z）对应的操作柄颜色，供变换输入框边框复用。
+core::Vec3 transformGizmoAxisColor(int user_axis);
+
 // 绘制变换手柄（移动箭头、旋转环、缩放手柄及双轴交互区域）。
 void drawTransformGizmoHandles(core::Rasterizer& rasterizer, const TransformGizmoFrame& frame, TransformMode mode,
                                int hot_handle, core::AxisMode axis_mode);

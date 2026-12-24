@@ -26,11 +26,6 @@ public:
         bool primitives_physics_expanded = true;
         bool has_lang = false;
         std::string lang = "zh";
-        bool show_regions = true;
-        bool show_contours = true;
-        bool show_light_gizmos = true;
-        bool show_colliders = false;
-        bool show_object_outlines = false;
         bool param_panel_open = true;
         float material_editor_graph_ratio = 0.66f;
         bool overview_expanded = true;
@@ -42,14 +37,7 @@ public:
         bool right_panel_collapsed = false;
         std::string theme_id = "dark";
         std::string last_project;
-        std::string last_map;
-        bool has_camera = false;
-        float camera_x = 0.0f;
-        float camera_y = 20.0f;
-        float camera_z = 0.0f;
-        float camera_distance = 305.0f;
-        float camera_yaw = -2.35f;
-        float camera_pitch = 0.34f;
+        std::string last_import_dir;
         float camera_speed = 1.0f;
         float class_editor_camera_speed = 1.0f;
         float screen_log_lifetime = 3.0f;

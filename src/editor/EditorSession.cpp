@@ -285,6 +285,7 @@ void EditorSession::renderPlayScene() {
         ctx_->document.world_.hasSun() ? play_camera_.terrainFocus(ctx_->document.world_.terrain()) : play_camera_.target;
     settings.graphics = ctx_->preferences.effectiveGraphics();
     settings.effect_view = ctx_->view.effect_view_;
+    settings.mesh_shadows = ctx_->view.mesh_shadows_;
     const core::RenderOutput output{play_ui_.usingGpu() ? play_window_.backbufferView() : nullptr};
     const core::RenderView view{play_camera_, play_rasterizer_, play_frame_, focus, output};
     play_render_result_ = core::SceneRenderer::render(ctx_->document.world_, view, settings);

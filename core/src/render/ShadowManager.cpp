@@ -142,8 +142,10 @@ void ShadowManager::begin(const World& world, const OrbitCamera& camera, ShadeEn
         entry.dirty = terrain_changed;
         entry.terrain_dirty = terrain_changed;
     }
-    if (materials_changed) {
-        for (const auto& caster : casters_) if (!caster.mask.empty()) dirty(caster.bounds);
+    for (auto& item : casters_) {
+        auto& caster = item.second;
+        caster.touched = false;
+        if (materials_changed && !caster.mask.empty()) dirty(caster.bounds);
     }
     const auto& terrain = world.terrain();
     terrain_mesh_ = &terrain.renderMesh();
@@ -192,13 +194,20 @@ void ShadowManager::dirty(const Aabb& bounds) {
 
 bool ShadowManager::usesCutout(const MaterialAsset* material, const MaterialSlot& slot) {
     if (!material || material->blend != MaterialBlend::Cutout) return false;
-    if (material->id != "builtin:classic" && material->id != "builtin:pbr") return true;
+    if (material->id != "builtin:classic" && material->id != "builtin:pbr" && material->id != "builtin:mesh_pbr") return true;
     const auto* cutoff = slot.findParam("cutoff");
     return cutoff && cutoff->value.x > 0.0f;
 }
 
 std::string ShadowManager::maskKey(const MaterialSlot& slot) const {
-    return usesCutout(library_->find(slot.material_id), slot) ? materialSlotKey(slot) : std::string();
+    if (!usesCutout(library_->find(slot.material_id), slot)) return {};
+    if (slot.material_id != "builtin:mesh_pbr") return materialSlotKey(slot);
+    MaterialSlot mask;
+    mask.material_id = slot.material_id;
+    if (auto* cutoff = slot.findParam("cutoff")) mask.params.push_back(*cutoff);
+    if (auto* base = slot.findParam("base_color")) mask.setParam("alpha", Vec4(base->value.w, 0, 0, 0));
+    if (auto* image = slot.findTexture("color_map")) mask.textures.push_back(*image);
+    return materialSlotKey(mask);
 }
 
 void ShadowManager::track(const Mesh& mesh, const std::vector<MeshInstance>& instances) {
@@ -208,26 +217,29 @@ void ShadowManager::track(const Mesh& mesh, const std::vector<MeshInstance>& ins
         return std::memcmp(a.m, b.m, sizeof(a.m)) == 0;
     };
     for (const auto& inst : instances) {
-        if (inst.unlit) continue;
-        const size_t i = count_++;
+        if (inst.unlit || !inst.cast_shadow) continue;
+        const CasterKey key{inst.instance_id, inst.instance_id ? inst.part_id : count_++};
         const Mat4 model =
             inst.use_model_matrix
                 ? inst.model_matrix
                 : (Mat4::translation(inst.position) * Mat4::rotationEuler(inst.rotation) *
                    Mat4::scaling(inst.scale));
         const std::string mask = maskKey(inst.material);
-        if (i < casters_.size()) {
-            const auto& old = casters_[i];
-            if (old.mesh == &mesh && old.revision == mesh.revision && sameMatrix(old.model, model) &&
-                old.mask == mask && (mask.empty() || detail_shadow::same(old.color, inst.albedo))) {
+        auto [it, inserted] = casters_.try_emplace(key);
+        auto& old = it->second;
+        if (!inserted) {
+            old.touched = true;
+            if (old.mesh == &mesh && old.revision == mesh.revision && old.mesh_version == inst.mesh_version &&
+                old.first_index == inst.first_index && old.index_count == inst.index_count && sameMatrix(old.model, model) &&
+                old.front_winding == inst.front_winding && old.mask == mask &&
+                (mask.empty() || inst.material.material_id == "builtin:mesh_pbr" || detail_shadow::same(old.color, inst.albedo))) {
                 continue;
             }
             dirty(old.bounds);
-        } else {
-            casters_.emplace_back();
         }
         if (!have_bounds) {
-            local = mesh.bounds();
+            local = inst.resource && inst.part_id < inst.resource->parts.size()
+                        ? inst.resource->parts[inst.part_id].bounds : mesh.bounds();
             have_bounds = true;
         }
         const Vec3 first = model.transformPoint(local.min);
@@ -236,14 +248,21 @@ void ShadowManager::track(const Mesh& mesh, const std::vector<MeshInstance>& ins
             box.grow(model.transformPoint(Vec3(k & 1 ? local.max.x : local.min.x, k & 2 ? local.max.y : local.min.y,
                                               k & 4 ? local.max.z : local.min.z)));
         }
-        casters_[i] = {&mesh, mesh.revision, model, box, mask, inst.albedo};
+        old = {&mesh, mesh.revision, model, box, mask, inst.albedo,
+               inst.mesh_version, inst.first_index, inst.index_count, inst.front_winding, true};
         dirty(box);
     }
 }
 
 void ShadowManager::finishCasters() {
-    for (size_t i = count_; i < casters_.size(); ++i) dirty(casters_[i].bounds);
-    casters_.resize(count_);
+    for (auto it = casters_.begin(); it != casters_.end();) {
+        if (it->second.touched) {
+            ++it;
+        } else {
+            dirty(it->second.bounds);
+            it = casters_.erase(it);
+        }
+    }
 }
 
 bool ShadowManager::reuse(int layer, const Mat4& vp, int size) {

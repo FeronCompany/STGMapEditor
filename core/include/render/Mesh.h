@@ -47,7 +47,11 @@ struct CEC_CORE_API Mesh {
 
     Aabb bounds() const;
 
-    // Bakes pos/rotation/scale into the vertex data (used by the software rasterizer pipeline).
+    // 输出法线矩阵并返回手性（±1），近奇异时返回 0 并清零线性部分。
+    static float normalMatrix(const Mat4& model, Mat4& normal_matrix);
+
+    // 将仿射变换烘焙到顶点及其着色基中。
+    Mesh transformed(const Mat4& model) const;
     Mesh transformed(const Vec3& position, const Vec3& rotation_euler, const Vec3& scale) const;
     Mesh transformed(const Vec3& position, float rotation_y_rad, const Vec3& scale) const;
 };
@@ -60,7 +64,9 @@ CEC_CORE_API Mesh sphere(int segments = 24, int rings = 16);
 CEC_CORE_API Mesh cylinder(int segments = 24);
 CEC_CORE_API Mesh cone(int segments = 24);
 CEC_CORE_API Mesh pyramid();
-CEC_CORE_API Mesh torus(int major_segments = 32, int minor_segments = 14);
+CEC_CORE_API Mesh torus(int major_segments = 64, int minor_segments = 24);
+// 1x1 horizontal plane in the XZ plane, centered at the origin, facing +Y.
+CEC_CORE_API Mesh plane();
 
 // Flat grid in the XZ plane used for helpers (light radius circles, guide planes...).
 CEC_CORE_API Mesh gridQuad(float size);

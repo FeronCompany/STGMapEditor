@@ -161,7 +161,7 @@ void drawObjectWireBox(core::Rasterizer& rasterizer, const core::World& world, c
     core::Aabb local;
     core::Vec3 corner_scale = obj.scale();
     if (mesh_component) {
-        local = world.primitive(mesh_component->mesh()).bounds();
+        local = mesh_component->meshAsset() ? mesh_component->meshAsset()->bounds : world.resolveMesh(*mesh_component).bounds();
     } else {
         const core::ColliderComponent* collider = dynamic_cast<const core::ColliderComponent*>(root);
         if (!collider) collider = obj.getComponent<core::ColliderComponent>();
@@ -170,15 +170,13 @@ void drawObjectWireBox(core::Rasterizer& rasterizer, const core::World& world, c
         local = shape.local_bounds;
         corner_scale = core::Vec3(1.0f);
     }
-    const core::Vec3 position = obj.position();
-    const core::Vec3 rotation = obj.rotation();
-    const core::Mat4 rot = core::Mat4::rotationEuler(rotation);
+    const core::Mat4 model = mesh_component ? mesh_component->worldTransformMatrix(obj) :
+        core::Mat4::translation(obj.position()) * core::Mat4::rotationEulerDegrees(obj.rotationDegrees()) * core::Mat4::scaling(corner_scale);
     core::Vec3 c[8];
     for (int i = 0; i < 8; ++i) {
         const core::Vec3 p(((i & 1) ? local.max.x : local.min.x), ((i & 2) ? local.max.y : local.min.y),
                            ((i & 4) ? local.max.z : local.min.z));
-        const core::Vec3 scaled(p.x * corner_scale.x, p.y * corner_scale.y, p.z * corner_scale.z);
-        c[i] = rot.transformVector(scaled) + position;
+        c[i] = model.transformPoint(p);
     }
     // 顶点按 (x,y,z) 位序排列：只连接仅有一位不同的顶点，组成完整长方体。
     static const int edges[12][2] = {{0, 1}, {2, 3}, {4, 5}, {6, 7},
@@ -192,7 +190,7 @@ void drawObjectWireBox(core::Rasterizer& rasterizer, const core::World& world, c
 // 绘制 Actor 上所有碰撞体组件的局部包围盒线框（世界坐标）。
 void drawColliderWireBox(core::Rasterizer& rasterizer, const core::Actor& obj, const core::Vec3& color,
                          float alpha, int width_px) {
-    const core::Mat4 rot = core::Mat4::rotationEuler(obj.rotation());
+    const core::Mat4 rot = core::Mat4::rotationEulerDegrees(obj.rotationDegrees());
     const core::Vec3 position = obj.position();
     static const int edges[12][2] = {{0, 1}, {2, 3}, {4, 5}, {6, 7},
                                      {0, 2}, {1, 3}, {4, 6}, {5, 7},
@@ -225,7 +223,7 @@ void ViewportOverlayRenderer::renderScene() {
     settings.mode = static_cast<core::RenderMode>(ctx_->view.render_mode_);
     settings.profile = ctx_->view.show_render_stats_;
     settings.debug_light = ctx_->selection.selected_light_ >= 0 ? ctx_->selection.selected_light_ : 0;
-    settings.effect_view = ctx_->view.effect_view_;
+    settings.mesh_shadows = ctx_->view.mesh_shadows_;
     const bool lit = settings.mode == core::RenderMode::Lit;
     settings.regions = lit && ctx_->view.show_regions_;
     settings.highlight_region = lit ? ctx_->interaction.hover_region_id_ : 0;
@@ -413,12 +411,14 @@ void ViewportOverlayRenderer::drawCustomPlacementGhost() {
     mat.specular = 0.0f;
     mat.double_sided = true;
     if (!ghost_mesh.empty()) {
+        ghost_mesh.revision = 0;  // 动态虚影不得复用静态网格缓存
         ctx_->rasterizer.drawMesh(ghost_mesh, mat);
     } else {
         const core::Vec3 extent(std::max(0.5f, local.max.x - local.min.x), std::max(0.5f, local.max.y - local.min.y),
                                 std::max(0.5f, local.max.z - local.min.z));
-        const core::Mesh box = ctx_->document.world_.primitive(core::PrimitiveKind::Cube)
-                                   .transformed(ghost_actor->position(), ghost_actor->rotation(), extent);
+        core::Mesh box = ctx_->document.world_.primitive(core::PrimitiveKind::Cube)
+                             .transformed(ghost_actor->position(), ghost_actor->rotation(), extent);
+        box.revision = 0;
         ctx_->rasterizer.drawMesh(box, mat);
     }
     drawPlacementArrow(std::max(2.0f, local.max.z - local.min.z));
@@ -438,8 +438,11 @@ void ViewportOverlayRenderer::drawLightPlacementGhost() {
 }
 
 void ViewportOverlayRenderer::drawPrimitivePlacementGhost() {
+    const bool flat_plane =
+        !ctx_->placement.place_collision_volume_ && ctx_->placement.place_kind_ == core::PrimitiveKind::Plane;
     const core::Vec3 ghost_pos =
-        ctx_->interaction.hover_point_ + core::Vec3(0.0f, ctx_->placement.place_size_ * 0.5f, 0.0f);
+        ctx_->interaction.hover_point_ +
+        core::Vec3(0.0f, flat_plane ? 0.0f : ctx_->placement.place_size_ * 0.5f, 0.0f);
     const core::Vec3 ghost_rot(0.0f, ctx_->placement.place_rotation_y_, 0.0f);
     core::Mesh mesh;
     core::Vec3 ghost_color(0.45f, 0.82f, 1.0f);
@@ -461,6 +464,7 @@ void ViewportOverlayRenderer::drawPrimitivePlacementGhost() {
     mat.unlit = true;
     mat.specular = 0.0f;
     mat.double_sided = true;
+    mesh.revision = 0;  // 动态虚影不得复用静态网格缓存
     ctx_->rasterizer.drawMesh(mesh, mat);
     drawPlacementArrow(std::max(2.0f, ctx_->placement.place_size_ * 0.65f));
 }

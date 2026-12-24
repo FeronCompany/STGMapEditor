@@ -1,4 +1,5 @@
 #include "scene/Project.h"
+#include "scene/World.h"
 
 #include <algorithm>
 #include <cctype>
@@ -115,6 +116,7 @@ void Project::clear() {
     opened_tabs_.clear();
     focused_tab_.clear();
     maps_.clear();
+    view_state_ = ProjectViewState{};
     removed_paths_.clear();
     active_map_ = 0;
 }
@@ -185,6 +187,12 @@ std::string Project::saveToString() const {
     out << "cec_project 3\n";
     out << "name " << std::quoted(name_) << "\n";
     out << "active " << active_map_ << "\n";
+    if (!maps_.empty()) {
+        int active = active_map_;
+        if (active < 0) active = 0;
+        if (active >= static_cast<int>(maps_.size())) active = static_cast<int>(maps_.size()) - 1;
+        out << "focused_map " << std::quoted(maps_[static_cast<size_t>(active)].name) << "\n";
+    }
     out << "data " << std::quoted(resource_dir_.empty() ? std::string("data") : resource_dir_) << "\n";
     out << "cpp_source " << std::quoted(cpp_source_dir_.empty() ? std::string("cpp_source") : cpp_source_dir_)
         << "\n";
@@ -192,14 +200,22 @@ std::string Project::saveToString() const {
     if (!default_map_.empty()) out << "default_map " << std::quoted(default_map_) << "\n";
     if (!runtime_module_.empty()) out << "runtime_module " << std::quoted(runtime_module_) << "\n";
     out << "axis_mode " << axisModeKey(axis_mode_) << "\n";
+    out << "view_show_regions " << (view_state_.show_regions ? 1 : 0) << "\n";
+    out << "view_show_contours " << (view_state_.show_contours ? 1 : 0) << "\n";
+    out << "view_show_light_gizmos " << (view_state_.show_light_gizmos ? 1 : 0) << "\n";
+    out << "view_show_colliders " << (view_state_.show_colliders ? 1 : 0) << "\n";
+    out << "view_show_object_outlines " << (view_state_.show_object_outlines ? 1 : 0) << "\n";
     out << "opened_tabs " << opened_tabs_.size() << "\n";
     for (const std::string& tab_id : opened_tabs_) {
         out << "tab " << std::quoted(tab_id) << "\n";
     }
     if (!focused_tab_.empty()) out << "focused_tab " << std::quoted(focused_tab_) << "\n";
     out << "maps " << maps_.size() << "\n";
+    out << std::setprecision(9);
     for (const ProjectMap& map : maps_) {
-        out << "map " << std::quoted(map.name) << " " << std::quoted(map.resource_path) << "\n";
+        out << "map " << std::quoted(map.name) << " " << std::quoted(map.resource_path) << " " << map.camera_x << " "
+            << map.camera_y << " " << map.camera_z << " " << map.camera_distance << " " << map.camera_yaw << " "
+            << map.camera_pitch << "\n";
     }
     return out.str();
 }
@@ -231,6 +247,7 @@ int Project::loadFromString(const std::string& text, const std::string& base_dir
     Project loaded;
     loaded.clear();
     int map_count = 0;
+    std::string focused_map_name;
     while (std::getline(in, line)) {
         const std::string trimmed = trimText(line);
         if (trimmed.empty()) continue;
@@ -239,6 +256,9 @@ int Project::loadFromString(const std::string& text, const std::string& base_dir
             row >> std::quoted(loaded.name_);
         } else if (trimmed.rfind("active ", 0) == 0) {
             loaded.active_map_ = std::atoi(trimmed.substr(7).c_str());
+        } else if (trimmed.rfind("focused_map ", 0) == 0) {
+            std::istringstream row(trimmed.substr(12));
+            row >> std::quoted(focused_map_name);
         } else if (trimmed.rfind("data ", 0) == 0) {
             std::istringstream row(trimmed.substr(5));
             row >> std::quoted(loaded.resource_dir_);
@@ -258,8 +278,17 @@ int Project::loadFromString(const std::string& text, const std::string& base_dir
             std::istringstream row(trimmed.substr(15));
             row >> std::quoted(loaded.runtime_module_);
         } else if (trimmed.rfind("axis_mode ", 0) == 0) {
-            // 历史项目缺少该字段时使用 PD 编辑器默认 Z 轴向上。
             loaded.axis_mode_ = axisModeFromKey(trimmed.substr(10));
+        } else if (trimmed.rfind("view_show_regions ", 0) == 0) {
+            loaded.view_state_.show_regions = std::atoi(trimmed.substr(18).c_str()) != 0;
+        } else if (trimmed.rfind("view_show_contours ", 0) == 0) {
+            loaded.view_state_.show_contours = std::atoi(trimmed.substr(19).c_str()) != 0;
+        } else if (trimmed.rfind("view_show_light_gizmos ", 0) == 0) {
+            loaded.view_state_.show_light_gizmos = std::atoi(trimmed.substr(23).c_str()) != 0;
+        } else if (trimmed.rfind("view_show_colliders ", 0) == 0) {
+            loaded.view_state_.show_colliders = std::atoi(trimmed.substr(20).c_str()) != 0;
+        } else if (trimmed.rfind("view_show_object_outlines ", 0) == 0) {
+            loaded.view_state_.show_object_outlines = std::atoi(trimmed.substr(26).c_str()) != 0;
         } else if (trimmed.rfind("opened_tabs ", 0) == 0) {
             // 页签数量仅作提示，实际以随后的 tab 行为准。
         } else if (trimmed.rfind("tab ", 0) == 0) {
@@ -289,12 +318,37 @@ int Project::loadFromString(const std::string& text, const std::string& base_dir
         if (!parseQuotedPair(trimmed.substr(4), &map.name, &map.resource_path)) {
             return fail("malformed map entry #" + std::to_string(i + 1));
         }
+        {
+            std::istringstream row(trimmed.substr(4));
+            std::string ignored_a;
+            std::string ignored_b;
+            if (row >> std::quoted(ignored_a) >> std::quoted(ignored_b)) {
+                float x = map.camera_x, y = map.camera_y, z = map.camera_z;
+                float dist = map.camera_distance, yaw = map.camera_yaw, pitch = map.camera_pitch;
+                if (row >> x >> y >> z >> dist >> yaw >> pitch) {
+                    map.camera_x = x;
+                    map.camera_y = y;
+                    map.camera_z = z;
+                    map.camera_distance = dist;
+                    map.camera_yaw = yaw;
+                    map.camera_pitch = pitch;
+                }
+            }
+        }
         const std::filesystem::path map_file = resource_root / std::filesystem::u8path(map.resource_path);
         if (!readTextFile(map_file, &map.scene_text)) {
             LOG_FILE_ERROR("cannot read map resource: {}", map_file.u8string());
             return fail("missing or unreadable map resource: " + map_file.u8string());
         }
         loaded.maps_.push_back(map);
+    }
+    if (!focused_map_name.empty()) {
+        for (int i = 0; i < static_cast<int>(loaded.maps_.size()); ++i) {
+            if (canonicalName(loaded.maps_[static_cast<size_t>(i)].name) == canonicalName(focused_map_name)) {
+                loaded.active_map_ = i;
+                break;
+            }
+        }
     }
     loaded.setActiveMap(loaded.active_map_);
     *this = loaded;
@@ -345,14 +399,7 @@ int Project::saveToFile(const std::string& path) {
             LOG_FILE_ERROR("cannot create resource directory: {}", map_file.parent_path().u8string());
             return -1;
         }
-        std::ofstream out(map_file, std::ios::binary);
-        if (!out.is_open()) {
-            LOG_FILE_ERROR("cannot open map resource for writing: {}", map_file.u8string());
-            return -1;
-        }
-        out << map.scene_text;
-        out.flush();
-        if (!out.good()) {
+        if (World::saveSceneText(map_file.u8string(), map.scene_text) != 0) {
             LOG_FILE_ERROR("failed to write map resource: {}", map_file.u8string());
             return -1;
         }

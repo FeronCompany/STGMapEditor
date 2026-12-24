@@ -47,8 +47,8 @@ private:
 
     core::UiCollapseHeader* cat_geometry_ = nullptr;
     core::UiCollapseHeader* cat_physics_ = nullptr;
-    core::UiListRow* primitive_rows_[6] = {};
-    core::UiPaint* primitive_icons_[6] = {};
+    core::UiListRow* primitive_rows_[7] = {};
+    core::UiPaint* primitive_icons_[7] = {};
     core::UiListRow* collision_volume_row_ = nullptr;
     core::UiPaint* collision_volume_icon_ = nullptr;
     int collision_icon_x_ = 0;
@@ -58,9 +58,9 @@ private:
     core::UiSlider* place_size_slider_ = nullptr;
     core::UiSeparator* sep_sel_ = nullptr;
 
-    int prim_icon_x_[6] = {};
-    int prim_icon_y_[6] = {};
-    core::Rgba prim_icon_color_[6] = {};
+    int prim_icon_x_[7] = {};
+    int prim_icon_y_[7] = {};
+    core::Rgba prim_icon_color_[7] = {};
 };
 
 }  // namespace editor

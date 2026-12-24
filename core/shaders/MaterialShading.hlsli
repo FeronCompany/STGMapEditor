@@ -1,10 +1,96 @@
 // 材质求值与共享表面着色：Mesh.hlsl（引擎内置管线）与运行时编译的材质 PS 共用。
 
+// ---- 程序化材质噪声（与 MaterialCompiler.cpp 中的预览前导保持同步） ----
+float CecHash31(float3 p)
+{
+    p = frac(p * 0.1031);
+    p += dot(p, p.yzx + 33.33);
+    return frac((p.x + p.y) * p.z);
+}
+
+float3 CecHash33(float3 p)
+{
+    p = frac(p * float3(0.1031, 0.1030, 0.0973));
+    p += dot(p, p.yxz + 33.33);
+    return frac((p.xxy + p.yxx) * p.zyx);
+}
+
+float3 CecSeedOffset(float seed)
+{
+    return float3(seed * 17.13 + 3.7, seed * 9.31 + 1.3, seed * 23.71 + 5.9);
+}
+
+float CecValueNoise3(float3 p)
+{
+    float3 i = floor(p);
+    float3 f = frac(p);
+    float3 u = f * f * (3.0 - 2.0 * f);
+    float n000 = CecHash31(i + float3(0.0, 0.0, 0.0));
+    float n100 = CecHash31(i + float3(1.0, 0.0, 0.0));
+    float n010 = CecHash31(i + float3(0.0, 1.0, 0.0));
+    float n110 = CecHash31(i + float3(1.0, 1.0, 0.0));
+    float n001 = CecHash31(i + float3(0.0, 0.0, 1.0));
+    float n101 = CecHash31(i + float3(1.0, 0.0, 1.0));
+    float n011 = CecHash31(i + float3(0.0, 1.0, 1.0));
+    float n111 = CecHash31(i + float3(1.0, 1.0, 1.0));
+    return lerp(lerp(lerp(n000, n100, u.x), lerp(n010, n110, u.x), u.y),
+                lerp(lerp(n001, n101, u.x), lerp(n011, n111, u.x), u.y), u.z);
+}
+
+float CecFbm3(float3 p, float octaves, float roughness)
+{
+    int count = clamp((int)octaves, 1, 8);
+    float sum = 0.0;
+    float amp = 0.5;
+    float norm = 0.0;
+    float freq = 1.0;
+    for (int i = 0; i < 8; ++i)
+    {
+        if (i >= count) break;
+        sum += amp * CecValueNoise3(p * freq);
+        norm += amp;
+        amp *= clamp(roughness, 0.0, 1.0);
+        freq *= 2.0;
+    }
+    return norm > 1e-5 ? sum / norm : 0.0;
+}
+
+float2 CecWorley3(float3 p)
+{
+    float3 cell = floor(p);
+    float3 f = frac(p);
+    float f1 = 8.0;
+    float f2 = 8.0;
+    [unroll] for (int z = -1; z <= 1; ++z)
+    [unroll] for (int y = -1; y <= 1; ++y)
+    [unroll] for (int x = -1; x <= 1; ++x)
+    {
+        float3 g = float3(float(x), float(y), float(z));
+        float3 o = CecHash33(cell + g);
+        float3 r = g + o - f;
+        float d = dot(r, r);
+        if (d < f1) { f2 = f1; f1 = d; }
+        else if (d < f2) { f2 = d; }
+    }
+    return float2(sqrt(f1), sqrt(f2));
+}
+
+float CecSmoothStep(float edge0, float edge1, float x)
+{
+    float lo = min(edge0, edge1);
+    float hi = max(edge0, edge1);
+    if (hi - lo < 1e-6) return x >= hi ? 1.0 : 0.0;
+    return smoothstep(lo, hi, x);
+}
+
 struct VSOut
 {
     float4 pos : SV_POSITION; float3 wpos : TEXCOORD0; float3 nrm : TEXCOORD1; float3 col : TEXCOORD2;
     float4 instColor : TEXCOORD3; float4 instDraw : TEXCOORD4; float4 material : TEXCOORD5;
     float4 previous : TEXCOORD6; float2 uv : TEXCOORD7; float4 tangent : TEXCOORD8;
+    nointerpolation float4 model0 : TEXCOORD9;
+    nointerpolation float4 model1 : TEXCOORD10;
+    nointerpolation float4 model2 : TEXCOORD11;
 };
 
 void SampleTerrainGrid(inout VSOut i)
@@ -103,7 +189,7 @@ float3 DirectLight(MaterialSurface s, float3 baseNormal, float3 n, float3 V, flo
     return incident * (s.albedo * diffuse + spec);
 }
 
-void ShadeSurface(VSOut i, MaterialSurface s, out float4 motion, out float4 indirect, out float4 sunlight,
+void ShadeSurface(VSOut i, MaterialSurface s, uint faceId, out float4 motion, out float4 indirect, out float4 sunlight,
                   out float4 color)
 {
     const int mode = (int)g_fogParams.y;
@@ -111,9 +197,12 @@ void ShadeSurface(VSOut i, MaterialSurface s, out float4 motion, out float4 indi
     const bool terrain = !inst && g_flags.z > 0.5;
     float3 albedo = s.albedo;
     float3 dx = ddx(i.wpos), dy = ddy(i.wpos);
-    float3 rawNormal = normalize(i.nrm);
+    float3 face = cross(dy, dx);
+    float3 fallback = dot(face, face) > 0.0 ? normalize(face) : float3(0, 1, 0);
+    float3 rawNormal = dot(i.nrm, i.nrm) > 0.0 ? normalize(i.nrm) : fallback;
+    float3 nx = ddx(rawNormal), ny = ddy(rawNormal);
     // 高度场是连续表面，不能让相邻三角形因法线导数是否恰好为零而切换明暗过渡宽度。
-    float curved = terrain ? 1.0 : smoothstep(1e-6, 1e-5, length(fwidth(rawNormal)));
+    float curved = terrain ? 1.0 : smoothstep(1e-6, 1e-5, length(abs(nx) + abs(ny)));
     if (s.cutout > 0.5) clip(s.opacity_mask - s.cutoff);
     float2 oldUV = i.previous.xy / max(i.previous.w, 0.0001) * float2(0.5, -0.5) + 0.5;
     motion = float4(oldUV - i.pos.xy / g_screen.yx, i.previous.w, i.pos.w);
@@ -124,11 +213,63 @@ void ShadeSurface(VSOut i, MaterialSurface s, out float4 motion, out float4 indi
     float dist = max(length(eyeDelta), 1e-4);
     float3 V = eyeDelta / dist;
     // 阴影深度梯度仍取真实三角面。高度场始终朝上，只有双面网格才随观察方向翻转法线。
-    float3 face = cross(dy, dx);
-    float3 shadowNormal = dot(face, face) > 1e-16 ? normalize(face) : rawNormal;
+    float3 shadowNormal = dot(face, face) > 1e-16 ? fallback : rawNormal;
     if (dot(shadowNormal, V) < 0.0) shadowNormal = -shadowNormal;
     float side = !terrain && dot(rawNormal, shadowNormal) < 0.0 ? -1.0 : 1.0;
     float3 baseNormal = rawNormal * side;
+    ShadowSurface receiver = (ShadowSurface)0;
+    receiver.dx = dx;
+    receiver.dy = dy;
+    if (inst && g_draw.x < 0.5)
+    {
+        // 旧算法仅供兼容与 A/B 对照，不与邻面修正叠加。
+        float orientation = dot(cross(ny, nx), face);
+        float tolerance = 1e-5 * (dot(nx, nx) + dot(ny, ny)) * length(face);
+        bool concave = orientation < -tolerance || side * (dot(dx, nx) + dot(dy, ny)) < 0.0;
+        receiver.bend = concave ? curved * clamp(2.0 * length(baseNormal - shadowNormal), 0.1, 0.35) : 0.0;
+    }
+    [branch] if (inst && g_draw.x > 1.5)
+    {
+        MeshFace f = g_faces[faceId + (uint)g_draw.y];
+        float3x4 model = float3x4(i.model0, i.model1, i.model2);
+        float3 points[4];
+        [unroll] for (uint j = 0; j < 4; ++j)
+            points[j] = mul(model, float4(g_positions[f.vertices[j]], 1));
+        float3 geometric = cross(points[1] - points[0], points[2] - points[0]);
+        float facing = dot(geometric, shadowNormal) < 0 ? -1.0 : 1.0;
+        if (dot(geometric, geometric) > 1e-20) shadowNormal = normalize(geometric) * facing;
+        // 只用仿射变换保持的侧别筛选，实际距离与深度仍在世界和投影空间计算。
+        float det = determinant((float3x3)model);
+        uint mask = (f.foldMasks >> (facing * det < 0 ? 4u : 0u)) & 15u;
+        [branch] if (mask != 0 && det != 0)
+        {
+            float best = 1e30;
+            uint link = 0;
+            [unroll] for (uint k = 0; k < 4; ++k)
+            {
+                float3 a = points[k], b = points[(k + 1) % 4];
+                float3 ab = b - a, delta = i.wpos - a;
+                float3 nearest = delta - ab * saturate(dot(delta, ab) / max(dot(ab, ab), 1e-20));
+                float d2 = dot(nearest, nearest);
+                if ((mask & (1u << k)) && d2 < best)
+                {
+                    best = d2;
+                    link = (uint)f.neighbors[k];
+                    receiver.edgeA = a;
+                    receiver.edgeB = b;
+                }
+            }
+            uint4 other = g_faces[link >> 2].vertices;
+            uint edge = link & 3u;
+            bool tri = other.w == other.x;
+            uint third = tri ? other[(edge + 2) % 3] : other[(edge + 2) % 4];
+            uint fourth = tri ? third : other[(edge + 3) % 4];
+            receiver.opposite = mul(model, float4(g_positions[third], 1));
+            receiver.fourth = mul(model, float4(g_positions[fourth], 1));
+            float3 rise = receiver.opposite - receiver.edgeA;
+            receiver.neighbor = dot(rise, shadowNormal) > 1e-5 * length(rise);
+        }
+    }
     float3 n = mappedNormalTS(rawNormal, i.tangent, s.normal_ts) * side;
     s.metallic = saturate(s.metallic);
     s.roughness = clamp(s.roughness, 0.045, 1);
@@ -158,7 +299,7 @@ void ShadeSurface(VSOut i, MaterialSurface s, out float4 motion, out float4 indi
         }
     }
 
-    float3 rgb = albedo;
+    float3 rgb = albedo + s.emission;
     if (s.unlit < 0.5)
     {
         s.albedo = albedo;
@@ -169,7 +310,7 @@ void ShadeSurface(VSOut i, MaterialSurface s, out float4 motion, out float4 indi
         float shadow = 1.0;
         if (!terrain || dot(baseNormal, -g_sunDir.xyz) > 0.0)
         {
-            shadow = ReceiverSunShadow(i.wpos, shadowNormal, dx, dy, coverage);
+            shadow = ReceiverSunShadow(i.wpos, shadowNormal, receiver, coverage);
             if (terrain && g_flags.w > 0.0 && s.cutout < 0.5 && g_shadowParams.w > 0.5)
                 shadow = min(shadow, TerrainSunVisibility(i.wpos));
         }
@@ -177,11 +318,11 @@ void ShadeSurface(VSOut i, MaterialSurface s, out float4 motion, out float4 indi
         if (mode >= 6 && mode <= 9) { color = float4(ShadowDiagnostic(mode, coverage, i.wpos, shadowNormal), 1.0); return; }
         float3 lighting = lerp(g_ambGround.rgb, g_ambSky.rgb, n.y * 0.5 + 0.5);
         indirect = float4(albedo * lighting, 1);
-        rgb = indirect.rgb;
+        rgb = indirect.rgb + s.emission;
         if (s.pbr > 0.5)
         {
             float3 reflected = environment(reflect(-V, n), s.roughness);
-            float3 ambient = environment(n, 1);
+            float3 ambient = environmentDiffuse(n);
             sampleProbes(i.wpos, reflect(-V, n), ambient, reflected);
             float3 F = fresnel(lerp(float3(0.04,0.04,0.04), albedo, s.metallic), dot(n,V));
             float bakedAO = saturate(s.occlusion);
@@ -242,7 +383,7 @@ void ShadeSurface(VSOut i, MaterialSurface s, out float4 motion, out float4 indi
             if (mode == 10 && (slot < 0 || slot != (int)g_fogParams.z || falloff * factor <= 0.0)) continue;
             float visibility = 1.0;
             [branch] if (slot >= 0 && (!terrain || dot(baseNormal, lDir) > 0.0))
-                visibility = ReceiverLocalShadow(lt, slot, i.wpos, shadowNormal, dx, dy);
+                visibility = ReceiverLocalShadow(lt, slot, i.wpos, shadowNormal, receiver);
             if (mode == 10) { color = float4(visibility.xxx, 1.0); return; }
             float3 radiance = lc.rgb * (lc.w * falloff * factor * visibility);
             rgb += DirectLight(s, baseNormal, n, V, lDir, radiance, curved, lighting);

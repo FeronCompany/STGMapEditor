@@ -31,6 +31,28 @@ const char* Actor::effectiveTypeKey() const {
     return typeKey();
 }
 
+void Actor::setRotation(const Vec3& rotation) {
+    rotation_ = rotation;
+    rotation_deg_ = radiansToDegreesVec3d(rotation_);
+    rotation_deg_synced_rad_ = rotation_;
+}
+
+const Vec3d& Actor::rotationDegrees() const {
+    if (rotation_deg_synced_rad_.x != rotation_.x || rotation_deg_synced_rad_.y != rotation_.y ||
+        rotation_deg_synced_rad_.z != rotation_.z) {
+        rotation_deg_ = radiansToDegreesVec3d(rotation_);
+        rotation_deg_synced_rad_ = rotation_;
+    }
+    return rotation_deg_;
+}
+
+void Actor::setRotationDegrees(const Vec3d& degrees) {
+    rotation_deg_ = Vec3d(snapNearWholeDegree(degrees.x), snapNearWholeDegree(degrees.y),
+                          snapNearWholeDegree(degrees.z));
+    rotation_ = degreesToRadiansVec3(rotation_deg_);
+    rotation_deg_synced_rad_ = rotation_;
+}
+
 std::shared_ptr<Actor> Actor::clone() const {
     std::shared_ptr<Actor> copy = std::make_shared<Actor>();
     copyBaseInto(*copy);
@@ -45,6 +67,8 @@ void Actor::copyBaseInto(Actor& target) const {
     target.paused_ = paused_;
     target.position_ = position_;
     target.rotation_ = rotation_;
+    target.rotation_deg_ = rotation_deg_;
+    target.rotation_deg_synced_rad_ = rotation_deg_synced_rad_;
     target.scale_ = scale_;
     target.color_ = color_;
     target.physics_ = physics_;

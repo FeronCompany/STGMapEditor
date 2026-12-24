@@ -8,6 +8,7 @@
 #include "editor/MaterialService.h"
 #include "editor/EditorHistory.h"
 #include "editor/EditorPreferences.h"
+#include "editor/ProjectWorkflow.h"
 #include "editor/EditorStatus.h"
 #include "editor/EditorTypes.h"
 #include "editor/ToolState.h"
@@ -50,9 +51,15 @@ TerrainSectionPanel::TerrainSectionPanel(EditorContext& ctx) : ctx_(ctx) {
     undo_button_->setOnClick([this]() { ctx_.history.undo(); });
 
     show_regions_box_ = static_cast<core::UiCheckbox*>(addChild(std::make_unique<core::UiCheckbox>("", false)));
-    show_regions_box_->setOnChange([this](bool value) { ctx_.view.show_regions_ = value; });
+    show_regions_box_->setOnChange([this](bool value) {
+        ctx_.view.show_regions_ = value;
+        ctx_.project_workflow.persistEditorMetadata();
+    });
     show_contours_box_ = static_cast<core::UiCheckbox*>(addChild(std::make_unique<core::UiCheckbox>("", false)));
-    show_contours_box_->setOnChange([this](bool value) { ctx_.view.show_contours_ = value; });
+    show_contours_box_->setOnChange([this](bool value) {
+        ctx_.view.show_contours_ = value;
+        ctx_.project_workflow.persistEditorMetadata();
+    });
     antialias_box_ = static_cast<core::UiCheckbox*>(addChild(std::make_unique<core::UiCheckbox>("", false)));
     antialias_box_->setOnChange([this](bool value) { ctx_.preferences.setAntialiasEnabled(value); });
 
@@ -88,6 +95,12 @@ void TerrainSectionPanel::rebuildMaterialItems() {
     for (const core::MaterialAsset* material : ctx_.materials.materials_.projectMaterials()) {
         if (!material) continue;
         mat_item_labels_.push_back(material->name);
+        mat_item_ids_.push_back(material->id);
+    }
+    const std::string instance_tag = std::string(" [") + pick("实例", "Instance") + "]";
+    for (const core::MaterialAsset* material : ctx_.materials.materials_.instanceMaterials()) {
+        if (!material) continue;
+        mat_item_labels_.push_back(material->name + instance_tag);
         mat_item_ids_.push_back(material->id);
     }
     mat_item_ptrs_.clear();

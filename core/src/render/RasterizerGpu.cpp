@@ -29,6 +29,7 @@
 #include "render/Material.h"
 #include "render/MaterialLibrary.h"
 #include "render/MaterialNodeClass.h"
+#include "render/MeshTopology.h"
 #include "GpuProfiler.h"
 #include "GpuOutputPass.h"
 #include "ShadowManager.h"
@@ -225,45 +226,10 @@ Mat4 computeLocalShadowVP(const Light& light, int face, Vec4& params) {
 }
 
 InstanceVertex makeInstanceVertex(const MeshInstance& inst) {
-    Mat4 model;
+    const Mat4 model = inst.use_model_matrix ? inst.model_matrix :
+        Mat4::translation(inst.position) * Mat4::rotationEuler(inst.rotation) * Mat4::scaling(inst.scale);
     Mat4 normal_mat;
-    if (inst.use_model_matrix) {
-        model = inst.model_matrix;
-        const float a = model.m[0][0], b = model.m[0][1], c = model.m[0][2];
-        const float d = model.m[1][0], e = model.m[1][1], f = model.m[1][2];
-        const float g = model.m[2][0], h = model.m[2][1], i = model.m[2][2];
-        const float det = a * (e * i - f * h) - b * (d * i - f * g) + c * (d * h - e * g);
-        normal_mat = Mat4();
-        if (std::fabs(det) > 1e-8f) {
-            const float inv = 1.0f / det;
-            const float inv00 = (e * i - f * h) * inv;
-            const float inv01 = (c * h - b * i) * inv;
-            const float inv02 = (b * f - c * e) * inv;
-            const float inv10 = (f * g - d * i) * inv;
-            const float inv11 = (a * i - c * g) * inv;
-            const float inv12 = (c * d - a * f) * inv;
-            const float inv20 = (d * h - e * g) * inv;
-            const float inv21 = (b * g - a * h) * inv;
-            const float inv22 = (a * e - b * d) * inv;
-            // 法线矩阵 = 模型线性部分逆矩阵的转置。
-            normal_mat.m[0][0] = inv00;
-            normal_mat.m[0][1] = inv10;
-            normal_mat.m[0][2] = inv20;
-            normal_mat.m[1][0] = inv01;
-            normal_mat.m[1][1] = inv11;
-            normal_mat.m[1][2] = inv21;
-            normal_mat.m[2][0] = inv02;
-            normal_mat.m[2][1] = inv12;
-            normal_mat.m[2][2] = inv22;
-        }
-    } else {
-        const Mat4 rot = Mat4::rotationEuler(inst.rotation);
-        model = Mat4::translation(inst.position) * rot * Mat4::scaling(inst.scale);
-        const Vec3 inv_scale(std::fabs(inst.scale.x) > 1e-6f ? 1.0f / inst.scale.x : 1e6f,
-                             std::fabs(inst.scale.y) > 1e-6f ? 1.0f / inst.scale.y : 1e6f,
-                             std::fabs(inst.scale.z) > 1e-6f ? 1.0f / inst.scale.z : 1e6f);
-        normal_mat = rot * Mat4::scaling(inv_scale);
-    }
+    Mesh::normalMatrix(model, normal_mat);
     InstanceVertex dst = {};
     for (int r = 0; r < 4; ++r) {
         for (int c = 0; c < 4; ++c) dst.model[r * 4 + c] = model.m[r][c];
@@ -319,6 +285,18 @@ struct Rasterizer::GpuBackend {
     };
     ID3D11ShaderResourceView* terrainGrid(const Mesh& mesh, int row_size);
     std::unordered_map<const void*, CachedMeshVB> static_meshes_;
+    struct IndexedMesh {
+        Microsoft::WRL::ComPtr<ID3D11Buffer> vertices, indices;
+        Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> adjacency, positions;
+        bool topology_checked = false;
+        DXGI_FORMAT format = DXGI_FORMAT_R32_UINT;
+        unsigned long long version = 0, last_frame = 0;
+        size_t vertex_count = 0, index_count = 0;
+        int revision = -1;
+    };
+    std::unordered_map<const Mesh*, IndexedMesh> indexed_meshes_;
+    unsigned long long mesh_frame_ = 0;
+    IndexedMesh* indexedMesh(const Mesh& mesh, const MeshInstance& item, UINT& count);
     ID3D11VertexShader* mesh_vs = nullptr;
     ID3D11VertexShader* mesh_inst_vs = nullptr;
     ID3D11PixelShader* mesh_ps = nullptr;
@@ -398,6 +376,7 @@ struct Rasterizer::GpuBackend {
     void clearSceneCache() {
         for (auto& entry : static_meshes_) release(entry.second.vb);
         static_meshes_.clear();
+        indexed_meshes_.clear();
         cached_hi_revision = -2;
         shadows.invalidate();
         effects.reset();
@@ -456,8 +435,8 @@ struct Rasterizer::GpuBackend {
     const MaterialAsset* resolveMaterialAsset(const MaterialSlot& slot) const;
     MaterialPipeline* resolveMaterialPipeline(const MaterialAsset& material);
     void ensureShadowPipeline(MaterialPipeline* pipeline, const MaterialAsset& material);
-    void bindShadowMaterial(const MaterialSlot& slot, const Surface* fallback = nullptr);
-    void bindMaterial(const MaterialAsset& material, const MaterialSlot& slot);
+    void bindShadowMaterial(const MaterialSlot& slot, const Surface* fallback = nullptr, const MeshAsset* mesh = nullptr);
+    void bindMaterial(const MaterialAsset& material, const MaterialSlot& slot, const MeshAsset* mesh = nullptr);
     struct DrawCB {
         float albedo[4], draw[4], flags[4];
     };
@@ -1287,6 +1266,91 @@ void Rasterizer::GpuBackend::begin(const ShadeEnv& env, const Mat4& view, const 
     context->Draw(3, 0);
     profiler.draw(3);
 }
+
+Rasterizer::GpuBackend::IndexedMesh* Rasterizer::GpuBackend::indexedMesh(const Mesh& mesh,
+                                                                      const MeshInstance& item, UINT& count) {
+    if (mesh.vertices.empty() || mesh.vertices.size() > 4000000 || mesh.indices.empty() || mesh.indices.size() > 12000000)
+        return nullptr;
+    count = item.index_count ? item.index_count : static_cast<UINT>(mesh.indices.size());
+    if (item.first_index % 3 || count % 3 || item.first_index > mesh.indices.size() ||
+        count > mesh.indices.size() - item.first_index) return nullptr;
+    auto& cache = indexed_meshes_[&mesh];
+    if (!cache.vertices || cache.version != item.mesh_version || cache.revision != mesh.revision ||
+        cache.vertex_count != mesh.vertices.size() || cache.index_count != mesh.indices.size()) {
+        const unsigned max_index = *std::max_element(mesh.indices.begin(), mesh.indices.end());
+        if (max_index >= mesh.vertices.size()) return nullptr;
+        IndexedMesh next;
+        next.vertex_count = mesh.vertices.size();
+        next.index_count = mesh.indices.size();
+        next.revision = mesh.revision;
+        next.version = item.mesh_version;
+        std::vector<MeshVertex> vertices(mesh.vertices.size());
+        for (size_t i = 0; i < vertices.size(); ++i) {
+            const Vertex& v = mesh.vertices[i];
+            MeshVertex& dst = vertices[i];
+            std::memcpy(dst.pos, &v.position, sizeof(dst.pos));
+            std::memcpy(dst.nrm, &v.normal, sizeof(dst.nrm));
+            std::memcpy(dst.col, &v.color, sizeof(dst.col));
+            dst.map(v);
+        }
+        auto upload = [&](const void* data, size_t bytes, UINT flags, ID3D11Buffer** out) {
+            D3D11_BUFFER_DESC desc = {};
+            desc.Usage = D3D11_USAGE_IMMUTABLE;
+            desc.BindFlags = flags;
+            desc.ByteWidth = static_cast<UINT>(bytes);
+            D3D11_SUBRESOURCE_DATA init = {data, 0, 0};
+            if (FAILED(device->CreateBuffer(&desc, &init, out))) return false;
+            profiler.meshUpload(bytes);
+            return true;
+        };
+        if (!upload(vertices.data(), vertices.size() * sizeof(MeshVertex), D3D11_BIND_VERTEX_BUFFER,
+                    next.vertices.GetAddressOf())) return nullptr;
+        if (max_index <= 65535) {
+            next.format = DXGI_FORMAT_R16_UINT;
+            std::vector<unsigned short> indices(mesh.indices.begin(), mesh.indices.end());
+            if (!upload(indices.data(), indices.size() * sizeof(unsigned short), D3D11_BIND_INDEX_BUFFER,
+                        next.indices.GetAddressOf())) return nullptr;
+        } else if (!upload(mesh.indices.data(), mesh.indices.size() * sizeof(unsigned), D3D11_BIND_INDEX_BUFFER,
+                           next.indices.GetAddressOf())) return nullptr;
+        cache = std::move(next);
+    }
+    if (item.shadow_mode == MeshShadowMode::Adjacent && item.topology && !cache.topology_checked &&
+        item.topology->patches.size() == mesh.indices.size() / 3) {
+        cache.topology_checked = true;
+        static_assert(sizeof(ShadowPatch) == 36 && sizeof(Vec3) == 12);
+        const auto& faces = item.topology->patches;
+        const bool useful = std::any_of(faces.begin(), faces.end(), [](const ShadowPatch& face) {
+            return face.fold_masks != 0;
+        });
+        if (useful) {
+            std::vector<Vec3> positions;
+            positions.reserve(mesh.vertices.size());
+            for (const auto& v : mesh.vertices) positions.push_back(v.position);
+            auto structured = [&](const void* src, UINT stride, size_t n, ID3D11ShaderResourceView** view) {
+                D3D11_BUFFER_DESC desc = {};
+                desc.ByteWidth = static_cast<UINT>(stride * n);
+                desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+                desc.Usage = D3D11_USAGE_IMMUTABLE;
+                desc.MiscFlags = D3D11_RESOURCE_MISC_BUFFER_STRUCTURED;
+                desc.StructureByteStride = stride;
+                D3D11_SUBRESOURCE_DATA data = {src, 0, 0};
+                Microsoft::WRL::ComPtr<ID3D11Buffer> buffer;
+                if (FAILED(device->CreateBuffer(&desc, &data, &buffer))) return false;
+                profiler.meshUpload(desc.ByteWidth);
+                return SUCCEEDED(device->CreateShaderResourceView(buffer.Get(), nullptr, view));
+            };
+            if (!structured(faces.data(), sizeof(ShadowPatch), faces.size(), cache.adjacency.GetAddressOf()) ||
+                !structured(positions.data(), sizeof(Vec3), positions.size(), cache.positions.GetAddressOf())) {
+                cache.adjacency.Reset();
+                LOG_FILE_WARN("Mesh adjacency upload failed, falling back to plane comparison");
+            }
+        }
+    }
+    cache.last_frame = mesh_frame_;
+    context->IASetIndexBuffer(cache.indices.Get(), cache.format, 0);
+    return &cache;
+}
+
 ID3D11Buffer* Rasterizer::GpuBackend::cachedMeshBuffer(const Mesh& mesh, UINT vertex_count) {
     CachedMeshVB& cache = static_meshes_[&mesh];
     const bool cache_hit = cache.vb && cache.revision == mesh.revision && cache.vertex_count == vertex_count;
@@ -1376,6 +1440,8 @@ bool Rasterizer::GpuBackend::ensureInstanceBuffer(UINT instance_count) {
 
 namespace detail_shadercache {
 
+#include "MaterialPreludeKey.inc"
+
 unsigned long long fnv1a64(const std::string& text) {
     unsigned long long hash = 1469598103934665603ull;
     for (unsigned char c : text) {
@@ -1390,7 +1456,8 @@ std::filesystem::path materialShaderCacheFile(const std::string& key, const char
     std::filesystem::path dir = std::filesystem::temp_directory_path(ec);
     if (ec) return {};
     dir /= "PDCreatorShaderCache";
-    const std::string cache_key = key + "|" + entry + "|ps_5_0|v1";
+    const char* version = std::strcmp(entry, "PS_Preview") == 0 ? "preview-v3" : kMaterialPreludeKey;
+    const std::string cache_key = key + "|" + entry + "|ps_5_0|" + version;
     return dir / (std::to_string(fnv1a64(cache_key)) + "_" + entry + ".cso");
 }
 
@@ -1701,7 +1768,7 @@ void Rasterizer::GpuBackend::ensureShadowPipeline(MaterialPipeline* pipeline, co
     }
 }
 
-void Rasterizer::GpuBackend::bindMaterial(const MaterialAsset& material, const MaterialSlot& slot) {
+void Rasterizer::GpuBackend::bindMaterial(const MaterialAsset& material, const MaterialSlot& slot, const MeshAsset* mesh) {
     MaterialCB cb = {};
     const std::vector<MaterialParamInfo> params = enumerateMaterialParams(material);
     for (int i = 0; i < kMaxMaterialParams && i < static_cast<int>(params.size()); ++i) {
@@ -1735,7 +1802,7 @@ void Rasterizer::GpuBackend::bindMaterial(const MaterialAsset& material, const M
         }
         bindings.push_back(std::move(binding));
     }
-    materials.bindMaterialTextures(device, context, bindings);
+    materials.bindMaterialTextures(device, context, bindings, mesh);
 }
 
 bool Rasterizer::GpuBackend::beginShadowTarget(const ShadeEnv& env, const Mat4& vp, ID3D11DepthStencilView* dsv, int map_size,
@@ -1841,7 +1908,7 @@ bool Rasterizer::GpuBackend::localShadowBegin(const ShadeEnv& env, int light_ind
     return beginShadowTarget(env, vp, local_face_dsv[shadow_slot], kLocalFaceSize, 15, layer);
 }
 
-void Rasterizer::GpuBackend::bindShadowMaterial(const MaterialSlot& slot, const Surface* fallback) {
+void Rasterizer::GpuBackend::bindShadowMaterial(const MaterialSlot& slot, const Surface* fallback, const MeshAsset* mesh) {
     context->PSSetShader(nullptr, nullptr, 0);
     if (slot.material_id.empty()) return;
     const MaterialAsset* asset = resolveMaterialAsset(slot);
@@ -1849,7 +1916,7 @@ void Rasterizer::GpuBackend::bindShadowMaterial(const MaterialSlot& slot, const 
     MaterialPipeline* pipeline = resolveMaterialPipeline(*asset);
     if (pipeline) ensureShadowPipeline(pipeline, *asset);
     if (pipeline && pipeline->shadow_ps) {
-        bindMaterial(*asset, slot);
+        bindMaterial(*asset, slot, mesh);
         context->PSSetShader(pipeline->shadow_ps.Get(), nullptr, 0);
     } else if (fallback && fallback->cutoff > 0 && (materials.bind(device, context, *fallback, true) & 1)) {
         context->PSSetShader(cutout.Get(), nullptr, 0);
@@ -1898,17 +1965,14 @@ void Rasterizer::GpuBackend::shadowDrawMesh(const Mesh& mesh, const MaterialSlot
 void Rasterizer::GpuBackend::shadowDrawInstancedMesh(const Mesh& base_mesh,
                                                      const std::vector<MeshInstance>& instances) {
     if (!in_shadow_pass_ || instances.empty()) return;
-    const size_t tri_count = base_mesh.indices.size() / 3;
-    if (tri_count == 0) return;
-    const size_t vertex_count_sz = tri_count * 3;
-    if (vertex_count_sz > 4000000) return shadows.commit(false);
-    const UINT vertex_count = static_cast<UINT>(vertex_count_sz);
-    ID3D11Buffer* base_vb = cachedMeshBuffer(base_mesh, vertex_count);
-    if (!base_vb) return shadows.commit(false);
+    UINT index_count = 0;
+    auto* geometry = indexedMesh(base_mesh, instances.front(), index_count);
+    if (!geometry) return shadows.commit(false);
+    ID3D11Buffer* base_vb = geometry->vertices.Get();
     std::vector<InstanceVertex> data;
     data.reserve(instances.size());
     for (const MeshInstance& inst : instances) {
-        if (inst.unlit) continue;
+        if (inst.unlit || !inst.cast_shadow) continue;
         data.push_back(makeInstanceVertex(inst));
     }
     const UINT shadow_count = static_cast<UINT>(data.size());
@@ -1926,9 +1990,12 @@ void Rasterizer::GpuBackend::shadowDrawInstancedMesh(const Mesh& base_mesh,
     context->IASetInputLayout(shadow_inst_layout);
     context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     context->VSSetShader(shadow_inst_vs, nullptr, 0);
-    bindShadowMaterial(effective, &instances.front().surface);
-    context->DrawInstanced(vertex_count, shadow_count, 0, 0);
-    profiler.draw(vertex_count, shadow_count);
+    bindShadowMaterial(effective, &instances.front().surface, instances.front().resource);
+    const int winding = instances.front().front_winding;
+    if (winding) context->RSSetState((winding > 0) != ground_shadow_pass_ ? terrain_ground_rs.Get() : terrain_shadow_rs.Get());
+    context->DrawIndexedInstanced(index_count, shadow_count, instances.front().first_index, 0, 0);
+    if (winding) context->RSSetState(rs);
+    profiler.draw(index_count, shadow_count);
 }
 
 void Rasterizer::GpuBackend::shadowEnd() {
@@ -2039,24 +2106,22 @@ void Rasterizer::GpuBackend::drawInstancedMesh(const Mesh& base_mesh, const std:
         LOG_FILE_ERROR("GPU: instanced pipeline not initialized");
         return;
     }
-    const size_t tri_count = base_mesh.indices.size() / 3;
-    if (tri_count == 0) return;
-    const size_t vertex_count_sz = tri_count * 3;
-    if (vertex_count_sz > 4000000) {
-        LOG_FILE_WARN("GPU instanced mesh too large: {} triangles", tri_count);
+    const auto& item = instances.front();
+    UINT index_count = 0;
+    auto* geometry = indexedMesh(base_mesh, item, index_count);
+    if (!geometry) {
+        LOG_FILE_ERROR("Invalid indexed mesh range or GPU upload failed");
         return;
     }
-    const UINT vertex_count = static_cast<UINT>(vertex_count_sz);
-    ID3D11Buffer* base_vb = cachedMeshBuffer(base_mesh, vertex_count);
-    if (!base_vb) return;
-
+    ID3D11Buffer* base_vb = geometry->vertices.Get();
     const UINT instance_count = static_cast<UINT>(instances.size());
     if (!ensureInstanceBuffer(instance_count)) return;
 
     std::vector<InstanceVertex> data(instance_count);
     for (UINT i = 0; i < instance_count; ++i) {
         data[i] = makeInstanceVertex(instances[i]);
-        data[i].previous = effects.previousModel(instances[i].actor_id, data[i].previous);
+        const auto id = instances[i].instance_id ? instances[i].instance_id : instances[i].actor_id;
+        data[i].previous = effects.previousModel(id, data[i].previous, base_mesh, instances[i].mesh_version);
     }
 
     D3D11_MAPPED_SUBRESOURCE mapped = {};
@@ -2072,10 +2137,15 @@ void Rasterizer::GpuBackend::drawInstancedMesh(const Mesh& base_mesh, const std:
     cb.flags[3] = static_cast<float>(materials.bind(device, context, instances.front().surface, false));
     cb.albedo[0] = 1.0f; cb.albedo[1] = 1.0f; cb.albedo[2] = 1.0f; cb.albedo[3] = 1.0f;
     cb.flags[1] = 1.0f;  // 实例化材质从逐实例数据读取
-    if (SUCCEEDED(context->Map(cb_draw, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped))) {
-        std::memcpy(mapped.pData, &cb, sizeof(cb));
-        context->Unmap(cb_draw, 0);
-    }
+    const bool adjacent = item.shadow_mode == MeshShadowMode::Adjacent && item.topology && geometry->adjacency;
+    cb.draw[0] = adjacent ? 2.0f : item.shadow_mode == MeshShadowMode::Compatible ? 0.0f : 1.0f;
+    cb.draw[1] = static_cast<float>(item.first_index / 3);
+    ID3D11ShaderResourceView* topology[] = {adjacent ? geometry->adjacency.Get() : nullptr,
+                                           adjacent ? geometry->positions.Get() : nullptr};
+    if (FAILED(context->Map(cb_draw, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped))) return;
+    std::memcpy(mapped.pData, &cb, sizeof(cb));
+    context->Unmap(cb_draw, 0);
+    context->PSSetShaderResources(25, 2, topology);
 
     ID3D11Buffer* buffers[2] = {base_vb, vb_instance};
     const UINT strides[2] = {sizeof(MeshVertex), sizeof(InstanceVertex)};
@@ -2085,7 +2155,7 @@ void Rasterizer::GpuBackend::drawInstancedMesh(const Mesh& base_mesh, const std:
     context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     context->VSSetShader(mesh_inst_vs, nullptr, 0);
     if (pipeline) {
-        bindMaterial(*material_asset, effective);
+        bindMaterial(*material_asset, effective, item.resource);
         context->PSSetShader(pipeline->ps.Get(), nullptr, 0);
     } else {
         context->PSSetShader(mesh_ps, nullptr, 0);
@@ -2097,8 +2167,14 @@ void Rasterizer::GpuBackend::drawInstancedMesh(const Mesh& base_mesh, const std:
     context->PSSetShaderResources(15, 1, &local_face_srv);
     context->PSSetSamplers(0, 1, &samp);
     context->OMSetDepthStencilState(dss_write, 0);
-    context->DrawInstanced(vertex_count, instance_count, 0, 0);
-    profiler.draw(vertex_count, instance_count);
+    if (item.front_winding) context->RSSetState(item.front_winding > 0 ? terrain_ground_rs.Get() : terrain_shadow_rs.Get());
+    context->DrawIndexedInstanced(index_count, instance_count, item.first_index, 0, 0);
+    if (item.front_winding) context->RSSetState(rs);
+    if (adjacent) {
+        ID3D11ShaderResourceView* empty[2] = {};
+        context->PSSetShaderResources(25, 2, empty);
+    }
+    profiler.draw(index_count, instance_count);
 }
 
 void Rasterizer::GpuBackend::drawLine(const Vec3& a, const Vec3& b, const Vec3& color, float alpha,
@@ -2333,6 +2409,12 @@ void Rasterizer::prepareOutput(const RenderOutput& output, unsigned long long sc
     if (!gpu_->device && owner) {
         gpu_->device = owner.Detach();
         gpu_->device->GetImmediateContext(&gpu_->context);
+    }
+    ++gpu_->mesh_frame_;
+    gpu_->materials.beginFrame(gpu_->mesh_frame_);
+    for (auto it = gpu_->indexed_meshes_.begin(); it != gpu_->indexed_meshes_.end();) {
+        if (gpu_->mesh_frame_ - it->second.last_frame > 2) it = gpu_->indexed_meshes_.erase(it);
+        else ++it;
     }
     gpu_->output = output;
     gpu_->direct = false;

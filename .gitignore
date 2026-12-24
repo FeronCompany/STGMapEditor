@@ -11,3 +11,4 @@ CMakeUserPresets.json
 *.stgmap
 stg_editor_log.txt
 *.log
+.codebuddy

@@ -2,6 +2,7 @@
 
 #include <memory>
 #include <string>
+#include <vector>
 
 #include "Export.h"
 #include "scene/Component.h"
@@ -12,7 +13,7 @@ namespace cec {
 namespace core {
 
 // 基础物体的网格体类型。
-enum class PrimitiveKind { Cube = 0, Sphere, Cylinder, Cone, Pyramid, Torus, Count };
+enum class PrimitiveKind { Cube = 0, Sphere, Cylinder, Cone, Pyramid, Torus, Plane, Count };
 
 CEC_CORE_API int primitiveKindCount();
 CEC_CORE_API const char* primitiveKindName(PrimitiveKind kind);
@@ -30,9 +31,13 @@ public:
     // 继承父组件的网格体设置；父组件不是静态网格体组件时忽略。
     void inheritFromParent(const Component& parent) override;
 
-    int materialSlotCount() const override { return 1; }
-    MaterialSlot* materialSlot(int index) override { return index == 0 ? &material : nullptr; }
-    const MaterialSlot* materialSlot(int index) const override { return index == 0 ? &material : nullptr; }
+    int materialSlotCount() const override { return 1 + static_cast<int>(extra_slots_.size()); }
+    MaterialSlot* materialSlot(int index) override;
+    const MaterialSlot* materialSlot(int index) const override;
+    unsigned long long instanceId() const { return instance_id_; }
+    const std::string& meshAssetId() const { return asset_id_; }
+    const std::shared_ptr<const struct MeshAsset>& meshAsset() const { return asset_; }
+    void setMeshResource(std::shared_ptr<const MeshAsset> resource, const std::string& id = {});
 
     // 材质槽（新材质系统入口）；surface 为旧档兼容镜像，槽为空时按 surface 解析内置材质。
     MaterialSlot material;
@@ -42,7 +47,14 @@ public:
     void setMesh(PrimitiveKind mesh);
 
 private:
+    friend class World;
     PrimitiveKind mesh_ = PrimitiveKind::Cube;
+    unsigned long long instance_id_;
+    std::string asset_id_;
+    std::shared_ptr<const MeshAsset> asset_;
+    std::vector<MaterialSlot> extra_slots_;
+    std::vector<std::string> slot_ids_;
+    void reconcileSlots(const MeshAsset* previous);
 };
 
 }  // namespace core

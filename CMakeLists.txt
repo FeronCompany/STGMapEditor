@@ -60,6 +60,7 @@ add_executable(STGMapEditor WIN32
     src/editor/EditorStatus.cpp
     src/editor/InteractionController.cpp
     src/editor/MaterialService.cpp
+    src/editor/TextureService.cpp
     src/editor/SunSkyController.cpp
     src/editor/TransformGizmo.cpp
     src/editor/EditorContext.cpp
@@ -87,6 +88,7 @@ add_executable(STGMapEditor WIN32
     src/workbench/MainWorkbench.cpp
     src/workbench/ClassEditorWorkbench.cpp
     src/workbench/MaterialEditorWorkbench.cpp
+    src/workbench/TextureEditorWorkbench.cpp
     src/workbench/WorkbenchHost.cpp
     src/workbench/DialogRouter.cpp
     src/workbench/ViewportCameraController.cpp
@@ -194,7 +196,7 @@ set_target_properties(cec_selftest PROPERTIES
 # ---- 打包：安装目录内容（exe + cec_core.dll + 所需 VC 运行时）压成 zip --------
 # 生成的压缩包位于 build\dist\STGMapEditor-<version>-win64.zip；
 # 解压后得到单一顶层目录，整体移动到任意位置双击 STGMapEditor.exe 即可运行。
-install(TARGETS STGMapEditor cec_core
+install(TARGETS STGMapEditor StgRuntime cec_core
     RUNTIME DESTINATION .
 )
 # 发布包只打包默认的深浅两套主题与中英文语言配置，运行时仍可从对应目录加载额外配置。

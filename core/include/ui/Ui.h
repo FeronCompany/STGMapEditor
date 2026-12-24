@@ -14,6 +14,15 @@ namespace core {
 
 class UiRenderer;
 
+// 鼠标指针形状请求：由 EditorApp 映射为系统光标（裁剪框方向提示等）。
+enum class UiCursor { Arrow = 0, Hand, SizeWE, SizeNS, SizeNWSE, SizeNESW, SizeAll };
+
+// 菜单一级子菜单数据：items/count 由使用方持有且地址稳定。
+struct MenuSubmenu {
+    const char* const* items = nullptr;
+    int count = 0;
+};
+
 // 轻量立即模式 UI 工具集：直接写入 BGRA 表面（文字走 GDI），可选 GPU 批渲染后端。
 class CEC_CORE_API Ui {
 public:
@@ -35,6 +44,10 @@ public:
 
     void blockRect(int x, int y, int w, int h);
     bool isOverUi(int x, int y) const;
+
+    // 当前绘制裁剪矩形（屏幕像素坐标）；仅裁剪绘制，不影响命中测试。
+    void setClipRect(int x, int y, int w, int h);
+    void clearClipRect();
 
     void fill(int x, int y, int w, int h, Rgba color);
     void stroke(int x, int y, int w, int h, Rgba color);
@@ -72,8 +85,9 @@ public:
     bool dockTabClipped(int id, int x, int y, int w, int h, const char* label, bool active, bool* closed, int clip_x,
                         int clip_w);
     // 顶部菜单按钮；items 为菜单项，checked 为勾选状态（可空），返回本帧被点击的条目下标（无则 -1）。
+    // submenus 为可空的一级子菜单数组（长度与 items 相同），点击子项时 out_sub_item 写入子项下标。
     int menu(int id, int x, int y, int w, int h, const char* label, const char* const* items, const bool* checked,
-             int count);
+             int count, const MenuSubmenu* submenus = nullptr, int* out_sub_item = nullptr);
     // 垂直列表行；active 表示当前选中项。
     bool listRow(int id, int x, int y, int w, int h, const char* label, bool active = false);
     // 滑条；log_scale 为 true 时按指数曲线映射（越靠右增量越大，要求 lo > 0 且 hi > lo）。
@@ -86,12 +100,21 @@ public:
     void dropdown(int id, int x, int y, int w, int h, const char* const* items, int count, int* selected);
     // 取色器；颜色写回 color，选色后的下一帧返回 true。
     bool colorPicker(int id, int x, int y, int w, int h, Vec3* color);
+    // 直接在指定锚点（弹窗水平中心 x、期望顶部 y）打开调色盘，颜色实时写回 color。
+    bool openPalette(int id, int anchor_x, int anchor_y, Vec3* color);
+    // 读取并清除指定取色器 id 的颜色变化事件（配合 openPalette 使用）。
+    bool paletteChanged(int id);
+    // 绘制缓存图像（BGRA，紧密排列）；version 变化时重新缓存并上传，支持软件与 GPU UI 两条路径。
+    void drawImage(int image_id, int x, int y, int w, int h, const unsigned char* bgra, int src_w, int src_h,
+                   unsigned int version);
     // 设置取色器随机取色按钮的文案（由使用方按当前语言提供）。
     void setColorPickerRandomLabel(const char* label) { color_picker_random_label_ = label ? label : "Random color"; }
     // 可折叠区域的标题栏；expanded 表示展开状态，点击返回 true。
     bool collapseHeader(int id, int x, int y, int w, const char* label, bool expanded);
-    // 数值输入框；value 为编辑值，范围 [lo, hi]，suffix 为显示后缀。
-    bool numberField(int id, int x, int y, int w, float* value, float lo, float hi, const char* suffix = "");
+    // 数值输入框；value 为编辑值，范围 [lo, hi]，suffix 为显示后缀；
+    // border 的 alpha 非 0 时用作输入框边框颜色（变换输入框按轴色高亮）。
+    bool numberField(int id, int x, int y, int w, float* value, float lo, float hi, const char* suffix = "",
+                     Rgba border = Rgba{0, 0, 0, 0});
     // 文本输入框；out_text 为编辑文本。
     bool textField(int id, int x, int y, int w, int h, std::string* out_text);
     bool isEditingText() const { return edit_id_ != 0 || text_id_ != 0 || palette_edit_channel_ >= 0; }
@@ -106,17 +129,31 @@ public:
         open_id_ = 0;
         popup_kind_ = PopupKind::None;
         palette_edit_channel_ = -1;
+        palette_edit_selection_anchor_ = -1;
+        palette_edit_dragging_ = false;
+        menu_submenus_ = nullptr;
+        menu_sub_open_ = -1;
+        menu_sub_pending_ = -1;
     }
     void cancelEditing() {
         edit_id_ = 0;
+        edit_selection_anchor_ = -1;
+        edit_dragging_ = false;
         text_id_ = 0;
         text_edit_selection_anchor_ = -1;
         text_dragging_ = false;
         palette_edit_channel_ = -1;
+        palette_edit_selection_anchor_ = -1;
+        palette_edit_dragging_ = false;
     }
 
     void setCursorHand(bool hand) { cursor_hand_ = hand; }
     bool wantsHandCursor() const { return cursor_hand_; }
+    void setCursorShape(UiCursor shape) { cursor_shape_ = shape; }
+    UiCursor cursorShape() const {
+        if (cursor_shape_ != UiCursor::Arrow) return cursor_shape_;
+        return cursor_hand_ ? UiCursor::Hand : UiCursor::Arrow;
+    }
     void suppressInputForBackground();
     void restoreInputAfterBackground();
 
@@ -130,6 +167,12 @@ private:
     int caretIndexForX(const char* text, int len, int origin_x, int click_x, int font_size);
 
     InputState* input_state_ = nullptr;
+
+    bool clip_active_ = false;
+    int clip_x_ = 0;
+    int clip_y_ = 0;
+    int clip_w_ = 0;
+    int clip_h_ = 0;
 
     void* device_context_ = nullptr;
     unsigned char* pixels_ = nullptr;
@@ -146,7 +189,16 @@ private:
     int active_id_ = 0;
     bool over_ui_ = false;
     bool cursor_hand_ = false;
+    UiCursor cursor_shape_ = UiCursor::Arrow;
     std::vector<int> blocked_;
+    struct ImageCache {
+        unsigned int version = 0;
+        int width = 0;
+        int height = 0;
+        bool uploaded = false;
+        std::vector<unsigned char> pixels;
+    };
+    std::map<int, ImageCache> images_;
     std::map<int, void*> fonts_;
     const UiStyle* style_ = nullptr;
     UiStyle default_style_ = defaultUiStyle();
@@ -167,6 +219,13 @@ private:
     const bool* menu_checked_ = nullptr;
     int menu_pending_ = -1;
     int menu_pending_id_ = 0;
+    const MenuSubmenu* menu_submenus_ = nullptr;
+    int menu_sub_open_ = -1;
+    int menu_sub_pending_ = -1;
+    int menu_sub_x_ = 0;
+    int menu_sub_y_ = 0;
+    int menu_sub_w_ = 0;
+    int menu_sub_h_ = 0;
     Vec3* popup_color_ = nullptr;
     int color_pick_event_id_ = 0;
     int palette_slider_ = -1;
@@ -174,6 +233,8 @@ private:
     char palette_edit_text_[8] = {};
     int palette_edit_len_ = 0;
     int palette_edit_cursor_ = 0;
+    int palette_edit_selection_anchor_ = -1;
+    bool palette_edit_dragging_ = false;
     bool palette_edit_fresh_ = false;
     bool popup_just_opened_ = false;
 
@@ -187,14 +248,18 @@ private:
     char edit_text_[32] = {};
     int edit_len_ = 0;
     int edit_cursor_ = 0;  // 光标位置（0..edit_len_），点击后默认放在最右侧
+    int edit_selection_anchor_ = -1;
+    bool edit_dragging_ = false;
     bool edit_fresh_ = false;  // 刚点开：第一次输入直接覆盖原值，省得手动清空
     int pending_focus_id_ = 0;  // 点击另一个数值框时延迟到帧尾切换，先让旧框提交本帧值
     char pending_text_[32] = {};
     int pending_len_ = 0;
     int pending_cursor_ = 0;
+    int pending_anchor_ = -1;
+    bool pending_dragging_ = false;
     bool pending_fresh_ = false;
     int text_id_ = 0;
-    char text_edit_[64] = {};
+    char text_edit_[512] = {};
     int text_edit_len_ = 0;
     int text_edit_cursor_ = 0;
     int text_edit_selection_anchor_ = -1;
@@ -210,6 +275,7 @@ private:
     bool key_return_ = false;
     bool key_escape_ = false;
     bool key_copy_ = false;
+    bool key_paste_ = false;
     bool key_select_all_ = false;
     float key_backspace_repeat_timer_ = 0.0f;
     float key_delete_repeat_timer_ = 0.0f;
@@ -230,6 +296,7 @@ private:
     bool saved_key_return_ = false;
     bool saved_key_escape_ = false;
     bool saved_key_copy_ = false;
+    bool saved_key_paste_ = false;
     bool saved_key_select_all_ = false;
 };
 

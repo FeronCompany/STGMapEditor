@@ -111,7 +111,7 @@ private:
     core::UiLabel* title_label_ = nullptr;
     core::UiSeparator* sep_ = nullptr;
     core::UiButton* nav_btns_[5] = {};
-    enum GraphicsRow { Preset, Scale, AA, Sun, Local, Exposure, Fps, EffectView, Hdr, Bloom, Ao, Soft, Contact,
+    enum GraphicsRow { Preset, Scale, AA, Sun, Local, Exposure, Fps, EffectView, MeshShadows, Hdr, Bloom, Ao, Soft, Contact,
                        Indirect, Reflections, WhiteBalance, AoRadius, ContactRange, GraphicsRows };
     int graphics_indices_[GraphicsRows] = {};
     int displayed_indices_[GraphicsRows] = {};
@@ -192,6 +192,65 @@ private:
     core::UiButton* ok_btn_ = nullptr;
     core::UiButton* cancel_btn_ = nullptr;
 
+    std::string row_names_[kMaxRows];
+    bool row_is_dir_[kMaxRows] = {};
+    int row_index_[kMaxRows] = {};
+};
+
+// 纹理导入对话框（对象化控件树）：选择目录与图片文件，导入为 .pdtexture 后打开纹理编辑器工作台。
+class TextureImportDialogPanel : public core::UiModalPanel {
+public:
+    explicit TextureImportDialogPanel(EditorContext& ctx);
+
+    // 以初始目录打开对话框并重新枚举条目。
+    void open(const std::filesystem::path& initial_dir);
+    // 以替换模式打开：选择图片后覆盖已有纹理（保持原路径与名称）。
+    void openForReplace(const std::string& relative_path, const std::filesystem::path& initial_dir);
+    // 重新枚举当前目录下的子目录与可导入图片文件。
+    void refreshEntries();
+    // 导入选中的图片并打开纹理编辑器工作台。
+    void confirm();
+    void handleModalInput();
+
+protected:
+    void drawSelf(core::Ui& ui) override;
+
+private:
+    static constexpr int kMaxRows = 64;
+
+    void refreshPreview();
+    void rememberDirectory(bool save);
+
+    EditorContext& ctx_;
+    std::filesystem::path dir_;
+    std::vector<std::pair<std::string, bool>> entries_;
+    int selected_ = -1;
+    float scroll_ = 0.0f;
+    std::string path_input_;
+    std::string error_;
+    std::string selected_name_;
+    std::string replace_target_;
+    int import_mode_ = 0;
+    std::string preview_path_;
+    std::string preview_error_;
+    std::vector<unsigned char> preview_bgra_;
+    int preview_w_ = 0;
+    int preview_h_ = 0;
+    unsigned int preview_version_ = 1;
+    core::UiLabel* title_label_ = nullptr;
+    core::UiSeparator* sep_ = nullptr;
+    core::UiButton* thispc_btn_ = nullptr;
+    core::UiTextField* path_field_ = nullptr;
+    core::UiButton* up_btn_ = nullptr;
+    core::UiButton* refresh_btn_ = nullptr;
+    core::UiButton* mode_compress_btn_ = nullptr;
+    core::UiButton* mode_crop_btn_ = nullptr;
+    core::UiLabel* empty_label_ = nullptr;
+    core::UiLabel* error_label_ = nullptr;
+    core::UiLabel* selection_label_ = nullptr;
+    core::UiButton* row_btns_[kMaxRows] = {};
+    core::UiButton* ok_btn_ = nullptr;
+    core::UiButton* cancel_btn_ = nullptr;
     std::string row_names_[kMaxRows];
     bool row_is_dir_[kMaxRows] = {};
     int row_index_[kMaxRows] = {};

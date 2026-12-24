@@ -8,6 +8,7 @@
 
 #include "editor/EditorContext.h"
 #include "editor/EditorDocument.h"
+#include "editor/EditorPreferences.h"
 #include "editor/ProjectWorkflow.h"
 #include "editor/EditorStatus.h"
 #include "i18n/I18n.h"
@@ -20,19 +21,21 @@ namespace editor {
 
 void DialogRouter::registerDialogs(ConfirmDialogPanel* confirm, ErrorDialogPanel* error, AboutDialogPanel* about,
                                    SettingsDialogPanel* settings, ProjectDialogPanel* project,
-                                   CreateClassDialogPanel* create_class) {
+                                   CreateClassDialogPanel* create_class, TextureImportDialogPanel* texture_import) {
     confirm_panel_ = confirm;
     error_panel_ = error;
     about_panel_ = about;
     settings_panel_ = settings;
     project_panel_ = project;
     create_class_panel_ = create_class;
+    texture_import_panel_ = texture_import;
     if (confirm_panel_) confirm_panel_->visible = false;
     if (error_panel_) error_panel_->visible = false;
     if (about_panel_) about_panel_->visible = false;
     if (settings_panel_) settings_panel_->visible = false;
     if (project_panel_) project_panel_->visible = false;
     if (create_class_panel_) create_class_panel_->visible = false;
+    if (texture_import_panel_) texture_import_panel_->visible = false;
 }
 
 void DialogRouter::setActive(ModalKind kind) {
@@ -43,6 +46,7 @@ void DialogRouter::setActive(ModalKind kind) {
     if (settings_panel_) settings_panel_->visible = (kind == ModalKind::Settings);
     if (project_panel_) project_panel_->visible = (kind == ModalKind::Project);
     if (create_class_panel_) create_class_panel_->visible = (kind == ModalKind::CreateClass);
+    if (texture_import_panel_) texture_import_panel_->visible = (kind == ModalKind::TextureImport);
 }
 
 void DialogRouter::openSettings() {
@@ -82,6 +86,46 @@ void DialogRouter::openProject(ProjectDialogMode mode) {
                                          : ctx_->document.project_.name();
     project_panel_->open(mode, dir, default_name);
     setActive(ModalKind::Project);
+    ctx_->ui.closePopup();
+    ctx_->ui.cancelEditing();
+}
+
+void DialogRouter::openTextureImport() {
+    if (!ctx_ || !texture_import_panel_) return;
+    if (active_modal_ == ModalKind::TextureImport) return;
+    std::error_code ec;
+    std::filesystem::path dir;
+    const std::string& last_dir = ctx_->preferences.settings_.last_import_dir;
+    if (!last_dir.empty()) {
+        const std::filesystem::path remembered = std::filesystem::u8path(last_dir);
+        if (std::filesystem::is_directory(remembered, ec)) dir = remembered;
+    }
+    if (dir.empty() && !ctx_->document.project_path_.empty()) {
+        dir = std::filesystem::u8path(ctx_->document.project_path_).parent_path();
+    }
+    if (dir.empty() || !std::filesystem::is_directory(dir, ec)) dir = std::filesystem::current_path(ec);
+    texture_import_panel_->open(dir);
+    setActive(ModalKind::TextureImport);
+    ctx_->ui.closePopup();
+    ctx_->ui.cancelEditing();
+}
+
+void DialogRouter::openTextureReimport(const std::string& relative_path) {
+    if (!ctx_ || !texture_import_panel_ || relative_path.empty()) return;
+    if (active_modal_ == ModalKind::TextureImport) return;
+    std::error_code ec;
+    std::filesystem::path dir;
+    const std::string& last_dir = ctx_->preferences.settings_.last_import_dir;
+    if (!last_dir.empty()) {
+        const std::filesystem::path remembered = std::filesystem::u8path(last_dir);
+        if (std::filesystem::is_directory(remembered, ec)) dir = remembered;
+    }
+    if (dir.empty() && !ctx_->document.project_path_.empty()) {
+        dir = std::filesystem::u8path(ctx_->document.project_path_).parent_path();
+    }
+    if (dir.empty() || !std::filesystem::is_directory(dir, ec)) dir = std::filesystem::current_path(ec);
+    texture_import_panel_->openForReplace(relative_path, dir);
+    setActive(ModalKind::TextureImport);
     ctx_->ui.closePopup();
     ctx_->ui.cancelEditing();
 }
@@ -176,6 +220,9 @@ void DialogRouter::handleModalInput() {
             break;
         case ModalKind::CreateClass:
             if (create_class_panel_) create_class_panel_->handleModalInput();
+            break;
+        case ModalKind::TextureImport:
+            if (texture_import_panel_) texture_import_panel_->handleModalInput();
             break;
         default:
             break;

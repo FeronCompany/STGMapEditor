@@ -4,6 +4,7 @@
 #include <string>
 
 #include "editor/EditorContext.h"
+#include "editor/ProjectWorkflow.h"
 #include "editor/EditorDocument.h"
 #include "editor/EditorHistory.h"
 #include "editor/EditorStatus.h"
@@ -13,6 +14,7 @@
 #include "editor/EditorViewState.h"
 #include "editor/SunSkyController.h"
 #include "editor/InteractionController.h"
+#include "editor/TransformGizmo.h"
 #include "app/EditorFormat.h"
 #include "panels/EditorSectionShared.h"
 #include "ui/Theme.h"
@@ -134,6 +136,7 @@ LightSectionPanel::LightSectionPanel(EditorContext& ctx) : ctx_(ctx) {
         core::UiNumberField* field = static_cast<core::UiNumberField*>(
             addChild(std::make_unique<core::UiNumberField>(&light_pos_value_[i], -2048.0f, 2048.0f)));
         light_pos_fields_[i] = field;
+        field->setBorderColor(core::toRgba(transformGizmoAxisColor(i)));
         field->setOnChange([this](float) {
             if (core::Light* light = selectedLight()) {
                 light->position = core::axisVectorToInternal(
@@ -183,7 +186,10 @@ LightSectionPanel::LightSectionPanel(EditorContext& ctx) : ctx_(ctx) {
     delete_light_button_->setOnClick([this]() { ctx_.interaction.deleteSelectedLight(); });
 
     show_gizmos_box_ = static_cast<core::UiCheckbox*>(addChild(std::make_unique<core::UiCheckbox>("", false)));
-    show_gizmos_box_->setOnChange([this](bool value) { ctx_.view.show_light_gizmos_ = value; });
+    show_gizmos_box_->setOnChange([this](bool value) {
+        ctx_.view.show_light_gizmos_ = value;
+        ctx_.project_workflow.persistEditorMetadata();
+    });
 
     sun_physical_box_ = static_cast<core::UiCheckbox*>(addChild(std::make_unique<core::UiCheckbox>("", false)));
     sun_physical_box_->setOnChange([this](bool value) { ctx_.document.world_.sun().physical = value; });

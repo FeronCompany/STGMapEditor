@@ -1,5 +1,6 @@
 #pragma once
 
+#include <map>
 #include <string>
 #include <vector>
 
@@ -65,12 +66,44 @@ private:
     void renderPreviewFrame();
     core::ShadeEnv previewEnv(const core::Vec3& background) const;
     int nextNodeId() const;
-    void addNodeOfType(const char* type);
+    void addNodeOfType(const char* type, float graph_x, float graph_y);
+    void fitGraphToView(int canvas_x, int canvas_y, int canvas_w, int canvas_h);
+    void deleteNode(int node_id);
+    void removeNodeLinks(int node_id);
     core::MaterialNode* selectedNode();
+    void selectSingleNode(int node_id);
+    void clearNodeSelection();
+    bool isNodeSelected(int node_id) const;
+    void pruneNodeSelection();
+    // 材质实例仅允许编辑开放参数与纹理槽，节点图与渲染状态等保持只读。
+    bool canEditGraph() const { return !read_only_ && !is_instance_; }
+    void recordInstanceOverride(const std::string& name, const core::Vec4& value);
+    void recordInstanceTextureOverride(const std::string& name, const std::string& path);
+    bool isInstanceTextureOverridden(const std::string& name) const;
+    void resetInstanceTextureOverride(const std::string& name, int node_id);
+
+public:
+    // 纹理改名后同步更新当前材质图中的贴图引用。
+    void replaceTexturePath(const std::string& old_path, const std::string& new_path);
+
+private:
+    struct NodeTexturePreview {
+        int image_id = 0;
+        unsigned int version = 0;
+        int width = 0;
+        int height = 0;
+        unsigned long long revision = 0;
+        std::string root;
+        std::vector<unsigned char> bgra;
+    };
+
+    void refreshTextureChoices();
+    const NodeTexturePreview* prepareNodeTexturePreview(const std::string& reference);
 
     std::string material_id_;
     core::MaterialAsset material_;
     bool read_only_ = false;
+    bool is_instance_ = false;
     bool dirty_ = false;
     std::string compile_error_;
     std::string status_text_;
@@ -93,9 +126,22 @@ private:
     bool resizing_splitter_ = false;
 
     int selected_node_ = -1;
+    std::vector<int> selected_nodes_;
     int drag_node_ = -1;
+    bool drag_group_ = false;
     float drag_last_x_ = 0.0f;
     float drag_last_y_ = 0.0f;
+    // 框选状态（屏幕坐标）。
+    bool box_selecting_ = false;
+    bool box_select_moved_ = false;
+    int box_select_x0_ = 0;
+    int box_select_y0_ = 0;
+    int box_select_x1_ = 0;
+    int box_select_y1_ = 0;
+    std::vector<int> box_select_base_;
+    // 左侧属性/暴露参数区域的滚动状态。
+    float props_scroll_ = 0.0f;
+    float props_content_height_ = 0.0f;
     bool linking_ = false;
     int link_from_node_ = 0;
     int link_from_pin_ = 0;
@@ -120,11 +166,48 @@ private:
     float drag_reroute_last_x_ = 0.0f;
     float drag_reroute_last_y_ = 0.0f;
     bool show_add_menu_ = false;
+    // 节点图右键菜单与右键拖动平移判定状态。
+    bool context_menu_open_ = false;
+    bool context_submenu_open_ = false;
+    int context_menu_x_ = 0;
+    int context_menu_y_ = 0;
+    int context_menu_node_ = -1;
+    std::string context_search_;
+    float context_create_x_ = 0.0f;
+    float context_create_y_ = 0.0f;
+    bool right_pan_candidate_ = false;
+    bool right_pan_dragging_ = false;
+    bool right_menu_pending_ = false;
+    int right_press_x_ = 0;
+    int right_press_y_ = 0;
+    // 单击 RGB 节点直接打开调色盘的节点 id 与节点拖动判定。
+    int color_palette_node_ = -1;
+    bool drag_node_moved_ = false;
+    // 拖动节点时的对齐辅助线（图空间坐标）。
+    bool drag_guide_v_ = false;
+    bool drag_guide_h_ = false;
+    float drag_guide_x_ = 0.0f;
+    float drag_guide_y_ = 0.0f;
     float pan_x_ = 0.0f;
     float pan_y_ = 0.0f;
     float zoom_ = 1.0f;
+    bool fit_graph_pending_ = true;
     std::string name_edit_;
-    std::string texture_edit_;
+    // 纹理节点仅可选择导入后的 .pdtexture：下拉候选项缓存（地址需在下拉浮层打开期间保持稳定）。
+    std::vector<std::string> texture_choice_items_;
+    std::vector<std::string> texture_choice_values_;
+    std::vector<const char*> texture_choice_ptrs_;
+    bool texture_choices_dirty_ = true;
+    int texture_dropdown_selected_ = 0;
+    int texture_dropdown_last_index_ = 0;
+    int texture_dropdown_node_ = -1;
+    std::string texture_dropdown_value_;
+    // 材质实例纹理槽下拉状态（按纹理槽顺序索引，最多 8 个槽位）。
+    int texture_slot_selected_[core::kMaxMaterialTextures] = {};
+    int texture_slot_last_[core::kMaxMaterialTextures] = {};
+    std::string texture_slot_value_[core::kMaxMaterialTextures];
+    std::map<std::string, NodeTexturePreview> node_texture_previews_;
+    int next_node_preview_image_id_ = 200000;
 };
 
 }  // namespace editor

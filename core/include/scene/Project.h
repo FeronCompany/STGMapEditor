@@ -14,6 +14,22 @@ struct CEC_CORE_API ProjectMap {
     std::string scene_text;
     // 地图资源文件路径（相对于项目资源目录，使用正斜杠）。
     std::string resource_path;
+    // 每个地图独立保存的编辑器视角状态。
+    float camera_x = 0.0f;
+    float camera_y = 20.0f;
+    float camera_z = 0.0f;
+    float camera_distance = 305.0f;
+    float camera_yaw = -2.35f;
+    float camera_pitch = 0.34f;
+};
+
+// 项目级编辑器视口显示配置。
+struct CEC_CORE_API ProjectViewState {
+    bool show_regions = true;
+    bool show_contours = true;
+    bool show_light_gizmos = true;
+    bool show_colliders = false;
+    bool show_object_outlines = false;
 };
 
 // 由地图名生成地图资源文件名主干（与 Project::saveToFile 的命名规则一致）。
@@ -52,6 +68,9 @@ public:
     int activeMap() const { return active_map_; }
     void setActiveMap(int index);
 
+    const ProjectViewState& viewState() const { return view_state_; }
+    ProjectViewState& viewState() { return view_state_; }
+
     // 编辑器工作台打开过的页签标识与焦点页签标识（随项目文件保存）。
     const std::vector<std::string>& openedTabs() const { return opened_tabs_; }
     std::vector<std::string>& openedTabs() { return opened_tabs_; }
@@ -83,6 +102,7 @@ private:
     std::vector<std::string> opened_tabs_;
     std::string focused_tab_;
     std::vector<ProjectMap> maps_;
+    ProjectViewState view_state_;
     // 已被删除地图遗留的资源文件路径，保存阶段统一清理。
     std::vector<std::string> removed_paths_;
     int active_map_ = 0;

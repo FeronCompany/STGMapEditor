@@ -153,6 +153,12 @@ bool gizmoDualAxis(int handle, int* out_a, int* out_b) {
     return true;
 }
 
+core::Vec3 transformGizmoAxisColor(int user_axis) {
+    if (user_axis == 0) return kColorX;
+    if (user_axis == 1) return kColorY;
+    return kColorZ;
+}
+
 bool projectToGizmoViewport(const core::Camera& camera, const GizmoViewport& viewport, const core::Vec3& world,
                             float* out_x, float* out_y) {
     if (viewport.width <= 0 || viewport.height <= 0) return false;

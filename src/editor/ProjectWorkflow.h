@@ -23,7 +23,9 @@ public:
     void newProject();
     void packageProject();
     void reloadProjectResources();
-    bool loadProjectFromFile(const std::string& path, const std::string& preferred_map = std::string());
+    bool loadProjectFromFile(const std::string& path);
+    // 仅更新项目文件中的焦点地图、视口显示状态和相机等元数据，不写地图场景资源。
+    void persistEditorMetadata();
 
 private:
     bool packageBuildProjectRuntime(const std::filesystem::path& project_dir, std::string* error);

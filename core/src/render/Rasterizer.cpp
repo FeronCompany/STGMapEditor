@@ -816,20 +816,20 @@ void Rasterizer::drawInstancedMesh(const Mesh& base_mesh, const std::vector<Mesh
     }
     // CPU 回退路径：逐实例烘焙顶点后按常规网格绘制。
     for (const MeshInstance& inst : instances) {
-        Mesh transformed;
-        if (inst.use_model_matrix) {
-            transformed.vertices.resize(base_mesh.vertices.size());
-            transformed.indices = base_mesh.indices;
-            transformed.revision = base_mesh.revision;
-            for (size_t v = 0; v < base_mesh.vertices.size(); ++v) {
-                Vertex vertex = base_mesh.vertices[v];
-                vertex.position = inst.model_matrix.transformPoint(base_mesh.vertices[v].position);
-                vertex.normal = core::normalize(inst.model_matrix.transformVector(base_mesh.vertices[v].normal));
-                transformed.vertices[v] = vertex;
-            }
-        } else {
-            transformed = base_mesh.transformed(inst.position, inst.rotation, inst.scale);
+        Mesh part;
+        if (inst.index_count != 0) {
+            const size_t first = inst.first_index;
+            const size_t count = inst.index_count;
+            if (first >= base_mesh.indices.size() || count > base_mesh.indices.size() - first || count % 3 != 0) continue;
+            part.vertices = base_mesh.vertices;
+            part.revision = base_mesh.revision;
+            const auto begin = base_mesh.indices.begin() + first;
+            part.indices.assign(begin, begin + count);
         }
+        const Mesh& source = inst.index_count == 0 ? base_mesh : part;
+        Mesh transformed = inst.use_model_matrix
+            ? source.transformed(inst.model_matrix)
+            : source.transformed(inst.position, inst.rotation, inst.scale);
         Material mat;
         mat.albedo = inst.albedo;
         mat.specular = inst.specular;

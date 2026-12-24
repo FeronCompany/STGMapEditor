@@ -27,6 +27,7 @@ struct RenderSettings {
     int effect_view = 0;  // 0 正常，1 遮蔽，2 接触，3 对数线性亮度，4 间接光，5 运动
     bool profile = false;
     bool force_shadow_redraw = false;
+    MeshShadowMode mesh_shadows = MeshShadowMode::Compatible;
     bool regions = true;
     int highlight_region = 0;
     const MaterialLibrary* materials = nullptr;

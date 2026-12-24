@@ -10,7 +10,7 @@
 namespace cec {
 namespace editor {
 
-extern const core::Vec3 kObjectPresets[6];
+extern const core::Vec3 kObjectPresets[7];
 extern const core::Vec3 kSunPresets[4];
 extern const core::Vec3 kLightPresets[4];
 extern const core::Vec3 kCloudPresets[4];

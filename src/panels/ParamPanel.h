@@ -38,7 +38,9 @@ private:
         bool collapsed = false;
         int mesh_index = -1;
         int mesh_synced = -1;
+        int material_slot = 0;
         int material_index = -1;
+        unsigned long long material_revision = 0;
         std::string material_synced_id;
     };
 

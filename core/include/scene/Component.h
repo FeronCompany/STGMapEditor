@@ -32,6 +32,9 @@ public:
     virtual void setLocalOffset(const Vec3& offset);
     const Vec3& localRotation() const { return local_rotation_; }
     virtual void setLocalRotation(const Vec3& euler_rad);
+    // 角度制局部欧拉角（双精度）：整数角度精确保存，内部弧度值由其派生。
+    const Vec3d& localRotationDegrees() const;
+    void setLocalRotationDegrees(const Vec3d& euler_deg);
     const Vec3& localScale() const { return local_scale_; }
     virtual void setLocalScale(const Vec3& scale);
     // 相对父组件/Actor 的局部变换矩阵与包含父链、Actor 变换的世界矩阵。
@@ -62,6 +65,8 @@ private:
     Vec3 local_offset_ = Vec3(0.0f);
     Vec3 local_rotation_ = Vec3(0.0f);
     Vec3 local_scale_ = Vec3(1.0f);
+    mutable Vec3d local_rotation_deg_ = Vec3d(0.0, 0.0, 0.0);
+    mutable Vec3 local_rotation_deg_synced_rad_ = Vec3(0.0f);
     Actor* owner_ = nullptr;
     Component* parent_ = nullptr;
     std::vector<Component*> children_;

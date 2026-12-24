@@ -156,16 +156,6 @@ void EditorPreferences::loadSettings() {
             if (val == "0") s.lang = "zh";
             else if (val == "1") s.lang = "en";
             else s.lang = val;
-        } else if (key == "show_regions") {
-            s.show_regions = (val == "1");
-        } else if (key == "show_contours") {
-            s.show_contours = (val == "1");
-        } else if (key == "show_light_gizmos") {
-            s.show_light_gizmos = (val == "1");
-        } else if (key == "show_colliders") {
-            s.show_colliders = (val == "1");
-        } else if (key == "show_object_outlines") {
-            s.show_object_outlines = (val == "1");
         } else if (key == "param_panel_open") {
             s.param_panel_open = (val == "1");
         } else if (key == "material_editor_graph_ratio") {
@@ -188,26 +178,8 @@ void EditorPreferences::loadSettings() {
             s.theme_id = val;
         } else if (key == "last_project") {
             s.last_project = val;
-        } else if (key == "last_map") {
-            s.last_map = val;
-        } else if (key == "camera_x") {
-            s.camera_x = std::strtof(val.c_str(), nullptr);
-            s.has_camera = true;
-        } else if (key == "camera_y") {
-            s.camera_y = std::strtof(val.c_str(), nullptr);
-            s.has_camera = true;
-        } else if (key == "camera_z") {
-            s.camera_z = std::strtof(val.c_str(), nullptr);
-            s.has_camera = true;
-        } else if (key == "camera_distance") {
-            s.camera_distance = std::strtof(val.c_str(), nullptr);
-            s.has_camera = true;
-        } else if (key == "camera_yaw") {
-            s.camera_yaw = std::strtof(val.c_str(), nullptr);
-            s.has_camera = true;
-        } else if (key == "camera_pitch") {
-            s.camera_pitch = std::strtof(val.c_str(), nullptr);
-            s.has_camera = true;
+        } else if (key == "last_import_dir") {
+            s.last_import_dir = val;
         } else if (key == "camera_speed") {
             s.camera_speed = std::strtof(val.c_str(), nullptr);
         } else if (key == "class_editor_camera_speed") {
@@ -252,11 +224,6 @@ void EditorPreferences::saveSettings() const {
     out << "primitives_geometry_expanded " << (settings_.primitives_geometry_expanded ? 1 : 0) << "\n";
     out << "primitives_physics_expanded " << (settings_.primitives_physics_expanded ? 1 : 0) << "\n";
     out << "lang " << std::quoted(languageCode(language())) << "\n";
-    out << "show_regions " << (ctx_->view.show_regions_ ? 1 : 0) << "\n";
-    out << "show_contours " << (ctx_->view.show_contours_ ? 1 : 0) << "\n";
-    out << "show_light_gizmos " << (ctx_->view.show_light_gizmos_ ? 1 : 0) << "\n";
-    out << "show_colliders " << (ctx_->view.show_colliders_ ? 1 : 0) << "\n";
-    out << "show_object_outlines " << (ctx_->view.show_object_outlines_ ? 1 : 0) << "\n";
     out << "param_panel_open " << (ctx_->dock.dock_open_[3] ? 1 : 0) << "\n";
     out << "material_editor_graph_ratio " << settings_.material_editor_graph_ratio << "\n";
     out << "overview_expanded " << (settings_.overview_expanded ? 1 : 0) << "\n";
@@ -268,21 +235,8 @@ void EditorPreferences::saveSettings() const {
     out << "right_panel_collapsed " << (ctx_->dock.right_panel_collapsed_ ? 1 : 0) << "\n";
     out << "theme " << theme::id(theme::currentIndex()) << "\n";
     out << "last_project " << std::quoted(ctx_->document.project_path_) << "\n";
-    std::string active_map_name;
-    if (!ctx_->document.project_.maps().empty()) {
-        int active = ctx_->document.project_.activeMap();
-        if (active < 0) active = 0;
-        if (active >= static_cast<int>(ctx_->document.project_.maps().size())) active = static_cast<int>(ctx_->document.project_.maps().size()) - 1;
-        active_map_name = ctx_->document.project_.maps()[static_cast<size_t>(active)].name;
-    }
-    out << "last_map " << std::quoted(active_map_name) << "\n";
+    out << "last_import_dir " << std::quoted(settings_.last_import_dir) << "\n";
     out << std::setprecision(9);
-    out << "camera_x " << ctx_->view.camera_.target.x << "\n";
-    out << "camera_y " << ctx_->view.camera_.target.y << "\n";
-    out << "camera_z " << ctx_->view.camera_.target.z << "\n";
-    out << "camera_distance " << ctx_->view.camera_.distance << "\n";
-    out << "camera_yaw " << ctx_->view.camera_.yaw << "\n";
-    out << "camera_pitch " << ctx_->view.camera_.pitch << "\n";
     out << "camera_speed " << ctx_->view.camera_move_speed_ << "\n";
     out << "class_editor_camera_speed " << ctx_->workbench_runtime.classEditorCameraSpeed() << "\n";
     out << "screen_log_lifetime " << ctx_->session.screen_log_lifetime_ << "\n";

@@ -5,13 +5,17 @@
 #include <windows.h>
 
 #include <algorithm>
+#include <cctype>
 #include <filesystem>
 #include <memory>
 #include <string>
 
+#include "diagnostics/Log.h"
 #include "editor/EditorContext.h"
 #include "editor/EditorDocument.h"
+#include "editor/EditorStatus.h"
 #include "editor/ProjectWorkflow.h"
+#include "editor/TextureService.h"
 #include "editor/EditorPreferences.h"
 #include "editor/EditorViewState.h"
 #include "editor/EditorSession.h"
@@ -19,6 +23,7 @@
 #include "app/EditorFormat.h"
 #include "app/KeyBindings.h"
 #include "i18n/I18n.h"
+#include "render/TextureAsset.h"
 #include "ui/Logo.h"
 #include "ui/Theme.h"
 #include "ui/UiScroll.h"
@@ -46,6 +51,51 @@ bool isModifierKey(int vk) {
             return true;
         default:
             return false;
+    }
+}
+
+bool isSupportedImageFile(const std::string& name) {
+    std::string ext = std::filesystem::u8path(name).extension().u8string();
+    for (char& c : ext) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".bmp" || ext == ".tga" || ext == ".gif" ||
+           ext == ".tif" || ext == ".tiff" || ext == ".webp" || ext == ".ico";
+}
+
+constexpr int kImportPreviewImageId = 2670001;
+constexpr int kImportPreviewCanvas = 256;
+
+void buildImportPreviewBgra(const std::vector<unsigned char>& rgba, int width, int height, core::Rgba background,
+                            std::vector<unsigned char>* out_bgra, int* out_width, int* out_height) {
+    out_bgra->assign(static_cast<size_t>(kImportPreviewCanvas) * kImportPreviewCanvas * 4u, 255u);
+    for (size_t i = 0; i < out_bgra->size(); i += 4u) {
+        (*out_bgra)[i + 0] = background.b;
+        (*out_bgra)[i + 1] = background.g;
+        (*out_bgra)[i + 2] = background.r;
+        (*out_bgra)[i + 3] = 255u;
+    }
+    *out_width = kImportPreviewCanvas;
+    *out_height = kImportPreviewCanvas;
+    if (rgba.empty() || width <= 0 || height <= 0) return;
+    if (static_cast<size_t>(width) * static_cast<size_t>(height) * 4u > rgba.size()) return;
+    const float scale = std::min(static_cast<float>(kImportPreviewCanvas) / static_cast<float>(width),
+                                 static_cast<float>(kImportPreviewCanvas) / static_cast<float>(height));
+    const int dst_w = std::clamp(static_cast<int>(static_cast<float>(width) * scale), 1, kImportPreviewCanvas);
+    const int dst_h = std::clamp(static_cast<int>(static_cast<float>(height) * scale), 1, kImportPreviewCanvas);
+    const int offset_x = (kImportPreviewCanvas - dst_w) / 2;
+    const int offset_y = (kImportPreviewCanvas - dst_h) / 2;
+    for (int y = 0; y < dst_h; ++y) {
+        const int sy = std::min(height - 1, (y * height) / dst_h);
+        for (int x = 0; x < dst_w; ++x) {
+            const int sx = std::min(width - 1, (x * width) / dst_w);
+            const unsigned char* src = rgba.data() +
+                                       (static_cast<size_t>(sy) * static_cast<size_t>(width) + static_cast<size_t>(sx)) * 4u;
+            unsigned char* dst = out_bgra->data() +
+                                 (static_cast<size_t>(offset_y + y) * kImportPreviewCanvas + (offset_x + x)) * 4u;
+            dst[0] = src[2];
+            dst[1] = src[1];
+            dst[2] = src[0];
+            dst[3] = src[3];
+        }
     }
 }
 }  // namespace detail_dialogpanels
@@ -444,6 +494,10 @@ void SettingsDialogPanel::changeGraphics(int row, int index) {
             g.aa = static_cast<core::AntiAliasing>(index);
             break;
         case EffectView: ctx_.view.effect_view_ = index; break;
+        case MeshShadows:
+            if (index >= 0 && index <= static_cast<int>(core::MeshShadowMode::Adjacent))
+                ctx_.view.mesh_shadows_ = static_cast<core::MeshShadowMode>(index);
+            return;
         case Hdr: g.hdr = index != 0; break;
         case Bloom: g.bloom = index != 0; break;
         case Ao: g.ao = static_cast<core::Occlusion>(index); break;
@@ -483,7 +537,7 @@ void SettingsDialogPanel::layoutGraphics(core::Ui& ui, int x, int y, int w, int 
     ui.text(right_x + 4, y, tr(Str::GraphicsDisplay), palette.accent, 13);
     const Str labels[] = {Str::GraphicsPreset, Str::GraphicsScale, Str::GraphicsAA, Str::GraphicsSun,
                           Str::GraphicsLocal, Str::GraphicsExposure, Str::GraphicsFps, Str::GraphicsEffectMode,
-                          Str::GraphicsHdr, Str::GraphicsBloom, Str::GraphicsAo, Str::GraphicsSoftShadows,
+                          Str::GraphicsMeshShadow, Str::GraphicsHdr, Str::GraphicsBloom, Str::GraphicsAo, Str::GraphicsSoftShadows,
                           Str::GraphicsContact, Str::GraphicsIndirect, Str::GraphicsReflections,
                           Str::GraphicsWhiteBalance, Str::GraphicsAoRadius, Str::GraphicsContactRange};
     const char* aa[] = {tr(Str::GraphicsOff), "FXAA", "MSAA 2x", "MSAA 4x", "TAA"};
@@ -527,6 +581,8 @@ void SettingsDialogPanel::layoutGraphics(core::Ui& ui, int x, int y, int w, int 
     row(EffectView, ctx_.view.effect_view_, {tr(Str::GraphicsEffectNone), tr(Str::GraphicsEffectAO),
         tr(Str::GraphicsEffectContact), tr(Str::GraphicsEffectLinear), tr(Str::GraphicsEffectIndirect),
         tr(Str::GraphicsEffectMotion)});
+    row(MeshShadows, static_cast<int>(ctx_.view.mesh_shadows_), {tr(Str::MeshShadowCompatible),
+        tr(Str::MeshShadowPlane), tr(Str::MeshShadowAdjacent)});
     row(Hdr, g.hdr, {onoff[0], onoff[1]});
     row(Bloom, g.bloom, {onoff[0], onoff[1]});
     row(Ao, static_cast<int>(g.ao), {tr(Str::GraphicsOff), "SSAO", "GTAO"});
@@ -1015,6 +1071,389 @@ void ProjectDialogPanel::drawSelf(core::Ui& ui) {
     cancel_btn_->setLabel(tr(Str::ConfirmCancel));
     ok_btn_->setBounds(bx + box_w - 24 - cw - 116, footer_y, cw, 30);
     ok_btn_->setLabel(tr(Str::ButtonOk));
+}
+
+// ---------------------------------------------------------------- TextureImport --
+
+TextureImportDialogPanel::TextureImportDialogPanel(EditorContext& ctx) : ctx_(ctx) {
+    setDialogSize(980, 640);
+    title_label_ = static_cast<core::UiLabel*>(addChild(std::make_unique<core::UiLabel>("", 16, true)));
+    sep_ = static_cast<core::UiSeparator*>(addChild(std::make_unique<core::UiSeparator>()));
+    thispc_btn_ = static_cast<core::UiButton*>(addChild(std::make_unique<core::UiButton>("")));
+    thispc_btn_->setOnClick([this]() {
+        if (dir_.empty()) return;
+        dir_.clear();
+        refreshEntries();
+    });
+    path_field_ = static_cast<core::UiTextField*>(addChild(std::make_unique<core::UiTextField>(&path_input_)));
+    path_field_->setOnChange([this](const std::string& value) {
+        std::error_code ec;
+        if (value.empty()) {
+            dir_.clear();
+            refreshEntries();
+        } else {
+            const std::filesystem::path typed = std::filesystem::u8path(value);
+            if (std::filesystem::is_directory(typed, ec)) {
+                dir_ = typed;
+                refreshEntries();
+            }
+        }
+    });
+    up_btn_ = static_cast<core::UiButton*>(addChild(std::make_unique<core::UiButton>("")));
+    up_btn_->setLabel("..");
+    up_btn_->setOnClick([this]() {
+        if (dir_.empty()) return;
+        const std::filesystem::path parent = dir_.parent_path();
+        if (parent.empty() || parent == dir_) {
+            dir_.clear();
+        } else {
+            dir_ = parent;
+        }
+        refreshEntries();
+    });
+    refresh_btn_ = static_cast<core::UiButton*>(addChild(std::make_unique<core::UiButton>("")));
+    refresh_btn_->setOnClick([this]() {
+        error_.clear();
+        refreshEntries();
+    });
+    mode_compress_btn_ = static_cast<core::UiButton*>(addChild(std::make_unique<core::UiButton>("")));
+    mode_compress_btn_->setOnClick([this]() {
+        import_mode_ = 0;
+        error_.clear();
+    });
+    mode_crop_btn_ = static_cast<core::UiButton*>(addChild(std::make_unique<core::UiButton>("")));
+    mode_crop_btn_->setOnClick([this]() {
+        import_mode_ = 1;
+        error_.clear();
+    });
+    empty_label_ = static_cast<core::UiLabel*>(addChild(std::make_unique<core::UiLabel>("", 12)));
+    selection_label_ = static_cast<core::UiLabel*>(addChild(std::make_unique<core::UiLabel>("", 12)));
+    error_label_ = static_cast<core::UiLabel*>(addChild(std::make_unique<core::UiLabel>("", 12)));
+    for (int i = 0; i < kMaxRows; ++i) {
+        core::UiButton* row = static_cast<core::UiButton*>(addChild(std::make_unique<core::UiButton>("")));
+        row_btns_[i] = row;
+        row->visible = false;
+        row->setOnClick([this, i]() {
+            if (row_is_dir_[i]) {
+                dir_ = dir_ / std::filesystem::u8path(row_names_[i]);
+                refreshEntries();
+            } else {
+                selected_ = row_index_[i];
+                error_.clear();
+                refreshPreview();
+            }
+        });
+    }
+    ok_btn_ = static_cast<core::UiButton*>(addChild(std::make_unique<core::UiButton>("")));
+    ok_btn_->setOnClick([this]() { confirm(); });
+    cancel_btn_ = static_cast<core::UiButton*>(addChild(std::make_unique<core::UiButton>("")));
+    cancel_btn_->setOnClick([this]() {
+        rememberDirectory(true);
+        ctx_.dialogs.closeActive();
+    });
+}
+
+void TextureImportDialogPanel::rememberDirectory(bool save) {
+    std::error_code ec;
+    if (dir_.empty() || !std::filesystem::is_directory(dir_, ec)) return;
+    ctx_.preferences.settings_.last_import_dir = dir_.u8string();
+    if (save) ctx_.preferences.saveSettings();
+}
+
+void TextureImportDialogPanel::open(const std::filesystem::path& initial_dir) {
+    selected_ = -1;
+    scroll_ = 0.0f;
+    error_.clear();
+    selected_name_.clear();
+    replace_target_.clear();
+    import_mode_ = 0;
+    std::error_code ec;
+    dir_ = initial_dir;
+    if (dir_.empty() || !std::filesystem::is_directory(dir_, ec)) dir_ = std::filesystem::current_path(ec);
+    refreshEntries();
+}
+
+void TextureImportDialogPanel::openForReplace(const std::string& relative_path, const std::filesystem::path& initial_dir) {
+    open(initial_dir);
+    replace_target_ = relative_path;
+}
+
+void TextureImportDialogPanel::refreshEntries() {
+    entries_.clear();
+    selected_ = -1;
+    scroll_ = 0.0f;
+    preview_path_.clear();
+    preview_error_.clear();
+    preview_bgra_.clear();
+    preview_w_ = 0;
+    preview_h_ = 0;
+    ++preview_version_;
+    std::error_code ec;
+    if (dir_.empty()) {
+        path_input_.clear();
+        const DWORD drives = GetLogicalDrives();
+        for (int i = 0; i < 26; ++i) {
+            if ((drives & (1u << i)) == 0) continue;
+            std::string name;
+            name.push_back(static_cast<char>('A' + i));
+            name += ":\\";
+            entries_.push_back({name, true});
+        }
+        return;
+    }
+    path_input_ = dir_.u8string();
+    rememberDirectory(false);
+    for (std::filesystem::directory_iterator it(dir_, ec), end; !ec && it != end; it.increment(ec)) {
+        if (it->is_directory(ec)) {
+            const std::string name = it->path().filename().u8string();
+            if (name.empty() || name[0] == '.') continue;
+            entries_.push_back({name, true});
+        } else if (it->is_regular_file(ec)) {
+            const std::string name = it->path().filename().u8string();
+            if (name.empty() || name[0] == '.') continue;
+            if (!isSupportedImageFile(name)) continue;
+            entries_.push_back({name, false});
+        }
+    }
+    std::sort(entries_.begin(), entries_.end(),
+              [](const std::pair<std::string, bool>& a, const std::pair<std::string, bool>& b) {
+                  if (a.second != b.second) return a.second;
+                  return a.first < b.first;
+              });
+}
+
+void TextureImportDialogPanel::refreshPreview() {
+    preview_error_.clear();
+    if (selected_ < 0 || selected_ >= static_cast<int>(entries_.size()) || entries_[static_cast<size_t>(selected_)].second) {
+        preview_path_.clear();
+        preview_bgra_.clear();
+        preview_w_ = 0;
+        preview_h_ = 0;
+        ++preview_version_;
+        return;
+    }
+    const std::string source = (dir_ / std::filesystem::u8path(entries_[static_cast<size_t>(selected_)].first)).u8string();
+    if (source == preview_path_ && !preview_bgra_.empty()) return;
+    preview_path_ = source;
+    preview_bgra_.clear();
+    preview_w_ = 0;
+    preview_h_ = 0;
+    ++preview_version_;
+    std::vector<unsigned char> rgba;
+    int width = 0;
+    int height = 0;
+    std::string decode_error;
+    if (!core::decodeImageFile(source, &rgba, &width, &height, &decode_error)) {
+        preview_error_ = pick("无法预览该图片", "Cannot preview this image");
+        return;
+    }
+    buildImportPreviewBgra(rgba, width, height, theme::palette().panel_bg, &preview_bgra_, &preview_w_, &preview_h_);
+}
+
+void TextureImportDialogPanel::confirm() {
+    if (selected_ < 0 || selected_ >= static_cast<int>(entries_.size())) {
+        error_ = pick("请选择要导入的图片文件", "Select an image file to import");
+        return;
+    }
+    const auto& entry = entries_[static_cast<size_t>(selected_)];
+    if (entry.second) return;
+    const std::string source = (dir_ / std::filesystem::u8path(entry.first)).u8string();
+    const bool is_replace = !replace_target_.empty();
+    auto reportFailure = [&](const std::string& message) {
+        error_ = message.empty()
+                     ? pick("纹理导入失败", "Texture import failed")
+                     : message;
+        LOG_FILE_WARN("texture {} failed: {} ({})", is_replace ? "reimport" : "import", source, error_);
+        rememberDirectory(true);
+        ctx_.status.setStatusTransient(std::string(pick("纹理导入失败：", "Texture import failed: ")) + error_, 5.0f);
+        ctx_.dialogs.showError(entry.first, error_);
+    };
+    if (ctx_.textures.textureResourceDir().empty()) {
+        reportFailure(pick("请先保存项目后再导入纹理", "Save the project before importing textures"));
+        return;
+    }
+    const std::string target =
+        is_replace ? replace_target_ : ctx_.textures.makeUniqueTexturePath(source);
+    if (target.empty()) {
+        reportFailure(pick("无法生成纹理文件路径", "Cannot generate texture path"));
+        return;
+    }
+    const TextureImportMode mode =
+        import_mode_ == 1 ? TextureImportMode::ManualCrop : TextureImportMode::CompressSquare;
+    core::TextureAssetData data;
+    std::string error;
+    if (!ctx_.textures.decodeImportImage(source, mode, &data, &error)) {
+        reportFailure(error);
+        return;
+    }
+    if (mode == TextureImportMode::ManualCrop) {
+        rememberDirectory(true);
+        ctx_.dialogs.closeActive();
+        ctx_.workbenches.openPendingTextureEditor(target, std::move(data));
+        if (ctx_.workbenches.activeWorkbench() != WorkbenchKind::TextureEditor ||
+            ctx_.workbenches.editingTexturePath() != target) {
+            LOG_FILE_WARN("pending texture editor open failed after import: {}", target);
+            ctx_.dialogs.showError(target, pick("纹理已导入但纹理编辑器打开失败", "Texture imported but editor failed to open"));
+            return;
+        }
+        ctx_.status.setStatusTransient(
+            pick("裁剪模式下请先手动裁剪为正方形后保存", "Crop mode: crop to square before saving"), 5.0f);
+        return;
+    }
+    if (!ctx_.textures.commitAsset(target, data, &error)) {
+        reportFailure(error.empty() ? pick("纹理写入失败", "Failed to write texture") : error);
+        return;
+    }
+    rememberDirectory(true);
+    ctx_.dialogs.closeActive();
+    ctx_.workbenches.openTextureEditor(target);
+    if (ctx_.workbenches.activeWorkbench() != WorkbenchKind::TextureEditor ||
+        ctx_.workbenches.editingTexturePath() != target) {
+        LOG_FILE_WARN("texture editor open failed after import: {}", target);
+        ctx_.dialogs.showError(target, pick("纹理已导入但纹理编辑器打开失败", "Texture imported but editor failed to open"));
+        return;
+    }
+    ctx_.status.setStatusTransient(
+        std::string(is_replace ? pick("已重新导入纹理：", "Texture reimported: ")
+                               : pick("已导入纹理：", "Texture imported: ")) +
+            target,
+        3.0f);
+}
+
+void TextureImportDialogPanel::handleModalInput() {
+    if (ctx_.input.key_pressed[VK_ESCAPE] && !ctx_.ui.isEditingText()) {
+        rememberDirectory(true);
+        ctx_.dialogs.closeActive();
+    }
+}
+
+void TextureImportDialogPanel::drawSelf(core::Ui& ui) {
+    beginModalFrame(ui);
+    const int box_w = frameWidth();
+    const int box_h = frameHeight();
+    const int bx = frameX();
+    const int by = frameY();
+
+    title_label_->setBounds(bx + 24, by + 18, box_w - 48, 0);
+    title_label_->setText(replace_target_.empty() ? pick("导入纹理", "Import Texture")
+                                                  : pick("重新导入纹理", "Reimport Texture"));
+    sep_->setBounds(bx + 24, by + 50, box_w - 48, 1);
+
+    const int tpc_w = 76;
+    const int up_w = 44;
+    const int refresh_w = 76;
+    const int path_w = box_w - 48 - tpc_w - up_w - refresh_w - 24;
+    thispc_btn_->setBounds(bx + 24, by + 56, tpc_w, 26);
+    thispc_btn_->setLabel(pick("此电脑", "This PC"));
+    const int path_x = bx + 24 + tpc_w + 8;
+    path_field_->setBounds(path_x, by + 56, std::max(80, path_w), 26);
+    up_btn_->setBounds(path_x + path_w + 8, by + 56, up_w, 26);
+    refresh_btn_->setBounds(path_x + path_w + 8 + up_w + 8, by + 56, refresh_w, 26);
+    refresh_btn_->setLabel(pick("刷新", "Refresh"));
+
+    ui.text(bx + 24, by + 93, pick("导入模式：", "Import mode:"), theme::palette().text_dim, 11);
+    const int mode_x = bx + 118;
+    mode_compress_btn_->setBounds(mode_x, by + 88, 168, 24);
+    mode_compress_btn_->setLabel(pick("压缩为正方形（默认）", "Compress to Square"));
+    mode_compress_btn_->setActive(import_mode_ == 0);
+    mode_crop_btn_->setBounds(mode_x + 174, by + 88, 198, 24);
+    mode_crop_btn_->setLabel(pick("裁剪模式（手动裁剪）", "Crop Mode (Manual)"));
+    mode_crop_btn_->setActive(import_mode_ == 1);
+
+    const int list_x = bx + 24;
+    const int list_y = by + 120;
+    const int list_w = 440;
+    const int list_h = 360;
+    ui.fill(list_x, list_y, list_w, list_h, theme::palette().panel_bg);
+    ui.stroke(list_x, list_y, list_w, list_h, theme::palette().panel_border);
+    ui.blockRect(list_x, list_y, list_w, list_h);
+
+    const int row_h = 28;
+    const int total = static_cast<int>(entries_.size());
+    const int inner_h = list_h - 8;
+    const float max_scroll = std::max(0.0f, static_cast<float>(total * row_h - inner_h));
+    scroll_ = core::UiScroll::update(ctx_.input, list_x, list_y, list_w, list_h, scroll_,
+                                     static_cast<float>(total * row_h), static_cast<float>(inner_h),
+                                     static_cast<float>(row_h));
+
+    empty_label_->visible = (total == 0);
+    if (total == 0) {
+        empty_label_->setBounds(list_x + 12, list_y + 10, list_w - 24, 0);
+        empty_label_->setText(pick("该目录下没有子目录或可导入图片", "No subfolders or supported images in this folder"));
+        empty_label_->setColorOverride(true, theme::palette().text_faint);
+    }
+
+    selected_name_.clear();
+    for (int i = 0; i < kMaxRows; ++i) {
+        if (i >= total) {
+            row_btns_[i]->visible = false;
+            row_is_dir_[i] = false;
+            continue;
+        }
+        const int ry = list_y + 4 + i * row_h - static_cast<int>(scroll_);
+        const bool visible = !(ry + row_h <= list_y + 4 || ry >= list_y + list_h - 4);
+        row_btns_[i]->visible = visible;
+        if (!visible) continue;
+        const auto& entry = entries_[static_cast<size_t>(i)];
+        row_names_[i] = entry.first;
+        row_is_dir_[i] = entry.second;
+        row_index_[i] = i;
+        const std::string label = entry.second ? (entry.first + "/") : entry.first;
+        row_btns_[i]->setBounds(list_x + 6, ry, list_w - 12, row_h - 4);
+        row_btns_[i]->setLabel(label);
+        row_btns_[i]->setActive(!entry.second && selected_ == i);
+        if (!entry.second && selected_ == i) selected_name_ = entry.first;
+    }
+    if (max_scroll > 0.0f) {
+        core::UiScroll::drawBar(ui, list_x + list_w - 10, list_y + 6, 4, list_h - 12, scroll_,
+                                static_cast<float>(total * row_h), static_cast<float>(inner_h));
+    }
+
+    const int preview_x = list_x + list_w + 16;
+    const int preview_y = list_y;
+    const int preview_panel_w = std::max(120, box_w - 48 - list_w - 16);
+    const int preview_panel_h = list_h;
+    ui.fill(preview_x, preview_y, preview_panel_w, preview_panel_h, theme::palette().panel_bg);
+    ui.stroke(preview_x, preview_y, preview_panel_w, preview_panel_h, theme::palette().panel_border);
+    ui.blockRect(preview_x, preview_y, preview_panel_w, preview_panel_h);
+    if (!preview_bgra_.empty() && preview_w_ > 0 && preview_h_ > 0) {
+        const int pad = 10;
+        const int avail_w = std::max(1, preview_panel_w - pad * 2);
+        const int avail_h = std::max(1, preview_panel_h - pad * 2);
+        const int side = std::max(1, std::min(avail_w, avail_h));
+        const int dx = preview_x + (preview_panel_w - side) / 2;
+        const int dy = preview_y + (preview_panel_h - side) / 2;
+        ui.drawImage(kImportPreviewImageId, dx, dy, side, side, preview_bgra_.data(), preview_w_, preview_h_,
+                     preview_version_);
+    } else if (!preview_error_.empty() && selected_ >= 0) {
+        const int ew = ui.textWidth(preview_error_.c_str(), 12);
+        ui.text(preview_x + std::max(4, (preview_panel_w - ew) / 2),
+                preview_y + (preview_panel_h - 17) / 2, preview_error_.c_str(), theme::palette().text_faint, 12);
+    }
+
+    const int info_y = list_y + list_h + 10;
+    selection_label_->setBounds(bx + 24, info_y, box_w - 48, 0);
+    if (!selected_name_.empty()) {
+        selection_label_->setText((std::string(pick("已选择：", "Selected: ")) + selected_name_).c_str());
+        selection_label_->setColorOverride(true, theme::palette().text);
+    } else {
+        selection_label_->setText(pick("点击子目录进入，选择图片文件后点击导入，将自动转换为 .pdtexture",
+                                       "Open folders and pick an image; import converts it to .pdtexture"));
+        selection_label_->setColorOverride(true, theme::palette().text_dim);
+    }
+    error_label_->visible = !error_.empty();
+    if (!error_.empty()) {
+        error_label_->setBounds(bx + 24, info_y + 20, box_w - 48, 0);
+        error_label_->setText(error_.c_str());
+        error_label_->setColorOverride(true, theme::palette().warning);
+    }
+
+    const int footer_y = by + box_h - 46;
+    const int cw = 108;
+    cancel_btn_->setBounds(bx + box_w - 24 - cw, footer_y, cw, 30);
+    cancel_btn_->setLabel(tr(Str::ConfirmCancel));
+    ok_btn_->setBounds(bx + box_w - 24 - cw - 116, footer_y, cw, 30);
+    ok_btn_->setLabel(replace_target_.empty() ? pick("导入", "Import") : pick("重新导入", "Reimport"));
 }
 
 }  // namespace editor

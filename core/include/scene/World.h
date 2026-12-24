@@ -1,6 +1,9 @@
 #pragma once
 
 #include <functional>
+#include <unordered_map>
+
+#include "render/MeshAsset.h"
 #include <memory>
 #include <string>
 #include <vector>
@@ -92,6 +95,10 @@ public:
     std::string makeUniqueName(const std::string& base) const;
 
     const Mesh& primitive(PrimitiveKind kind) const;
+    const Mesh& resolveMesh(const StaticMeshComponent& component) const;
+    const MeshTopology* resolveTopology(const StaticMeshComponent& component) const;
+    bool setMeshAsset(StaticMeshComponent& component, const std::string& relative_path, std::string* error = nullptr);
+    bool reloadMeshAsset(const std::string& relative_path, std::string* error = nullptr);
     // Actor 的静态网格体组件决定其网格体；没有该组件时返回空网格/退化包围盒。
     Mesh objectMesh(const Actor& actor) const;
     Aabb objectBounds(const Actor& actor) const;
@@ -103,6 +110,7 @@ public:
     ShadeEnv makeShadeEnv(const Vec3& eye) const;
 
     int saveScene(const std::string& path) const;
+    static int saveSceneText(const std::string& path, const std::string& text);
     int loadScene(const std::string& path);
     std::string saveSceneToString() const;
     int loadSceneFromString(const std::string& text);
@@ -136,6 +144,8 @@ private:
     SkyEffect sky_;
     std::vector<Light> lights_;
     Mesh primitives_[static_cast<int>(PrimitiveKind::Count)];
+    MeshTopology primitive_topology_[static_cast<int>(PrimitiveKind::Count)];
+    std::unordered_map<std::string, std::weak_ptr<const MeshAsset>> mesh_cache_;
     int next_actor_id_ = 1;
     PhysicsWorld physics_;
     std::string physics_signature_;

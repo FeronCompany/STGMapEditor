@@ -7,7 +7,7 @@ struct VSIn { float3 pos : POSITION; float3 nrm : NORMAL; float3 col : COLOR; };
 
 VSOut VS_Mesh(VSIn v)
 {
-    VSOut o;
+    VSOut o = (VSOut)0;
     o.pos = mul(g_viewProj, float4(v.pos, 1.0));
     o.wpos = v.pos; o.nrm = v.nrm; o.col = v.col;
     o.instColor = float4(0.0, 0.0, 0.0, 0.0);
@@ -41,17 +41,25 @@ struct VSInstIn
 
 VSOut VS_MeshInstanced(VSInstIn v)
 {
-    VSOut o;
+    VSOut o = (VSOut)0;
     row_major float4x4 model = float4x4(v.m0, v.m1, v.m2, v.m3);
     float4 wp = mul(model, float4(v.pos, 1.0));
     o.pos = mul(g_viewProj, wp);
     o.previous = mul(g_previousVP, mul(float4x4(v.p0,v.p1,v.p2,v.p3), float4(v.pos,1)));
+    o.model0 = v.m0; o.model1 = v.m1; o.model2 = v.m2;
     o.uv = v.uv;
-    o.tangent = float4(mul((float3x3)model,v.tangent.xyz), v.tangent.w * sign(determinant((float3x3)model)));
     o.material = v.material;
     o.wpos = wp.xyz;
     row_major float3x3 nm = float3x3(v.n0.xyz, v.n1.xyz, v.n2.xyz);
-    o.nrm = mul(nm, v.nrm);
+    float3 n = mul(nm, v.nrm);
+    float n2 = dot(n, n);
+    o.nrm = n2 > 0 ? n * rsqrt(n2) : float3(0, 0, 0);
+    float3 t = mul((float3x3)model, v.tangent.xyz);
+    float3 projected = t - o.nrm * dot(t, o.nrm);
+    float t2 = dot(projected, projected);
+    float handedness = v.tangent.w * sign(determinant((float3x3)model));
+    o.tangent = n2 > 0 && t2 > 1e-12 * dot(t, t) && handedness != 0
+        ? float4(projected * rsqrt(t2), handedness) : float4(0, 0, 0, 0);
     o.col = v.col;
     o.instColor = v.instColor;
     o.instDraw = v.instDraw;
@@ -59,7 +67,7 @@ VSOut VS_MeshInstanced(VSInstIn v)
 }
 
 // 引擎内置兼容路径：把旧的 Surface/顶点流参数翻译成 MaterialSurface 后交给共享着色函数。
-float4 PS_Mesh(VSOut i, out float4 motion : SV_Target1, out float4 indirect : SV_Target2,
+float4 PS_Mesh(VSOut i, uint faceId : SV_PrimitiveID, out float4 motion : SV_Target1, out float4 indirect : SV_Target2,
                out float4 sunlight : SV_Target3) : SV_Target0
 {
     const bool inst = g_flags.y > 0.5;
@@ -88,6 +96,6 @@ float4 PS_Mesh(VSOut i, out float4 motion : SV_Target1, out float4 indirect : SV
     s.unlit = inst ? i.instDraw.z : g_draw.z;
     s.pbr = pbr ? 1.0 : 0.0;
     float4 color;
-    ShadeSurface(i, s, motion, indirect, sunlight, color);
+    ShadeSurface(i, s, faceId, motion, indirect, sunlight, color);
     return color;
 }

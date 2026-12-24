@@ -5,6 +5,7 @@
 #include <vector>
 
 #include "editor/EditorTypes.h"
+#include "render/TextureAsset.h"
 
 namespace cec {
 namespace core {
@@ -39,11 +40,16 @@ public:
     virtual void openClassEditorForClass(const std::string& type_key) = 0;
     virtual void openMaterialEditor(const std::string& material_id) = 0;
     virtual void openMaterialBrowser() = 0;
+    virtual void openTextureEditor(const std::string& relative_path) = 0;
+    // 打开处于“待手动裁剪为正方形”状态的纹理编辑器（尚未写入最终文件）。
+    virtual void openPendingTextureEditor(const std::string& relative_path, core::TextureAssetData data) = 0;
+    virtual void notifyTexturePathRenamed(const std::string& old_path, const std::string& new_path) = 0;
     virtual void resetMaterialEditorForDeletedMaterial(const std::string& material_id) = 0;
     virtual void returnToMainWorkbench() = 0;
     virtual void switchToPreviousWorkbench() = 0;
     virtual WorkbenchKind activeWorkbench() const = 0;
     virtual std::string editingMaterialId() const = 0;
+    virtual std::string editingTexturePath() const = 0;
     virtual void notifyMaterialEditorIdChanged(const std::string& old_id, const std::string& new_id) = 0;
     virtual int workbenchTabCount() const = 0;
     virtual WorkbenchTabInfo workbenchTabAt(int index) const = 0;
@@ -67,6 +73,7 @@ public:
     virtual void setClassEditorCameraSpeed(float speed) = 0;
     virtual void layoutWorkbenches(int width, int height) = 0;
     virtual void handleActiveWorkbenchInput() = 0;
+    virtual bool handleActiveWorkbenchUndo() = 0;
     virtual bool renderActiveWorkbenchViewport() = 0;
     virtual bool splitterHot() const = 0;
 };
@@ -79,6 +86,8 @@ public:
     virtual void openAbout() = 0;
     virtual void openCreateClass() = 0;
     virtual void openProject(ProjectDialogMode mode) = 0;
+    virtual void openTextureImport() = 0;
+    virtual void openTextureReimport(const std::string& relative_path) = 0;
     virtual void showError(const std::string& path, const std::string& reason) = 0;
     virtual void requestDeleteMap() = 0;
     virtual void requestDeleteClass(const std::string& type_key) = 0;

@@ -106,6 +106,24 @@ bool UiRenderer::init(void* device, void* context) {
         return false;
     }
 
+    image_w_ = 1024;
+    image_h_ = 1024;
+    image_pixels_.assign(static_cast<size_t>(image_w_) * static_cast<size_t>(image_h_), 0u);
+    D3D11_TEXTURE2D_DESC itd = td;
+    itd.Width = static_cast<UINT>(image_w_);
+    itd.Height = static_cast<UINT>(image_h_);
+    ID3D11Texture2D* image_texture = nullptr;
+    if (FAILED(dev->CreateTexture2D(&itd, nullptr, &image_texture))) {
+        shutdown();
+        return false;
+    }
+    image_texture_ = image_texture;
+    if (FAILED(dev->CreateShaderResourceView(image_texture, nullptr,
+                                             reinterpret_cast<ID3D11ShaderResourceView**>(&image_srv_)))) {
+        shutdown();
+        return false;
+    }
+
     D3D11_SAMPLER_DESC sd = {};
     sd.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
     sd.AddressU = D3D11_TEXTURE_ADDRESS_CLAMP;
@@ -167,8 +185,10 @@ bool UiRenderer::createPipelines() {
         {"POSITION", 0, DXGI_FORMAT_R32G32_FLOAT, 0, 0, D3D11_INPUT_PER_VERTEX_DATA, 0},
         {"TEXCOORD", 0, DXGI_FORMAT_R32G32_FLOAT, 0, 8, D3D11_INPUT_PER_VERTEX_DATA, 0},
         {"COLOR", 0, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, 16, D3D11_INPUT_PER_VERTEX_DATA, 0},
+        {"TEXCOORD", 1, DXGI_FORMAT_R32_FLOAT, 0, 32, D3D11_INPUT_PER_VERTEX_DATA, 0},
+        {"TEXCOORD", 2, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, 36, D3D11_INPUT_PER_VERTEX_DATA, 0},
     };
-    if (FAILED(dev->CreateInputLayout(layout, 3, vs_blob->GetBufferPointer(), vs_blob->GetBufferSize(),
+    if (FAILED(dev->CreateInputLayout(layout, 5, vs_blob->GetBufferPointer(), vs_blob->GetBufferSize(),
                                       reinterpret_cast<ID3D11InputLayout**>(&input_layout_)))) {
         vs_blob->Release();
         return false;
@@ -201,9 +221,75 @@ void UiRenderer::uploadAtlasIfDirty() {
     atlas_dirty_ = false;
 }
 
+void UiRenderer::uploadImagesIfDirty() {
+    if (!image_dirty_ || !image_texture_) return;
+    auto* ctx = static_cast<ID3D11DeviceContext*>(context_);
+    ctx->UpdateSubresource(static_cast<ID3D11Texture2D*>(image_texture_), 0, nullptr, image_pixels_.data(),
+                           static_cast<UINT>(image_w_) * 4, 0);
+    image_dirty_ = false;
+}
+
+bool UiRenderer::uploadImage(int image_id, int width, int height, const unsigned char* bgra) {
+    if (!available_ || !image_texture_ || !bgra || width <= 0 || height <= 0) return false;
+    if (width > image_w_ || height > image_h_) return false;
+    ImageSlot* slot = nullptr;
+    for (ImageSlot& item : image_slots_) {
+        if (item.id == image_id) {
+            slot = &item;
+            break;
+        }
+    }
+    auto allocate = [&]() -> bool {
+        if (image_x_ + width + 1 > image_w_) {
+            image_x_ = 0;
+            image_y_ += image_row_h_ + 1;
+            image_row_h_ = 0;
+        }
+        if (image_y_ + height + 1 > image_h_) return false;
+        if (!slot) {
+            image_slots_.push_back(ImageSlot{image_id, image_x_, image_y_, width, height});
+            slot = &image_slots_.back();
+        } else {
+            slot->x = image_x_;
+            slot->y = image_y_;
+            slot->w = width;
+            slot->h = height;
+        }
+        image_x_ += width + 1;
+        if (height > image_row_h_) image_row_h_ = height;
+        return true;
+    };
+    if (!slot || slot->w != width || slot->h != height) {
+        if (!allocate()) return false;
+    }
+    for (int row = 0; row < height; ++row) {
+        const unsigned char* src = bgra + static_cast<size_t>(row) * static_cast<size_t>(width) * 4u;
+        unsigned int* dst =
+            image_pixels_.data() + static_cast<size_t>(slot->y + row) * static_cast<size_t>(image_w_) + slot->x;
+        std::memcpy(dst, src, static_cast<size_t>(width) * 4u);
+    }
+    image_dirty_ = true;
+    return true;
+}
+
+void UiRenderer::drawImage(int image_id, float x, float y, float w, float h) {
+    if (!available_ || image_w_ <= 0 || image_h_ <= 0) return;
+    for (const ImageSlot& slot : image_slots_) {
+        if (slot.id != image_id) continue;
+        const float u0 = static_cast<float>(slot.x) / static_cast<float>(image_w_);
+        const float v0 = static_cast<float>(slot.y) / static_cast<float>(image_h_);
+        const float u1 = static_cast<float>(slot.x + slot.w) / static_cast<float>(image_w_);
+        const float v1 = static_cast<float>(slot.y + slot.h) / static_cast<float>(image_h_);
+        pushQuadUv(x, y, x + w, y + h, u0, v0, u1, v1, 0xFFFFFFFFu, 1.0f);
+        return;
+    }
+}
+
 void UiRenderer::shutdown() {
     shutdownDirectWrite();
     releasePtr(reinterpret_cast<ID3D11SamplerState*&>(sampler_));
+    releasePtr(reinterpret_cast<ID3D11ShaderResourceView*&>(image_srv_));
+    releasePtr(reinterpret_cast<ID3D11Texture2D*&>(image_texture_));
     releasePtr(reinterpret_cast<ID3D11ShaderResourceView*&>(atlas_srv_));
     releasePtr(reinterpret_cast<ID3D11Texture2D*&>(atlas_texture_));
     releasePtr(reinterpret_cast<ID3D11RasterizerState*&>(raster_state_));
@@ -215,6 +301,14 @@ void UiRenderer::shutdown() {
     glyphs_.clear();
     vertices_.clear();
     atlas_pixels_.clear();
+    image_pixels_.clear();
+    image_slots_.clear();
+    image_w_ = 0;
+    image_h_ = 0;
+    image_x_ = 0;
+    image_y_ = 0;
+    image_row_h_ = 0;
+    image_dirty_ = false;
     available_ = false;
     device_ = nullptr;
     context_ = nullptr;
@@ -224,11 +318,54 @@ void UiRenderer::begin(int width, int height) {
     width_ = width;
     height_ = height;
     vertices_.clear();
+    clearClipRect();
 }
 
-void UiRenderer::pushQuad(float x0, float y0, float x1, float y1, float u0, float v0, float u1, float v1,
-                          unsigned int argb) {
-    if (!available_ || vertices_.size() + 6 > static_cast<size_t>(vertex_capacity_)) return;
+void UiRenderer::setClipRect(int x, int y, int w, int h) {
+    if (w <= 0 || h <= 0) {
+        clip_rect_[0] = 0.0f;
+        clip_rect_[1] = 0.0f;
+        clip_rect_[2] = 0.0f;
+        clip_rect_[3] = 0.0f;
+        return;
+    }
+    clip_rect_[0] = static_cast<float>(x);
+    clip_rect_[1] = static_cast<float>(y);
+    clip_rect_[2] = static_cast<float>(x + w);
+    clip_rect_[3] = static_cast<float>(y + h);
+}
+
+void UiRenderer::clearClipRect() {
+    clip_rect_[0] = -100000.0f;
+    clip_rect_[1] = -100000.0f;
+    clip_rect_[2] = 100000.0f;
+    clip_rect_[3] = 100000.0f;
+}
+
+bool UiRenderer::ensureVertexCapacity(size_t required) {
+    if (required <= static_cast<size_t>(vertex_capacity_)) return true;
+    auto* dev = static_cast<ID3D11Device*>(device_);
+    if (!dev) return false;
+    size_t new_capacity = std::max<size_t>(65536u * 3u, static_cast<size_t>(std::max(0, vertex_capacity_)) * 2u);
+    while (new_capacity < required) new_capacity *= 2u;
+    releasePtr(reinterpret_cast<ID3D11Buffer*&>(vertex_buffer_));
+    D3D11_BUFFER_DESC vbd = {};
+    vbd.Usage = D3D11_USAGE_DYNAMIC;
+    vbd.BindFlags = D3D11_BIND_VERTEX_BUFFER;
+    vbd.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+    vbd.ByteWidth = static_cast<UINT>(sizeof(Vertex) * new_capacity);
+    if (FAILED(dev->CreateBuffer(&vbd, nullptr, reinterpret_cast<ID3D11Buffer**>(&vertex_buffer_)))) {
+        vertex_capacity_ = 0;
+        return false;
+    }
+    vertex_capacity_ = static_cast<int>(new_capacity);
+    vertices_.reserve(new_capacity);
+    return true;
+}
+
+void UiRenderer::pushQuadUv(float x0, float y0, float x1, float y1, float u0, float v0, float u1, float v1,
+                            unsigned int argb, float mode) {
+    if (!available_) return;
     float color[4];
     unpackArgb(argb, color);
     const float inv_w = 2.0f / static_cast<float>(width_);
@@ -237,12 +374,14 @@ void UiRenderer::pushQuad(float x0, float y0, float x1, float y1, float u0, floa
         Vertex vtx;
         vtx.pos[0] = x * inv_w - 1.0f;
         vtx.pos[1] = 1.0f - y * inv_h;
-        vtx.uv[0] = u / static_cast<float>(atlas_w_);
-        vtx.uv[1] = v / static_cast<float>(atlas_h_);
+        vtx.uv[0] = u;
+        vtx.uv[1] = v;
         vtx.color[0] = color[0];
         vtx.color[1] = color[1];
         vtx.color[2] = color[2];
         vtx.color[3] = color[3];
+        vtx.mode = mode;
+        for (int i = 0; i < 4; ++i) vtx.clip[i] = clip_rect_[i];
         vertices_.push_back(vtx);
     };
     push(x0, y0, u0, v0);
@@ -253,8 +392,14 @@ void UiRenderer::pushQuad(float x0, float y0, float x1, float y1, float u0, floa
     push(x0, y1, u0, v1);
 }
 
+void UiRenderer::pushQuad(float x0, float y0, float x1, float y1, float u0, float v0, float u1, float v1,
+                          unsigned int argb) {
+    pushQuadUv(x0, y0, x1, y1, u0 / static_cast<float>(atlas_w_), v0 / static_cast<float>(atlas_h_),
+               u1 / static_cast<float>(atlas_w_), v1 / static_cast<float>(atlas_h_), argb, 0.0f);
+}
+
 void UiRenderer::pushTriangle(float x0, float y0, float x1, float y1, float x2, float y2, unsigned int argb) {
-    if (!available_ || vertices_.size() + 3 > static_cast<size_t>(vertex_capacity_)) return;
+    if (!available_) return;
     float color[4];
     unpackArgb(argb, color);
     const float inv_w = 2.0f / static_cast<float>(width_);
@@ -271,6 +416,8 @@ void UiRenderer::pushTriangle(float x0, float y0, float x1, float y1, float x2, 
         vtx.color[1] = color[1];
         vtx.color[2] = color[2];
         vtx.color[3] = color[3];
+        vtx.mode = 0.0f;
+        for (int i = 0; i < 4; ++i) vtx.clip[i] = clip_rect_[i];
         vertices_.push_back(vtx);
     };
     push(x0, y0);
@@ -301,7 +448,6 @@ void UiRenderer::line(float x0, float y0, float x1, float y1, unsigned int argb)
     // 1 px 粗：沿法线各偏 0.5
     const float nx = -dy / len * 0.5f;
     const float ny = dx / len * 0.5f;
-    if (vertices_.size() + 6 > static_cast<size_t>(vertex_capacity_)) return;
     float color[4];
     unpackArgb(argb, color);
     const float inv_w = 2.0f / static_cast<float>(width_);
@@ -318,6 +464,8 @@ void UiRenderer::line(float x0, float y0, float x1, float y1, unsigned int argb)
         vtx.color[1] = color[1];
         vtx.color[2] = color[2];
         vtx.color[3] = color[3];
+        vtx.mode = 0.0f;
+        for (int i = 0; i < 4; ++i) vtx.clip[i] = clip_rect_[i];
         vertices_.push_back(vtx);
     };
     push(x0 + nx, y0 + ny);
@@ -854,9 +1002,11 @@ float UiRenderer::text(float x, float y, const std::string& utf8, unsigned int a
 
 bool UiRenderer::submit(void* rtv, int width, int height) {
     if (!available_ || !rtv || vertices_.empty() || width_ <= 0 || height_ <= 0) return false;
+    if (!ensureVertexCapacity(vertices_.size())) return false;
     auto* ctx = static_cast<ID3D11DeviceContext*>(context_);
     auto* buffer = static_cast<ID3D11Buffer*>(vertex_buffer_);
     uploadAtlasIfDirty();
+    uploadImagesIfDirty();
 
     D3D11_MAPPED_SUBRESOURCE mapped = {};
     if (FAILED(ctx->Map(buffer, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped))) return false;
@@ -878,8 +1028,11 @@ bool UiRenderer::submit(void* rtv, int width, int height) {
     ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     ctx->VSSetShader(static_cast<ID3D11VertexShader*>(vertex_shader_), nullptr, 0);
     ctx->PSSetShader(static_cast<ID3D11PixelShader*>(pixel_shader_), nullptr, 0);
-    ID3D11ShaderResourceView* srv = static_cast<ID3D11ShaderResourceView*>(atlas_srv_);
-    ctx->PSSetShaderResources(0, 1, &srv);
+    ID3D11ShaderResourceView* srvs[2] = {
+        static_cast<ID3D11ShaderResourceView*>(atlas_srv_),
+        static_cast<ID3D11ShaderResourceView*>(image_srv_),
+    };
+    ctx->PSSetShaderResources(0, 2, srvs);
     ID3D11SamplerState* sampler = static_cast<ID3D11SamplerState*>(sampler_);
     ctx->PSSetSamplers(0, 1, &sampler);
     ctx->Draw(static_cast<UINT>(vertices_.size()), 0);

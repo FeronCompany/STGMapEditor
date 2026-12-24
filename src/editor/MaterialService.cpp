@@ -62,41 +62,103 @@ std::string MaterialService::duplicateMaterialToProject(const std::string& sourc
     std::string base = source->name.empty() ? std::string("Material") : source->name;
     if (base.rfind("builtin:", 0) == 0) base = "Material";
     std::string name = base + "_Copy";
-    for (int i = 2; i < 10000 && materials_.findProject(name); ++i) {
+    for (int i = 2; i < 10000 && (materials_.findProject(name) || materials_.findInstance(name)); ++i) {
         name = base + "_Copy" + std::to_string(i);
     }
     core::MaterialAsset copy = *source;
     copy.name = name;
     copy.id = "project:" + name;
+    copy.is_instance = false;
+    copy.base_material_id.clear();
+    copy.instance_overrides.clear();
+    copy.instance_texture_overrides.clear();
     if (materials_.saveProjectMaterial(copy, materialResourceDir()) != 0) return std::string();
     return copy.id;
 }
 
+std::string MaterialService::createMaterialInstance(const std::string& source_material_id) {
+    if (ctx_->document.project_path_.empty()) {
+        ctx_->status.setStatusTransient(pick("请先保存项目后再创建材质实例", "Save the project before creating instances"),
+                                        3.0f);
+        return std::string();
+    }
+    const core::MaterialAsset* source = materials_.find(source_material_id);
+    if (!source) {
+        ctx_->status.setStatusTransient(pick("基础材质不存在", "Base material not found"), 3.0f);
+        return std::string();
+    }
+    if (source->is_instance) {
+        ctx_->status.setStatusTransient(pick("不能基于材质实例再创建实例", "Cannot create an instance from another instance"),
+                                        3.0f);
+        return std::string();
+    }
+    std::string name = source->name + "_Inst";
+    for (int i = 2; i < 10000 && (materials_.findProject(name) || materials_.findInstance(name)); ++i) {
+        name = source->name + "_Inst" + std::to_string(i);
+    }
+    core::MaterialAsset instance = *source;
+    instance.name = name;
+    instance.id = "instance:" + name;
+    instance.is_instance = true;
+    instance.base_material_id = source->id;
+    instance.instance_overrides.clear();
+    instance.instance_texture_overrides.clear();
+    if (materials_.saveProjectMaterial(instance, materialResourceDir()) != 0) {
+        ctx_->status.setStatusTransient(pick("创建材质实例失败：无法写入材质目录", "Failed to save material instance"),
+                                        3.0f);
+        return std::string();
+    }
+    ctx_->status.setStatusTransient(pick("已创建材质实例", "Material instance created"), 3.0f);
+    return instance.id;
+}
+
 void MaterialService::deleteProjectMaterial(const std::string& material_id) {
     if (materials_.isReadOnly(material_id)) return;
-    const core::MaterialAsset* material = materials_.findProject(material_id);
+    const core::MaterialAsset* material = materials_.find(material_id);
     if (!material) return;
-    const std::string name = material->name;
-    if (materials_.deleteProjectMaterial(name, materialResourceDir()) != 0) return;
-    core::World& world = ctx_->document.world_;
-    for (const std::shared_ptr<core::Actor>& actor : world.actors()) {
-        if (!actor) continue;
-        for (const std::shared_ptr<core::Component>& component : actor->components()) {
-            if (!component) continue;
-            if (auto* mesh = dynamic_cast<core::StaticMeshComponent*>(component.get())) {
-                if (mesh->material.material_id == material_id) {
-                    mesh->material.material_id = "builtin:default";
-                    mesh->material.clearOverrides();
-                }
+    std::vector<std::string> removed_ids;
+    std::vector<std::string> derived_instance_names;
+    if (!material->is_instance) {
+        for (const core::MaterialAsset* instance : materials_.instanceMaterials()) {
+            if (instance && instance->base_material_id == material_id) {
+                derived_instance_names.push_back(instance->name);
             }
         }
     }
-    if (world.terrainMaterial().material_id == material_id) {
-        world.terrainMaterial().material_id = "builtin:terrain";
-        world.terrainMaterial().clearOverrides();
+    const std::string material_name = material->name;
+    const bool was_instance = material->is_instance;
+    const std::string resource_dir = materialResourceDir();
+    if (materials_.deleteProjectMaterial(material_name, resource_dir) != 0) return;
+    removed_ids.push_back(material_id);
+    for (const std::string& instance_name : derived_instance_names) {
+        const core::MaterialAsset* instance = materials_.findInstance(instance_name);
+        const std::string instance_id = instance ? instance->id : ("instance:" + instance_name);
+        materials_.deleteProjectMaterial(instance_name, resource_dir);
+        removed_ids.push_back(instance_id);
     }
-    ctx_->workbenches.resetMaterialEditorForDeletedMaterial(material_id);
-    ctx_->status.setStatusTransient(pick("已删除材质", "Material deleted"), 3.0f);
+    core::World& world = ctx_->document.world_;
+    for (const std::string& removed_id : removed_ids) {
+        for (const std::shared_ptr<core::Actor>& actor : world.actors()) {
+            if (!actor) continue;
+            for (const std::shared_ptr<core::Component>& component : actor->components()) {
+                if (!component) continue;
+                if (auto* mesh = dynamic_cast<core::StaticMeshComponent*>(component.get())) {
+                    if (mesh->material.material_id == removed_id) {
+                        mesh->material.material_id = "builtin:default";
+                        mesh->material.clearOverrides();
+                    }
+                }
+            }
+        }
+        if (world.terrainMaterial().material_id == removed_id) {
+            world.terrainMaterial().material_id = "builtin:terrain";
+            world.terrainMaterial().clearOverrides();
+        }
+        ctx_->workbenches.resetMaterialEditorForDeletedMaterial(removed_id);
+    }
+    ctx_->status.setStatusTransient(was_instance ? pick("已删除材质实例", "Material instance deleted")
+                                                 : pick("已删除材质", "Material deleted"),
+                                    3.0f);
 }
 
 void MaterialService::renameMaterialReferences(const std::string& old_id, const std::string& new_id) {
@@ -111,6 +173,7 @@ void MaterialService::renameMaterialReferences(const std::string& old_id, const 
         }
     }
     if (world.terrainMaterial().material_id == old_id) world.terrainMaterial().material_id = new_id;
+    materials_.updateInstanceBaseIds(old_id, new_id, materialResourceDir());
 }
 
 }  // namespace editor

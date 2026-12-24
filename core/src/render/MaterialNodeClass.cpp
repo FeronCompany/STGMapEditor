@@ -321,6 +321,322 @@ public:
     MaterialNodePropertyKind propertyKind() const override { return MaterialNodePropertyKind::ChannelIndex; }
 };
 
+const char* worldCoordFallback(const MaterialNodeEmitContext& ctx) {
+    return ctx.shadow ? "float4(0.0, 0.0, 0.0, 1.0)" : "float4(i.wpos, 1.0)";
+}
+
+class WorldPositionNodeClass : public MaterialNodeClass {
+public:
+    const char* typeKey() const override { return "world_position"; }
+    int inputCount() const override { return 0; }
+    int outputCount() const override { return 1; }
+    void applyDefaults(MaterialNode& node) const override { node.type = typeKey(); }
+    bool emitHlsl(const MaterialNode&, const MaterialNodeEmitContext& ctx, const std::string& out_var,
+                  std::string* out_code, std::string*) const override {
+        if (out_code) *out_code = std::string("    float4 ") + out_var + " = " + worldCoordFallback(ctx) + ";\n";
+        return true;
+    }
+};
+
+class NormalWorldNodeClass : public MaterialNodeClass {
+public:
+    const char* typeKey() const override { return "normal_ws"; }
+    int inputCount() const override { return 0; }
+    int outputCount() const override { return 1; }
+    void applyDefaults(MaterialNode& node) const override { node.type = typeKey(); }
+    bool emitHlsl(const MaterialNode&, const MaterialNodeEmitContext& ctx, const std::string& out_var,
+                  std::string* out_code, std::string*) const override {
+        if (out_code) {
+            *out_code = std::string("    float4 ") + out_var + " = " +
+                        (ctx.shadow ? "float4(0.0, 1.0, 0.0, 0.0)"
+                                    : "float4(dot(i.nrm, i.nrm) > 0.0 ? normalize(i.nrm) : float3(0.0, 1.0, 0.0), 0.0)") +
+                        ";\n";
+        }
+        return true;
+    }
+};
+
+class ValueNoiseNodeClass : public MaterialNodeClass {
+public:
+    const char* typeKey() const override { return "value_noise"; }
+    int inputCount() const override { return 1; }
+    int outputCount() const override { return 1; }
+    std::string inputLabel(int pin) const override { return pin == 0 ? "Coord" : std::string(); }
+    void applyDefaults(MaterialNode& node) const override {
+        node.type = typeKey();
+        node.name = "noise";
+        node.value = Vec4(1.0f, 1.0f, 1.0f, 1.0f);
+    }
+    bool emitHlsl(const MaterialNode& node, const MaterialNodeEmitContext& ctx, const std::string& out_var,
+                  std::string* out_code, std::string*) const override {
+        const std::string fallback = worldCoordFallback(ctx);
+        const std::string coord = inputExpr(ctx, node, 0, fallback.c_str());
+        const float scale = std::fabs(node.value.x) > 1e-5f ? node.value.x : 1.0f;
+        std::ostringstream code;
+        code << "    float n" << node.id << " = CecValueNoise3((" << coord << ").xyz * " << floatText(scale) << ");\n";
+        code << "    float4 " << out_var << " = float4(n" << node.id << ", n" << node.id << ", n" << node.id << ", 1.0);\n";
+        if (out_code) *out_code = code.str();
+        return true;
+    }
+    MaterialNodePropertyKind propertyKind() const override { return MaterialNodePropertyKind::Float; }
+};
+
+class FbmNoiseNodeClass : public MaterialNodeClass {
+public:
+    const char* typeKey() const override { return "fbm_noise"; }
+    int inputCount() const override { return 1; }
+    int outputCount() const override { return 1; }
+    std::string inputLabel(int pin) const override { return pin == 0 ? "Coord" : std::string(); }
+    void applyDefaults(MaterialNode& node) const override {
+        node.type = typeKey();
+        node.name = "fbm";
+        node.value = Vec4(1.0f, 4.0f, 0.5f, 0.0f);
+    }
+    bool emitHlsl(const MaterialNode& node, const MaterialNodeEmitContext& ctx, const std::string& out_var,
+                  std::string* out_code, std::string*) const override {
+        const std::string fallback = worldCoordFallback(ctx);
+        const std::string coord = inputExpr(ctx, node, 0, fallback.c_str());
+        const float scale = std::fabs(node.value.x) > 1e-5f ? node.value.x : 1.0f;
+        const float octaves = std::clamp(node.value.y, 1.0f, 8.0f);
+        const float roughness = std::clamp(node.value.z, 0.0f, 1.0f);
+        const float seed = node.value.w;
+        std::ostringstream code;
+        code << "    float3 q" << node.id << " = (" << coord << ").xyz * " << floatText(scale) << " + CecSeedOffset("
+             << floatText(seed) << ");\n";
+        code << "    float n" << node.id << " = CecFbm3(q" << node.id << ", " << floatText(octaves) << ", "
+             << floatText(roughness) << ");\n";
+        code << "    float4 " << out_var << " = float4(n" << node.id << ", n" << node.id << ", n" << node.id << ", 1.0);\n";
+        if (out_code) *out_code = code.str();
+        return true;
+    }
+    MaterialNodePropertyKind propertyKind() const override { return MaterialNodePropertyKind::Vector4; }
+};
+
+class WorleyNoiseNodeClass : public MaterialNodeClass {
+public:
+    const char* typeKey() const override { return "worley_noise"; }
+    int inputCount() const override { return 1; }
+    int outputCount() const override { return 1; }
+    std::string inputLabel(int pin) const override { return pin == 0 ? "Coord" : std::string(); }
+    void applyDefaults(MaterialNode& node) const override {
+        node.type = typeKey();
+        node.name = "worley";
+        node.value = Vec4(1.0f, 1.0f, 1.0f, 1.0f);
+    }
+    bool emitHlsl(const MaterialNode& node, const MaterialNodeEmitContext& ctx, const std::string& out_var,
+                  std::string* out_code, std::string*) const override {
+        const std::string fallback = worldCoordFallback(ctx);
+        const std::string coord = inputExpr(ctx, node, 0, fallback.c_str());
+        const float scale = std::fabs(node.value.x) > 1e-5f ? node.value.x : 1.0f;
+        const std::string id = std::to_string(node.id);
+        std::ostringstream code;
+        code << "    float3 wq" << id << " = (" << coord << ").xyz * " << floatText(scale) << ";\n";
+        code << "    float2 w" << id << " = CecWorley3(wq" << id << ");\n";
+        code << "    float wcrack" << id << " = w" << id << ".y - w" << id << ".x;\n";
+        if (!ctx.shadow) {
+            // 裂纹宽度远小于细胞尺寸；当细胞在屏幕上不足几个像素时，按屏幕覆盖宽度平滑淡出裂纹，避免远处采样成黑色噪点。
+            code << "    float wfoot" << id << " = max(max(fwidth(wq" << id
+                 << ".x), fwidth(wq" << id << ".y)), fwidth(wq" << id << ".z));\n";
+            code << "    float wfade" << id << " = 1.0 - smoothstep(0.06, 0.20, wfoot" << id << ");\n";
+            code << "    wcrack" << id << " = lerp(1.0, wcrack" << id << ", wfade" << id << ");\n";
+        }
+        code << "    float4 " << out_var << " = float4(w" << id << ".x, w" << id << ".y, wcrack" << id
+             << ", 1.0);\n";
+        if (out_code) *out_code = code.str();
+        return true;
+    }
+    MaterialNodePropertyKind propertyKind() const override { return MaterialNodePropertyKind::Float; }
+};
+
+class SmoothStepNodeClass : public MaterialNodeClass {
+public:
+    const char* typeKey() const override { return "smoothstep"; }
+    int inputCount() const override { return 1; }
+    int outputCount() const override { return 1; }
+    std::string inputLabel(int pin) const override { return pin == 0 ? "Value" : std::string(); }
+    void applyDefaults(MaterialNode& node) const override {
+        node.type = typeKey();
+        node.name = "smoothstep";
+        node.value = Vec4(0.0f, 1.0f, 0.0f, 1.0f);
+    }
+    bool emitHlsl(const MaterialNode& node, const MaterialNodeEmitContext& ctx, const std::string& out_var,
+                  std::string* out_code, std::string*) const override {
+        const std::string value = inputExpr(ctx, node, 0, "float4(0.5, 0.5, 0.5, 1.0)");
+        const float lo = node.value.x;
+        const float hi = node.value.y;
+        std::ostringstream code;
+        code << "    float s" << node.id << " = CecSmoothStep(" << floatText(lo) << ", " << floatText(hi) << ", ("
+             << value << ").x);\n";
+        code << "    float4 " << out_var << " = float4(s" << node.id << ", s" << node.id << ", s" << node.id << ", 1.0);\n";
+        if (out_code) *out_code = code.str();
+        return true;
+    }
+    MaterialNodePropertyKind propertyKind() const override { return MaterialNodePropertyKind::ClampRange; }
+};
+
+class BumpNormalNodeClass : public MaterialNodeClass {
+public:
+    const char* typeKey() const override { return "bump_normal"; }
+    int inputCount() const override { return 2; }
+    int outputCount() const override { return 1; }
+    std::string inputLabel(int pin) const override {
+        if (pin == 0) return "Height";
+        if (pin == 1) return "Strength";
+        return std::string();
+    }
+    void applyDefaults(MaterialNode& node) const override {
+        node.type = typeKey();
+        node.name = "bump";
+        node.value = Vec4(0.02f, 0.02f, 0.02f, 1.0f);
+    }
+    bool emitHlsl(const MaterialNode& node, const MaterialNodeEmitContext& ctx, const std::string& out_var,
+                  std::string* out_code, std::string*) const override {
+        if (ctx.shadow) {
+            if (out_code) *out_code = "    float4 " + out_var + " = float4(0.0, 0.0, 1.0, 0.0);\n";
+            return true;
+        }
+        const std::string height = inputExpr(ctx, node, 0, "float4(0.5, 0.5, 0.5, 1.0)");
+        const std::string strength_fallback = vec4Text(Vec4(node.value.x, node.value.x, node.value.x, node.value.x));
+        const std::string strength = inputExpr(ctx, node, 1, strength_fallback.c_str());
+        const std::string id = std::to_string(node.id);
+        std::ostringstream code;
+        code << "    float3 bumpN" << id << " = dot(i.nrm, i.nrm) > 0.0 ? normalize(i.nrm) : float3(0.0, 1.0, 0.0);\n";
+        code << "    float bumpH" << id << " = (" << height << ").x * (" << strength << ").x;\n";
+        code << "    float3 bumpDx" << id << " = ddx(i.wpos);\n";
+        code << "    float3 bumpDy" << id << " = ddy(i.wpos);\n";
+        code << "    float bumpDhx" << id << " = ddx(bumpH" << id << ");\n";
+        code << "    float bumpDhy" << id << " = ddy(bumpH" << id << ");\n";
+        code << "    float3 bumpR1" << id << " = cross(bumpDy" << id << ", bumpN" << id << ");\n";
+        code << "    float3 bumpR2" << id << " = cross(bumpN" << id << ", bumpDx" << id << ");\n";
+        code << "    float bumpDet" << id << " = dot(bumpDx" << id << ", bumpR1" << id << ");\n";
+        code << "    float3 bumpGrad" << id << " = sign(bumpDet" << id << ") * (bumpDhx" << id << " * bumpR1" << id
+             << " + bumpDhy" << id << " * bumpR2" << id << ");\n";
+        code << "    float3 bumpWorld" << id << " = abs(bumpDet" << id << ") > 1e-12 ? normalize(abs(bumpDet" << id
+             << ") * bumpN" << id << " - bumpGrad" << id << ") : bumpN" << id << ";\n";
+        code << "    float3 bumpT" << id << " = i.tangent.xyz - bumpN" << id << " * dot(i.tangent.xyz, bumpN" << id
+             << ");\n";
+        code << "    float bumpT2" << id << " = dot(bumpT" << id << ", bumpT" << id << ");\n";
+        code << "    float3 bumpLocal" << id << " = float3(0.0, 0.0, 1.0);\n";
+        code << "    if (bumpT2" << id << " > 1e-6 && i.tangent.w != 0.0)\n    {\n";
+        code << "        bumpT" << id << " *= rsqrt(bumpT2" << id << ");\n";
+        code << "        float3 bumpB" << id << " = cross(bumpN" << id << ", bumpT" << id << ") * i.tangent.w;\n";
+        code << "        bumpLocal" << id << " = normalize(float3(dot(bumpWorld" << id << ", bumpT" << id << "), dot(bumpWorld"
+             << id << ", bumpB" << id << "), dot(bumpWorld" << id << ", bumpN" << id << ")));\n";
+        code << "    }\n";
+        code << "    float4 " << out_var << " = float4(bumpLocal" << id << ", 0.0);\n";
+        if (out_code) *out_code = code.str();
+        return true;
+    }
+    MaterialNodePropertyKind propertyKind() const override { return MaterialNodePropertyKind::Float; }
+};
+
+class UvTransformNodeClass : public MaterialNodeClass {
+public:
+    const char* typeKey() const override { return "uv_transform"; }
+    int inputCount() const override { return 4; }
+    int outputCount() const override { return 1; }
+    std::string inputLabel(int pin) const override {
+        if (pin == 0) return "UV";
+        if (pin == 1) return "Scale";
+        if (pin == 2) return "Offset X";
+        if (pin == 3) return "Offset Y";
+        return std::string();
+    }
+    void applyDefaults(MaterialNode& node) const override {
+        node.type = typeKey();
+        node.name = "uv_transform";
+        node.value = Vec4(1.0f, 0.0f, 0.0f, 0.0f);
+    }
+    bool emitHlsl(const MaterialNode& node, const MaterialNodeEmitContext& ctx, const std::string& out_var,
+                  std::string* out_code, std::string*) const override {
+        const std::string uv_fallback = "float4(" + ctx.uv_expr + ", 0.0, 1.0)";
+        const std::string coord = inputExpr(ctx, node, 0, uv_fallback.c_str());
+        const std::string scale = inputExpr(ctx, node, 1, "float4(1.0, 1.0, 1.0, 1.0)");
+        const std::string offset_x = inputExpr(ctx, node, 2, "float4(0.0, 0.0, 0.0, 0.0)");
+        const std::string offset_y = inputExpr(ctx, node, 3, "float4(0.0, 0.0, 0.0, 0.0)");
+        const std::string id = std::to_string(node.id);
+        std::ostringstream code;
+        code << "    float2 uvT" << id << " = ((" << coord << ").xy - 0.5) * (" << scale << ").x + 0.5 + float2(("
+             << offset_x << ").x, (" << offset_y << ").x);\n";
+        code << "    float4 " << out_var << " = float4(uvT" << id << ", 0.0, 1.0);\n";
+        if (out_code) *out_code = code.str();
+        return true;
+    }
+    MaterialNodePropertyKind propertyKind() const override { return MaterialNodePropertyKind::None; }
+};
+
+class WoodRingsNodeClass : public MaterialNodeClass {
+public:
+    const char* typeKey() const override { return "wood_rings"; }
+    int inputCount() const override { return 3; }
+    int outputCount() const override { return 1; }
+    std::string inputLabel(int pin) const override {
+        if (pin == 0) return "UV";
+        if (pin == 1) return "Density";
+        if (pin == 2) return "Warp";
+        return std::string();
+    }
+    void applyDefaults(MaterialNode& node) const override {
+        node.type = typeKey();
+        node.name = "wood_rings";
+        node.value = Vec4(14.0f, 14.0f, 14.0f, 1.0f);
+    }
+    bool emitHlsl(const MaterialNode& node, const MaterialNodeEmitContext& ctx, const std::string& out_var,
+                  std::string* out_code, std::string*) const override {
+        const std::string uv_fallback = "float4(" + ctx.uv_expr + ", 0.0, 1.0)";
+        const std::string coord = inputExpr(ctx, node, 0, uv_fallback.c_str());
+        const float fallback_density = std::fabs(node.value.x) > 1e-4f ? node.value.x : 14.0f;
+        const std::string density_fallback =
+            vec4Text(Vec4(fallback_density, fallback_density, fallback_density, fallback_density));
+        const std::string density = inputExpr(ctx, node, 1, density_fallback.c_str());
+        const std::string warp = inputExpr(ctx, node, 2, "float4(1.0, 1.0, 1.0, 1.0)");
+        const std::string id = std::to_string(node.id);
+        std::ostringstream code;
+        code << "    float2 wp" << id << " = (" << coord << ").xy;\n";
+        code << "    float wden" << id << " = max(abs((" << density << ").x), 0.01);\n";
+        code << "    float wwarpAmt" << id << " = max(abs((" << warp << ").x), 0.0);\n";
+        code << "    float wwarp" << id << " = CecFbm3(float3(wp" << id << ".x * 1.1, wp" << id
+             << ".y * 1.7, 3.1), 3.0, 0.5);\n";
+        code << "    float wwarp2" << id << " = CecFbm3(float3(wp" << id << ".x * 3.2, wp" << id
+             << ".y * 4.5, 8.4), 2.0, 0.5);\n";
+        // 年轮中心放在木板外侧，形成沿木纹方向延伸的轻微弧形条纹。
+        code << "    float2 wc" << id << " = float2((wp" << id << ".x - 0.5) * 0.55 + (wwarp" << id
+             << " - 0.5) * 0.14 * wwarpAmt" << id << ", wp" << id << ".y + 1.6 + (wwarp" << id
+             << " - 0.5) * 0.34 * wwarpAmt" << id << ");\n";
+        code << "    float wrad" << id << " = length(wc" << id << ");\n";
+        code << "    float wring" << id << " = wrad" << id << " * wden" << id << " + (wwarp" << id
+             << " - 0.5) * 0.42 * wwarpAmt" << id << " + (wwarp2" << id << " - 0.5) * 0.14 * wwarpAmt" << id
+             << ";\n";
+        code << "    float wt" << id << " = frac(wring" << id << ");\n";
+        // 每个年轮周期内：宽浅色早材 → 深色晚材带 → 快速过渡回下一轮。
+        code << "    float wlate" << id << " = smoothstep(0.42, 0.80, wt" << id << ") * (1.0 - smoothstep(0.90, 1.0, wt"
+             << id << "));\n";
+        // 沿木纹方向的细纤维与整体色差。
+        code << "    float wgrain" << id << " = CecFbm3(float3(wp" << id << ".x * 1.8, wp" << id
+             << ".y * 36.0 + (wwarp" << id << " - 0.5) * 1.5 * wwarpAmt" << id << ", 17.0), 3.0, 0.55);\n";
+        code << "    wgrain" << id << " = saturate((wgrain" << id << " - 0.5) * 1.6 + 0.5);\n";
+        code << "    float wtone" << id << " = CecFbm3(float3(wp" << id << ".x * 1.5, wp" << id
+             << ".y * 2.2, 23.0), 3.0, 0.55);\n";
+        // 不同年轮的深浅与宽度有自然差异，避免完全均匀的规则条纹。
+        code << "    wlate" << id << " = wlate" << id << " * lerp(0.60, 1.0, wtone" << id << ");\n";
+        if (!ctx.shadow) {
+            // 年轮与纤维纹理在远处低于像素尺度时平滑淡出，避免高频走样。
+            code << "    float wringFoot" << id << " = fwidth(wring" << id << ");\n";
+            code << "    float wringFade" << id << " = 1.0 - smoothstep(0.30, 0.85, wringFoot" << id << ");\n";
+            code << "    wlate" << id << " = lerp(0.22, wlate" << id << ", wringFade" << id << ");\n";
+            code << "    float wgrainFoot" << id << " = max(fwidth(wp" << id << ".x * 1.8), fwidth(wp" << id
+                 << ".y * 36.0));\n";
+            code << "    float wgrainFade" << id << " = 1.0 - smoothstep(0.30, 0.85, wgrainFoot" << id << ");\n";
+            code << "    wgrain" << id << " = lerp(0.5, wgrain" << id << ", wgrainFade" << id << ");\n";
+        }
+        code << "    float4 " << out_var << " = float4(saturate(wlate" << id << "), saturate(wgrain" << id
+             << "), saturate(wtone" << id << "), 1.0);\n";
+        if (out_code) *out_code = code.str();
+        return true;
+    }
+    MaterialNodePropertyKind propertyKind() const override { return MaterialNodePropertyKind::Float; }
+};
+
 struct RegistryEntry {
     MaterialNodeClassInfo info;
     MaterialNodeClassPtr node_class;
@@ -348,6 +664,15 @@ MaterialNodeClassPtr builtinNodeClass(const std::string& key) {
     if (key == "lerp") return std::make_shared<LerpNodeClass>();
     if (key == "clamp") return std::make_shared<ClampNodeClass>();
     if (key == "channel") return std::make_shared<ChannelNodeClass>();
+    if (key == "world_position") return std::make_shared<WorldPositionNodeClass>();
+    if (key == "normal_ws") return std::make_shared<NormalWorldNodeClass>();
+    if (key == "value_noise") return std::make_shared<ValueNoiseNodeClass>();
+    if (key == "fbm_noise") return std::make_shared<FbmNoiseNodeClass>();
+    if (key == "worley_noise") return std::make_shared<WorleyNoiseNodeClass>();
+    if (key == "smoothstep") return std::make_shared<SmoothStepNodeClass>();
+    if (key == "bump_normal") return std::make_shared<BumpNormalNodeClass>();
+    if (key == "uv_transform") return std::make_shared<UvTransformNodeClass>();
+    if (key == "wood_rings") return std::make_shared<WoodRingsNodeClass>();
     return nullptr;
 }
 
@@ -377,6 +702,15 @@ void ensureBuiltins() {
     registerBuiltin("lerp", "Lerp", "material_node");
     registerBuiltin("clamp", "Clamp", "material_node");
     registerBuiltin("channel", "Channel", "material_node");
+    registerBuiltin("world_position", "World Position", "material_node");
+    registerBuiltin("normal_ws", "Normal", "material_node");
+    registerBuiltin("value_noise", "Noise", "material_node");
+    registerBuiltin("fbm_noise", "FBM Noise", "material_node");
+    registerBuiltin("worley_noise", "Worley Noise", "material_node");
+    registerBuiltin("smoothstep", "Smoothstep", "material_node");
+    registerBuiltin("bump_normal", "Bump Normal", "material_node");
+    registerBuiltin("uv_transform", "UV Transform", "material_node");
+    registerBuiltin("wood_rings", "Wood Rings", "material_node");
     registerBuiltin("param_color", "Color Parameter", "const_color");
     registerBuiltin("param_float", "Float Parameter", "const_float");
 }
@@ -591,6 +925,7 @@ MaterialNodePropertyKind parsePropertyKind(const std::string& raw, int* explicit
     if (text == "clamp" || text == "3") return MaterialNodePropertyKind::ClampRange;
     if (text == "channel" || text == "4") return MaterialNodePropertyKind::ChannelIndex;
     if (text == "texture" || text == "5") return MaterialNodePropertyKind::TexturePath;
+    if (text == "vector4" || text == "6") return MaterialNodePropertyKind::Vector4;
     *explicit_value = 0;
     return MaterialNodePropertyKind::Inherit;
 }

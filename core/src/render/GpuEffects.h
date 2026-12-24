@@ -6,6 +6,7 @@
 #include "GpuOutputPass.h"
 #include "GpuProfiler.h"
 #include "render/Lighting.h"
+#include "render/Mesh.h"
 
 namespace cec {
 namespace core {
@@ -32,7 +33,13 @@ class GpuEffects {
     std::array<Ptr<ID3D11PixelShader>,5> programs_;
     std::array<Target,3> auxiliary_;
     Target scratch_[2], history_[2], display_;
-    std::unordered_map<int,Mat4> previous_, current_;
+    struct ModelHistory {
+        Mat4 model;
+        unsigned long long mesh_version;
+        const Mesh* mesh;
+        int revision;
+    };
+    std::unordered_map<unsigned long long, ModelHistory> previous_, current_;
     Mat4 last_vp_;
     Vec3 last_eye_, last_dir_;
     int w_ = 0, h_ = 0, index_ = 0, phase_ = 0, debug_ = 0;
@@ -111,11 +118,13 @@ public:
         }
         return vp;
     }
-    Mat4 previousModel(int id, const Mat4& now) {
+    Mat4 previousModel(unsigned long long id, const Mat4& now, const Mesh& mesh, unsigned long long version) {
         if (graphics_.aa != AntiAliasing::Taa || id == 0) return now;
-        current_[id]=now;
-        const auto old=previous_.find(id);
-        return old == previous_.end() ? now : old->second;
+        current_[id] = {now, version, &mesh, mesh.revision};
+        const auto old = previous_.find(id);
+        if (old == previous_.end() || old->second.mesh_version != version || old->second.mesh != &mesh ||
+            old->second.revision != mesh.revision) return now;
+        return old->second.model;
     }
     void bind(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* color, ID3D11DepthStencilView* depth) {
         ID3D11RenderTargetView* views[4]={color};

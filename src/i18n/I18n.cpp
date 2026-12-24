@@ -354,6 +354,7 @@ const char* primitiveLabel(int kind) {
         case core::PrimitiveKind::Cone: return tr(Str::PrimitiveCone);
         case core::PrimitiveKind::Pyramid: return tr(Str::PrimitivePyramid);
         case core::PrimitiveKind::Torus: return tr(Str::PrimitiveTorus);
+        case core::PrimitiveKind::Plane: return tr(Str::PrimitivePlane);
     }
     return core::primitiveKindName(static_cast<core::PrimitiveKind>(kind));
 }

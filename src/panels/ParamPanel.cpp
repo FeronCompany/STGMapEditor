@@ -18,6 +18,7 @@
 #include "editor/ToolState.h"
 #include "editor/DockState.h"
 #include "editor/InteractionController.h"
+#include "editor/TransformGizmo.h"
 #include "app/EditorFormat.h"
 #include "panels/EditorSectionShared.h"
 #include "panels/LightSectionPanel.h"
@@ -58,6 +59,10 @@ constexpr int kCompRevertDensity = 26;
 constexpr int kCompRevertFrictionStatic = 27;
 constexpr int kCompRevertFrictionDynamic = 28;
 constexpr int kCompRevertRestitution = 29;
+constexpr int kCompChooseMesh = 30;
+constexpr int kCompUsePrimitive = 31;
+constexpr int kCompPrevSlot = 32;
+constexpr int kCompNextSlot = 33;
 }  // namespace detail_parampanel
 using namespace detail_parampanel;
 
@@ -98,6 +103,7 @@ ParamPanel::ParamPanel(EditorContext& ctx) : ctx_(ctx) {
         core::UiNumberField* field = static_cast<core::UiNumberField*>(
             addChild(std::make_unique<core::UiNumberField>(&obj_pos_value_[i], -2048.0f, 2048.0f)));
         pos_fields_[i] = field;
+        field->setBorderColor(core::toRgba(transformGizmoAxisColor(i)));
         field->setOnChange([this](float) {
             core::Actor* actor = ctx_.document.world_.findActor(ctx_.selection.selected_object_id_);
             if (!actor) return;
@@ -111,12 +117,12 @@ ParamPanel::ParamPanel(EditorContext& ctx) : ctx_(ctx) {
         core::UiNumberField* field = static_cast<core::UiNumberField*>(
             addChild(std::make_unique<core::UiNumberField>(&rot_deg_[i], -720.0f, 720.0f)));
         rot_fields_[i] = field;
+        field->setBorderColor(core::toRgba(transformGizmoAxisColor(i)));
         field->setOnChange([this](float) {
             core::Actor* actor = ctx_.document.world_.findActor(ctx_.selection.selected_object_id_);
             if (!actor) return;
-            const core::Vec3 user_rot(rot_deg_[0] * core::kDegToRad, rot_deg_[1] * core::kDegToRad,
-                                      rot_deg_[2] * core::kDegToRad);
-            actor->setRotation(core::axisRotationToInternal(ctx_.document.axisMode(), user_rot));
+            const core::Vec3d user_deg(rot_deg_[0], rot_deg_[1], rot_deg_[2]);
+            actor->setRotationDegrees(core::axisRotationToInternalDegrees(ctx_.document.axisMode(), user_deg));
         });
     }
 
@@ -125,6 +131,7 @@ ParamPanel::ParamPanel(EditorContext& ctx) : ctx_(ctx) {
         core::UiNumberField* field = static_cast<core::UiNumberField*>(
             addChild(std::make_unique<core::UiNumberField>(&obj_scale_value_[i], 0.05f, 200.0f)));
         scale_fields_[i] = field;
+        field->setBorderColor(core::toRgba(transformGizmoAxisColor(i)));
         field->setOnChange([this](float) {
             core::Actor* actor = ctx_.document.world_.findActor(ctx_.selection.selected_object_id_);
             if (!actor) return;
@@ -424,6 +431,12 @@ void ParamPanel::rebuildMaterialItems() {
         mat_item_labels_.push_back(material->name);
         mat_item_ids_.push_back(material->id);
     }
+    const std::string instance_tag = std::string(" [") + pick("实例", "Instance") + "]";
+    for (const core::MaterialAsset* material : ctx_.materials.materials_.instanceMaterials()) {
+        if (!material) continue;
+        mat_item_labels_.push_back(material->name + instance_tag);
+        mat_item_ids_.push_back(material->id);
+    }
     mat_item_ptrs_.clear();
     for (const std::string& label : mat_item_labels_) mat_item_ptrs_.push_back(label.c_str());
 }
@@ -576,7 +589,8 @@ void ParamPanel::drawComponentTree(core::Ui& ui, core::Actor* actor, int cx, int
                 float values[3] = {value.x, value.y, value.z};
                 bool changed = false;
                 for (int i = 0; i < 3; ++i) {
-                    if (ui.numberField(id_base + id_offset + i, field_x + i * (fw3 + 4), cy, fw3, &values[i], lo, hi)) {
+                    if (ui.numberField(id_base + id_offset + i, field_x + i * (fw3 + 4), cy, fw3, &values[i], lo, hi,
+                                       "", core::toRgba(transformGizmoAxisColor(i)))) {
                         changed = true;
                     }
                 }
@@ -599,20 +613,18 @@ void ParamPanel::drawComponentTree(core::Ui& ui, core::Actor* actor, int cx, int
                  default_comp != nullptr, -1000.0f, 1000.0f, nullptr,
                  [&](const core::Vec3& value) { comp->setLocalOffset(value); },
                  [&, default_offset]() { comp->setLocalOffset(default_offset); });
-        const core::Vec3 rot_rad = comp->localRotation();
-        const float kRadToDeg = 57.29577951308232f;
-        const float kDegToRad = 0.017453292519943295f;
-        const core::Vec3 default_rot_rad = default_comp ? default_comp->localRotation() : core::Vec3();
-        const core::Vec3 default_rot_deg(default_rot_rad.x * kRadToDeg, default_rot_rad.y * kRadToDeg,
-                                         default_rot_rad.z * kRadToDeg);
+        const core::Vec3d rot_deg = comp->localRotationDegrees();
+        const core::Vec3d default_rot_deg = default_comp ? default_comp->localRotationDegrees() : core::Vec3d();
         vec3_row(kCompRotation, kCompRevertRotation, pick("局部旋转", "Rotation"),
-                 core::Vec3(rot_rad.x * kRadToDeg, rot_rad.y * kRadToDeg, rot_rad.z * kRadToDeg), default_rot_deg,
-                 default_comp != nullptr, -360.0f, 360.0f,
-                 [kDegToRad](const core::Vec3& degrees) {
-                     return core::Vec3(degrees.x * kDegToRad, degrees.y * kDegToRad, degrees.z * kDegToRad);
+                 core::Vec3(static_cast<float>(rot_deg.x), static_cast<float>(rot_deg.y),
+                            static_cast<float>(rot_deg.z)),
+                 core::Vec3(static_cast<float>(default_rot_deg.x), static_cast<float>(default_rot_deg.y),
+                            static_cast<float>(default_rot_deg.z)),
+                 default_comp != nullptr, -360.0f, 360.0f, nullptr,
+                 [&](const core::Vec3& value) {
+                     comp->setLocalRotationDegrees(core::Vec3d(value.x, value.y, value.z));
                  },
-                 [&](const core::Vec3& value) { comp->setLocalRotation(value); },
-                 [&, default_rot_rad]() { comp->setLocalRotation(default_rot_rad); });
+                 [&, default_rot_deg]() { comp->setLocalRotationDegrees(default_rot_deg); });
         const core::Vec3 default_scale = default_comp ? default_comp->localScale() : core::Vec3(1.0f);
         vec3_row(kCompScale, kCompRevertScale, pick("局部缩放", "Scale"), comp->localScale(), default_scale,
                  default_comp != nullptr, 0.01f, 100.0f, nullptr,
@@ -631,6 +643,26 @@ void ParamPanel::drawComponentTree(core::Ui& ui, core::Actor* actor, int cx, int
             }
             if (visible(cy, 22)) {
                 ui.text(row_x, cy + 4, pick("网格体", "Mesh"), theme::palette().text_dim, 10, false, label_w - 4);
+                if (ui.button(id_base + kCompChooseMesh, field_x, cy, fields_w, 22,
+                              pick("选择 GLB...", "Choose GLB..."), false)) {
+                    ctx_.document.chooseMeshAsset(*mesh);
+                }
+            }
+            cy += 26;
+            if (!mesh->meshAssetId().empty()) {
+                if (visible(cy, 18)) {
+                    ui.text(row_x, cy + 1, pick("引用", "Asset"), theme::palette().text_dim, 10, false, label_w - 4);
+                    ui.text(field_x, cy + 1, mesh->meshAssetId().c_str(), theme::palette().accent, 10, false, fields_w);
+                }
+                cy += 22;
+                const std::string restore = std::string(pick("恢复图元：", "Restore: ")) + primitiveLabel(mesh_kind);
+                if (visible(cy, 22) && ui.button(id_base + kCompUsePrimitive, row_x, cy, row_w, 22,
+                                                restore.c_str(), false)) {
+                    ctx_.history.pushUndo(Str::UndoClassComponentParam);
+                    mesh->setMesh(mesh->mesh());
+                }
+            } else if (visible(cy, 22)) {
+                ui.text(row_x, cy + 4, pick("图元", "Primitive"), theme::palette().text_dim, 10, false, label_w - 4);
                 state.mesh_index =
                     std::clamp(state.mesh_index, 0, std::max(0, static_cast<int>(component_mesh_ptrs_.size()) - 1));
                 ui.dropdown(id_base + kCompMesh, field_x, cy, fields_w, 22, component_mesh_ptrs_.data(),
@@ -653,10 +685,29 @@ void ParamPanel::drawComponentTree(core::Ui& ui, core::Actor* actor, int cx, int
             }
             cy += 26;
 
-            const core::MaterialSlot slot = core::effectiveMaterialSlot(mesh->material, mesh->surface);
-            if (state.material_synced_id != slot.material_id) {
+            const int slot_count = std::max(1, mesh->materialSlotCount());
+            state.material_slot = std::clamp(state.material_slot, 0, slot_count - 1);
+            if (slot_count > 1) {
+                if (visible(cy, 22)) {
+                    ui.text(row_x, cy + 4, pick("材质槽", "Slot"), theme::palette().text_dim, 10, false, label_w - 4);
+                    if (ui.button(id_base + kCompPrevSlot, field_x, cy, 20, 22, "<", false)) {
+                        state.material_slot = (state.material_slot + slot_count - 1) % slot_count;
+                    }
+                    if (ui.button(id_base + kCompNextSlot, field_x + fields_w - 20, cy, 20, 22, ">", false)) {
+                        state.material_slot = (state.material_slot + 1) % slot_count;
+                    }
+                    const std::string label = std::to_string(state.material_slot + 1) + " / " + std::to_string(slot_count);
+                    ui.text(field_x + 24, cy + 4, label.c_str(), theme::palette().text_dim, 10, false, fields_w - 44);
+                }
+                cy += 26;
+            }
+            core::MaterialSlot* material = mesh->materialSlot(state.material_slot);
+            if (!material) material = &mesh->material;
+            const core::MaterialSlot slot = core::effectiveMaterialSlot(*material, mesh->surface);
+            if (state.material_synced_id != slot.material_id || state.material_revision != mat_list_revision_) {
+                state.material_revision = mat_list_revision_;
                 state.material_synced_id = slot.material_id;
-                state.material_index = 0;
+                state.material_index = -1;
                 for (int i = 0; i < static_cast<int>(mat_item_ids_.size()); ++i) {
                     if (mat_item_ids_[static_cast<size_t>(i)] == slot.material_id) {
                         state.material_index = i;
@@ -667,8 +718,6 @@ void ParamPanel::drawComponentTree(core::Ui& ui, core::Actor* actor, int cx, int
             if (visible(cy, 22)) {
                 ui.text(row_x, cy + 4, pick("材质", "Material"), theme::palette().text_dim, 10, false, label_w - 4);
                 if (!mat_item_ptrs_.empty()) {
-                    state.material_index = std::clamp(state.material_index, 0,
-                                                      static_cast<int>(mat_item_ptrs_.size()) - 1);
                     ui.dropdown(id_base + kCompMaterial, field_x, cy, fields_w, 22, mat_item_ptrs_.data(),
                                 static_cast<int>(mat_item_ptrs_.size()), &state.material_index);
                     if (state.material_index >= 0 &&
@@ -676,31 +725,23 @@ void ParamPanel::drawComponentTree(core::Ui& ui, core::Actor* actor, int cx, int
                         const std::string& chosen = mat_item_ids_[static_cast<size_t>(state.material_index)];
                         if (chosen != slot.material_id) {
                             ctx_.history.pushUndo(Str::UndoClassComponentParam);
-                            mesh->material.material_id = chosen;
-                            mesh->material.clearOverrides();
+                            material->material_id = chosen;
+                            material->clearOverrides();
                             ctx_.materials.materials_.touch();
                             state.material_synced_id = chosen;
                         }
                     }
                 }
-                bool material_differs = false;
-                core::MaterialSlot default_slot;
-                if (default_mesh) {
-                    default_slot = core::effectiveMaterialSlot(default_mesh->material, default_mesh->surface);
-                    material_differs = slot.material_id != default_slot.material_id;
+                const auto* default_slot = default_mesh ? default_mesh->materialSlot(state.material_slot) : nullptr;
+                if (default_slot) {
+                    const auto initial = core::effectiveMaterialSlot(*default_slot, default_mesh->surface);
+                    drawRevertArrow(id_base + kCompRevertMaterial, cy + 2, slot.material_id != initial.material_id,
+                                    [&]() {
+                                        *material = *default_slot;
+                                        if (state.material_slot == 0) mesh->surface = default_mesh->surface;
+                                        ctx_.materials.materials_.touch();
+                                    });
                 }
-                ComponentUiState* state_ptr = &state;
-                const core::MaterialSlot default_material = default_mesh ? default_mesh->material : core::MaterialSlot();
-                const core::Surface default_surface = default_mesh ? default_mesh->surface : core::Surface();
-                drawRevertArrow(id_base + kCompRevertMaterial, cy + 2, material_differs,
-                                [&, mesh, state_ptr, default_material, default_surface]() {
-                                    mesh->material = default_material;
-                                    mesh->surface = default_surface;
-                                    ctx_.materials.materials_.touch();
-                                    // 用不可能存在的同步标记强制下一帧重新匹配下拉框选项。
-                                    state_ptr->material_synced_id = "\x01";
-                                    state_ptr->material_index = -1;
-                                });
             }
             cy += 26;
         } else if (auto* collider = dynamic_cast<core::ColliderComponent*>(comp)) {
@@ -946,10 +987,10 @@ void ParamPanel::drawSelf(core::Ui& ui) {
     header_rotation_->setText(tr(Str::HeaderRotation));
     cy += 16;
     {
-        const core::Vec3 rotation = core::axisRotationFromInternal(axis_mode, obj->rotation());
-        rot_deg_[0] = rotation.x * core::kRadToDeg;
-        rot_deg_[1] = rotation.y * core::kRadToDeg;
-        rot_deg_[2] = rotation.z * core::kRadToDeg;
+        const core::Vec3d rotation = core::axisRotationFromInternalDegrees(axis_mode, obj->rotationDegrees());
+        rot_deg_[0] = static_cast<float>(rotation.x);
+        rot_deg_[1] = static_cast<float>(rotation.y);
+        rot_deg_[2] = static_cast<float>(rotation.z);
         for (int i = 0; i < 3; ++i) {
             rot_fields_[i]->visible = true;
             rot_fields_[i]->setBounds(cx + i * (fw + 6), cy, fw, 18);

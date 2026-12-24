@@ -48,6 +48,7 @@ public:
 
     void bindContext(EditorContext& ctx) { ctx_ = &ctx; }
     void pushUndo(Str label);
+    bool setMeshAsset(core::StaticMeshComponent& mesh, const std::string& relative_path, std::string* error);
     void pushClassEditorUndo(Str label);
     void pushUndoWithSun(Str label, const core::DirectionalLight& sun);
     void pushUndoWithSky(Str label, const core::SkyEffect& sky);

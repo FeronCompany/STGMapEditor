@@ -418,8 +418,7 @@ bool InteractionController::handlePickOrPlaceClick(int canvas_x, int canvas_y, i
         ctx_->status.setStatus(trf(Str::StatusObjectSelected, picked));
         return true;
     }
-    if (hover_valid_ && ctx_->placement.place_enabled_) {
-        ctx_->placement.placeAtHover(0, true);
+    if (hover_valid_ && ctx_->placement.place_enabled_ && ctx_->placement.placeAtHover(0, true)) {
         return true;
     }
     clearSelectionOnEmptyClick();

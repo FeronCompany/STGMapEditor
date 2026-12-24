@@ -357,6 +357,11 @@ public:
     }
     void setOnChange(std::function<void(float)> callback) { on_change_ = std::move(callback); }
     void setValue(float* value) { value_ = value; }
+    // 设置边框颜色；alpha 为 0 时恢复默认边框色。
+    void setBorderColor(Rgba border) {
+        border_color_ = border;
+        has_border_color_ = border.a != 0;
+    }
 
 protected:
     void drawSelf(Ui& ui) override;
@@ -368,6 +373,8 @@ private:
     float hi_ = 1.0f;
     std::string suffix_;
     std::function<void(float)> on_change_;
+    Rgba border_color_{0, 0, 0, 0};
+    bool has_border_color_ = false;
 };
 
 class CEC_CORE_API UiTextField : public UiControl {
@@ -539,7 +546,10 @@ public:
         checked_ = checked;
         count_ = count;
     }
+    // 设置一级子菜单数组（长度与 items 相同，元素可空），由使用方持有且地址稳定。
+    void setSubmenus(const MenuSubmenu* submenus) { submenus_ = submenus; }
     void setOnSelect(std::function<void(int)> callback) { on_select_ = std::move(callback); }
+    void setOnSubSelect(std::function<void(int, int)> callback) { on_sub_select_ = std::move(callback); }
 
 protected:
     void drawSelf(Ui& ui) override;
@@ -550,7 +560,9 @@ private:
     const char* const* items_ = nullptr;
     const bool* checked_ = nullptr;
     int count_ = 0;
+    const MenuSubmenu* submenus_ = nullptr;
     std::function<void(int)> on_select_;
+    std::function<void(int, int)> on_sub_select_;
 };
 
 // 通用绘制控件：把自定义立即模式绘制包装成节点，用于图标 / 色块等叠加绘制。

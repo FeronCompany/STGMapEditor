@@ -3,9 +3,10 @@
 namespace cec {
 namespace editor {
 
-const core::Vec3 kObjectPresets[6] = {core::Vec3(0.82f, 0.80f, 0.78f), core::Vec3(0.86f, 0.45f, 0.34f),
+const core::Vec3 kObjectPresets[7] = {core::Vec3(0.82f, 0.80f, 0.78f), core::Vec3(0.86f, 0.45f, 0.34f),
                                       core::Vec3(0.42f, 0.62f, 0.86f), core::Vec3(0.48f, 0.74f, 0.46f),
-                                      core::Vec3(0.92f, 0.78f, 0.36f), core::Vec3(0.66f, 0.52f, 0.82f)};
+                                      core::Vec3(0.92f, 0.78f, 0.36f), core::Vec3(0.66f, 0.52f, 0.82f),
+                                      core::Vec3(0.58f, 0.66f, 0.60f)};
 const core::Vec3 kSunPresets[4] = {core::Vec3(1.0f, 0.95f, 0.86f), core::Vec3(1.0f, 1.0f, 1.0f),
                                    core::Vec3(1.0f, 0.62f, 0.34f), core::Vec3(0.62f, 0.72f, 1.0f)};
 const core::Vec3 kLightPresets[4] = {core::Vec3(1.0f, 0.74f, 0.42f), core::Vec3(0.48f, 0.72f, 1.0f),
@@ -64,6 +65,13 @@ void drawPrimitiveIcon(Ui& ui, int kind, int x, int y, Rgba color) {
         case core::PrimitiveKind::Torus:
             ui.circle(x + 8, y + 8, 6, color, 24);
             ui.circle(x + 8, y + 8, 2, color, 12);
+            break;
+        case core::PrimitiveKind::Plane:
+            ui.line(x + 1, y + 10, x + 7, y + 5, color);
+            ui.line(x + 7, y + 5, x + 15, y + 8, color);
+            ui.line(x + 15, y + 8, x + 9, y + 13, color);
+            ui.line(x + 9, y + 13, x + 1, y + 10, color);
+            ui.line(x + 4, y + 8, x + 12, y + 10, color);
             break;
         default:
             break;

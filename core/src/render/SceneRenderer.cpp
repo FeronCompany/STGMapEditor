@@ -1,7 +1,8 @@
 #include "render/SceneRenderer.h"
 
 #include <algorithm>
-#include <array>
+#include <map>
+#include <tuple>
 #include <chrono>
 #include <cmath>
 
@@ -15,52 +16,73 @@ namespace core {
 namespace detail_scene_renderer {
 
 struct RenderScene {
-    std::array<std::vector<MeshInstance>, static_cast<size_t>(PrimitiveKind::Count)> batches;
+    struct Batch {
+        const Mesh* mesh = nullptr;
+        std::shared_ptr<const MeshAsset> resource;
+        std::vector<MeshInstance> instances;
+    };
+    using BatchKey = std::tuple<const Mesh*, unsigned, unsigned, int, MeshShadowMode, std::string>;
+    std::vector<Batch> batches;
 
     void collect(const World& world, const RenderSettings& settings, SceneRenderResult& result) {
+        std::map<BatchKey, size_t> lookup;
         for (const auto& actor : world.actors()) {
             if (!actor) continue;
-            // 一个 Actor 可挂多个网格体组件（脚本类/类编辑器添加的组件），全部按其层级局部变换绘制。
-            for (const std::shared_ptr<Component>& component_ptr : actor->components()) {
-                const auto* component = component_ptr ? dynamic_cast<const StaticMeshComponent*>(component_ptr.get())
-                                                      : nullptr;
+            for (const auto& ptr : actor->components()) {
+                const auto* component = dynamic_cast<const StaticMeshComponent*>(ptr.get());
                 if (!component) continue;
-                const size_t kind = static_cast<size_t>(component->mesh());
-                if (kind >= batches.size()) continue;
-                MeshInstance& instance = batches[kind].emplace_back();
+                const auto asset = component->meshAsset();
+                const Mesh& mesh = world.resolveMesh(*component);
+                if (mesh.empty()) continue;
+                MeshInstance instance;
                 instance.position = actor->position();
                 instance.rotation = actor->rotation();
                 instance.scale = actor->scale();
                 instance.model_matrix = component->worldTransformMatrix(*actor);
                 instance.use_model_matrix = true;
-                // 主视口通过材质槽渲染材质；actor.color 仅作为兼容参数供 actor_color 节点使用。
                 instance.albedo = decodeColor(actor->color());
                 instance.actor_id = actor->id();
+                instance.instance_id = component->instanceId();
+                instance.mesh_version = asset ? asset->version : 0;
+                instance.resource = asset.get();
+                instance.topology = world.resolveTopology(*component);
+                instance.shadow_mode = settings.mesh_shadows;
+                instance.cast_shadow = asset || component->meshAssetId().empty();
                 instance.surface = component->surface;
-                instance.material = effectiveMaterialSlot(component->material, component->surface);
-                if (settings.style_instance) settings.style_instance(*actor, instance);
+                const size_t count = asset ? asset->parts.size() : 1;
+                for (size_t i = 0; i < count; ++i) {
+                    const SubMesh part = asset ? asset->parts[i] : SubMesh{};
+                    MeshInstance item = instance;
+                    item.part_id = static_cast<unsigned>(i);
+                    item.first_index = part.first_index;
+                    item.index_count = part.index_count;
+                    const auto* slot = component->materialSlot(static_cast<int>(part.material_slot));
+                    if (!slot && asset) slot = &asset->materials[part.material_slot];
+                    item.material = effectiveMaterialSlot(*slot, item.surface);
+                    if (settings.style_instance) settings.style_instance(*actor, item);
+                    if (item.material.material_id == "builtin:mesh_pbr") {
+                        if (const auto* base = item.material.findParam("base_color")) item.albedo = base->value.xyz();
+                        const auto* sides = item.material.findParam("two_sided");
+                        if (sides && sides->value.x < 0.5f) {
+                            Mat4 normal;
+                            item.front_winding = static_cast<int>(Mesh::normalMatrix(item.model_matrix, normal));
+                        }
+                    }
+                    BatchKey key{&mesh, part.first_index, part.index_count, item.front_winding, item.shadow_mode,
+                                 materialSlotKey(item.material)};
+                    const auto found = lookup.emplace(std::move(key), batches.size());
+                    if (found.second) batches.push_back({&mesh, asset, {}});
+                    batches[found.first->second].instances.push_back(std::move(item));
+                }
                 ++result.instances;
             }
         }
     }
 
-    void drawBatches(const World& world, Rasterizer& rasterizer, bool shadow) const {
-        for (size_t kind = 0; kind < batches.size(); ++kind) {
-            const auto& batch = batches[kind];
-            if (batch.empty()) continue;
-            const Mesh& mesh = world.primitive(static_cast<PrimitiveKind>(kind));
-            auto submit = [&](const std::vector<MeshInstance>& instances) {
-                if (shadow) rasterizer.drawShadowInstancedMesh(mesh, instances);
-                else rasterizer.drawInstancedMesh(mesh, instances);
-            };
-            for (size_t first = 0; first < batch.size();) {
-                const std::string key = materialSlotKey(batch[first].material);
-                size_t end = first + 1;
-                while (end < batch.size() && materialSlotKey(batch[end].material) == key) ++end;
-                if (first == 0 && end == batch.size()) submit(batch);
-                else submit(std::vector<MeshInstance>(batch.begin() + first, batch.begin() + end));
-                first = end;
-            }
+    void drawBatches(Rasterizer& rasterizer, bool shadow) const {
+        for (const auto& batch : batches) {
+            if (shadow) rasterizer.drawShadowInstancedMesh(*batch.mesh, batch.instances);
+            else rasterizer.drawInstancedMesh(*batch.mesh, batch.instances);
         }
     }
 };
@@ -152,14 +174,12 @@ SceneRenderResult SceneRenderer::render(World& world, const RenderView& view, co
     scene.collect(world, settings, result);
     auto& shadows = rasterizer.shadowManager();
     shadows.begin(world, camera, env, settings.force_shadow_redraw);
-    for (size_t kind = 0; kind < scene.batches.size(); ++kind) {
-        if (!scene.batches[kind].empty()) shadows.track(world.primitive(static_cast<PrimitiveKind>(kind)), scene.batches[kind]);
-    }
+    for (const auto& batch : scene.batches) shadows.track(*batch.mesh, batch.instances);
     shadows.finishCasters();
     auto drawCasters = [&]() {
         if (shadows.reused()) return;
         rasterizer.drawShadowMesh(world.terrain().renderMesh(), world.terrainMaterial());
-        scene.drawBatches(world, rasterizer, true);
+        scene.drawBatches(rasterizer, true);
         rasterizer.endShadow();
     };
     rasterizer.beginProfile(settings.profile);
@@ -223,7 +243,7 @@ SceneRenderResult SceneRenderer::render(World& world, const RenderView& view, co
     if (terrain.slot.material_id.empty()) terrain.slot.material_id = "builtin:terrain";
     rasterizer.drawMesh(world.terrain().renderMesh(), terrain);
     if (settings.draw_terrain_overlay) settings.draw_terrain_overlay();
-    scene.drawBatches(world, rasterizer, false);
+    scene.drawBatches(rasterizer, false);
     if (settings.regions) {
         Material border;
         border.use_vertex_color = true;

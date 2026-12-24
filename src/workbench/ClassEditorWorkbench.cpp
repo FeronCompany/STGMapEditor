@@ -21,6 +21,7 @@
 #include "editor/ProjectModule.h"
 #include "editor/ViewportGrid.h"
 #include "editor/PdClassStore.h"
+#include "editor/TransformGizmo.h"
 #include "i18n/I18n.h"
 #include "math/AxisMode.h"
 #include "panels/EditorSectionShared.h"
@@ -79,7 +80,7 @@ constexpr int kIdCompOffset = 2050000;
 constexpr int kIdCompRotation = 2050003;
 constexpr int kIdCompScale = 2050006;
 
-constexpr int kMeshes = 6;
+constexpr int kMeshes = 7;
 constexpr int kContextMenuItems = 2;
 constexpr int kContextMenuWidth = 200;
 constexpr int kContextMenuItemHeight = 26;
@@ -135,11 +136,12 @@ bool searchEntryMatches(const SearchCatalogEntry& entry, const std::string& quer
 const char* searchEntryLabel(const SearchCatalogEntry& entry) { return tr(entry.label); }
 
 const core::Mesh& sharedPreviewMesh(int kind) {
-    static const core::Mesh meshes[6] = {
+    static const core::Mesh meshes[7] = {
         core::MeshBuilder::cube(),      core::MeshBuilder::sphere(28, 18), core::MeshBuilder::cylinder(64),
         core::MeshBuilder::cone(64),    core::MeshBuilder::pyramid(),      core::MeshBuilder::torus(32, 14),
+        core::MeshBuilder::plane(),
     };
-    return meshes[std::clamp(kind, 0, 5)];
+    return meshes[std::clamp(kind, 0, 6)];
 }
 
 void collectSubtreeRows(core::Component* component, int depth, std::vector<core::Component*>* out_components,
@@ -897,14 +899,14 @@ core::Aabb ClassEditorWorkbench::computeTemplateBounds() const {
 core::Mat4 ClassEditorWorkbench::actorMatrix() const {
     if (!template_actor_) return core::Mat4();
     return core::Mat4::translation(template_actor_->position()) *
-           core::Mat4::rotationEuler(template_actor_->rotation()) *
+           core::Mat4::rotationEulerDegrees(template_actor_->rotationDegrees()) *
            core::Mat4::scaling(template_actor_->scale());
 }
 
 core::Mat4 ClassEditorWorkbench::componentLocalMatrix(const core::Component* component) const {
     if (!component) return core::Mat4();
     return core::Mat4::translation(component->localOffset()) *
-           core::Mat4::rotationEuler(component->localRotation()) *
+           core::Mat4::rotationEulerDegrees(component->localRotationDegrees()) *
            core::Mat4::scaling(component->localScale());
 }
 
@@ -981,7 +983,7 @@ core::Component* ClassEditorWorkbench::pickComponentAtViewport(int mouse_x, int 
             const core::ColliderShape& shape = collider->ensureShape(template_actor_->scale());
             const core::Aabb local = shape.local_bounds;
             const core::Vec3 position = template_actor_->position();
-            const core::Mat4 rot = core::Mat4::rotationEuler(template_actor_->rotation());
+            const core::Mat4 rot = core::Mat4::rotationEulerDegrees(template_actor_->rotationDegrees());
             core::Aabb box;
             box.min = core::Vec3(1.0e30f);
             box.max = core::Vec3(-1.0e30f);
@@ -1756,7 +1758,8 @@ void ClassEditorWorkbench::drawBasicParams(core::Ui& ui, const WorkbenchRect& r)
             basic_scale_[2] = user_scale.z;
             bool changed = false;
             for (int i = 0; i < 3; ++i) {
-                if (ui.numberField(kIdBasicScale + i, cx + i * (fw + 6), cy, fw, &basic_scale_[i], 0.05f, 200.0f)) {
+                if (ui.numberField(kIdBasicScale + i, cx + i * (fw + 6), cy, fw, &basic_scale_[i], 0.05f, 200.0f, "",
+                                   core::toRgba(transformGizmoAxisColor(i)))) {
                     changed = true;
                 }
             }
@@ -1936,6 +1939,12 @@ void ClassEditorWorkbench::refreshMaterialItems(const std::string& current_id) {
             material_items_storage_.push_back(material->name);
             material_items_ids_.push_back(material->id);
         }
+        const std::string instance_tag = std::string(" [") + pick("实例", "Instance") + "]";
+        for (const core::MaterialAsset* material : ctx_.materials.materials_.instanceMaterials()) {
+            if (!material) continue;
+            material_items_storage_.push_back(material->name + instance_tag);
+            material_items_ids_.push_back(material->id);
+        }
         material_items_ptrs_.clear();
         for (const std::string& label : material_items_storage_) material_items_ptrs_.push_back(label.c_str());
     }
@@ -1989,7 +1998,10 @@ void ClassEditorWorkbench::drawComponentParams(core::Ui& ui, const WorkbenchRect
             float fields[3] = {value.x, value.y, value.z};
             bool changed = false;
             for (int i = 0; i < 3; ++i) {
-                if (ui.numberField(id_base + i, cx + i * (fw3 + 6), cy, fw3, &fields[i], lo, hi)) changed = true;
+                if (ui.numberField(id_base + i, cx + i * (fw3 + 6), cy, fw3, &fields[i], lo, hi, "",
+                                   core::toRgba(transformGizmoAxisColor(i)))) {
+                    changed = true;
+                }
             }
             if (changed) apply(core::Vec3(fields[0], fields[1], fields[2]));
         }
@@ -2014,16 +2026,19 @@ void ClassEditorWorkbench::drawComponentParams(core::Ui& ui, const WorkbenchRect
                       });
     }
     {
-        const core::Vec3 rotation = selected_component_->localRotation();
-        const float kRadToDeg = 57.29577951308232f;
-        core::Vec3 degrees(rotation.x * kRadToDeg, rotation.y * kRadToDeg, rotation.z * kRadToDeg);
+        const core::Vec3d rotation = selected_component_->localRotationDegrees();
+        const core::Vec3 degrees(static_cast<float>(rotation.x), static_cast<float>(rotation.y),
+                                 static_cast<float>(rotation.z));
         transform_row(kIdCompRotation, Str::ClassEditorLocalRotation, degrees, -360.0f, 360.0f,
                       [&](const core::Vec3& value) {
-                          const float kDegToRad = 0.017453292519943295f;
-                          const core::Vec3 target(value.x * kDegToRad, value.y * kDegToRad, value.z * kDegToRad);
-                          if (core::length(target - selected_component_->localRotation()) <= 1e-6f) return;
+                          const core::Vec3d current = selected_component_->localRotationDegrees();
+                          if (std::fabs(value.x - current.x) <= 1e-6 &&
+                              std::fabs(value.y - current.y) <= 1e-6 &&
+                              std::fabs(value.z - current.z) <= 1e-6) {
+                              return;
+                          }
                           pushUndo(Str::UndoClassTransform);
-                          selected_component_->setLocalRotation(target);
+                          selected_component_->setLocalRotationDegrees(core::Vec3d(value.x, value.y, value.z));
                       });
     }
     transform_row(kIdCompScale, Str::ClassEditorLocalScale, selected_component_->localScale(), 0.01f, 100.0f,
@@ -2261,7 +2276,7 @@ void ClassEditorWorkbench::drawComponentWire(core::Component* component, const c
         const core::ColliderShape& shape = collider->ensureShape(template_actor_->scale());
         const core::Aabb local = shape.local_bounds;
         const core::Vec3 position = template_actor_->position();
-        const core::Mat4 rot = core::Mat4::rotationEuler(template_actor_->rotation());
+        const core::Mat4 rot = core::Mat4::rotationEulerDegrees(template_actor_->rotationDegrees());
         for (int i = 0; i < 8; ++i) {
             const core::Vec3 p(((i & 1) ? local.max.x : local.min.x), ((i & 2) ? local.max.y : local.min.y),
                                ((i & 4) ? local.max.z : local.min.z));

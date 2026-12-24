@@ -97,6 +97,8 @@ void Ui::beginFrame(unsigned char* pixels, int width, int height, InputState& in
         device_context_ = device_context;
     }
     input_state_ = &input;
+    clip_active_ = false;
+    clip_x_ = clip_y_ = clip_w_ = clip_h_ = 0;
     input.ime_active = false;
     input.ime_x = 0;
     input.ime_y = 0;
@@ -112,6 +114,7 @@ void Ui::beginFrame(unsigned char* pixels, int width, int height, InputState& in
     press_ = mouse_pressed_ && !popupContains(mouse_.x, mouse_.y);
     over_ui_ = false;
     cursor_hand_ = false;
+    cursor_shape_ = UiCursor::Arrow;
     blocked_.clear();
 
     HDC dc = static_cast<HDC>(device_context_);
@@ -149,6 +152,7 @@ void Ui::beginFrame(unsigned char* pixels, int width, int height, InputState& in
     key_return_ = input.key_pressed[VK_RETURN];
     key_escape_ = input.key_pressed[VK_ESCAPE];
     key_copy_ = input.ctrl && input.key_pressed['C'];
+    key_paste_ = input.ctrl && input.key_pressed['V'];
     key_select_all_ = input.ctrl && input.key_pressed['A'];
     pending_focus_id_ = 0;
 }
@@ -178,6 +182,7 @@ void Ui::suppressInputForBackground() {
     saved_key_return_ = key_return_;
     saved_key_escape_ = key_escape_;
     saved_key_copy_ = key_copy_;
+    saved_key_paste_ = key_paste_;
     saved_key_select_all_ = key_select_all_;
     mouse_.x = -100000;
     mouse_.y = -100000;
@@ -196,6 +201,7 @@ void Ui::suppressInputForBackground() {
     key_return_ = false;
     key_escape_ = false;
     key_copy_ = false;
+    key_paste_ = false;
     key_select_all_ = false;
 }
 
@@ -216,6 +222,7 @@ void Ui::restoreInputAfterBackground() {
     key_return_ = saved_key_return_;
     key_escape_ = saved_key_escape_;
     key_copy_ = saved_key_copy_;
+    key_paste_ = saved_key_paste_;
     key_select_all_ = saved_key_select_all_;
 }
 
@@ -227,6 +234,8 @@ void Ui::endFrame() {
         std::memcpy(edit_text_, pending_text_, sizeof(edit_text_));
         edit_len_ = pending_len_;
         edit_cursor_ = std::clamp(pending_cursor_, 0, edit_len_);
+        edit_selection_anchor_ = std::clamp(pending_anchor_, 0, edit_len_);
+        edit_dragging_ = pending_dragging_;
         pending_focus_id_ = 0;
     }
 }
@@ -248,8 +257,24 @@ bool Ui::isOverUi(int x, int y) const {
     return false;
 }
 
+void Ui::setClipRect(int x, int y, int w, int h) {
+    clip_active_ = w > 0 && h > 0;
+    clip_x_ = x;
+    clip_y_ = y;
+    clip_w_ = std::max(0, w);
+    clip_h_ = std::max(0, h);
+    if (gpu_) gpu_->setClipRect(x, y, w, h);
+}
+
+void Ui::clearClipRect() {
+    clip_active_ = false;
+    clip_x_ = clip_y_ = clip_w_ = clip_h_ = 0;
+    if (gpu_) gpu_->clearClipRect();
+}
+
 void Ui::blendPixel(int x, int y, Rgba color) {
     if (!pixels_ || x < 0 || y < 0 || x >= width_ || y >= height_) return;
+    if (clip_active_ && (x < clip_x_ || y < clip_y_ || x >= clip_x_ + clip_w_ || y >= clip_y_ + clip_h_)) return;
     unsigned char* px = pixels_ + (static_cast<size_t>(y) * width_ + x) * 4;
     const int alpha = color.a;
     px[0] = blendChannel(px[0], color.b, static_cast<unsigned char>(alpha));
@@ -269,6 +294,12 @@ void Ui::fill(int x, int y, int w, int h, Rgba color) {
     int y0 = std::max(0, y);
     int x1 = std::min(width_, x + w);
     int y1 = std::min(height_, y + h);
+    if (clip_active_) {
+        x0 = std::max(x0, clip_x_);
+        y0 = std::max(y0, clip_y_);
+        x1 = std::min(x1, clip_x_ + clip_w_);
+        y1 = std::min(y1, clip_y_ + clip_h_);
+    }
     if (x0 >= x1 || y0 >= y1) return;
 
     if (color.a >= 255) {
@@ -285,6 +316,55 @@ void Ui::fill(int x, int y, int w, int h, Rgba color) {
     } else {
         for (int py = y0; py < y1; ++py) {
             for (int px = x0; px < x1; ++px) blendPixel(px, py, color);
+        }
+    }
+}
+
+void Ui::drawImage(int image_id, int x, int y, int w, int h, const unsigned char* bgra, int src_w, int src_h,
+                   unsigned int version) {
+    if (!bgra || src_w <= 0 || src_h <= 0 || w <= 0 || h <= 0) return;
+    ImageCache& cache = images_[image_id];
+    if (cache.version != version || cache.width != src_w || cache.height != src_h || cache.pixels.empty()) {
+        cache.version = version;
+        cache.width = src_w;
+        cache.height = src_h;
+        cache.pixels.assign(bgra, bgra + static_cast<size_t>(src_w) * static_cast<size_t>(src_h) * 4u);
+        cache.uploaded = false;
+    }
+    if (gpu_) {
+        if (!cache.uploaded) {
+            cache.uploaded = gpu_->uploadImage(image_id, cache.width, cache.height, cache.pixels.data());
+        }
+        if (cache.uploaded) {
+            gpu_->drawImage(image_id, static_cast<float>(x), static_cast<float>(y), static_cast<float>(w),
+                            static_cast<float>(h));
+        }
+        return;
+    }
+    if (!pixels_) return;
+    for (int dy = 0; dy < h; ++dy) {
+        const int py = y + dy;
+        if (py < 0 || py >= height_) continue;
+        if (clip_active_ && (py < clip_y_ || py >= clip_y_ + clip_h_)) continue;
+        const int sy = (dy * cache.height) / h;
+        const unsigned char* src_row =
+            cache.pixels.data() + static_cast<size_t>(sy) * static_cast<size_t>(cache.width) * 4u;
+        for (int dx = 0; dx < w; ++dx) {
+            const int px = x + dx;
+            if (px < 0 || px >= width_) continue;
+            if (clip_active_ && (px < clip_x_ || px >= clip_x_ + clip_w_)) continue;
+            const int sx = (dx * cache.width) / w;
+            const unsigned char* sp = src_row + static_cast<size_t>(sx) * 4u;
+            if (sp[3] == 0) continue;
+            if (sp[3] == 255) {
+                unsigned char* dst = pixels_ + (static_cast<size_t>(py) * width_ + px) * 4;
+                dst[0] = sp[0];
+                dst[1] = sp[1];
+                dst[2] = sp[2];
+                dst[3] = 255;
+            } else {
+                blendPixel(px, py, rgba(sp[2], sp[1], sp[0], sp[3]));
+            }
         }
     }
 }
@@ -436,8 +516,14 @@ void Ui::text(int x, int y, const char* utf8, Rgba color, int size, bool bold, i
         wide = truncated;
     }
 
+    int saved_dc = 0;
+    if (clip_active_) {
+        saved_dc = SaveDC(dc);
+        IntersectClipRect(dc, clip_x_, clip_y_, clip_x_ + clip_w_, clip_y_ + clip_h_);
+    }
     SetTextColor(dc, RGB(color.r, color.g, color.b));
     TextOutW(dc, x, y, wide.c_str(), static_cast<int>(wide.size()));
+    if (saved_dc) RestoreDC(dc, saved_dc);
 }
 
 void Ui::header(int x, int y, int w, const char* utf8) {

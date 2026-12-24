@@ -19,6 +19,7 @@ struct EditorViewState {
     bool show_object_outlines_ = false;
     int render_mode_ = 0;
     int effect_view_ = 0;
+    core::MeshShadowMode mesh_shadows_ = core::MeshShadowMode::Compatible;
     bool show_render_stats_ = false;
     core::SceneRenderResult render_result_;
     float render_ms_ = 0.0f;
