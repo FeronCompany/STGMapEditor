@@ -58,10 +58,18 @@ void EditorInputRouter::handleInput() {
     const bool over_ui = ctx_->ui.isOverUi(m.x, m.y);
     const bool over_canvas = ctx_->layout.canvas_.contains(m.x, m.y) && !over_popup && !over_ui &&
                              !ctx_->dock.left_panel_resize_hover_ && !over_speed_slider && !over_viewport_menu;
-    // 右键结束材质遮罩绘制（只在地形工具下生效）。
+    // 右键结束材质遮罩绘制 / 移除绘制（只在地形工具下生效）。
     if (m.right_pressed && ctx_->tool.tool_ == ToolMode::Terrain && ctx_->tool.terrain_material_paint_) {
         ctx_->tool.terrain_material_paint_ = false;
+        ctx_->tool.terrain_material_erase_ = false;
         ctx_->tool.stroke_active_ = false;
+    }
+    // 材质涂抹的「起笔」判定：按下帧落在画布上才允许这一笔涂抹（从 UI 面板按下拖进画布不绘制），
+    // 松开即复位。放在每帧必经的输入处理里，保证 UI 上按下/松开也不会残留可涂抹状态。
+    if (m.left_pressed) {
+        ctx_->tool.terrain_material_stroke_armed_ = over_canvas;
+    } else if (!m.left) {
+        ctx_->tool.terrain_material_stroke_armed_ = false;
     }
     const float dt = core::clampf(ctx_->input.delta_time, 0.001f, 0.05f);
     const bool typing = ctx_->ui.isEditingText();

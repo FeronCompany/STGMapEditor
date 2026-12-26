@@ -264,7 +264,10 @@ void CanvasOverlayPanel::drawSelf(core::Ui& ui) {
     Str hint_id = Str::HintTerrain;
     switch (ctx_.tool.tool_) {
         case ToolMode::Terrain:
-            hint_id = ctx_.tool.terrain_material_paint_ ? Str::HintTerrainMaterialPaint : Str::HintTerrain;
+            hint_id = ctx_.tool.terrain_material_paint_
+                          ? (ctx_.tool.terrain_material_erase_ ? Str::HintTerrainMaterialEraseBrush
+                                                               : Str::HintTerrainMaterialPaint)
+                          : Str::HintTerrain;
             break;
         case ToolMode::Region: hint_id = Str::HintRegion; break;
         case ToolMode::Object:

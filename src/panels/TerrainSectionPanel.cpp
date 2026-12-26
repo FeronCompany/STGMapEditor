@@ -30,9 +30,10 @@ TerrainSectionPanel::TerrainSectionPanel(EditorContext& ctx) : ctx_(ctx) {
             static_cast<core::UiButton*>(addChild(std::make_unique<core::UiButton>("")));
         sculpt_buttons_[i] = button;
         button->setOnClick([this, i]() {
-            // 选择雕刻模式即退出材质涂抹，回到雕刻工具。
+            // 选择雕刻模式即退出材质涂抹（含移除绘制），回到雕刻工具。
             ctx_.tool.sculpt_mode_ = static_cast<core::SculptMode>(i);
             ctx_.tool.terrain_material_paint_ = false;
+            ctx_.tool.terrain_material_erase_ = false;
         });
     }
 
@@ -111,6 +112,7 @@ TerrainSectionPanel::TerrainSectionPanel(EditorContext& ctx) : ctx_(ctx) {
         layers.setSlotUvJitter(added, 0.5f);
         ctx_.tool.terrain_material_slot_ = added;
         ctx_.tool.terrain_material_paint_ = true;
+        ctx_.tool.terrain_material_erase_ = false;
         ctx_.status.setStatus(trf(Str::StatusTerrainMaterialSlotAdded, materialDisplayName(layers.slots()[static_cast<size_t>(added)].material_id).c_str()));
     });
     mat_remove_ = static_cast<core::UiButton*>(addChild(std::make_unique<core::UiButton>("")));
@@ -126,8 +128,22 @@ TerrainSectionPanel::TerrainSectionPanel(EditorContext& ctx) : ctx_(ctx) {
         ctx_.history.pushUndo(Str::UndoTerrainMaterialSlot);
         if (!layers.removeSlot(slot)) return;
         ctx_.tool.terrain_material_slot_ = std::min(slot - 1, layers.slotCount() - 1);
-        if (layers.slotCount() <= 1) ctx_.tool.terrain_material_paint_ = false;
+        if (layers.slotCount() <= 1) {
+            ctx_.tool.terrain_material_paint_ = false;
+            ctx_.tool.terrain_material_erase_ = false;
+        }
         ctx_.status.setStatus(tr(Str::StatusTerrainMaterialSlotRemoved));
+    });
+    // 移除绘制（擦除笔刷）：选中后左键涂抹把遮罩还原为底色（默认地形材质）；再点一次或右键结束。
+    mat_erase_brush_ = static_cast<core::UiButton*>(addChild(std::make_unique<core::UiButton>("")));
+    mat_erase_brush_->setOnClick([this]() {
+        const int slot_total = ctx_.document.world_.terrainMaterials().slotCount();
+        if (slot_total <= 1) {
+            ctx_.status.setStatus(tr(Str::TerrainMaterialNeedMore));
+            return;
+        }
+        ctx_.tool.terrain_material_erase_ = !ctx_.tool.terrain_material_erase_;
+        ctx_.tool.terrain_material_paint_ = ctx_.tool.terrain_material_erase_;
     });
     mat_name_label_ = static_cast<core::UiLabel*>(addChild(std::make_unique<core::UiLabel>("", 11)));
     mat_name_field_ = static_cast<core::UiTextField*>(addChild(std::make_unique<core::UiTextField>(&mat_name_edit_)));
@@ -153,6 +169,7 @@ TerrainSectionPanel::TerrainSectionPanel(EditorContext& ctx) : ctx_(ctx) {
             ctx_.tool.terrain_material_slot_ = i;
             // 左键选中材质槽即进入涂抹模式（右键结束）；选中底色槽时涂抹为擦除。
             ctx_.tool.terrain_material_paint_ = true;
+            ctx_.tool.terrain_material_erase_ = false;
         });
         row->visible = false;
     }
@@ -279,13 +296,21 @@ void TerrainSectionPanel::drawSelf(core::Ui& ui) {
     int cw = ctx_.layout.left_panel_.w - 28;
     int cy = ctx_.dock.docker_content_y_;
 
-    // 材质槽不默认选中：未选中（-1）或越界时保持 -1，不擅自回退到底色槽 0；未选中时退出涂抹模式。
+    // 材质槽不默认选中：未选中（-1）或越界时保持 -1，不擅自回退到底色槽 0；
+    // 仅剩底色槽时退出涂抹（含移除绘制）；未选中槽但开着移除绘制时仍可涂抹擦除。
     {
         const int slot_total = ctx_.document.world_.terrainMaterials().slotCount();
         if (ctx_.tool.terrain_material_slot_ < 0 || ctx_.tool.terrain_material_slot_ >= slot_total) {
             ctx_.tool.terrain_material_slot_ = -1;
         }
-        if (slot_total <= 1 || ctx_.tool.terrain_material_slot_ < 0) ctx_.tool.terrain_material_paint_ = false;
+        if (slot_total <= 1) {
+            ctx_.tool.terrain_material_erase_ = false;
+            ctx_.tool.terrain_material_paint_ = false;
+        } else if (ctx_.tool.terrain_material_erase_) {
+            ctx_.tool.terrain_material_paint_ = true;
+        } else if (ctx_.tool.terrain_material_slot_ < 0) {
+            ctx_.tool.terrain_material_paint_ = false;
+        }
     }
 
     header_->setBounds(cx, cy, cw, 0);
@@ -385,6 +410,13 @@ void TerrainSectionPanel::drawSelf(core::Ui& ui) {
     }
     for (int i = row_count; i < kMaxSlotRows; ++i) mat_slot_rows_[i]->visible = false;
 
+    // 移除绘制（擦除笔刷）开关：选中后左键涂抹把遮罩移除并显示默认材质；仅剩底色槽时置灰。
+    mat_erase_brush_->setBounds(cx, cy, cw, 24);
+    mat_erase_brush_->setLabel(tr(Str::TerrainMaterialEraseBrush));
+    mat_erase_brush_->setActive(ctx_.tool.terrain_material_erase_);
+    mat_erase_brush_->setEnabled(slot_count > 1);
+    cy += 30;
+
     // 当前选中槽的重命名：仅在选中槽或外部名称变化时回填输入框，不打断正在输入的文本。
     {
         const int slot = selectedMaterialSlot();
@@ -418,7 +450,8 @@ void TerrainSectionPanel::drawSelf(core::Ui& ui) {
 
     mat_hint_->setBounds(cx, cy, cw, 0);
     if (painting) {
-        mat_hint_->setText(tr(Str::HintTerrainMaterialPaint));
+        mat_hint_->setText(tr(ctx_.tool.terrain_material_erase_ ? Str::HintTerrainMaterialEraseBrush
+                                                                 : Str::HintTerrainMaterialPaint));
         mat_hint_->setColorOverride(true, theme::palette().accent);
     } else if (slot_count <= 1) {
         mat_hint_->setText(tr(Str::TerrainMaterialNeedMore));

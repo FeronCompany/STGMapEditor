@@ -355,11 +355,12 @@ void ViewportOverlayRenderer::drawBrushRing() {
     } else if (ctx_->tool.tool_ == ToolMode::Object) {
         color = core::Vec3(1.0f, 0.85f, 0.35f);
     } else if (ctx_->tool.tool_ == ToolMode::Terrain && ctx_->tool.terrain_material_paint_) {
-        // 材质涂抹模式：擦除（或底材槽/未选中）显示白色，其余按材质槽序号显示可区分的提示色。
+        // 材质涂抹模式：擦除 / 移除绘制（或底材槽/未选中）显示白色，其余按材质槽序号显示可区分的提示色。
         const int slot_count = std::max(1, ctx_->document.world_.terrainMaterials().slotCount());
-        const int slot = ctx_->tool.terrain_material_slot_ >= 0
-                             ? std::clamp(ctx_->tool.terrain_material_slot_, 0, slot_count - 1)
-                             : 0;
+        const int slot =
+            (!ctx_->tool.terrain_material_erase_ && ctx_->tool.terrain_material_slot_ >= 0)
+                ? std::clamp(ctx_->tool.terrain_material_slot_, 0, slot_count - 1)
+                : 0;
         static const core::Vec3 kSlotColors[] = {core::Vec3(1.0f, 1.0f, 1.0f), core::Vec3(0.55f, 0.85f, 0.45f),
                                                  core::Vec3(0.90f, 0.72f, 0.45f), core::Vec3(0.55f, 0.72f, 0.95f),
                                                  core::Vec3(0.92f, 0.55f, 0.55f), core::Vec3(0.80f, 0.62f, 0.95f)};

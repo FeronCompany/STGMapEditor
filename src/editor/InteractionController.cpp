@@ -50,21 +50,23 @@ void InteractionController::applyTerrainMaterialStroke() {
         ctx_->tool.stroke_active_ = false;
         return;
     }
+    // 这一笔能否起笔由输入路由在按下帧判定（落在画布上才置位，松开复位）：
+    // 按下瞬间 hover 暂时无效（斜坡/背面等）也不丢掉整笔，后续帧 hover 有效时照样起笔；
+    // 从 UI 槽列表按下后拖进画布（同一次按下）仍然不会绘制。
+    if (!ctx_->tool.terrain_material_stroke_armed_) return;
     if (!ctx_->layout.canvas_.contains(m.x, m.y) || !hover_valid_) return;
-    // 只在画布内的新一次按下才开始笔画：从 UI 槽列表按下后拖进画布（同一次按下）不会绘制，
-    // 避免选中材质槽的点击被穿透成涂抹。
-    if (!ctx_->tool.stroke_active_ && !m.left_pressed) return;
     core::TerrainMaterialSet& layers = ctx_->document.world_.terrainMaterials();
     if (layers.slotCount() <= 1) {
         ctx_->status.setStatus(tr(Str::TerrainMaterialNeedMore));
         return;
     }
-    const bool erase = ctx_->input.shift;
-    // 未选中任何材质槽（-1）时只能用 Shift 擦除，不能凭空给某个槽涂抹。
+    const bool erase_brush = ctx_->tool.terrain_material_erase_;
+    const bool erase = erase_brush || ctx_->input.shift;
+    // 未选中任何材质槽（-1）时只能用擦除笔刷 / Shift 擦除，不能凭空给某个槽涂抹。
     const int selected = ctx_->tool.terrain_material_slot_;
     if (!erase && (selected < 1 || selected >= layers.slotCount())) return;
     if (!ctx_->tool.stroke_active_) {
-        ctx_->history.pushUndo(Str::UndoTerrainMaterialPaint);
+        ctx_->history.pushUndo(erase_brush ? Str::UndoTerrainMaterialErase : Str::UndoTerrainMaterialPaint);
         ctx_->tool.stroke_active_ = true;
     }
     const int slot = erase ? 0 : selected;

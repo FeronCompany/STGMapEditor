@@ -51,6 +51,7 @@ private:
     core::UiDropdown* mat_dd_ = nullptr;
     core::UiButton* mat_add_ = nullptr;
     core::UiButton* mat_remove_ = nullptr;
+    core::UiButton* mat_erase_brush_ = nullptr;  // 移除绘制：左键涂抹把遮罩还原为默认材质。
     core::UiLabel* mat_name_label_ = nullptr;
     core::UiTextField* mat_name_field_ = nullptr;
     core::UiSlider* mat_uv_jitter_slider_ = nullptr;

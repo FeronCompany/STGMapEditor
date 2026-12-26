@@ -21,8 +21,12 @@ public:
     bool stroke_active_ = false;
     // 地形材质涂抹状态：开启后地形工具左键涂抹当前选中的材质槽，Shift 擦除。
     bool terrain_material_paint_ = false;
+    // 擦除笔刷：开启后左键涂抹把遮罩还原为底色（默认地形材质），不改当前选中的材质槽。
+    bool terrain_material_erase_ = false;
     // 当前选中的地形材质槽；-1 表示尚未选中任何槽（不默认选中）。
     int terrain_material_slot_ = -1;
+    // 本次按下是否起笔于画布（按下帧 hover 暂时无效时可在这笔后续帧补上，避免整笔涂抹无效）。
+    bool terrain_material_stroke_armed_ = false;
 };
 
 }  // namespace editor

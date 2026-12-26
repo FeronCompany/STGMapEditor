@@ -125,6 +125,8 @@ void testTerrainMaterialBrushDefaults() {
     cec::editor::ToolState tool;
     expect(tool.terrain_material_slot_ == -1, "terrain material slot is not selected by default");
     expect(!tool.terrain_material_paint_, "terrain material paint mode is off by default");
+    expect(!tool.terrain_material_erase_, "terrain material erase brush is off by default");
+    expect(!tool.terrain_material_stroke_armed_, "terrain material stroke is not armed by default");
     expect(tool.brush_radius_ > 0.0f && tool.brush_strength_ > 0.0f, "brush radius/strength have defaults");
 }
 

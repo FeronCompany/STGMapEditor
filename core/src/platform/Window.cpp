@@ -225,8 +225,13 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
                 ReleaseCapture();
                 return 0;
             case WM_LBUTTONDBLCLK:
+                // 双击的第二下是真实按下：与 WM_LBUTTONDOWN 同样置位左键按下/本次按下标志，
+                // 否则画布上的连续落笔（如小笔刷涂抹材质遮罩）会丢掉第二下点击。
                 syncMousePosition(io, lparam);
                 io.mouse.double_click = true;
+                io.mouse.left = true;
+                io.mouse.left_pressed = true;
+                SetCapture(hwnd);
                 return 0;
             case WM_MOUSEWHEEL:
                 io.mouse.wheel += GET_WHEEL_DELTA_WPARAM(wparam) / WHEEL_DELTA;
