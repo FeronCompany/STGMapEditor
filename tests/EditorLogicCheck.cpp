@@ -121,6 +121,13 @@ void testLayoutAndTypes() {
            "tool mode enum values are distinct");
 }
 
+void testTerrainMaterialBrushDefaults() {
+    cec::editor::ToolState tool;
+    expect(tool.terrain_material_slot_ == -1, "terrain material slot is not selected by default");
+    expect(!tool.terrain_material_paint_, "terrain material paint mode is off by default");
+    expect(tool.brush_radius_ > 0.0f && tool.brush_strength_ > 0.0f, "brush radius/strength have defaults");
+}
+
 }  // namespace
 
 int main() {
@@ -128,6 +135,7 @@ int main() {
     testPlacementState();
     testDockState();
     testLayoutAndTypes();
+    testTerrainMaterialBrushDefaults();
     if (g_failures > 0) {
         std::printf("editor_logic_check: %d failure(s) / %d checks\n", g_failures, g_checks);
         return 1;

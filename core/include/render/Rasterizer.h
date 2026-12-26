@@ -116,6 +116,7 @@ struct RenderOutput {
 struct ProbeVolume;
 struct MaterialAsset;
 class MaterialLibrary;
+class World;
 struct ShadeEnv {
     GraphicsSettings graphics;
     int effect_view = 0;
@@ -167,6 +168,8 @@ struct ShadeEnv {
     float sky_night = 0.0f;    // 夜空/星空强度 0..1：由太阳高度与光强共同决定
     GroundOverlay overlay;
     const MaterialLibrary* material_library = nullptr;
+    // 动态地形材质：世界地形材质层（决定各槽材质与涂抹权重）；为空时仅按 Material::slot 单材质绘制。
+    const World* terrain_world = nullptr;
 };
 
 struct Material {
@@ -188,6 +191,8 @@ struct Material {
     int terrain_verts_x = 0;  // 规则高度场每行顶点数，普通网格为 0。
     // 非空时使用材质资产管线绘制（地形的 builtin:terrain、预览等）；为空保持内置 PS_Mesh 路径。
     MaterialSlot slot;
+    // 动态地形材质：地形按世界地形材质层（多材质槽 + 涂抹权重）混合绘制。
+    bool terrain_blend = false;
 };
 
 enum class MeshShadowMode { Compatible, Plane, Adjacent };

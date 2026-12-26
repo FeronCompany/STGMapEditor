@@ -43,27 +43,6 @@ LightSectionPanel::LightSectionPanel(EditorContext& ctx) : ctx_(ctx) {
     }
 
     header_sun_ = static_cast<core::UiHeader*>(addChild(std::make_unique<core::UiHeader>("")));
-    place_sun_button_ = static_cast<core::UiButton*>(addChild(std::make_unique<core::UiButton>("")));
-    place_sun_button_->setOnClick([this]() {
-        core::DirectionalLight& sun = ctx_.document.world_.sun();
-        if (sun.enabled) return;  // 每个地图只能布置一个太阳
-        ctx_.history.pushUndo(Str::UndoPlaceSun);
-        sun.enabled = true;
-        if (!ctx_.document.world_.sky().enabled) {
-            // 布置太阳时一并补上天空效果，保证与原有效果一致（之后仍可单独删除/添加天空）。
-            ctx_.document.world_.sky().enabled = true;
-            ctx_.sun_sky.sky_last_state_ = ctx_.document.world_.sky();
-            ctx_.sun_sky.sky_change_active_ = false;
-        }
-        ctx_.sun_sky.applySolarDirection();
-        ctx_.selection.selected_object_id_ = 0;
-        ctx_.selection.selected_light_ = -1;
-        ctx_.interaction.light_axes_hidden_ = false;
-        ctx_.selection.sky_selected_ = false;
-        ctx_.selection.sun_selected_ = true;
-        ctx_.sun_sky.sun_last_state_ = ctx_.document.world_.sun();
-        ctx_.status.setStatus(tr(Str::StatusSunPlaced));
-    });
     delete_sun_button_ = static_cast<core::UiButton*>(addChild(std::make_unique<core::UiButton>("")));
     delete_sun_button_->setOnClick([this]() { ctx_.sun_sky.deleteSun(); });
     latitude_slider_ = static_cast<core::UiSlider*>(addChild(std::make_unique<core::UiSlider>(nullptr, -90.0f, 90.0f)));
@@ -85,27 +64,8 @@ LightSectionPanel::LightSectionPanel(EditorContext& ctx) : ctx_(ctx) {
     }
     sun_picker_ = static_cast<core::UiColorPicker*>(addChild(std::make_unique<core::UiColorPicker>(nullptr)));
 
-    // 天空效果（含云层）：整体可添加/删除，云层参数全部可调。
+    // 天空效果（含云层）：参数面板仅展示已选中天空的云层参数，添加入口在「对象 → 光源」分类。
     header_sky_ = static_cast<core::UiHeader*>(addChild(std::make_unique<core::UiHeader>("")));
-    add_sky_button_ = static_cast<core::UiButton*>(addChild(std::make_unique<core::UiButton>("")));
-    add_sky_button_->setOnClick([this]() {
-        core::SkyEffect& sky = ctx_.document.world_.sky();
-        if (sky.enabled) return;  // 每个地图只能添加一个天空效果
-        ctx_.history.pushUndo(Str::UndoAddSky);
-        sky.enabled = true;
-        ctx_.sun_sky.sky_last_state_ = ctx_.document.world_.sky();
-        ctx_.sun_sky.sky_change_active_ = false;
-        // 添加后立即选中天空效果，直接在面板中编辑云层参数。
-        ctx_.selection.selected_object_id_ = 0;
-        ctx_.selection.selected_light_ = -1;
-        ctx_.selection.sun_selected_ = false;
-        ctx_.sun_sky.sun_direction_active_ = false;
-        ctx_.sun_sky.sun_drag_ring_ = -1;
-        ctx_.sun_sky.sun_hover_ring_ = -1;
-        ctx_.interaction.light_axes_hidden_ = false;
-        ctx_.selection.sky_selected_ = true;
-        ctx_.status.setStatus(tr(Str::StatusSkyAdded));
-    });
     hint_sky_pick_ = static_cast<core::UiLabel*>(addChild(std::make_unique<core::UiLabel>("", 12)));
     delete_sky_button_ = static_cast<core::UiButton*>(addChild(std::make_unique<core::UiButton>("")));
     delete_sky_button_->setOnClick([this]() { ctx_.sun_sky.deleteSky(); });
@@ -261,7 +221,7 @@ void LightSectionPanel::drawSelf(core::Ui& ui) {
     const bool has_sun = ctx_.document.world_.sun().enabled;
     const bool sun_selected = has_sun && ctx_.selection.sun_selected_;
 
-    // 太阳参数控件仅在选中太阳时显示；未布置太阳时顶部只显示“布置太阳”按钮。
+    // 太阳参数控件仅在选中太阳时显示；太阳与天空的添加入口已移至「对象 → 光源」分类。
     latitude_slider_->visible = sun_selected;
     longitude_slider_->visible = sun_selected;
     time_slider_->visible = sun_selected;
@@ -275,17 +235,7 @@ void LightSectionPanel::drawSelf(core::Ui& ui) {
     for (int i = 0; i < 4; ++i) sun_swatches_[i]->visible = sun_selected;
     sun_picker_->visible = sun_selected;
     delete_sun_button_->visible = sun_selected;
-    header_sun_->visible = (!has_sun) || sun_selected;
-    place_sun_button_->visible = !has_sun;
-
-    if (!has_sun) {
-        header_sun_->setBounds(cx, cy, cw, 0);
-        header_sun_->setText(tr(Str::HeaderSun));
-        cy += 16;
-        place_sun_button_->setBounds(cx, cy, cw, 24);
-        place_sun_button_->setLabel(tr(Str::ButtonPlaceSun));
-        cy += 34;
-    }
+    header_sun_->visible = sun_selected;
 
     core::Light* light = selectedLight();
     const bool has_selected = light != nullptr && !sun_selected;
@@ -542,15 +492,14 @@ void LightSectionPanel::drawSelf(core::Ui& ui) {
         cy += 30;
     }
 
-    // 天空效果（含云层）：整体添加/删除；选中地图上的云朵图标后才展示云层参数面板。
+    // 天空效果（含云层）：选中地图上的云朵图标后才展示云层参数；添加入口在「对象 → 光源」分类。
     const bool has_sky = ctx_.document.world_.sky().enabled;
     const bool sky_selected = has_sky && ctx_.selection.sky_selected_;
     sky_independent_box_->visible = sky_selected;
     sky_strength_slider_->visible = sky_selected && sky_independent;
     sky_rotation_slider_->visible = sky_selected;
     sky_env_field_->visible = sky_selected;
-    header_sky_->visible = true;
-    add_sky_button_->visible = !has_sky;
+    header_sky_->visible = has_sky;
     hint_sky_pick_->visible = has_sky && !sky_selected;
     delete_sky_button_->visible = sky_selected;
     cloud_size_slider_->visible = sky_selected;
@@ -561,19 +510,17 @@ void LightSectionPanel::drawSelf(core::Ui& ui) {
     for (int i = 0; i < 4; ++i) cloud_swatches_[i]->visible = sky_selected;
     cloud_picker_->visible = sky_selected;
 
-    header_sky_->setBounds(cx, cy, cw, 0);
-    header_sky_->setText(tr(Str::HeaderSky));
-    cy += 16;
-    if (!has_sky) {
-        add_sky_button_->setBounds(cx, cy, cw, 24);
-        add_sky_button_->setLabel(tr(Str::ButtonAddSky));
-        cy += 32;
-    } else if (!sky_selected) {
+    if (has_sky) {
+        header_sky_->setBounds(cx, cy, cw, 0);
+        header_sky_->setText(tr(Str::HeaderSky));
+        cy += 16;
+    }
+    if (has_sky && !sky_selected) {
         hint_sky_pick_->setBounds(cx, cy, cw, 0);
         hint_sky_pick_->setText(tr(Str::HintSkyPick));
         hint_sky_pick_->setColorOverride(true, theme::palette().text_faint);
         cy += 20;
-    } else {
+    } else if (sky_selected) {
         core::CloudSettings& clouds = ctx_.document.world_.sky().clouds;
 
         cloud_size_slider_->setBounds(cx, cy, cw, 28);

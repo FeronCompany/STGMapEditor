@@ -58,6 +58,7 @@ public:
     void reset();
 
     void applyTerrainStroke();
+    void applyTerrainMaterialStroke();
     void applyRegionStroke();
     void handleObjectTool();
     void deleteSelectedObject();

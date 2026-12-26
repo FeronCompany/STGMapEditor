@@ -54,7 +54,7 @@ struct MaterialTextureOverride {
 };
 
 // 材质资产：渲染状态 + 节点图；id 为 builtin:<key>、project:<name> 或 instance:<name>。
-struct MaterialAsset {
+struct CEC_CORE_API MaterialAsset {
     std::string id;
     std::string name;
     MaterialBlend blend = MaterialBlend::Opaque;
@@ -115,12 +115,21 @@ CEC_CORE_API std::string generateMaterialPreviewPixelShader(const MaterialAsset&
 // 生成镂空材质的阴影裁切着色器（仅求值 OpacityMask）。
 CEC_CORE_API std::string generateMaterialShadowShader(const MaterialAsset& material, const std::string& cutoff_param,
                                                      std::string* error);
+// 生成动态地形材质像素着色器：layers[0] 为底材，其余按涂抹权重混合（最多 8 层）。
+CEC_CORE_API std::string generateTerrainMaterialPixelShader(const std::vector<const MaterialAsset*>& layers,
+                                                            std::string* error);
 // 将完整 PS_Mesh 材质着色器字节码预编译到磁盘缓存；线程安全，可在加载阶段的并行工作线程中调用。
 CEC_CORE_API bool precompileMaterialFullShaderToDisk(const MaterialAsset& material, std::string* error);
 // 后台线程编译指定材质的完整 PS_Mesh 字节码到磁盘缓存（同一材质只保留最新任务，用于编辑期异步升级）。
 CEC_CORE_API void queueMaterialFullShaderCompile(const MaterialAsset& material);
 // 停止并回收后台材质预编译线程；编辑器退出前调用，避免工作线程访问已卸载的注册表。
 CEC_CORE_API void shutdownMaterialShaderCompileWorker();
+// 等待所有已排队的地形多材质混合着色器后台编译完成（用于测试/截图等需要确定性结果的同步路径）。
+CEC_CORE_API void flushTerrainBlendShaderCompiles();
+// 将地形多材质混合着色器（按槽位材质组合）预编译到磁盘缓存；线程安全，可在加载阶段并行调用，
+// 使之后载入/切换地图时直接命中缓存、立刻显示材质遮罩。
+CEC_CORE_API bool precompileTerrainBlendShaderToDisk(const std::vector<const MaterialAsset*>& layers,
+                                                     std::string* error);
 
 CEC_CORE_API std::string serializeMaterial(const MaterialAsset& material);
 CEC_CORE_API bool parseMaterial(const std::string& text, MaterialAsset* out, std::string* error);

@@ -16,6 +16,7 @@
 #include "render/Rasterizer.h"
 #include "render/Lighting.h"
 #include "scene/Terrain.h"
+#include "scene/TerrainMaterials.h"
 
 namespace cec {
 namespace core {
@@ -37,8 +38,12 @@ public:
 
     Terrain& terrain() { return terrain_; }
     const Terrain& terrain() const { return terrain_; }
-    MaterialSlot& terrainMaterial() { return terrain_material_; }
-    const MaterialSlot& terrainMaterial() const { return terrain_material_; }
+    // 地形底色材质槽（等价于 terrainMaterials().slots()[0]）。
+    MaterialSlot& terrainMaterial() { return terrain_materials_.slots()[0]; }
+    const MaterialSlot& terrainMaterial() const { return terrain_materials_.slots()[0]; }
+    // 地形多材质层：材质槽 + 涂抹权重栅格。
+    TerrainMaterialSet& terrainMaterials() { return terrain_materials_; }
+    const TerrainMaterialSet& terrainMaterials() const { return terrain_materials_; }
 
     // 暂停/恢复场景：同步设置 World 与所有 Actor 的暂停状态，并冻结场景动态推进。
     void setPaused(bool paused);
@@ -135,7 +140,7 @@ private:
 
     unsigned long long scene_generation_ = nextRenderId();
     Terrain terrain_;
-    MaterialSlot terrain_material_;
+    TerrainMaterialSet terrain_materials_;
     RegionMap region_map_;
     bool paused_ = false;
     std::vector<ActorMoveState> movers_;

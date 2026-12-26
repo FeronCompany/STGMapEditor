@@ -29,6 +29,8 @@ cbuffer Frame : register(b0)
     float4 g_probeOrigin; // w=diffuse enabled
     float4 g_probeStep;   // w=reflection enabled
     float4 g_effects;     // linear target, soft shadow angle, jitter xy
+    float4 g_splatParams; // x=启用动态地形材质 y=涂抹权重纹理宽度 z=涂抹权重纹理高度 w=保留
+    float4 g_blendCtl;    // x=混合增益 y=保留 z=混合平滑起点 w=保留
 };
 cbuffer Shadow : register(b2)
 {
@@ -89,6 +91,7 @@ Texture2DArray<float> g_localShadowTex : register(t7);
 Texture2D<float> g_shadowNearTex : register(t8);
 Texture2D<float> g_shadowGroundTex : register(t9);
 Texture2DArray<float> g_localFaceTex : register(t15);
+Texture2D<float4> g_terrainSplat0 : register(t27); // 地形涂抹权重（RGBA 依次为槽 1..4 的权重）
 SamplerState g_samp : register(s0);
 
 float3 toneMap(float3 c)

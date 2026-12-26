@@ -51,12 +51,6 @@ std::string toPascalCase(const std::string& name);
 std::string sanitizePackageFileName(const std::string& name);
 bool copyPackageFile(const std::filesystem::path& src, const std::filesystem::path& dst, std::string* error);
 bool copyPackageDirectory(const std::filesystem::path& src, const std::filesystem::path& dst, std::string* error);
-std::filesystem::path mapScriptPathFor(const std::filesystem::path& project_dir, const core::Project& project,
-                                       const core::ProjectMap& map);
-bool ensureMapScriptFile(const std::filesystem::path& project_dir, const core::Project& project,
-                         const core::ProjectMap& map, std::string* error);
-void removeMapScriptFile(const std::filesystem::path& project_dir, const core::Project& project,
-                         const core::ProjectMap& map);
 std::filesystem::path resolvePackagedRuntimeModule(const std::filesystem::path& project_dir,
                                                    const core::Project& project, const std::string& project_stem);
 double elapsedMs(std::chrono::steady_clock::time_point since) {
@@ -181,7 +175,7 @@ void ProjectWorkflow::createNewMap() {
     const int index = ctx_->document.project_.addMap(name, scene_text);
     if (!ctx_->document.project_path_.empty()) {
         std::string script_error;
-        if (!ensureMapScriptFile(std::filesystem::u8path(ctx_->document.project_path_).parent_path(),
+        if (!core::ensureMapScriptFile(std::filesystem::u8path(ctx_->document.project_path_).parent_path(),
                                  ctx_->document.project_,
                                  ctx_->document.project_.maps()[static_cast<size_t>(index)], &script_error)) {
             LOG_FILE_WARN("failed to create map script for '{}': {}", name, script_error);
@@ -203,7 +197,7 @@ void ProjectWorkflow::deleteActiveMap() {
     const core::ProjectMap removed_map = ctx_->document.project_.maps()[static_cast<size_t>(index)];
     ctx_->session.endRunSession();
     if (!ctx_->document.project_path_.empty()) {
-        removeMapScriptFile(std::filesystem::u8path(ctx_->document.project_path_).parent_path(),
+        core::removeMapScriptFile(std::filesystem::u8path(ctx_->document.project_path_).parent_path(),
                             ctx_->document.project_, removed_map);
     }
     ctx_->document.project_.removeMap(index);
@@ -233,10 +227,82 @@ void ProjectWorkflow::renameActiveMap(const std::string& name) {
         ctx_->status.setStatus(trf(Str::StatusNameDuplicate, trimmed.c_str()));
         return;
     }
-    const std::string old_name = ctx_->document.project_.maps()[static_cast<size_t>(index)].name;
-    if (old_name == trimmed) return;
-    ctx_->document.project_.maps()[static_cast<size_t>(index)].name = trimmed;
-    if (ctx_->document.project_.defaultMap() == old_name) ctx_->document.project_.setDefaultMap(trimmed);
+    core::Project& project = ctx_->document.project_;
+    const core::ProjectMap old_map = project.maps()[static_cast<size_t>(index)];
+    if (old_map.name == trimmed) return;
+
+    // 重命名后地图资源路径跟随新名（与 Project::saveToFile 的命名规则一致），
+    // 绑定的地图脚本也随之迁移到新资源名对应的脚本文件，避免旧脚本残留、新脚本被重建。
+    // 尚未保存过的地图（resource_path 为空）不改资源路径，脚本按名称派生迁移即可。
+    const bool has_resource = !old_map.resource_path.empty();
+    std::string new_resource = old_map.resource_path;
+    auto lowerText = [](std::string text) {
+        for (char& c : text) {
+            if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+        }
+        return text;
+    };
+    if (has_resource) {
+        new_resource = "maps/" + core::mapFileStemForName(trimmed) + ".stgmap";
+        auto resource_used = [&](const std::string& path) {
+            const std::string key = lowerText(path);
+            for (int i = 0; i < static_cast<int>(project.maps().size()); ++i) {
+                if (i == index) continue;
+                const std::string& other = project.maps()[static_cast<size_t>(i)].resource_path;
+                if (!other.empty() && lowerText(other) == key) return true;
+            }
+            return false;
+        };
+        if (resource_used(new_resource)) {
+            const std::string stem = core::mapFileStemForName(trimmed);
+            for (int suffix = 2;; ++suffix) {
+                const std::string candidate = "maps/" + stem + "_" + std::to_string(suffix) + ".stgmap";
+                if (!resource_used(candidate)) {
+                    new_resource = candidate;
+                    break;
+                }
+            }
+        }
+    }
+    core::ProjectMap& map = project.maps()[static_cast<size_t>(index)];
+    map.name = trimmed;
+    map.resource_path = new_resource;
+    if (project.defaultMap() == old_map.name) project.setDefaultMap(trimmed);
+
+    const std::string& project_path = ctx_->document.project_path_;
+    if (!project_path.empty()) {
+        const std::filesystem::path project_dir = std::filesystem::u8path(project_path).parent_path();
+        const std::string resource_dir = project.resourceDirectory().empty() ? std::string("data")
+                                                                              : project.resourceDirectory();
+        // 1. 地图资源文件改名（磁盘上同步，项目文件中 resource_path 才与磁盘一致）。
+        if (has_resource && lowerText(old_map.resource_path) != lowerText(new_resource)) {
+            const std::filesystem::path old_file = project_dir / std::filesystem::u8path(resource_dir) /
+                                                   std::filesystem::u8path(old_map.resource_path);
+            const std::filesystem::path new_file = project_dir / std::filesystem::u8path(resource_dir) /
+                                                   std::filesystem::u8path(new_resource);
+            std::error_code ec;
+            if (std::filesystem::is_regular_file(old_file, ec)) {
+                std::filesystem::create_directories(new_file.parent_path(), ec);
+                if (std::filesystem::is_regular_file(new_file, ec)) std::filesystem::remove(new_file, ec);
+                std::filesystem::rename(old_file, new_file, ec);
+                if (ec) {
+                    LOG_FILE_WARN("failed to rename map resource '{}' -> '{}': {}", old_file.u8string(),
+                                  new_file.u8string(), ec.message());
+                } else {
+                    LOG_FILE_INFO("renamed map resource: {} -> {}", old_file.u8string(), new_file.u8string());
+                }
+            }
+        }
+        // 2. 绑定的地图脚本随资源名迁移，保留用户内容并更新 package 声明。
+        std::string script_error;
+        if (!core::renameMapScriptFile(project_dir, project, old_map, map)) {
+            LOG_FILE_WARN("failed to rename map script for '{}'", trimmed);
+        }
+        // 3. 迁移后若新脚本仍不存在（例如旧脚本从未生成），立即补齐默认脚本。
+        if (!core::ensureMapScriptFile(project_dir, project, map, &script_error)) {
+            LOG_FILE_WARN("failed to create map script for '{}': {}", trimmed, script_error);
+        }
+    }
     persistEditorMetadata();
 
     ctx_->status.setStatus(trf(Str::StatusRenamed, trimmed.c_str()));

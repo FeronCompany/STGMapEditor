@@ -1,5 +1,6 @@
 #pragma once
 
+#include <filesystem>
 #include <string>
 
 #include "Export.h"
@@ -7,6 +8,9 @@
 
 namespace cec {
 namespace core {
+
+class Project;
+struct ProjectMap;
 
 // PD Script 地图专属脚本：script/map_{地图文件名}.pdscript，管理 initMap/gameStart/destroy 生命周期钩子。
 class CEC_CORE_API MapScript {
@@ -65,6 +69,21 @@ private:
     bool started_ = false;
     bool paused_ = false;
 };
+
+// ---- 地图脚本文件管理（编辑器/运行时共用）----
+// 由地图绑定的资源路径（maps/xxx.stgmap -> script/map_xxx.pdscript）解析脚本文件路径。
+// 脚本文件名与 package 声明均取自地图资源文件名（而非显示名），与 MapScript::loadForMap 的校验一致。
+CEC_CORE_API std::filesystem::path mapScriptPathFor(const std::filesystem::path& project_dir, const Project& project,
+                                                    const ProjectMap& map);
+// 地图脚本不存在时创建默认模板（initMap/gameStart/destroy）。
+CEC_CORE_API bool ensureMapScriptFile(const std::filesystem::path& project_dir, const Project& project,
+                                      const ProjectMap& map, std::string* error);
+// 删除地图绑定的脚本文件（不存在时忽略）。
+CEC_CORE_API void removeMapScriptFile(const std::filesystem::path& project_dir, const Project& project,
+                                      const ProjectMap& map);
+// 地图重命名后把绑定的地图脚本迁移到新资源名对应的脚本文件，保留用户内容并更新 package 声明。
+CEC_CORE_API bool renameMapScriptFile(const std::filesystem::path& project_dir, const Project& project,
+                                      const ProjectMap& old_map, const ProjectMap& new_map);
 
 }  // namespace core
 }  // namespace cec

@@ -72,7 +72,15 @@ unsigned long long signature(const World& world) {
     for (float h : world.terrain().heights()) k.add(h);
     k.add(world.sky().independent); k.add(world.sky().skylight); k.add(world.sky().environment_map);
     k.add(world.sky().rotation);
-    k.add(materialSlotKey(world.terrainMaterial()));
+    for (const MaterialSlot& slot : world.terrainMaterials().slots()) k.add(materialSlotKey(slot));
+    {
+        const int layers = world.terrainMaterials().slotCount();
+        const int cells = world.terrainMaterials().cellCount();
+        for (int layer = 1; layer < layers; ++layer) {
+            const float* weights = world.terrainMaterials().layerWeights(layer);
+            for (int cell = 0; weights && cell < cells; ++cell) k.add(weights[cell]);
+        }
+    }
     for (const auto& actor : world.actors()) if (actor) for (const auto& component : actor->components()) {
         const auto* c = dynamic_cast<const StaticMeshComponent*>(component.get());
         if (!c || !c->surface.bake_static) continue;
@@ -277,12 +285,33 @@ void writeLighting(std::ostream& out, const World& world) {
             out << '\n';
         }
     }
+    // 地形多材质层（材质槽 + 涂抹权重）位于材质段与探针段之间；旧读取逻辑遇到 "probes" 即停止。
+    out << world.terrainMaterials().serialize() << '\n';
     const auto& v = world.probes;
     if (!v.valid() || v.signature != detail_lighting::signature(world)) { out << "probes 0\n"; return; }
     out << "probes " << v.data.size() << ' ' << v.signature << ' ' << v.origin.x << ' ' << v.origin.y << ' ' << v.origin.z
         << ' ' << v.spacing.x << ' ' << v.spacing.y << ' ' << v.spacing.z << '\n';
     auto put = [&](Vec4 x) { out << x.x << ' ' << x.y << ' ' << x.z << ' ' << x.w << '\n'; };
     for (const auto& p : v.data) { put(p.diffuse); for (auto f : p.faces) put(f); }
+}
+
+bool readTerrainMaterials(std::istream& in, World& world) {
+    // 按行读取：跳过前一材质行留下的空行；找到 terrain_materials 行则解析，否则回退到读取前位置。
+    std::streampos position = in.tellg();
+    std::string line;
+    while (std::getline(in, line)) {
+        if (line.empty()) continue;
+        if (line.rfind("terrain_materials ", 0) == 0) {
+            TerrainMaterialSet loaded;
+            if (!loaded.deserialize(world.terrain().cellsX(), world.terrain().cellsZ(), line)) return false;
+            world.terrainMaterials() = std::move(loaded);
+            return true;
+        }
+        break;
+    }
+    in.clear();
+    in.seekg(position);
+    return true;
 }
 
 bool readLighting(std::istream& in, World& world, int version) {
@@ -322,6 +351,7 @@ bool readLighting(std::istream& in, World& world, int version) {
         world.terrainMaterial().material_id = "builtin:terrain";
         for (StaticMeshComponent* mesh : meshes) mesh->material = convertLegacySurface(mesh->surface);
     }
+    if (!readTerrainMaterials(in, world)) return false;
     ProbeVolume v;
     int count = 0;
     if (!(in >> tag >> count) || tag != "probes" || count != ProbeVolume::count) return true;

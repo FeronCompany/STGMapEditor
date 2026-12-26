@@ -263,7 +263,9 @@ CanvasOverlayPanel::CanvasOverlayPanel(EditorContext& ctx) : ctx_(ctx) {
 void CanvasOverlayPanel::drawSelf(core::Ui& ui) {
     Str hint_id = Str::HintTerrain;
     switch (ctx_.tool.tool_) {
-        case ToolMode::Terrain: hint_id = Str::HintTerrain; break;
+        case ToolMode::Terrain:
+            hint_id = ctx_.tool.terrain_material_paint_ ? Str::HintTerrainMaterialPaint : Str::HintTerrain;
+            break;
         case ToolMode::Region: hint_id = Str::HintRegion; break;
         case ToolMode::Object:
             hint_id = ctx_.placement.place_enabled_

@@ -1200,6 +1200,65 @@ void checkTerrainTransitions(World& world, Viewport& view) {
     view.settings.graphics.aa = AntiAliasing::Msaa4;
 }
 
+void checkTerrainMaterialBlend(World& world, Viewport& view) {
+    auto& ground = world.terrain();
+    view.resize(640, 360);
+    view.camera.yaw = 0;
+    view.camera.pitch = 1.35f;
+    view.settings.regions = false;
+    view.settings.graphics.aa = AntiAliasing::Off;
+    view.settings.graphics.sun = SunShadows::Off;
+    world.sun().direction = normalize(Vec3(0.3f, -1.0f, 0.2f));
+    ground.reset(0);
+    view.camera.focus(Vec3(0), 12);
+    TerrainMaterialSet& layers = world.terrainMaterials();
+    layers.reset(ground.cellsX(), ground.cellsZ());
+    view.render(world, RenderMode::Lit);
+    // 把世界坐标投影到屏幕像素：涂抹中心 (-7,0) 与远处未涂抹点 (+16,0)。
+    const Mat4 vp = view.camera.projection() * view.camera.view();
+    auto project_x = [&](float wx) {
+        const Vec4 pc = vp * Vec4(wx, 0.0f, 0.0f, 1.0f);
+        return static_cast<int>((pc.x / pc.w * 0.5f + 0.5f) * view.frame.width);
+    };
+    const int left_px = project_x(-7.0f);
+    const int right_px = std::min(view.frame.width - 1, project_x(16.0f));
+    const int baseRed = view.red(std::max(0, left_px), 180);
+    const int baseRight = view.red(right_px, 180);
+    // 在 (-7,0) 附近涂抹金属材质，右侧保持底色（地形顶点色），两侧应出现明显色差。
+    layers.addSlot("builtin:metal");
+    const int painted = layers.paint(Vec3(-7.0f, 0.0f, 0.0f), 10.0f, ground.cellSize(), 1, 1.0f, false);
+    require(painted > 0, "terrain material: paint produced no cells");
+    const float cell = ground.cellSize();
+    const int gx_painted = static_cast<int>((-7.0f + ground.sizeX() * 0.5f) / cell);
+    const int gz_mid = ground.cellsZ() / 2;
+    require(layers.weightAt(1, gz_mid * ground.cellsX() + gx_painted) > 0.9f,
+            "terrain material: painted area weight too low");
+    require(layers.weightAt(1, gz_mid * ground.cellsX() + gx_painted + 25) == 0.0f,
+            "terrain material: unpainted area contains weight");
+    // 新增材质槽会触发多材质混合着色器的后台异步编译：先渲染一帧入队，等待编译完成后再渲染一帧取结果。
+    view.render(world, RenderMode::Lit);
+    flushTerrainBlendShaderCompiles();
+    view.render(world, RenderMode::Lit);
+    const int leftRed = view.red(std::max(0, left_px), 180);
+    const int rightRed = view.red(right_px, 180);
+    const int diff = std::abs(leftRed - baseRed);
+    std::printf("Terrain material blend: base=%d left=%d right=%d(unpainted base=%d) diff=%d slots=%d\n", baseRed,
+                leftRed, rightRed, baseRight, diff, layers.slotCount());
+    require(diff > 6, "terrain material: painted region looks identical to base material");
+    require(std::abs(rightRed - baseRight) <= 2, "terrain material: unpainted region changed");
+    // 擦除后恢复为底色（柔边笔刷 + 平滑过渡的边缘需用稍大半径重复擦除才完全清除）。
+    for (int pass = 0; pass < 8; ++pass) {
+        layers.paint(Vec3(-7.0f, 0.0f, 0.0f), 16.0f, ground.cellSize(), 0, 1.0f, true);
+    }
+    require(!layers.hasOverlay(), "terrain material: erase left residual weights");
+    view.render(world, RenderMode::Lit);
+    require(std::abs(view.red(80, 180) - baseRed) <= 2, "terrain material: erase did not restore base look");
+    layers.reset(ground.cellsX(), ground.cellsZ());
+    // 恢复后续用例依赖的渲染设置（与上一个用例结束时保持一致）。
+    view.settings.graphics.sun = SunShadows::Ground;
+    view.settings.graphics.aa = AntiAliasing::Msaa4;
+}
+
 void checkSteepTerrain(World& world, Viewport& view) {
     auto& ground = world.terrain();
     view.resize(960, 720);
@@ -1735,6 +1794,7 @@ int main(int argc, char** argv) {
         checkSculptedGrid(world, view);
         checkSteepTerrain(world, view);
         checkTerrainTransitions(world, view);
+        checkTerrainMaterialBlend(world, view);
         checkZoom(world, view);
         checkReceivers(world, view);
         checkCascades(world, view);

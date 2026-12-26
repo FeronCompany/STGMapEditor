@@ -36,7 +36,8 @@ private:
     std::string class_menu_key_;
     int class_menu_x_ = 0;
     int class_menu_y_ = 0;
-    // 基础物体面板内的“光源”分类：展开后统一列出点光源 / 圆锥光源 / 定向光源。
+    // 基础物体面板内的“光源”分类：展开后统一列出点光源 / 圆锥光源 / 定向光源，
+    // 以及太阳（布置太阳）与天空（添加天空）两个场景级光源/环境条目。
     core::UiCollapseHeader* cat_lights_ = nullptr;
     bool light_expanded_ = true;
     core::UiListRow* light_type_rows_[3] = {};
@@ -44,6 +45,16 @@ private:
     int light_type_icon_x_[3] = {};
     int light_type_icon_y_[3] = {};
     core::Rgba light_type_icon_color_[3] = {};
+    core::UiListRow* sun_row_ = nullptr;
+    core::UiPaint* sun_icon_ = nullptr;
+    int sun_icon_x_ = 0;
+    int sun_icon_y_ = 0;
+    core::Rgba sun_icon_color_{};
+    core::UiListRow* sky_row_ = nullptr;
+    core::UiPaint* sky_icon_ = nullptr;
+    int sky_icon_x_ = 0;
+    int sky_icon_y_ = 0;
+    core::Rgba sky_icon_color_{};
 
     core::UiCollapseHeader* cat_geometry_ = nullptr;
     core::UiCollapseHeader* cat_physics_ = nullptr;

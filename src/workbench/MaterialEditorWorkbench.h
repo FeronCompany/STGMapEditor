@@ -94,6 +94,8 @@ private:
         int height = 0;
         unsigned long long revision = 0;
         std::string root;
+        std::string abs;
+        int layer = 0;
         std::vector<unsigned char> bgra;
     };
 

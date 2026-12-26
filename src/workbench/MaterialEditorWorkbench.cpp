@@ -519,16 +519,21 @@ const MaterialEditorWorkbench::NodeTexturePreview* MaterialEditorWorkbench::prep
     const std::string root = ctx_.textures.textureResourceDir();
     const unsigned long long rev = core::textureAssetRevision();
     auto it = node_texture_previews_.find(reference);
-    if (it != node_texture_previews_.end() && it->second.revision == rev && it->second.root == root) {
+    if (it != node_texture_previews_.end() && it->second.revision == rev && it->second.root == root &&
+        it->second.abs == abs && it->second.layer == layer) {
         return it->second.bgra.empty() ? nullptr : &it->second;
     }
     NodeTexturePreview& cache = node_texture_previews_[reference];
     if (cache.image_id == 0) cache.image_id = next_node_preview_image_id_++;
-    cache.version = cache.version == 0 ? 1u : cache.version + 1u;
+    // 每次实际重载都递增版本号，保证即使全局修订号未变，UI 也会重新上传图像。
+    ++cache.version;
+    if (cache.version == 0u) ++cache.version;
     cache.width = kNodeTexturePreviewCanvas;
     cache.height = kNodeTexturePreviewCanvas;
     cache.revision = rev;
     cache.root = root;
+    cache.abs = abs;
+    cache.layer = layer;
     cache.bgra.clear();
     std::vector<unsigned char> rgba;
     int width = 0;

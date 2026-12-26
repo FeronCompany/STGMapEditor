@@ -19,6 +19,10 @@ public:
     int active_region_id_ = 1;
     float flatten_target_ = 0.0f;
     bool stroke_active_ = false;
+    // 地形材质涂抹状态：开启后地形工具左键涂抹当前选中的材质槽，Shift 擦除。
+    bool terrain_material_paint_ = false;
+    // 当前选中的地形材质槽；-1 表示尚未选中任何槽（不默认选中）。
+    int terrain_material_slot_ = -1;
 };
 
 }  // namespace editor

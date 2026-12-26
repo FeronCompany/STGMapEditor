@@ -83,6 +83,46 @@ void SunSkyController::pollSkyUndo() {
     sky_last_state_ = ctx_->document.world_.sky();
 }
 
+void SunSkyController::placeSun() {
+    core::DirectionalLight& sun = ctx_->document.world_.sun();
+    if (sun.enabled) return;  // 每个地图只能布置一个太阳
+    ctx_->history.pushUndo(Str::UndoPlaceSun);
+    sun.enabled = true;
+    if (!ctx_->document.world_.sky().enabled) {
+        // 布置太阳时一并补上天空效果，保证与原有效果一致（之后仍可单独删除/添加天空）。
+        ctx_->document.world_.sky().enabled = true;
+        sky_last_state_ = ctx_->document.world_.sky();
+        sky_change_active_ = false;
+    }
+    applySolarDirection();
+    ctx_->selection.selected_object_id_ = 0;
+    ctx_->selection.selected_light_ = -1;
+    ctx_->interaction.light_axes_hidden_ = false;
+    ctx_->selection.sky_selected_ = false;
+    ctx_->selection.sun_selected_ = true;
+    sun_last_state_ = ctx_->document.world_.sun();
+    ctx_->status.setStatus(tr(Str::StatusSunPlaced));
+}
+
+void SunSkyController::addSky() {
+    core::SkyEffect& sky = ctx_->document.world_.sky();
+    if (sky.enabled) return;  // 每个地图只能添加一个天空效果
+    ctx_->history.pushUndo(Str::UndoAddSky);
+    sky.enabled = true;
+    sky_last_state_ = ctx_->document.world_.sky();
+    sky_change_active_ = false;
+    // 添加后立即选中天空效果，直接在参数面板中编辑云层参数。
+    ctx_->selection.selected_object_id_ = 0;
+    ctx_->selection.selected_light_ = -1;
+    ctx_->selection.sun_selected_ = false;
+    sun_direction_active_ = false;
+    sun_drag_ring_ = -1;
+    sun_hover_ring_ = -1;
+    ctx_->interaction.light_axes_hidden_ = false;
+    ctx_->selection.sky_selected_ = true;
+    ctx_->status.setStatus(tr(Str::StatusSkyAdded));
+}
+
 void SunSkyController::deleteSun() {
     if (!ctx_->document.world_.sun().enabled) return;
     ctx_->history.pushUndo(Str::UndoDeleteSun);

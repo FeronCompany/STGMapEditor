@@ -35,6 +35,10 @@ public:
     void sunAnglesFromDirection(const core::Vec3& direction, float* out_north_south, float* out_elevation) const;
     void pollSunUndo();
     void pollSkyUndo();
+    // 布置太阳（每个地图一个，未添加天空时一并添加天空效果并选中太阳）。
+    void placeSun();
+    // 添加天空效果（每个地图一个）并选中天空。
+    void addSky();
     void deleteSun();
     void deleteSky();
 

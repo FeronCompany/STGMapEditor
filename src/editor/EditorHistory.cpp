@@ -34,6 +34,7 @@ WorldSnapshot EditorHistory::captureWorldSnapshot(Str label) const {
     snapshot.lights = world.lights();
     snapshot.sun = world.sun();
     snapshot.sky = world.sky();
+    snapshot.terrain_materials = world.terrainMaterials();
     snapshot.label = label;
     return snapshot;
 }
@@ -92,6 +93,10 @@ void EditorHistory::pushClassEditorUndo(Str label) {
 bool EditorHistory::restoreWorldSnapshot(const WorldSnapshot& snapshot) {
     core::World& world = ctx_->document.world_;
     world.terrain().setHeights(snapshot.heights);
+    // 地形材质槽与涂抹权重一并恢复（旧快照无该字段时保留当前值）。
+    if (snapshot.terrain_materials.cellCount() == world.terrainMaterials().cellCount()) {
+        world.terrainMaterials() = snapshot.terrain_materials;
+    }
     world.regions().setCells(snapshot.cells);
     world.actors() = snapshot.actors;
     world.lights() = snapshot.lights;

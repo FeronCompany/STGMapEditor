@@ -166,9 +166,8 @@ UiButton::UiButton(std::string label) : label_(std::move(label)), widget_id_(nex
 
 void UiButton::drawSelf(Ui& ui) {
     const bool clicked =
-        has_button_colors_
-            ? ui.button(widget_id_, x(), y(), width(), height(), label_.c_str(), active_, &button_colors_)
-            : ui.button(widget_id_, x(), y(), width(), height(), label_.c_str(), active_);
+        ui.buttonEnabled(widget_id_, x(), y(), width(), height(), label_.c_str(), active_,
+                         has_button_colors_ ? &button_colors_ : nullptr, isEnabled());
     if (clicked) {
         if (toggle_) active_ = !active_;
         if (on_click_) on_click_();

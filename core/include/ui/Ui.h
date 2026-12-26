@@ -74,6 +74,9 @@ public:
     };
     bool button(int id, int x, int y, int w, int h, const char* label, bool active = false);
     bool button(int id, int x, int y, int w, int h, const char* label, bool active, const ButtonColors* colors);
+    // 带可用状态的按钮：enabled=false 时绘制为置灰状态且不响应点击。
+    bool buttonEnabled(int id, int x, int y, int w, int h, const char* label, bool active, const ButtonColors* colors,
+                       bool enabled);
     // 带实心三角箭头的图标按钮；point_left 为 true 时箭头朝左。
     bool arrowButton(int id, int x, int y, int w, int h, bool point_left);
     // 标签页按钮；active 表示当前激活页签。

@@ -150,9 +150,13 @@ void MaterialService::deleteProjectMaterial(const std::string& material_id) {
                 }
             }
         }
-        if (world.terrainMaterial().material_id == removed_id) {
-            world.terrainMaterial().material_id = "builtin:terrain";
-            world.terrainMaterial().clearOverrides();
+        // 地形多材质槽：被删除材质的槽回退为内置默认材质（底色槽回退为内置地形材质）。
+        for (int i = 0; i < world.terrainMaterials().slotCount(); ++i) {
+            core::MaterialSlot& slot = world.terrainMaterials().slots()[static_cast<size_t>(i)];
+            if (slot.material_id == removed_id) {
+                slot.material_id = i == 0 ? "builtin:terrain_default" : "builtin:default";
+                slot.clearOverrides();
+            }
         }
         ctx_->workbenches.resetMaterialEditorForDeletedMaterial(removed_id);
     }
@@ -172,9 +176,12 @@ void MaterialService::renameMaterialReferences(const std::string& old_id, const 
             }
         }
     }
-    if (world.terrainMaterial().material_id == old_id) world.terrainMaterial().material_id = new_id;
+    // 地形多材质槽：同步更新所有引用旧材质 id 的槽。
+    for (core::MaterialSlot& slot : world.terrainMaterials().slots()) {
+        if (slot.material_id == old_id) slot.material_id = new_id;
+    }
     materials_.updateInstanceBaseIds(old_id, new_id, materialResourceDir());
 }
 
 }  // namespace editor
-}  // namespace cec
+}  // namespace cec

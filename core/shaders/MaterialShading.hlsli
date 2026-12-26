@@ -167,6 +167,41 @@ float3 mappedNormalTS(float3 n, float4 tangent, float3 ts)
     return normalize(t * ts.x + cross(n, t) * tangent.w * ts.y + n * ts.z);
 }
 
+MaterialSurface MaterialSurfaceZero()
+{
+    MaterialSurface s = (MaterialSurface)0;
+    s.albedo = float3(0.8, 0.8, 0.8); s.normal_ts = float3(0.0, 0.0, 1.0);
+    s.opacity_mask = 1.0; s.occlusion = 1.0; s.roughness = 0.5; s.alpha = 1.0;
+    return s;
+}
+
+// 地形图层混合：按权重（已除以底材权重）把图层材质叠加到底材表面，正常光照与诊断模式保持一致。
+MaterialSurface BlendTerrainLayer(MaterialSurface layer, MaterialSurface base, float w)
+{
+    MaterialSurface r = base;
+    r.albedo = lerp(base.albedo, layer.albedo, w);
+    r.metallic = lerp(base.metallic, layer.metallic, w);
+    r.roughness = lerp(base.roughness, layer.roughness, w);
+    r.occlusion = lerp(base.occlusion, layer.occlusion, w);
+    r.emission = lerp(base.emission, layer.emission, w);
+    r.specular = lerp(base.specular, layer.specular, w);
+    r.shininess = lerp(base.shininess, layer.shininess, w);
+    r.alpha = lerp(base.alpha, layer.alpha, w);
+    r.cutout = lerp(base.cutout, layer.cutout, w);
+    r.cutoff = lerp(base.cutoff, layer.cutoff, w);
+    r.opacity_mask = lerp(base.opacity_mask, layer.opacity_mask, w);
+    r.pbr = lerp(base.pbr, layer.pbr, w);
+    r.unlit = lerp(base.unlit, layer.unlit, w);
+    r.normal_ts = lerp(base.normal_ts, layer.normal_ts, w);
+    return r;
+}
+
+// 混合后若不透明度掩码低于阈值，说明整体被镂空，直接裁掉该片元。
+void TerrainBlendClip(MaterialSurface s)
+{
+    if (s.cutout > 0.02) clip(s.opacity_mask - s.cutoff);
+}
+
 // 平滑法线决定明暗交界，切线空间法线只影响交界内的漫反射与高光。
 float3 DirectLight(MaterialSurface s, float3 baseNormal, float3 n, float3 V, float3 L, float3 radiance,
                    float curved, inout float3 lighting)

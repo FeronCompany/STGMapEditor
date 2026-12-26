@@ -22,6 +22,7 @@ struct WorldSnapshot {
     std::vector<core::Light> lights;
     core::DirectionalLight sun;
     core::SkyEffect sky;
+    core::TerrainMaterialSet terrain_materials;
     Str label = Str::UndoSculpt;
 };
 

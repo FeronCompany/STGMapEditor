@@ -291,8 +291,40 @@ void EditorApp::prewarmMaterialShaders() {
     if (unique.empty()) return;
     core::ensureBuiltinMaterialNodeClasses();
 
+    // 收集工程中每张地图的地形多材质混合着色器组合（按槽位材质），与单材质着色器一起后台预编译：
+    // 载入/切换地图时直接命中磁盘缓存，材质遮罩立即出现，不必等待数秒的首次 D3DCompile。
+    struct TerrainBlendRecipe {
+        std::string signature;
+        std::vector<const core::MaterialAsset*> layers;
+    };
+    std::vector<TerrainBlendRecipe> terrain_recipes;
+    {
+        std::unordered_set<std::string> seen_recipes;
+        for (const core::ProjectMap& map : document_->project_.maps()) {
+            const std::vector<std::string> ids = core::parseTerrainMaterialIdsFromScene(map.scene_text);
+            if (ids.empty()) continue;
+            if (ids.size() <= 1) continue;  // 仅底色槽时单材质路径即可，无需混合着色器。
+            TerrainBlendRecipe recipe;
+            recipe.signature = "terrain_blend";
+            for (size_t i = 0; i < ids.size(); ++i) {
+                std::string id = ids[i].empty() ? std::string("builtin:terrain_default") : ids[i];
+                const core::MaterialAsset* asset = materials_->materials_.find(id);
+                if (!asset) asset = materials_->materials_.find("builtin:terrain_default");
+                if (!asset) asset = materials_->materials_.find("builtin:default");
+                if (!asset) {
+                    recipe.layers.clear();
+                    break;
+                }
+                recipe.layers.push_back(asset);
+                recipe.signature += "|" + asset->id + ":" + core::materialGraphKey(*asset);
+            }
+            if (recipe.layers.size() <= 1) continue;
+            if (seen_recipes.insert(recipe.signature).second) terrain_recipes.push_back(std::move(recipe));
+        }
+    }
+
     const auto t_total = std::chrono::steady_clock::now();
-    const size_t count = unique.size();
+    const size_t count = unique.size() + terrain_recipes.size();
     showLoadingScreen(pick("正在预编译材质着色器...", "Compiling material shaders..."), 0.55f);
     const unsigned hw = std::thread::hardware_concurrency();
     const size_t worker_count = std::min(count, static_cast<size_t>(std::clamp<unsigned>(hw == 0 ? 4 : hw, 1, 8)));
@@ -306,8 +338,15 @@ void EditorApp::prewarmMaterialShaders() {
                 const size_t index = next_index.fetch_add(1);
                 if (index >= count) break;
                 std::string error;
-                if (!core::precompileMaterialFullShaderToDisk(*unique[index], &error)) {
-                    LOG_FILE_WARN("material shader precompile failed: {} ({})", unique[index]->id, error);
+                if (index < unique.size()) {
+                    if (!core::precompileMaterialFullShaderToDisk(*unique[index], &error)) {
+                        LOG_FILE_WARN("material shader precompile failed: {} ({})", unique[index]->id, error);
+                    }
+                } else {
+                    const TerrainBlendRecipe& recipe = terrain_recipes[index - unique.size()];
+                    if (!core::precompileTerrainBlendShaderToDisk(recipe.layers, &error)) {
+                        LOG_FILE_WARN("terrain blend shader precompile failed ({})", error);
+                    }
                 }
                 finished.fetch_add(1);
             }
@@ -328,9 +367,9 @@ void EditorApp::prewarmMaterialShaders() {
     }
     LOG_FILE_INFO("startup timing: material_compile_cache {} ms", formatString("%.1f", elapsedMs(t_total)));
     const auto t_pipeline = std::chrono::steady_clock::now();
-    for (size_t i = 0; i < count; ++i) {
+    for (size_t i = 0; i < unique.size(); ++i) {
         showLoadingScreen(pick("正在准备材质预览...", "Preparing material previews..."),
-                          0.80f + 0.07f * (static_cast<float>(i) / static_cast<float>(count)));
+                          0.80f + 0.07f * (static_cast<float>(i) / static_cast<float>(unique.size())));
         rasterizer_.prewarmMaterial(*unique[i]);
     }
     LOG_FILE_INFO("startup timing: material_prewarm_pipelines {} ms", formatString("%.1f", elapsedMs(t_pipeline)));

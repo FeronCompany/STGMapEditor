@@ -44,6 +44,46 @@ void InteractionController::reset() {
     sky_icon_hover_ = false;
 }
 
+void InteractionController::applyTerrainMaterialStroke() {
+    const core::MouseState& m = ctx_->input.mouse;
+    if (!m.left) {
+        ctx_->tool.stroke_active_ = false;
+        return;
+    }
+    if (!ctx_->layout.canvas_.contains(m.x, m.y) || !hover_valid_) return;
+    // 只在画布内的新一次按下才开始笔画：从 UI 槽列表按下后拖进画布（同一次按下）不会绘制，
+    // 避免选中材质槽的点击被穿透成涂抹。
+    if (!ctx_->tool.stroke_active_ && !m.left_pressed) return;
+    core::TerrainMaterialSet& layers = ctx_->document.world_.terrainMaterials();
+    if (layers.slotCount() <= 1) {
+        ctx_->status.setStatus(tr(Str::TerrainMaterialNeedMore));
+        return;
+    }
+    const bool erase = ctx_->input.shift;
+    // 未选中任何材质槽（-1）时只能用 Shift 擦除，不能凭空给某个槽涂抹。
+    const int selected = ctx_->tool.terrain_material_slot_;
+    if (!erase && (selected < 1 || selected >= layers.slotCount())) return;
+    if (!ctx_->tool.stroke_active_) {
+        ctx_->history.pushUndo(Str::UndoTerrainMaterialPaint);
+        ctx_->tool.stroke_active_ = true;
+    }
+    const int slot = erase ? 0 : selected;
+    // 与雕刻模式共享同一个笔刷半径（brush_radius_）：半径按滑块原值生效（不被格大小撑大，也不被强度缩放），
+    // 笔刷圈画多大就涂多大。雕刻用的「笔刷强度」对硬覆盖遮罩没有几何意义，不参与半径计算。
+    // 涂抹语义与行政区一致：笔刷覆盖到的格子直接整格归属目标槽（硬覆盖），按下即生效，不按强度累积。
+    const float radius = ctx_->tool.brush_radius_;
+    const int painted = layers.paint(hover_point_, radius, ctx_->document.world_.terrain().cellSize(), slot,
+                                     ctx_->tool.brush_strength_, erase);
+    if (painted > 0) {
+        if (slot == 0) {
+            ctx_->status.setStatus(trf(Str::StatusTerrainMaterialErased, painted));
+        } else {
+            const std::string id = layers.slots()[static_cast<size_t>(slot)].material_id;
+            ctx_->status.setStatus(trf(Str::StatusTerrainMaterialPainted, id.c_str(), painted));
+        }
+    }
+}
+
 void InteractionController::applyTerrainStroke() {
     const core::MouseState& m = ctx_->input.mouse;
     if (!m.left) {

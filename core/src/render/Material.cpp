@@ -516,6 +516,89 @@ MaterialAsset createBuiltinMaterial(const std::string& key) {
         bind(g, 1, 0, out, 0);
         return material;
     }
+    if (key == "terrain_default") {
+        // 默认地形材质：把原先写死在 Terrain::rebuild 顶点色里的默认地形配色（按高度分层 + 坡度露岩）
+        // 提取为可编辑的节点图材质，新建地形时作为底色槽的默认材质自动生效（无需涂抹遮罩）。
+        material.classic = true;
+        material.name = "Default Terrain";
+        MaterialGraph& g = material.graph;
+        const int out = 100;
+        add(g, makeNode(out, "output", 1240.0f, 60.0f));
+        int next_id = 1;
+        auto add_value = [&](const char* type, float x, float y, const Vec4& v) {
+            const int id = next_id++;
+            MaterialNode node = makeNode(id, type, x, y);
+            node.value = v;
+            add(g, node);
+            return id;
+        };
+        auto add_node = [&](const char* type, float x, float y) {
+            const int id = next_id++;
+            add(g, makeNode(id, type, x, y));
+            return id;
+        };
+        // 与 Terrain.cpp 的 terrainColor 使用同一套 sRGB 调色板与高度阈值。
+        const Vec4 sand(0.72f, 0.64f, 0.45f, 1.0f);
+        const Vec4 grass(0.30f, 0.44f, 0.21f, 1.0f);
+        const Vec4 dry_grass(0.46f, 0.46f, 0.26f, 1.0f);
+        const Vec4 rock(0.42f, 0.40f, 0.38f, 1.0f);
+        const Vec4 snow(0.90f, 0.92f, 0.95f, 1.0f);
+        const int wpos = add_node("world_position", 20.0f, 20.0f);
+        const int height = add_node("channel", 200.0f, 20.0f);
+        findMaterialNode(material, height)->channel = 1.0f;  // 世界坐标 y 即高度
+        bind(g, wpos, 0, height, 0);
+        const int nrm = add_node("normal_ws", 20.0f, 300.0f);
+        const int normal_y = add_node("channel", 200.0f, 300.0f);
+        findMaterialNode(material, normal_y)->channel = 1.0f;
+        bind(g, nrm, 0, normal_y, 0);
+        const int one = add_value("const_float", 200.0f, 380.0f, Vec4(1.0f, 1.0f, 1.0f, 1.0f));
+        const int slope = add_node("subtract", 360.0f, 320.0f);
+        bind(g, one, 0, slope, 0);
+        bind(g, normal_y, 0, slope, 1);  // slope = 1 - n.y
+        // 高度分层：smoothstep 区间与 terrainColor 的 beach/meadow/rocky/snowy 一致。
+        const int s1 = add_value("smoothstep", 380.0f, 20.0f, Vec4(-18.0f, 10.0f, 0.0f, 1.0f));
+        const int s2 = add_value("smoothstep", 380.0f, 90.0f, Vec4(10.0f, 32.0f, 0.0f, 1.0f));
+        const int s3 = add_value("smoothstep", 380.0f, 160.0f, Vec4(32.0f, 52.0f, 0.0f, 1.0f));
+        const int s4 = add_value("smoothstep", 380.0f, 230.0f, Vec4(52.0f, 64.0f, 0.0f, 1.0f));
+        bind(g, height, 0, s1, 0);
+        bind(g, height, 0, s2, 0);
+        bind(g, height, 0, s3, 0);
+        bind(g, height, 0, s4, 0);
+        const int c_sand = add_value("const_color", 380.0f, 300.0f, sand);
+        const int c_grass = add_value("const_color", 380.0f, 370.0f, grass);
+        const int c_dry = add_value("const_color", 380.0f, 440.0f, dry_grass);
+        const int c_rock = add_value("const_color", 380.0f, 510.0f, rock);
+        const int c_snow = add_value("const_color", 380.0f, 580.0f, snow);
+        const int l1 = add_node("lerp", 580.0f, 30.0f);
+        const int l2 = add_node("lerp", 720.0f, 60.0f);
+        const int l3 = add_node("lerp", 860.0f, 90.0f);
+        const int l4 = add_node("lerp", 1000.0f, 120.0f);
+        bind(g, c_sand, 0, l1, 0);
+        bind(g, c_grass, 0, l1, 1);
+        bind(g, s1, 0, l1, 2);
+        bind(g, l1, 0, l2, 0);
+        bind(g, c_dry, 0, l2, 1);
+        bind(g, s2, 0, l2, 2);
+        bind(g, l2, 0, l3, 0);
+        bind(g, c_rock, 0, l3, 1);
+        bind(g, s3, 0, l3, 2);
+        bind(g, l3, 0, l4, 0);
+        bind(g, c_snow, 0, l4, 1);
+        bind(g, s4, 0, l4, 2);
+        // 陡坡露岩：score = smoothstep(0.35, 0.80, 1 - n.y)。
+        const int rockiness = add_value("smoothstep", 520.0f, 320.0f, Vec4(0.35f, 0.80f, 0.0f, 1.0f));
+        bind(g, slope, 0, rockiness, 0);
+        const int l5 = add_node("lerp", 1160.0f, 200.0f);
+        bind(g, l4, 0, l5, 0);
+        bind(g, c_rock, 0, l5, 1);
+        bind(g, rockiness, 0, l5, 2);
+        // 顶点色路径在着色前把 sRGB 调色板平方解码为线性值，这里对图里按 sRGB 插值的结果平方，保持观感一致。
+        const int linear = add_node("multiply", 1240.0f, 260.0f);
+        bind(g, l5, 0, linear, 0);
+        bind(g, l5, 0, linear, 1);
+        bind(g, linear, 0, out, 0);
+        return material;
+    }
     if (key == "metal") {
         material.name = "Metal";
         addSimplePbr(material.graph, Vec4(0.72f, 0.75f, 0.80f, 1.0f), 0.9f, 0.25f, 0.0f);
@@ -559,7 +642,7 @@ MaterialLibrary::MaterialLibrary() { ensureBuiltins(); }
 
 void MaterialLibrary::ensureBuiltins() {
     if (!builtins_.empty()) return;
-    static const char* keys[] = {"default", "pbr", "classic", "unlit", "terrain", "metal", "stone", "wood", "emissive", "mesh_pbr"};
+    static const char* keys[] = {"default", "pbr", "classic", "unlit", "terrain", "terrain_default", "metal", "stone", "wood", "emissive", "mesh_pbr"};
     for (const char* key : keys) builtins_.push_back(createBuiltinMaterial(key));
 }
 

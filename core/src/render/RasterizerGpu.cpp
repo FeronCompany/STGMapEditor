@@ -30,6 +30,8 @@
 #include "render/MaterialLibrary.h"
 #include "render/MaterialNodeClass.h"
 #include "render/MeshTopology.h"
+#include "scene/World.h"
+#include "scene/TerrainMaterials.h"
 #include "GpuProfiler.h"
 #include "GpuOutputPass.h"
 #include "ShadowManager.h"
@@ -413,6 +415,8 @@ struct Rasterizer::GpuBackend {
         float cloud_color[4], cloud_shape[4];
         Mat4 previous_vp;
         Vec4 environment, probe_origin, probe_step, effects;
+        // 与 Common.hlsli 的 g_splatParams / g_blendCtl 保持一致。
+        float splat_params[4], blend_ctl[4];
     };
     GpuMaterials materials;
     GpuEffects effects;
@@ -420,6 +424,11 @@ struct Rasterizer::GpuBackend {
     const MaterialLibrary* material_library = nullptr;
     struct MaterialCB {
         float params[kMaxMaterialParams][4];
+    };
+    // 动态地形材质多槽参数缓冲：按槽连续存放各材质参数，最多 6 个槽 × 16 个 float4。
+    static constexpr int kTerrainMaterialParamSlots = 6;
+    struct TerrainMaterialCB {
+        float params[kTerrainMaterialParamSlots][kMaxMaterialParams][4];
     };
     struct MaterialPipeline {
         Microsoft::WRL::ComPtr<ID3D11PixelShader> ps;
@@ -431,7 +440,23 @@ struct Rasterizer::GpuBackend {
     };
     std::unordered_map<std::string, std::shared_ptr<MaterialPipeline>> material_pipelines_;
     std::unordered_set<std::string> pending_full_compile_keys_;
+    // 地形混合管线异步编译期间保留最近一次成功的管线，避免同步 D3DCompile 卡顿。
+    std::unordered_set<std::string> pending_terrain_compile_keys_;
+    std::shared_ptr<MaterialPipeline> terrain_blend_last_;
     ID3D11Buffer* cb_material = nullptr;
+    ID3D11Buffer* cb_material_multi = nullptr;
+    // 地形涂抹权重纹理（单张 RGBA8，对应槽 1..4），按世界与权重哈希缓存。
+    Microsoft::WRL::ComPtr<ID3D11Texture2D> splat_texture_;
+    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> splat_srv_;
+    const void* splat_world_ = nullptr;
+    unsigned long long splat_key_ = 0;
+    int splat_texture_layers_ = 0;
+    MaterialPipeline* resolveTerrainPipeline(const World& world, const MaterialAsset*& out_base);
+    void bindTerrainMaterials(const World& world, const MaterialAsset& base);
+    ID3D11ShaderResourceView* ensureSplatTexture(const World& world);
+    // 当前帧的动态地形材质绘制是否可用（由 SceneRenderer 通过 ShadeEnv::terrain_world 控制），以及静态绘制时传入的世界指针。
+    const World* terrain_blend_world_ = nullptr;
+    bool terrain_blend_enabled_ = false;
     const MaterialAsset* resolveMaterialAsset(const MaterialSlot& slot) const;
     MaterialPipeline* resolveMaterialPipeline(const MaterialAsset& material);
     void ensureShadowPipeline(MaterialPipeline* pipeline, const MaterialAsset& material);
@@ -441,11 +466,12 @@ struct Rasterizer::GpuBackend {
         float albedo[4], draw[4], flags[4];
     };
     // Common.hlsli 的 float4 寄存器布局，修改任一侧时必须同步更新。
-    static_assert(sizeof(FrameCB) == 71 * 16 && sizeof(DrawCB) == 3 * 16 && sizeof(ShadowCB) == 4 * 16 &&
+    static_assert(sizeof(FrameCB) == 73 * 16 && sizeof(DrawCB) == 3 * 16 && sizeof(ShadowCB) == 4 * 16 &&
                   sizeof(MaterialCB) == 16 * 16);
     static_assert(offsetof(FrameCB, shadow_vp) == 19 * 16 && offsetof(FrameCB, local_shadow_vp) == 24 * 16);
     static_assert(offsetof(FrameCB, shadow_near_vp) == 44 * 16 && offsetof(FrameCB, shadow_ground_vp) == 49 * 16);
     static_assert(offsetof(FrameCB, cam_right) == 54 * 16 && offsetof(FrameCB, cloud_shape) == 62 * 16);
+    static_assert(offsetof(FrameCB, splat_params) == 71 * 16 && offsetof(FrameCB, blend_ctl) == 72 * 16);
     Mat4 local_vp_[kLocalShadowSlots];
     Vec4 local_params_[kLocalShadowSlots];
 
@@ -721,6 +747,8 @@ bool Rasterizer::GpuBackend::createResources(D3D_FEATURE_LEVEL level) {
     if (FAILED(device->CreateBuffer(&bd, nullptr, &cb_shadow))) return false;
     bd.ByteWidth = sizeof(MaterialCB);
     if (FAILED(device->CreateBuffer(&bd, nullptr, &cb_material))) return false;
+    bd.ByteWidth = sizeof(TerrainMaterialCB);
+    if (FAILED(device->CreateBuffer(&bd, nullptr, &cb_material_multi))) return false;
     // 非缓存临时网格（放置虚影等）走 DEFAULT 顶点缓冲，支持局部 UpdateSubresource。
     D3D11_BUFFER_DESC vbd = {};
     vbd.Usage = D3D11_USAGE_DEFAULT;
@@ -1138,6 +1166,9 @@ void Rasterizer::GpuBackend::begin(const ShadeEnv& env, const Mat4& view, const 
     pending_line_depth_set_ = false;
     uploadOverlay(env);
 
+    // 每帧开始时由 ShadeEnv 决定是否启用动态地形材质，并记录本帧世界（仅当启用了地形混合）。
+    terrain_blend_enabled_ = env.terrain_world != nullptr;
+    terrain_blend_world_ = env.terrain_world;
     FrameCB cb = {};
     materials.environment(device,context,env,cb);
     const Mat4 vp = effects.begin(context,env,view,projection,cb);
@@ -1233,6 +1264,17 @@ void Rasterizer::GpuBackend::begin(const ShadeEnv& env, const Mat4& view, const 
     cb.cloud_color[2] = env.cloud_color.z; cb.cloud_color[3] = env.cloud_light;
     cb.cloud_shape[0] = env.cloud_size; cb.cloud_shape[1] = env.cloud_density;
     cb.cloud_shape[2] = env.cloud_thickness; cb.cloud_shape[3] = env.cloud_clarity;
+    // 动态地形材质全局参数：涂抹权重纹理宽高（为地形格的 kTerrainSplatUpsample 倍）；未启用时 x=0。
+    cb.splat_params[0] = env.terrain_world ? 1.0f : 0.0f;
+    if (env.terrain_world) {
+        const TerrainMaterialSet& set = env.terrain_world->terrainMaterials();
+        cb.splat_params[1] = static_cast<float>(std::max(1, set.cellsX()) * kTerrainSplatUpsample);
+        cb.splat_params[2] = static_cast<float>(std::max(1, set.cellsZ()) * kTerrainSplatUpsample);
+        // g_blendCtl 的 4 个分量分别是地形材质槽 0..3 的纹理打乱强度（0 = 关闭）。
+        for (int i = 0; i < kMaxTerrainMaterialSlots; ++i) cb.blend_ctl[i] = set.slotUvJitter(i);
+    } else {
+        cb.blend_ctl[0] = cb.blend_ctl[1] = cb.blend_ctl[2] = cb.blend_ctl[3] = 0.0f;
+    }
 
     D3D11_MAPPED_SUBRESOURCE mapped = {};
     if (SUCCEEDED(context->Map(cb_frame, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped))) {
@@ -1628,6 +1670,150 @@ void shutdownMaterialShaderCompileWorkerImpl() {
     queue.stopping = false;
 }
 
+// 地形多材质混合着色器的后台编译：槽位/材质变化会生成新的混合着色器（约 5 万行前导，同步 D3DCompile 需 1~2 秒）。
+// 这里改为后台线程编译并写入磁盘缓存，主线程当帧先沿用旧管线渲染，缓存就绪后再切换，避免点「添加材质槽」卡顿。
+struct TerrainBlendJob {
+    std::string key;
+    std::string source;
+    std::filesystem::path cache_path;
+};
+
+struct TerrainBlendQueue {
+    std::mutex mutex;
+    std::condition_variable cv;
+    std::condition_variable idle_cv;
+    std::deque<TerrainBlendJob> jobs;
+    std::thread worker;
+    int active = 0;  // 正在后台编译的任务数（已出队但尚未完成）。
+    bool started = false;
+    bool stopping = false;
+
+    ~TerrainBlendQueue() {
+        std::thread join_thread;
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            stopping = true;
+            jobs.clear();
+            join_thread = std::move(worker);
+        }
+        cv.notify_all();
+        if (join_thread.joinable()) join_thread.join();
+    }
+};
+
+TerrainBlendQueue& terrainBlendQueue() {
+    static TerrainBlendQueue queue;
+    return queue;
+}
+
+void terrainBlendWorkerLoop(TerrainBlendQueue* queue) {
+    for (;;) {
+        TerrainBlendJob job;
+        {
+            std::unique_lock<std::mutex> lock(queue->mutex);
+            queue->cv.wait(lock, [queue] { return queue->stopping || !queue->jobs.empty(); });
+            if (queue->jobs.empty()) {
+                if (queue->stopping) return;
+                continue;
+            }
+            job = std::move(queue->jobs.front());
+            queue->jobs.pop_front();
+            ++queue->active;
+        }
+        Microsoft::WRL::ComPtr<ID3DBlob> blob;
+        Microsoft::WRL::ComPtr<ID3DBlob> errors;
+        const HRESULT hr = D3DCompile(job.source.data(), job.source.size(), job.key.c_str(), nullptr, nullptr, "PS_Mesh",
+                                      "ps_5_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, blob.ReleaseAndGetAddressOf(),
+                                      errors.ReleaseAndGetAddressOf());
+        if (FAILED(hr) || !blob) {
+            LOG_FILE_ERROR("Terrain blend shader background compile failed: {}",
+                           errors ? static_cast<const char*>(errors->GetBufferPointer()) : "unknown error");
+        } else {
+            storeCachedShaderBlob(job.cache_path, blob.Get());
+        }
+        {
+            std::lock_guard<std::mutex> lock(queue->mutex);
+            --queue->active;
+        }
+        queue->idle_cv.notify_all();
+    }
+}
+
+void queueTerrainBlendCompileImpl(const std::string& key, const std::string& source,
+                                  const std::filesystem::path& cache_path) {
+    TerrainBlendQueue& queue = terrainBlendQueue();
+    {
+        std::lock_guard<std::mutex> lock(queue.mutex);
+        for (const TerrainBlendJob& queued : queue.jobs) {
+            if (queued.key == key) return;
+        }
+        if (!queue.started) {
+            queue.stopping = false;
+            queue.started = true;
+            queue.worker = std::thread(terrainBlendWorkerLoop, &queue);
+        }
+        queue.jobs.push_back(TerrainBlendJob{key, source, cache_path});
+    }
+    queue.cv.notify_one();
+}
+
+bool terrainBlendCacheReadyImpl(const std::filesystem::path& cache_path) {
+    return fullShaderCacheReady(cache_path);
+}
+
+// 与 resolveTerrainPipeline 使用同一套缓存键/源指纹，保证预编译产物能被运行时直接命中。
+std::filesystem::path terrainBlendCachePathImpl(const std::vector<const MaterialAsset*>& layers, std::string* out_key) {
+    std::string key = "terrain_blend";
+    for (const MaterialAsset* asset : layers) {
+        if (!asset) continue;
+        key += "|" + asset->id + ":" + materialGraphKey(*asset);
+    }
+    if (out_key) *out_key = key;
+    std::string error;
+    const std::string source = generateTerrainMaterialPixelShader(layers, &error);
+    if (source.empty()) return {};
+    const std::string source_key = key + "|src:" + std::to_string(fnv1a64(source));
+    return materialShaderCacheFile(source_key, "PS_TerrainBlend");
+}
+
+bool precompileTerrainBlendShaderToDiskImpl(const std::vector<const MaterialAsset*>& layers, std::string* error) {
+    if (error) error->clear();
+    if (layers.empty() || !layers[0]) return false;
+    std::string key;
+    const std::filesystem::path cache_path = terrainBlendCachePathImpl(layers, &key);
+    if (cache_path.empty()) {
+        if (error) *error = "terrain blend shader generation failed";
+        return false;
+    }
+    if (fullShaderCacheReady(cache_path)) return true;
+    std::string gen_error;
+    const std::string source = generateTerrainMaterialPixelShader(layers, &gen_error);
+    if (source.empty()) {
+        if (error) *error = gen_error.empty() ? "terrain blend shader generation failed" : gen_error;
+        return false;
+    }
+    Microsoft::WRL::ComPtr<ID3DBlob> blob;
+    Microsoft::WRL::ComPtr<ID3DBlob> errors;
+    const HRESULT hr = D3DCompile(source.data(), source.size(), key.c_str(), nullptr, nullptr, "PS_Mesh", "ps_5_0",
+                                  D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, blob.ReleaseAndGetAddressOf(),
+                                  errors.ReleaseAndGetAddressOf());
+    if (FAILED(hr) || !blob) {
+        if (error) {
+            *error = errors ? static_cast<const char*>(errors->GetBufferPointer()) : "terrain blend shader compile error";
+        }
+        return false;
+    }
+    storeCachedShaderBlob(cache_path, blob.Get());
+    return true;
+}
+
+// 等待所有已排队的地形混合着色器后台编译完成（供测试、截图等需要确定性结果的同步路径使用）。
+void flushTerrainBlendCompilesImpl() {
+    TerrainBlendQueue& queue = terrainBlendQueue();
+    std::unique_lock<std::mutex> lock(queue.mutex);
+    queue.idle_cv.wait(lock, [&queue] { return queue.jobs.empty() && queue.active == 0; });
+}
+
 }  // namespace detail_shadercache
 using namespace detail_shadercache;
 
@@ -1640,6 +1826,12 @@ void queueMaterialFullShaderCompile(const MaterialAsset& material) {
 }
 
 void shutdownMaterialShaderCompileWorker() { detail_shadercache::shutdownMaterialShaderCompileWorkerImpl(); }
+
+void flushTerrainBlendShaderCompiles() { detail_shadercache::flushTerrainBlendCompilesImpl(); }
+
+bool precompileTerrainBlendShaderToDisk(const std::vector<const MaterialAsset*>& layers, std::string* error) {
+    return detail_shadercache::precompileTerrainBlendShaderToDiskImpl(layers, error);
+}
 
 const MaterialAsset* Rasterizer::GpuBackend::resolveMaterialAsset(const MaterialSlot& slot) const {
     const MaterialLibrary& lib = material_library ? *material_library : builtinMaterialLibrary();
@@ -1803,6 +1995,166 @@ void Rasterizer::GpuBackend::bindMaterial(const MaterialAsset& material, const M
         bindings.push_back(std::move(binding));
     }
     materials.bindMaterialTextures(device, context, bindings, mesh);
+}
+
+ID3D11ShaderResourceView* Rasterizer::GpuBackend::ensureSplatTexture(const World& world) {
+    const TerrainMaterialSet& set = world.terrainMaterials();
+    const int slot_count = std::min(set.slotCount(), terrainBlendMaxSlots());
+    if (slot_count <= 1) return nullptr;
+    const int width = std::max(1, set.cellsX()) * kTerrainSplatUpsample;
+    const int height = std::max(1, set.cellsZ()) * kTerrainSplatUpsample;
+    // 权重纹理：单张 RGBA8，R/G/B/A 依次为槽 1..4 的涂抹权重，上采样为地形格分辨率的 4 倍再做平滑滤波。
+    unsigned long long key = 1469598103934665603ull;
+    auto mix = [&key](unsigned long long value) {
+        key ^= value;
+        key *= 1099511628211ull;
+    };
+    for (int layer = 1; layer < slot_count; ++layer) {
+        const float* weights = set.layerWeights(layer);
+        if (!weights) continue;
+        for (int cell = 0; cell < set.cellCount(); ++cell) {
+            mix(static_cast<unsigned>(std::lround(clampf(weights[cell], 0.0f, 1.0f) * 255.0f)));
+        }
+    }
+    if (splat_srv_ && splat_world_ == &world && splat_key_ == key && splat_texture_layers_ == slot_count) {
+        return splat_srv_.Get();
+    }
+    std::vector<unsigned char> pixels;
+    set.packSplatTexture(width, height, &pixels);
+    D3D11_TEXTURE2D_DESC desc = {};
+    desc.Width = static_cast<UINT>(width);
+    desc.Height = static_cast<UINT>(height);
+    desc.MipLevels = 1;
+    desc.ArraySize = 1;
+    desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    desc.SampleDesc.Count = 1;
+    desc.Usage = D3D11_USAGE_IMMUTABLE;
+    desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+    D3D11_SUBRESOURCE_DATA data = {};
+    data.pSysMem = pixels.data();
+    data.SysMemPitch = static_cast<UINT>(width) * 4u;
+    Microsoft::WRL::ComPtr<ID3D11Texture2D> texture;
+    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> view;
+    if (FAILED(device->CreateTexture2D(&desc, &data, &texture)) ||
+        FAILED(device->CreateShaderResourceView(texture.Get(), nullptr, &view))) {
+        LOG_FILE_WARN("GPU: terrain splat texture unavailable, using single material");
+        return nullptr;
+    }
+    splat_texture_ = texture;
+    splat_srv_ = view;
+    splat_world_ = &world;
+    splat_key_ = key;
+    splat_texture_layers_ = slot_count;
+    return splat_srv_.Get();
+}
+
+Rasterizer::GpuBackend::MaterialPipeline* Rasterizer::GpuBackend::resolveTerrainPipeline(const World& world,
+                                                                                          const MaterialAsset*& out_base) {
+    out_base = nullptr;
+    if (!device) return nullptr;
+    const MaterialLibrary& library = material_library ? *material_library : builtinMaterialLibrary();
+    const TerrainMaterialSet& set = world.terrainMaterials();
+    const int slot_count = std::min(set.slotCount(), terrainBlendMaxSlots());
+    std::vector<const MaterialAsset*> layers;
+    layers.reserve(static_cast<size_t>(slot_count));
+    for (int i = 0; i < slot_count; ++i) {
+        std::string id = set.slots()[static_cast<size_t>(i)].material_id;
+        if (id.empty()) id = "builtin:terrain_default";
+        const MaterialAsset* asset = library.find(id);
+        if (!asset) asset = library.find("builtin:terrain_default");
+        if (!asset) asset = library.find("builtin:default");
+        if (!asset) break;
+        layers.push_back(asset);
+    }
+    if (layers.empty()) return nullptr;
+    out_base = layers[0];
+    std::string key = "terrain_blend";
+    for (const MaterialAsset* asset : layers) key += "|" + asset->id + ":" + materialGraphKey(*asset);
+    auto cached = material_pipelines_.find(key);
+    if (cached != material_pipelines_.end()) {
+        terrain_blend_last_ = cached->second;
+        return cached->second.get();
+    }
+    std::string error;
+    const std::string source = generateTerrainMaterialPixelShader(layers, &error);
+    if (source.empty()) {
+        LOG_FILE_ERROR("Terrain blend shader generation failed: {}", error);
+        return terrain_blend_last_.get();
+    }
+    // 生成源码的指纹参与缓存键：着色器模板（如权重纹理坐标/采样方式）改动后不会误命中旧缓存。
+    const std::string source_key = key + "|src:" + std::to_string(detail_shadercache::fnv1a64(source));
+    const std::filesystem::path cache_path = materialShaderCacheFile(source_key, "PS_TerrainBlend");
+    Microsoft::WRL::ComPtr<ID3DBlob> blob;
+    if (!loadCachedShaderBlob(cache_path, blob.ReleaseAndGetAddressOf())) {
+        // 磁盘缓存未命中：不再同步 D3DCompile（会卡 1~2 秒），改由后台线程编译 + 写缓存。
+        // 当帧沿用上一次成功的管线（旧层数），缓存就绪后下一帧自动切换；避免点「添加材质槽」时界面卡顿。
+        if (pending_terrain_compile_keys_.insert(key).second) {
+            detail_shadercache::queueTerrainBlendCompileImpl(key, source, cache_path);
+        }
+        return terrain_blend_last_.get();
+    }
+    pending_terrain_compile_keys_.erase(key);
+    LOG_FILE_INFO("Terrain blend pipeline ready: {} layer(s)", slot_count);
+    auto pipeline = std::make_shared<MaterialPipeline>();
+    pipeline->key = key;
+    pipeline->base_key = key;
+    if (FAILED(device->CreatePixelShader(blob->GetBufferPointer(), blob->GetBufferSize(), nullptr,
+                                         pipeline->ps.ReleaseAndGetAddressOf()))) {
+        LOG_FILE_ERROR("Terrain blend pixel shader creation failed");
+        return terrain_blend_last_.get();
+    }
+    material_pipelines_[key] = pipeline;
+    terrain_blend_last_ = pipeline;
+    return pipeline.get();
+}
+
+void Rasterizer::GpuBackend::bindTerrainMaterials(const World& world, const MaterialAsset& base) {
+    const TerrainMaterialSet& set = world.terrainMaterials();
+    const int slot_count = std::min(set.slotCount(), terrainBlendMaxSlots());
+    const MaterialLibrary& library = material_library ? *material_library : builtinMaterialLibrary();
+    TerrainMaterialCB cb = {};
+    std::vector<MaterialTextureBinding> bindings;
+    int param_base = 0;
+    for (int i = 0; i < slot_count; ++i) {
+        std::string id = set.slots()[static_cast<size_t>(i)].material_id;
+        if (id.empty()) id = "builtin:terrain_default";
+        const MaterialAsset* asset = library.find(id);
+        if (!asset) asset = &base;
+        const MaterialSlot& slot = set.slots()[static_cast<size_t>(i)];
+        const std::vector<MaterialParamInfo> params = enumerateMaterialParams(*asset);
+        for (int p = 0; p < static_cast<int>(params.size()); ++p) {
+            const int index = param_base + p;
+            if (index >= kTerrainMaterialParamSlots * kMaxMaterialParams) break;
+            const MaterialParamInfo& info = params[static_cast<size_t>(p)];
+            Vec4 value = info.default_value;
+            if (const MaterialParamOverride* override_value = slot.findParam(info.name)) value = override_value->value;
+            if (!info.is_color) {
+                const float scalar = value.x;
+                value = Vec4(scalar, scalar, scalar, scalar);
+            }
+            float* dst = cb.params[index / kMaxMaterialParams][index % kMaxMaterialParams];
+            dst[0] = value.x; dst[1] = value.y; dst[2] = value.z; dst[3] = value.w;
+        }
+        param_base += static_cast<int>(params.size());
+        for (const MaterialTextureInfo& info : enumerateMaterialTextures(*asset)) {
+            if (bindings.size() >= static_cast<size_t>(kMaxMaterialTextures)) break;
+            MaterialTextureBinding binding;
+            binding.path = info.path;
+            binding.srgb = info.srgb;
+            binding.normal_map = info.normal_map;
+            if (const MaterialTextureOverride* override_value = slot.findTexture(info.name)) {
+                binding.path = override_value->path;
+            }
+            bindings.push_back(std::move(binding));
+        }
+    }
+    D3D11_MAPPED_SUBRESOURCE mapped = {};
+    if (SUCCEEDED(context->Map(cb_material_multi, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped))) {
+        std::memcpy(mapped.pData, &cb, sizeof(cb));
+        context->Unmap(cb_material_multi, 0);
+    }
+    context->PSSetConstantBuffers(4, 1, &cb_material_multi);
+    materials.bindMaterialTextures(device, context, bindings, nullptr);
 }
 
 bool Rasterizer::GpuBackend::beginShadowTarget(const ShadeEnv& env, const Mat4& vp, ID3D11DepthStencilView* dsv, int map_size,
@@ -2075,20 +2427,41 @@ void Rasterizer::GpuBackend::drawMesh(const Mesh& mesh, const Material& material
     context->VSSetShader(mesh_vs, nullptr, 0);
     const MaterialAsset* mesh_material = nullptr;
     const MaterialPipeline* mesh_pipeline = nullptr;
-    if (!material.slot.material_id.empty()) {
-        mesh_material = resolveMaterialAsset(material.slot);
-        if (mesh_material) mesh_pipeline = resolveMaterialPipeline(*mesh_material);
+    bool terrain_blend_used = false;
+    // 动态地形材质：按世界地形材质层生成的多槽混合管线绘制；无法生成时回退单材质路径。
+    if (material.terrain_blend && terrain_blend_world_ && terrain_blend_enabled_) {
+        const World& world = *terrain_blend_world_;
+        const MaterialAsset* base_asset = nullptr;
+        MaterialPipeline* blend_pipeline = resolveTerrainPipeline(world, base_asset);
+        const int slot_count = std::min(world.terrainMaterials().slotCount(), terrainBlendMaxSlots());
+        if (blend_pipeline && base_asset && slot_count >= 1) {
+            bool ready = true;
+            if (slot_count > 1 && !ensureSplatTexture(world)) ready = false;
+            if (ready) {
+                bindTerrainMaterials(world, *base_asset);
+                context->PSSetShader(blend_pipeline->ps.Get(), nullptr, 0);
+                terrain_blend_used = true;
+            }
+        }
     }
-    if (mesh_pipeline) {
-        bindMaterial(*mesh_material, material.slot);
-        context->PSSetShader(mesh_pipeline->ps.Get(), nullptr, 0);
-    } else {
-        context->PSSetShader(mesh_ps, nullptr, 0);
+    if (!terrain_blend_used) {
+        if (!material.slot.material_id.empty()) {
+            mesh_material = resolveMaterialAsset(material.slot);
+            if (mesh_material) mesh_pipeline = resolveMaterialPipeline(*mesh_material);
+        }
+        if (mesh_pipeline) {
+            bindMaterial(*mesh_material, material.slot);
+            context->PSSetShader(mesh_pipeline->ps.Get(), nullptr, 0);
+        } else {
+            context->PSSetShader(mesh_ps, nullptr, 0);
+        }
     }
     ID3D11ShaderResourceView* srvs[10] = {ov_srv, dist_srv, hi_srv, light_srv, tile_header_srv, tile_index_srv,
                                           shadow_srv, local_shadow_srv, near_shadow_srv, ground_shadow_srv};
     context->PSSetShaderResources(0, 10, srvs);
     context->PSSetShaderResources(15, 1, &local_face_srv);
+    ID3D11ShaderResourceView* splat = terrain_blend_used ? splat_srv_.Get() : nullptr;
+    context->PSSetShaderResources(27, 1, &splat);
     context->PSSetSamplers(0, 1, &samp);
     if (!material.depth_test) {
         context->OMSetDepthStencilState(dss_none, 0);
@@ -2271,8 +2644,15 @@ void Rasterizer::GpuBackend::shutdown() {
     release(samp);
     release(bs); release(dss_write); release(dss_test); release(dss_none); release(rs);
     release(vb_mesh); release(vb_instance); release(vb_line); release(cb_frame); release(cb_draw);
-    release(cb_shadow); release(cb_material); release(shadow_srv); release(shadow_dsv); release(shadow_tex);
+    release(cb_shadow); release(cb_material); release(cb_material_multi); release(shadow_srv); release(shadow_dsv); release(shadow_tex);
+    splat_srv_.Reset();
+    splat_texture_.Reset();
+    splat_world_ = nullptr;
+    splat_key_ = 0;
+    splat_texture_layers_ = 0;
     material_pipelines_.clear();
+    pending_terrain_compile_keys_.clear();
+    terrain_blend_last_.reset();
     release(near_shadow_srv); release(near_shadow_dsv); release(near_shadow_tex);
     release(ground_shadow_srv); release(ground_shadow_dsv);
     release(local_shadow_srv);

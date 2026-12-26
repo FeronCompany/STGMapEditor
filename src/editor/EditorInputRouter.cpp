@@ -54,8 +54,15 @@ void EditorInputRouter::handleInput() {
     const bool over_popup = ctx_->ui.popupOpen() && ctx_->ui.popupContains(m.x, m.y);
     const bool over_speed_slider = ctx_->layout.camera_speed_rect_.contains(m.x, m.y);
     const bool over_viewport_menu = ctx_->layout.viewport_menu_rect_.contains(m.x, m.y);
-    const bool over_canvas = ctx_->layout.canvas_.contains(m.x, m.y) && !over_popup &&
+    // UI 控件（面板/按钮/槽列表等）在上一帧登记的拦截区域，指针在其上时不得穿透到画布。
+    const bool over_ui = ctx_->ui.isOverUi(m.x, m.y);
+    const bool over_canvas = ctx_->layout.canvas_.contains(m.x, m.y) && !over_popup && !over_ui &&
                              !ctx_->dock.left_panel_resize_hover_ && !over_speed_slider && !over_viewport_menu;
+    // 右键结束材质遮罩绘制（只在地形工具下生效）。
+    if (m.right_pressed && ctx_->tool.tool_ == ToolMode::Terrain && ctx_->tool.terrain_material_paint_) {
+        ctx_->tool.terrain_material_paint_ = false;
+        ctx_->tool.stroke_active_ = false;
+    }
     const float dt = core::clampf(ctx_->input.delta_time, 0.001f, 0.05f);
     const bool typing = ctx_->ui.isEditingText();
     handleOrbitInput(over_canvas, dt, typing);
@@ -281,8 +288,18 @@ void EditorInputRouter::handleLoadAndDeleteShortcuts(bool typing) {
 
 void EditorInputRouter::handleActiveTool(bool over_popup, bool typing) {
     if (over_popup || typing) return;
+    const core::MouseState& m = ctx_->input.mouse;
+    // 指针在 UI 上时拦截新的按下（已有笔画允许继续收尾）；防止选中材质槽/点击面板时穿透到画布。
+    const bool over_ui_block = ctx_->ui.isOverUi(m.x, m.y) && !ctx_->tool.stroke_active_;
     switch (ctx_->tool.tool_) {
-        case ToolMode::Terrain: ctx_->interaction.applyTerrainStroke(); break;
+        case ToolMode::Terrain:
+            if (ctx_->tool.terrain_material_paint_) {
+                // 指针在 UI 上时拦截，防止选中材质槽/点击面板时同一次按下穿透到地图上。
+                if (!over_ui_block) ctx_->interaction.applyTerrainMaterialStroke();
+            } else if (!over_ui_block) {
+                ctx_->interaction.applyTerrainStroke();
+            }
+            break;
         case ToolMode::Region: ctx_->interaction.applyRegionStroke(); break;
         case ToolMode::Object: ctx_->interaction.handleObjectTool(); break;
     }

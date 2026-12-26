@@ -25,6 +25,10 @@ void drawPrimitiveIcon(Ui& ui, int kind, int x, int y, Rgba color);
 void drawCollisionVolumeIcon(Ui& ui, int x, int y, Rgba color);
 // 绘制光源类型缩略图标（点光源 / 圆锥光源 / 定向光源）。
 void drawLightTypeIcon(Ui& ui, core::LightType type, int x, int y, Rgba color);
+// 绘制太阳图标（圆盘 + 放射短线）。
+void drawSunIcon(Ui& ui, int x, int y, Rgba color);
+// 绘制天空图标（云朵轮廓）。
+void drawSkyIcon(Ui& ui, int x, int y, Rgba color);
 
 }  // namespace editor
 }  // namespace cec

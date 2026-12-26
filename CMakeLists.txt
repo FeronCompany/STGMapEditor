@@ -77,6 +77,9 @@ add_executable(STGMapEditor WIN32
     src/panels/ParamPanel.cpp
     src/panels/LightSectionPanel.cpp
     src/panels/RightPanelPanel.cpp
+    src/panels/MapOverviewPanel.cpp
+    src/panels/ObjectListPanel.cpp
+    src/panels/RegionListPanel.cpp
     src/panels/TopBarPanel.cpp
     src/panels/WorkbenchTabBarPanel.cpp
     src/panels/BottomBarPanel.cpp

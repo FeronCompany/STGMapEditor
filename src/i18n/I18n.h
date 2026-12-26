@@ -429,6 +429,30 @@ enum class Str {
     ClassContextEdit,
     ClassContextDelete,
 
+    // 地形材质槽与材质涂抹、右侧面板拆分、光源分类入口。
+    TerrainMaterialHeader,
+    TerrainMaterialAdd,
+    TerrainMaterialRemove,
+    TerrainMaterialPaintOn,
+    TerrainMaterialPaintOff,
+    TerrainMaterialSlotLabel,
+    TerrainMaterialNameLabel,
+    TerrainMaterialBaseSlot,
+    TerrainMaterialFull,
+    TerrainMaterialNeedMore,
+    TerrainMaterialBaseKept,
+    TerrainMaterialUvJitterLabel,
+    StatusTerrainMaterialPainted,
+    StatusTerrainMaterialErased,
+    StatusTerrainMaterialSlotAdded,
+    StatusTerrainMaterialSlotRemoved,
+    UndoTerrainMaterialPaint,
+    UndoTerrainMaterialSlot,
+    HintTerrainMaterialPaint,
+    LightCategorySun,
+    LightCategorySky,
+    StatusSunSelected,
+
     Count
 };
 

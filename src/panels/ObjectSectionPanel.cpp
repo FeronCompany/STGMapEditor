@@ -6,8 +6,11 @@
 #include <vector>
 
 #include "editor/EditorContext.h"
+#include "editor/EditorDocument.h"
 #include "editor/EditorPreferences.h"
 #include "editor/EditorStatus.h"
+#include "editor/SelectionState.h"
+#include "editor/SunSkyController.h"
 #include "editor/EditorTypes.h"
 #include "editor/ToolState.h"
 #include "editor/PlacementState.h"
@@ -112,6 +115,40 @@ ObjectSectionPanel::ObjectSectionPanel(EditorContext& ctx) : ctx_(ctx) {
         light_type_icons_[i] = icon;
     }
 
+    // 光源分类末尾的太阳与天空条目：点击布置太阳/添加天空并跳转到参数面板；已存在时点击直接选中。
+    sun_row_ = static_cast<core::UiListRow*>(addChild(std::make_unique<core::UiListRow>("")));
+    sun_row_->setOnClick([this]() {
+        if (ctx_.document.world_.hasSun()) {
+            ctx_.selection.selectSun();
+            ctx_.tool.tool_ = ToolMode::Object;
+            ctx_.tool.object_category_ = ObjectCategory::Light;
+            ctx_.dock.openParamPanel();
+            ctx_.status.setStatus(tr(Str::StatusSunSelected));
+            return;
+        }
+        ctx_.sun_sky.placeSun();
+        ctx_.dock.openParamPanel();
+    });
+    sun_icon_ = static_cast<core::UiPaint*>(addChild(std::make_unique<core::UiPaint>([this](core::Ui& ui) {
+        drawSunIcon(ui, sun_icon_x_, sun_icon_y_, sun_icon_color_);
+    })));
+    sky_row_ = static_cast<core::UiListRow*>(addChild(std::make_unique<core::UiListRow>("")));
+    sky_row_->setOnClick([this]() {
+        if (ctx_.document.world_.hasSky()) {
+            ctx_.selection.selectSky();
+            ctx_.tool.tool_ = ToolMode::Object;
+            ctx_.tool.object_category_ = ObjectCategory::Light;
+            ctx_.dock.openParamPanel();
+            ctx_.status.setStatus(tr(Str::StatusSkySelected));
+            return;
+        }
+        ctx_.sun_sky.addSky();
+        ctx_.dock.openParamPanel();
+    });
+    sky_icon_ = static_cast<core::UiPaint*>(addChild(std::make_unique<core::UiPaint>([this](core::Ui& ui) {
+        drawSkyIcon(ui, sky_icon_x_, sky_icon_y_, sky_icon_color_);
+    })));
+
     // 基础物体分类折叠标题：几何体（原有基础图元）与物理（碰撞体积/空气墙）。
     cat_geometry_ = static_cast<core::UiCollapseHeader*>(
         addChild(std::make_unique<core::UiCollapseHeader>("", ctx_.preferences.settings_.primitives_geometry_expanded)));
@@ -208,11 +245,15 @@ void ObjectSectionPanel::drawSelf(core::Ui& ui) {
     create_class_btn_->visible = is_custom;
     for (int i = 0; i < kCustomRows; ++i) custom_rows_[i]->visible = false;
     cat_lights_->visible = is_basic;
+    const bool light_open_all = is_basic && light_expanded_;
     for (int i = 0; i < 3; ++i) {
-        const bool light_open = is_basic && light_expanded_;
-        light_type_rows_[i]->visible = light_open;
-        light_type_icons_[i]->visible = light_open;
+        light_type_rows_[i]->visible = light_open_all;
+        light_type_icons_[i]->visible = light_open_all;
     }
+    sun_row_->visible = light_open_all;
+    sun_icon_->visible = light_open_all;
+    sky_row_->visible = light_open_all;
+    sky_icon_->visible = light_open_all;
 
     // 基础物体区可见性（受分类展开/折叠状态控制）
     const bool geometry_open = is_basic && ctx_.preferences.settings_.primitives_geometry_expanded;
@@ -365,6 +406,26 @@ void ObjectSectionPanel::drawSelf(core::Ui& ui) {
             light_type_icon_color_[i] = active ? theme::palette().text_on_active : theme::palette().text_dim;
             cy += row_h + 5;
         }
+        // 太阳：已布置时置灰禁用；未布置时点击即布置太阳（同时补上天空）并选中。
+        const bool has_sun = ctx_.document.world_.hasSun();
+        sun_row_->setBounds(cx, cy, cw, row_h);
+        sun_row_->setLabel(tr(Str::LightCategorySun));
+        sun_row_->setActive(ctx_.selection.sun_selected_);
+        sun_icon_x_ = cx + 8;
+        sun_icon_y_ = cy + 4;
+        sun_icon_color_ = ctx_.selection.sun_selected_ ? theme::palette().text_on_active
+                           : (has_sun ? theme::palette().text_faint : theme::palette().text_dim);
+        cy += row_h + 5;
+        // 天空：已添加时置灰；未添加时点击即添加天空效果并选中。
+        const bool has_sky = ctx_.document.world_.hasSky();
+        sky_row_->setBounds(cx, cy, cw, row_h);
+        sky_row_->setLabel(tr(Str::LightCategorySky));
+        sky_row_->setActive(ctx_.selection.sky_selected_);
+        sky_icon_x_ = cx + 8;
+        sky_icon_y_ = cy + 4;
+        sky_icon_color_ = ctx_.selection.sky_selected_ ? theme::palette().text_on_active
+                           : (has_sky ? theme::palette().text_faint : theme::palette().text_dim);
+        cy += row_h + 5;
     }
     no_placement_btn_->setBounds(cx, cy, cw, 24);
     no_placement_btn_->setLabel(tr(Str::ButtonNoPlacement));

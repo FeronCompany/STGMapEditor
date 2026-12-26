@@ -26,7 +26,6 @@ private:
 
     EditorContext& ctx_;
     core::UiHeader* header_sun_ = nullptr;
-    core::UiButton* place_sun_button_ = nullptr;
     core::UiButton* delete_sun_button_ = nullptr;
     core::UiSlider* latitude_slider_ = nullptr;
     core::UiSlider* longitude_slider_ = nullptr;
@@ -41,7 +40,6 @@ private:
     core::UiColorSwatch* sun_swatches_[4] = {};
     core::UiColorPicker* sun_picker_ = nullptr;
     core::UiHeader* header_sky_ = nullptr;
-    core::UiButton* add_sky_button_ = nullptr;
     core::UiLabel* hint_sky_pick_ = nullptr;
     core::UiButton* delete_sky_button_ = nullptr;
     core::UiSlider* cloud_size_slider_ = nullptr;

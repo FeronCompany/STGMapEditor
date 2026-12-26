@@ -328,7 +328,7 @@ bool TextureService::reimportTexture(const std::string& relative_path, const std
 void TextureService::replaceWorldReferences(const std::string& old_path, const std::string& new_path) {
     if (!ctx_) return;
     core::World& world = ctx_->document.world_;
-    replaceSlotTextures(world.terrainMaterial(), old_path, new_path);
+    for (core::MaterialSlot& slot : world.terrainMaterials().slots()) replaceSlotTextures(slot, old_path, new_path);
     replaceReference(world.sky().environment_map, old_path, new_path);
     for (const std::shared_ptr<core::Actor>& actor : world.actors()) {
         if (!actor) continue;

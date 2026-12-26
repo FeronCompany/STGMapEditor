@@ -157,6 +157,8 @@ SceneRenderResult SceneRenderer::render(World& world, const RenderView& view, co
     if (!env.graphics.clouds) env.cloud_density = 0.0f;
     if (!env.graphics.fog) env.fog_density = 0.0f;
     env.debug_light = settings.debug_light;
+    // 动态地形材质：仅 Lit 模式且未处于缩放贴图等调试模式时启用多槽混合。
+    env.terrain_world = settings.mode == RenderMode::Lit ? &world : nullptr;
     if (settings.regions) {
         const float altitude = std::max(1.0f, eye.y - world.terrain().worldHeight(eye.x, eye.z));
         const float dist = lerpf(camera.distance, std::min(camera.distance, altitude),
@@ -240,7 +242,8 @@ SceneRenderResult SceneRenderer::render(World& world, const RenderView& view, co
     terrain.terrain_verts_x = world.terrain().vertsX();
     terrain.double_sided = false;
     terrain.slot = world.terrainMaterial();
-    if (terrain.slot.material_id.empty()) terrain.slot.material_id = "builtin:terrain";
+    if (terrain.slot.material_id.empty()) terrain.slot.material_id = "builtin:terrain_default";
+    terrain.terrain_blend = true;
     rasterizer.drawMesh(world.terrain().renderMesh(), terrain);
     if (settings.draw_terrain_overlay) settings.draw_terrain_overlay();
     scene.drawBatches(rasterizer, false);

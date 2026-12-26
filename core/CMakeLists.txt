@@ -66,6 +66,7 @@ add_library(cec_core SHARED
     src/scene/RegionMap.cpp
     src/scene/StaticMeshComponent.cpp
     src/scene/Terrain.cpp
+    src/scene/TerrainMaterials.cpp
     src/scene/World.cpp
     src/physics/ColliderBuilder.cpp
     src/physics/ColliderShape.cpp

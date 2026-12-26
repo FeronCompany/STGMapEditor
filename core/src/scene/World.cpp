@@ -117,7 +117,7 @@ Light defaultLight(LightType type) {
     return light;
 }
 
-World::World() { terrain_material_.material_id = "builtin:terrain"; }
+World::World() { terrain_materials_.reset(0, 0); }
 
 int World::init(int cells_x, int cells_z, float cell_size) {
     scene_generation_ = nextRenderId();
@@ -126,6 +126,7 @@ int World::init(int cells_x, int cells_z, float cell_size) {
     if (ret != 0) return ret;
     ret = region_map_.init(cells_x, cells_z);
     if (ret != 0) return ret;
+    terrain_materials_.reset(cells_x, cells_z);
 
     primitives_[static_cast<int>(PrimitiveKind::Cube)] = MeshBuilder::cube();
     primitives_[static_cast<int>(PrimitiveKind::Sphere)] = MeshBuilder::sphere(28, 18);
@@ -1268,8 +1269,7 @@ int World::loadSceneFromString(const std::string& text) {
     sun_.lux = 10000;
     sun_.kelvin = 6500;
     sun_.angular_diameter = 0.53f;
-    terrain_material_ = MaterialSlot();
-    terrain_material_.material_id = "builtin:terrain";
+    terrain_materials_.reset(cells_x, cells_z);
     if (version >= 14 && !readLighting(in, *this, version)) return -1;
     if (version >= 18) {
         for (const auto& actor : actors_) if (actor) for (const auto& component : actor->components()) {

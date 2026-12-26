@@ -120,5 +120,26 @@ void drawLightTypeIcon(Ui& ui, core::LightType type, int x, int y, Rgba color) {
     }
 }
 
+void drawSunIcon(Ui& ui, int x, int y, Rgba color) {
+    // 中心圆盘 + 8 方向放射短线。
+    ui.disk(x + 8, y + 8, 3, color);
+    ui.line(x + 8, y + 1, x + 8, y + 3, color);
+    ui.line(x + 8, y + 13, x + 8, y + 15, color);
+    ui.line(x + 1, y + 8, x + 3, y + 8, color);
+    ui.line(x + 13, y + 8, x + 15, y + 8, color);
+    ui.line(x + 3, y + 3, x + 5, y + 5, color);
+    ui.line(x + 11, y + 11, x + 13, y + 13, color);
+    ui.line(x + 13, y + 3, x + 11, y + 5, color);
+    ui.line(x + 5, y + 11, x + 3, y + 13, color);
+}
+
+void drawSkyIcon(Ui& ui, int x, int y, Rgba color) {
+    // 云朵轮廓：三个圆弧叠成云顶，底部一条横线。
+    ui.circle(x + 5, y + 10, 4, color, 16);
+    ui.circle(x + 10, y + 8, 5, color, 16);
+    ui.circle(x + 14, y + 11, 3, color, 16);
+    ui.line(x + 3, y + 14, x + 15, y + 14, color);
+}
+
 }  // namespace editor
 }  // namespace cec

@@ -1350,6 +1350,89 @@ void stop_lambda_timers() { ::cancelTimer(lambda_periodic_id); }
                   unconfigured.lastError().find("script directory") != std::string::npos,
               "map script requires script directory");
 
+        // 地图脚本文件管理：创建/改名/删除，并验证 package 与地图资源名一致。
+        {
+            const std::filesystem::path project_dir = map_script_dir / "proj";
+            Project project;
+            project.setScriptDirectory("script");
+            ProjectMap old_map;
+            old_map.name = "Level One";
+            old_map.resource_path = "maps/level_one.stgmap";
+            const std::filesystem::path old_script = mapScriptPathFor(project_dir, project, old_map);
+            check(old_script.filename().u8string() == "map_level_one.pdscript",
+                  "map script path derived from map resource name");
+            std::string error;
+            check(ensureMapScriptFile(project_dir, project, old_map, &error) && std::filesystem::is_regular_file(old_script),
+                  "ensureMapScriptFile creates default map script");
+            MapScript renamed_script;
+            check(renamed_script.setScriptDirectory(old_script.parent_path().u8string()) == 0 &&
+                      renamed_script.loadForMap(old_map.resource_path) == 0 && renamed_script.hasScript(),
+                  "generated default map script loads and passes package check");
+            check(renamed_script.destroy() == 0, "generated default map script unloads");
+            // 写入用户内容（自定义钩子），改名为新地图名后内容保留且 package 更新。
+            {
+                std::ofstream out(old_script, std::ios::binary | std::ios::trunc);
+                out << "package level_one;\n\nvoid initMap() {\n  local marker = 1;\n}\n";
+            }
+            ProjectMap new_map;
+            new_map.name = "Level Two";
+            new_map.resource_path = "maps/level_two.stgmap";
+            const std::filesystem::path new_script = mapScriptPathFor(project_dir, project, new_map);
+            check(renameMapScriptFile(project_dir, project, old_map, new_map),
+                  "renameMapScriptFile migrates map script");
+            check(!std::filesystem::exists(old_script) && std::filesystem::is_regular_file(new_script),
+                  "old map script removed and new script created by rename");
+            std::string text;
+            {
+                std::ifstream in(new_script, std::ios::binary);
+                std::stringstream buffer;
+                buffer << in.rdbuf();
+                text = buffer.str();
+            }
+            check(text.find("package level_two;") != std::string::npos && text.find("package level_one;") == std::string::npos &&
+                      text.find("marker") != std::string::npos,
+                  "renamed map script keeps content and updates package");
+            MapScript updated_script;
+            const int set_dir = updated_script.setScriptDirectory(new_script.parent_path().u8string());
+            const int load = set_dir == 0 ? updated_script.loadForMap(new_map.resource_path) : -99;
+            if (load != 0) std::fprintf(stderr, "renamed map script load error: %s\n", updated_script.lastError().c_str());
+            check(set_dir == 0 && load == 0, "renamed map script loads with new resource name");
+            check(updated_script.destroy() == 0, "renamed map script unloads");
+            removeMapScriptFile(project_dir, project, new_map);
+            check(!std::filesystem::exists(new_script), "removeMapScriptFile deletes map script");
+
+            // 旧版本遗留场景：改名后旧脚本（用户内容）与新建的默认模板脚本同时存在，
+            // 再次改名时应以旧脚本内容为准替换模板，旧脚本被移除。
+            ProjectMap legacy_old;
+            legacy_old.name = "Legacy Map";
+            legacy_old.resource_path = "maps/legacy_map.stgmap";
+            ProjectMap legacy_new;
+            legacy_new.name = "Legacy Map Renamed";
+            legacy_new.resource_path = "maps/legacy_map_renamed.stgmap";
+            const std::filesystem::path legacy_old_script = mapScriptPathFor(project_dir, project, legacy_old);
+            const std::filesystem::path legacy_new_script = mapScriptPathFor(project_dir, project, legacy_new);
+            std::filesystem::create_directories(legacy_old_script.parent_path(), map_script_ec);
+            {
+                std::ofstream out(legacy_old_script, std::ios::binary);
+                out << "package legacy_map;\n\nvoid initMap() {\n  local user_value = 42;\n}\n";
+            }
+            check(ensureMapScriptFile(project_dir, project, legacy_new, &error) &&
+                      std::filesystem::is_regular_file(legacy_new_script),
+                  "legacy leftover default script created");
+            check(renameMapScriptFile(project_dir, project, legacy_old, legacy_new),
+                  "renameMapScriptFile replaces leftover default script with bound script");
+            check(!std::filesystem::exists(legacy_old_script), "legacy old script removed after replacement");
+            {
+                std::ifstream in(legacy_new_script, std::ios::binary);
+                std::stringstream buffer;
+                buffer << in.rdbuf();
+                const std::string text = buffer.str();
+                check(text.find("user_value") != std::string::npos && text.find("package legacy_map_renamed;") != std::string::npos,
+                      "bound script content preserved over leftover template");
+            }
+            removeMapScriptFile(project_dir, project, legacy_new);
+        }
+
         std::filesystem::remove_all(map_script_dir, map_script_ec);
     }
 
@@ -2033,7 +2116,8 @@ void stop_lambda_timers() { ::cancelTimer(lambda_periodic_id); }
                 legacy_scene += "cec_scene 16\n";
                 continue;
             }
-            if (line.rfind("terrain_material ", 0) == 0 || line.rfind("surface_material ", 0) == 0) continue;
+            if (line.rfind("terrain_material ", 0) == 0 || line.rfind("surface_material ", 0) == 0 ||
+                line.rfind("terrain_materials ", 0) == 0) continue;
             legacy_scene += line + "\n";
         }
         World loaded_v16;
@@ -2049,6 +2133,188 @@ void stop_lambda_timers() { ::cancelTimer(lambda_periodic_id); }
                   legacy_mesh->material.findTexture("color_map")->path == "tex/c.png" &&
                   loaded_v16.terrainMaterial().material_id == "builtin:terrain",
               "v16 scene migrates legacy surface to builtin material slots");
+
+        // 地形多材质层：材质槽 + 涂抹权重栅格（绘制、擦除、移除槽、序列化往返与混合着色器生成）。
+        {
+            World layer_world;
+            layer_world.init(8, 8, 4.0f);
+            TerrainMaterialSet& layers = layer_world.terrainMaterials();
+            check(layers.slotCount() == 1 && layers.weightAt(0, 0) == 1.0f && !layers.hasOverlay(),
+                  "terrain material set defaults to single base layer");
+            check(layers.slots()[0].material_id == "builtin:terrain_default",
+                  "new terrain base slot uses the extracted default terrain material");
+            check(!layers.removeSlot(0) && layers.slotCount() == 1, "base terrain material slot cannot be removed");
+            {
+                MaterialLibrary default_lib;
+                default_lib.ensureBuiltins();
+                const MaterialAsset* default_terrain = default_lib.find("builtin:terrain_default");
+                std::string default_error;
+                const std::string default_source =
+                    default_terrain ? generateMaterialPixelShader(*default_terrain, &default_error) : std::string();
+                check(default_terrain && default_terrain->classic && validateMaterialGraph(*default_terrain, &default_error),
+                      "default terrain material graph is valid");
+                check(!default_source.empty() && default_source.find("CecSmoothStep") != std::string::npos,
+                      "default terrain material compiles to a procedural height/slope shader");
+                check(default_lib.find("builtin:terrain") != nullptr, "legacy vertex-color terrain material kept");
+            }
+            check(layers.addSlot("builtin:stone") == 1 && layers.addSlot("builtin:stone") == 1,
+                  "terrain material slot appended once for same material");
+            check(layers.addSlot("builtin:wood") == 2, "second terrain material slot appended");
+            for (int i = 0; i < 8; ++i) layers.addSlot("missing:" + std::to_string(i));
+            check(layers.slotCount() == kMaxTerrainMaterialSlots, "terrain material slots capped");
+            layers.reset(8, 8);
+            layers.addSlot("builtin:stone");
+            const int painted = layers.paint(Vec3(0.0f, 0.0f, 0.0f), 12.0f, 4.0f, 1, 1.0f, false);
+            check(painted > 0 && layers.hasOverlay(), "terrain material brush paints overlay weights");
+            const int center = 4 * 8 + 4;
+            // 行政区式硬覆盖：笔刷命中格子整格归属该槽（权重 1），底材为 0；未命中的格子保持底材。
+            check(layers.weightAt(1, center) == 1.0f && layers.weightAt(0, center) == 0.0f,
+                  "painted cell fully covered by layer material");
+            check(layers.weightAt(0, 0) == 1.0f && layers.weightAt(1, 0) == 0.0f, "unpainted corner keeps base");
+            float total = 0.0f;
+            for (int layer = 0; layer < layers.slotCount(); ++layer) total += layers.weightAt(layer, center);
+            check(std::fabs(total - 1.0f) < 1e-4f, "terrain weights are normalized");
+            const int erased = layers.paint(Vec3(0.0f, 0.0f, 0.0f), 12.0f, 4.0f, 0, 1.0f, false);
+            check(erased > 0 && layers.weightAt(1, center) == 0.0f && layers.weightAt(0, center) == 1.0f,
+                  "base layer brush erases overlay");
+            layers.paint(Vec3(0.0f, 0.0f, 0.0f), 12.0f, 4.0f, 1, 1.0f, false);
+            layers.paint(Vec3(14.0f, 0.0f, 14.0f), 12.0f, 4.0f, 1, 1.0f, false);
+            check(layers.weightAt(1, 6 * 8 + 6) > 0.9f, "second region painted");
+            layers.paint(Vec3(14.0f, 0.0f, 14.0f), 12.0f, 4.0f, 1, 1.0f, true);
+            check(layers.weightAt(1, 6 * 8 + 6) == 0.0f, "reverse brush erases overlay");
+            layers.paint(Vec3(0.0f, 0.0f, 0.0f), 120.0f, 4.0f, 1, 1.0f, false);
+            layers.addSlot("builtin:wood");
+            layers.paint(Vec3(4.0f, 0.0f, 4.0f), 14.0f, 4.0f, 2, 1.0f, false);
+            std::vector<unsigned char> packed;
+            layers.packSplatTexture(8, 8, &packed);
+            // 硬覆盖：同一格只属于一个槽，splat 纹理对应通道为满值、另一槽通道为 0。
+            check(packed.size() == 8u * 8u * 4u && packed[(0 * 8 + 0) * 4 + 0] > 200 && packed[(4 * 8 + 3) * 4 + 1] > 200,
+                  "splat texture packs slot weights into matching channels");
+            check(packed[(4 * 8 + 4) * 4 + 1] > 200 && packed[(4 * 8 + 4) * 4 + 0] == 0,
+                  "splat texture channels hold per-slot weights without blending");
+            layers.paint(Vec3(4.0f, 0.0f, 4.0f), 14.0f, 4.0f, 2, 1.0f, true);
+            check(layers.weightAt(2, center) == 0.0f, "reverse brush erases painted slot weight");
+            layers.paint(Vec3(4.0f, 0.0f, 4.0f), 14.0f, 4.0f, 2, 1.0f, false);
+            // 槽重命名：首尾空白裁剪、空名称保留、删除槽时随槽一起移动。
+            layers.setSlotName(0, "  草地  ");
+            layers.setSlotName(2, "Wood");
+            check(layers.slotName(0) == "草地" && layers.slotName(2) == "Wood" && layers.slotName(1).empty(),
+                  "terrain material slot names trimmed and stored");
+            layers.setSlotName(1, "Temporary");
+            check(layers.removeSlot(1) && layers.slotCount() == 2 && layers.slots()[1].material_id == "builtin:wood",
+                  "removing terrain slot compacts slots");
+            check(layers.slotName(0) == "草地" && layers.slotName(1) == "Wood",
+                  "slot names follow slot removal");
+            float sum = 0.0f;
+            for (int layer = 0; layer < layers.slotCount(); ++layer) sum += layers.weightAt(layer, center);
+            check(std::fabs(sum - 1.0f) < 1e-4f, "weights remain normalized after slot removal");
+            check(layers.weightAt(1, center) > 0.99f, "remaining slot keeps weights after removal");
+
+            const std::string saved = layer_world.saveSceneToString();
+            World loaded_layer_world;
+            loaded_layer_world.init(8, 8, 4.0f);
+            check(loaded_layer_world.loadSceneFromString(saved) == 0, "terrain material layers round trip");
+            check(loaded_layer_world.terrainMaterials().slotCount() == 2 &&
+                      loaded_layer_world.terrainMaterials().slots()[1].material_id == "builtin:wood" &&
+                      loaded_layer_world.terrainMaterials().slotName(0) == "草地" &&
+                      loaded_layer_world.terrainMaterials().slotName(1) == "Wood" &&
+                      std::fabs(loaded_layer_world.terrainMaterials().weightAt(1, center) - 1.0f) < 0.01f,
+                  "terrain material layers restored from scene");
+
+            // 行政区式涂抹：一次落笔整格归属，重复涂抹不叠加、不冲淡；擦除直接归还底色槽。
+            {
+                TerrainMaterialSet board;
+                board.reset(16, 16);
+                board.addSlot("builtin:stone");
+                const int c = 8 * 16 + 8;
+                board.paint(Vec3(0.0f, 0.0f, 0.0f), 9.0f, 4.0f, 1, 1.0f, false);
+                check(board.weightAt(1, c) == 1.0f && board.weightAt(0, c) == 0.0f,
+                      "one stroke assigns the whole cell to the slot");
+                // 重复涂抹（即使低强度）结果不变，继续是 1。
+                board.paint(Vec3(0.0f, 0.0f, 0.0f), 9.0f, 4.0f, 1, 1.0f, false);
+                check(board.weightAt(1, c) == 1.0f, "repeated paint keeps the full cell assignment");
+                // 半径内整格命中、半径外整格保持底材，没有柔边累积。
+                check(board.weightAt(1, 8 * 16 + 11) == 0.0f && board.weightAt(0, 8 * 16 + 11) == 1.0f,
+                      "cells outside the brush stay on base material");
+                // 第二槽涂同一格：直接覆盖归属，不与前一槽混合。
+                board.addSlot("builtin:wood");
+                board.paint(Vec3(0.0f, 0.0f, 0.0f), 9.0f, 4.0f, 2, 1.0f, false);
+                check(board.weightAt(2, c) == 1.0f && board.weightAt(1, c) == 0.0f && board.weightAt(0, c) == 0.0f,
+                      "painting another slot overwrites the cell instead of blending");
+                // 擦除：命中格子直接归还底色槽。
+                board.paint(Vec3(0.0f, 0.0f, 0.0f), 9.0f, 4.0f, 0, 1.0f, false);
+                check(board.weightAt(1, c) == 0.0f && board.weightAt(2, c) == 0.0f && board.weightAt(0, c) == 1.0f,
+                      "erase returns painted cells to the base slot");
+                // 覆盖范围严格由笔刷半径决定：强度不缩放半径（低强度也不能让遮罩缩水/刷不出来），
+                // 调大半径则命中更多格子。
+                TerrainMaterialSet strength_set;
+                strength_set.reset(16, 16);
+                strength_set.addSlot("builtin:stone");
+                strength_set.paint(Vec3(0.0f, 0.0f, 0.0f), 12.0f, 4.0f, 1, 0.25f, false);
+                check(strength_set.weightAt(1, c) == 1.0f && strength_set.weightAt(1, 8 * 16 + 10) == 1.0f,
+                      "low brush strength still covers the whole brush radius");
+                strength_set.clearWeights();
+                strength_set.paint(Vec3(0.0f, 0.0f, 0.0f), 4.5f, 4.0f, 1, 1.0f, false);
+                check(strength_set.weightAt(1, c) == 1.0f && strength_set.weightAt(1, 8 * 16 + 10) == 0.0f,
+                      "smaller brush radius covers fewer cells");
+                strength_set.clearWeights();
+                strength_set.paint(Vec3(0.0f, 0.0f, 0.0f), 12.0f, 4.0f, 1, 1.0f, false);
+                check(strength_set.weightAt(1, 8 * 16 + 10) == 1.0f,
+                      "larger brush radius covers more cells");
+            }
+            // 序列化：硬覆盖权重 0/1 往返；旧版 8 位 splat 格式仍可读。
+            {
+                TerrainMaterialSet precise;
+                precise.reset(8, 8);
+                precise.addSlot("builtin:stone");
+                const int c = 4 * 8 + 4;
+                precise.paint(Vec3(0.0f, 0.0f, 0.0f), 12.0f, 4.0f, 1, 1.0f, false);
+                const float assigned = precise.weightAt(1, c);
+                check(assigned == 1.0f, "stroke assigns hard weight");
+                TerrainMaterialSet reloaded;
+                check(reloaded.deserialize(8, 8, precise.serialize()), "16-bit splat serialization parses");
+                check(std::fabs(reloaded.weightAt(1, c) - assigned) < 0.0003f, "16-bit splat serialization keeps weights");
+                // 旧版 8 位 splat 格式仍可读取（软权重读入后仍按权重混合）。
+                TerrainMaterialSet legacy_set;
+                check(legacy_set.deserialize(8, 8, "terrain_materials 4 2 \"builtin:terrain_default\" 0 0 \"builtin:stone\" 0 0 "
+                                                   "\"\" 0 0 \"\" 0 0 splat 1 100:128"),
+                      "legacy 8-bit splat format still parses");
+                check(std::fabs(legacy_set.weightAt(1, c) - 128.0f / 255.0f) < 0.01f, "legacy 8-bit splat weight restored");
+            }
+            // 纹理打乱参数：槽级参数默认 0、可设置并随场景往返。
+            {
+                TerrainMaterialSet jitter_set;
+                jitter_set.reset(8, 8);
+                jitter_set.addSlot("builtin:stone");
+                check(jitter_set.slotUvJitter(0) == 0.0f && jitter_set.slotUvJitter(1) == 0.0f,
+                      "terrain slot texture scramble defaults to off");
+                jitter_set.setSlotUvJitter(1, 0.75f);
+                check(std::fabs(jitter_set.slotUvJitter(1) - 0.75f) < 1e-5f && jitter_set.slots()[1].findParam(kTerrainUvJitterParam) != nullptr,
+                      "terrain slot texture scramble stored as slot param");
+                jitter_set.setSlotUvJitter(1, 3.0f);
+                check(jitter_set.slotUvJitter(1) == 1.0f, "terrain slot texture scramble clamps to 1");
+                TerrainMaterialSet jitter_reloaded;
+                check(jitter_reloaded.deserialize(8, 8, jitter_set.serialize()) &&
+                          std::fabs(jitter_reloaded.slotUvJitter(1) - 1.0f) < 1e-5f,
+                      "terrain slot texture scramble round trips");
+                jitter_set.setSlotUvJitter(1, 0.0f);
+                check(jitter_set.slots()[1].findParam(kTerrainUvJitterParam) == nullptr,
+                      "clearing texture scramble removes the slot param");
+            }
+
+            // 动态地形材质着色器：内置材质组合能生成并编译为 ps_5_0。
+            MaterialLibrary lib;
+            lib.ensureBuiltins();
+            const std::vector<const MaterialAsset*> blend_layers = {
+                lib.find("builtin:terrain"), lib.find("builtin:stone"), lib.find("builtin:wood")};
+            std::string blend_error;
+            const std::string blend_source = generateTerrainMaterialPixelShader(blend_layers, &blend_error);
+            check(!blend_source.empty() && blend_source.find("EvaluateTerrainLayer0") != std::string::npos &&
+                      blend_source.find("BlendTerrainLayer2") != std::string::npos,
+                  "terrain blend shader generates multi-layer evaluation");
+            check(blend_source.find("g_terrainSplat") != std::string::npos,
+                  "terrain blend shader samples splat weights");
+        }
 
         namespace fs = std::filesystem;
         const fs::path temp_dir = fs::temp_directory_path() / "cec_material_selftest";

@@ -11,17 +11,23 @@ bool Ui::button(int id, int x, int y, int w, int h, const char* label, bool acti
 }
 
 bool Ui::button(int id, int x, int y, int w, int h, const char* label, bool active, const ButtonColors* colors) {
+    return buttonEnabled(id, x, y, w, h, label, active, colors, true);
+}
+
+bool Ui::buttonEnabled(int id, int x, int y, int w, int h, const char* label, bool active, const ButtonColors* colors,
+                       bool enabled) {
     bool inside = mouse_.x >= x && mouse_.y >= y && mouse_.x < x + w && mouse_.y < y + h;
     if (inside) {
         hot_id_ = id;
         over_ui_ = true;
-        if (press_) active_id_ = id;
+        if (press_ && enabled) active_id_ = id;
     }
     bool clicked = false;
     if (active_id_ == id && mouse_released_) {
-        if (inside) clicked = true;
+        if (inside && enabled) clicked = true;
         active_id_ = 0;
     }
+    if (!enabled) inside = false;
 
     Rgba background;
     Rgba border;
@@ -32,6 +38,13 @@ bool Ui::button(int id, int x, int y, int w, int h, const char* label, bool acti
         if (active_id_ == id && inside) background = colors->pressed;
         border = colors->border;
         text_color = colors->text;
+    } else if (!enabled) {
+        // 不可用按钮：使用弱化底色 + 暗淡文字，与可用状态明显区分。
+        const Rgba base = style().button;
+        background = rgba(static_cast<unsigned char>(base.r * 0.55f), static_cast<unsigned char>(base.g * 0.55f),
+                          static_cast<unsigned char>(base.b * 0.55f), base.a);
+        border = rgba(style().button_border.r, style().button_border.g, style().button_border.b, 110);
+        text_color = rgba(style().text.r, style().text.g, style().text.b, 95);
     } else {
         background = style().button;
         if (active) background = style().button_active;
@@ -286,6 +299,8 @@ bool Ui::collapseHeader(int id, int x, int y, int w, const char* label, bool exp
 
 bool Ui::slider(int id, int x, int y, int w, int h, const char* label, float* value, float lo, float hi,
                 const char* suffix, bool log_scale) {
+    // 整行（含标签、数值框与滑动轨道）登记为 UI 拦截区域：指针在其上时不得穿透到画布工具。
+    blockRect(x, y - 4, w, h + 4);
     // 右上角是可直接输入数值的输入框（自动夹到 [lo, hi]），左下是滑动条。
     const int field_w = 66;
     const int field_x = x + w - field_w;
