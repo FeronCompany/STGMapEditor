@@ -1,6 +1,7 @@
 #pragma once
 
 #include <functional>
+#include <string>
 
 #include "ui/UiNode.h"
 
@@ -25,6 +26,7 @@ protected:
 private:
     EditorContext& ctx_;
     std::function<void(core::Ui&, int)> dock_content_callback_;
+    void drawTabTooltip(core::Ui& ui);
     core::UiSeparator* separator_ = nullptr;
     core::UiLabel* empty_label_ = nullptr;
     bool has_section_ = false;
@@ -34,6 +36,9 @@ private:
     // 页签栏下方窄滑条拖动状态。
     bool dragging_tab_scrollbar_ = false;
     float tab_scroll_drag_offset_ = 0.0f;
+    std::string tab_tooltip_;
+    int tab_tooltip_x_ = 0;
+    int tab_tooltip_y_ = 0;
 };
 
 }  // namespace editor

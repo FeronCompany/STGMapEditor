@@ -12,6 +12,7 @@
 #include "physics/PhysicsWorld.h"
 #include "scene/Actor.h"
 #include "scene/StaticMeshComponent.h"
+#include "scene/SkeletalMeshComponent.h"
 #include "scene/RegionMap.h"
 #include "render/Rasterizer.h"
 #include "render/Lighting.h"
@@ -104,6 +105,14 @@ public:
     const MeshTopology* resolveTopology(const StaticMeshComponent& component) const;
     bool setMeshAsset(StaticMeshComponent& component, const std::string& relative_path, std::string* error = nullptr);
     bool reloadMeshAsset(const std::string& relative_path, std::string* error = nullptr);
+    // 加载/重载工程内骨骼网格体并绑定到组件（保留同资源材质槽）。
+    bool setSkeletalMeshAsset(SkeletalMeshComponent& component, const std::string& relative_path,
+                              std::string* error = nullptr);
+    bool reloadSkeletalMeshAsset(const std::string& relative_path, std::string* error = nullptr);
+    // 加载/重载工程内骨骼动作并绑定到组件的动作槽。
+    bool setAnimationAsset(SkeletalMeshComponent& component, const std::string& relative_path,
+                           std::string* error = nullptr);
+    bool reloadAnimationAsset(const std::string& relative_path, std::string* error = nullptr);
     // Actor 的静态网格体组件决定其网格体；没有该组件时返回空网格/退化包围盒。
     Mesh objectMesh(const Actor& actor) const;
     Aabb objectBounds(const Actor& actor) const;
@@ -151,6 +160,8 @@ private:
     Mesh primitives_[static_cast<int>(PrimitiveKind::Count)];
     MeshTopology primitive_topology_[static_cast<int>(PrimitiveKind::Count)];
     std::unordered_map<std::string, std::weak_ptr<const MeshAsset>> mesh_cache_;
+    std::unordered_map<std::string, std::weak_ptr<const SkeletalMeshAsset>> skeletal_cache_;
+    std::unordered_map<std::string, std::weak_ptr<const SkeletalAnimationAsset>> animation_cache_;
     int next_actor_id_ = 1;
     PhysicsWorld physics_;
     std::string physics_signature_;

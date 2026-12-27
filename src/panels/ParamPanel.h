@@ -38,10 +38,16 @@ private:
         bool collapsed = false;
         int mesh_index = -1;
         int mesh_synced = -1;
+        std::string mesh_synced_asset;
+        unsigned long long mesh_list_revision = 0;
+        std::string mesh_search;
         int material_slot = 0;
         int material_index = -1;
         unsigned long long material_revision = 0;
         std::string material_synced_id;
+        int sound_audio_index = -1;
+        std::string sound_audio_synced_ref;
+        std::string sound_audio_search;
     };
 
     core::Actor* selectedActor() const;
@@ -105,8 +111,13 @@ private:
     // 组件参数树状态与材质/网格体下拉条目缓存。
     std::map<const core::Component*, ComponentUiState> component_states_;
     int component_state_actor_id_ = -1;
+    // 统一网格体选择列表：内置图元在前，项目静态网格体在后。
     std::vector<std::string> component_mesh_labels_;
-    std::vector<const char*> component_mesh_ptrs_;
+    std::vector<std::string> component_mesh_search_items_;
+    std::vector<std::string> component_mesh_details_;
+    std::vector<std::string> component_mesh_asset_paths_;
+    unsigned long long mesh_list_revision_ = 0;
+    std::string mesh_list_root_;
     std::vector<std::string> mat_item_labels_;
     std::vector<std::string> mat_item_ids_;
     std::vector<const char*> mat_item_ptrs_;

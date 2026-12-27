@@ -12,6 +12,8 @@
 #include "editor/SunSkyController.h"
 #include "editor/InteractionController.h"
 #include "app/EditorFormat.h"
+#include "panels/EditorSectionShared.h"
+#include "scene/CameraComponent.h"
 #include "scene/ColliderComponent.h"
 #include "ui/Theme.h"
 
@@ -25,7 +27,7 @@ ObjectListPanel::ObjectListPanel(EditorContext& ctx) : ctx_(ctx) {
         entity_rows_[i] = row;
         entity_kind_[i] = 0;
         row->setOnClick([this, i]() {
-            if (entity_kind_[i] == 1) {
+            if (entity_kind_[i] == 1 || entity_kind_[i] == 3) {
                 const int actor_id = entity_actor_id_[i];
                 ctx_.selection.selected_object_id_ = actor_id;
                 ctx_.selection.selected_light_ = -1;
@@ -70,6 +72,8 @@ ObjectListPanel::ObjectListPanel(EditorContext& ctx) : ctx_(ctx) {
                 } else if (kind == 2) {
                     ui.disk(cx, cy, 3, core::toRgba(c));
                     ui.circle(cx, cy, 5, theme::palette().light_marker_ring, 16);
+                } else if (kind == 3) {
+                    drawCameraIcon(ui, cx - 9, cy - 9, core::toRgba(c));
                 }
             })));
         entity_icons_[i] = icon;
@@ -109,7 +113,8 @@ int ObjectListPanel::layout(core::Ui& ui, int x, int y, int w, int max_bottom) {
             (!mesh_component && root_collider != nullptr) ? tr(Str::PrimitiveCollisionVolume) : primitiveLabel(mesh_kind);
         const std::string name = obj.name().empty() ? fallback_name : obj.name();
         const int slot = total_slots++;
-        entity_kind_[slot] = 1;
+        entity_kind_[slot] =
+            dynamic_cast<const core::CameraComponent*>(obj.rootComponent()) != nullptr ? 3 : 1;
         entity_actor_id_[slot] = obj.id();
         entity_label_storage_[slot] = formatString("#%d  %s", obj.id(), name.c_str());
         entity_icon_cx_[slot] = cx + 17;

@@ -23,7 +23,9 @@
 #include "i18n/I18n.h"
 #include "render/SceneRenderer.h"
 #include "scene/ActorClasses.h"
+#include "scene/CameraComponent.h"
 #include "scene/ColliderComponent.h"
+#include "scene/SoundSourceComponent.h"
 #include "scene/StaticMeshComponent.h"
 #include "ui/Theme.h"
 #include "ui/ViewportWidgets.h"
@@ -336,6 +338,8 @@ void ViewportOverlayRenderer::drawSceneOverlay() {
 
     drawPlacementGhost();
     drawSelectionGizmo();
+    drawCameraGizmos();
+    drawAudioRangeGizmos();
     if (ctx_->view.show_light_gizmos_) drawLightGizmos();
     if (ctx_->document.world_.sky().enabled) drawSkyIcon();
     drawBrushRing();
@@ -347,6 +351,7 @@ void ViewportOverlayRenderer::drawBrushRing() {
     // 物体工具未选择放置类型时只做选中/拖动，不画放置范围圈。
     if (ctx_->tool.tool_ == ToolMode::Object && !ctx_->placement.place_enabled_) return;
     if (ctx_->tool.tool_ == ToolMode::Object && ctx_->tool.object_category_ == ObjectCategory::Light) return;
+    if (ctx_->tool.tool_ == ToolMode::Object && ctx_->placement.place_camera_actor_) return;
 
     core::Vec3 color(1.0f, 1.0f, 1.0f);
     if (ctx_->tool.tool_ == ToolMode::Region) {
@@ -404,6 +409,7 @@ void ViewportOverlayRenderer::drawPlacementGhost() {
         drawLightPlacementGhost();
         return;
     }
+    if (ctx_->placement.place_camera_actor_) return;
     drawPrimitivePlacementGhost();
 }
 
@@ -517,6 +523,49 @@ void ViewportOverlayRenderer::drawSelectionGizmo() {
                          core::Vec3(1.0f, 0.9f, 0.4f), 1.0f, true, 0.0f, 0.0f, 0.0f, 3);
 }
 
+void ViewportOverlayRenderer::drawCameraGizmos() {
+    if (ctx_->tool.tool_ != ToolMode::Object) return;
+    core::Actor* actor = ctx_->gizmo.selectedRootCameraActor();
+    const auto* camera = ctx_->gizmo.selectedRootCamera();
+    if (!actor || !camera) return;
+    const core::Vec3 origin = camera->worldPosition(*actor);
+    const core::Vec3 forward = camera->worldForward(*actor);
+    if (ctx_->view.show_camera_angle_guides_) {
+        const core::Vec3 up = camera->worldUp(*actor);
+        core::Vec3 right = core::cross(forward, up);
+        if (core::length(right) < 1e-4f) right = core::cross(forward, core::Vec3(0.0f, 1.0f, 0.0f));
+        if (core::length(right) < 1e-4f) right = core::Vec3(1.0f, 0.0f, 0.0f);
+        right = core::normalize(right);
+        const float depth = ctx_->gizmo.cameraGizmoDepth(origin);
+        const float aspect = std::clamp(static_cast<float>(ctx_->layout.canvas_.w) /
+                                            static_cast<float>(std::max(1, ctx_->layout.canvas_.h)),
+                                        0.5f, 2.5f);
+        const float half_height =
+            depth * std::tan(std::clamp(camera->fovDegrees(), 1.0f, 179.0f) * core::kDegToRad * 0.5f);
+        const float half_width = half_height * aspect;
+        const core::Vec3 far_center = origin + forward * depth;
+        const core::Vec3 near_center = origin + forward * (depth * 0.25f);
+        const core::Vec3 far_corners[4] = {
+            far_center - right * half_width - up * half_height, far_center + right * half_width - up * half_height,
+            far_center + right * half_width + up * half_height, far_center - right * half_width + up * half_height};
+        const core::Vec3 near_corners[4] = {
+            near_center - right * (half_width * 0.25f) - up * (half_height * 0.25f),
+            near_center + right * (half_width * 0.25f) - up * (half_height * 0.25f),
+            near_center + right * (half_width * 0.25f) + up * (half_height * 0.25f),
+            near_center - right * (half_width * 0.25f) + up * (half_height * 0.25f)};
+        const core::Vec3 frustum_color(0.82f, 0.91f, 1.0f);
+        for (int i = 0; i < 4; ++i) {
+            ctx_->rasterizer.drawLine(origin, far_corners[i], frustum_color, 0.38f, true, 0.0f, 0.0f, 0.0f, 2);
+            ctx_->rasterizer.drawLine(far_corners[i], far_corners[(i + 1) % 4], frustum_color, 0.55f, true, 0.0f,
+                                      0.0f, 0.0f, 2);
+            ctx_->rasterizer.drawLine(near_corners[i], near_corners[(i + 1) % 4], frustum_color, 0.30f, true, 0.0f,
+                                      0.0f, 0.0f, 1);
+        }
+    }
+    const core::Vec3 handle = origin + forward * ctx_->gizmo.cameraDirectionHandleLength(origin);
+    ctx_->rasterizer.drawLine(origin, handle, core::Vec3(0.45f, 0.88f, 1.0f), 0.88f, true, 0.0f, 0.0f, 0.0f, 2);
+}
+
 void ViewportOverlayRenderer::drawLightGizmos() {
     const auto& lights = ctx_->document.world_.lights();
 
@@ -542,6 +591,23 @@ void ViewportOverlayRenderer::drawLightGizmos() {
 
     // 太阳图标改在 CanvasOverlayPanel 中以 2D UI 图标绘制（见 sun_icon_paint_），
     // 不再在场景中绘制球体/3D 光芒；未布置太阳时不显示太阳图标与方向手柄。
+}
+
+void ViewportOverlayRenderer::drawAudioRangeGizmos() {
+    if (!ctx_->view.show_audio_ranges_) return;
+    for (const std::shared_ptr<core::Actor>& actor : ctx_->document.world_.actors()) {
+        if (!actor) continue;
+        for (const std::shared_ptr<core::Component>& component : actor->components()) {
+            const auto* sound = dynamic_cast<const core::SoundSourceComponent*>(component.get());
+            if (!sound || sound->playbackMode() != core::SoundPlaybackMode::Range) continue;
+            const float radius = std::max(1.0f, sound->maxDistance());
+            const core::Vec3 origin = sound->worldTransformMatrix(*actor).transformPoint(core::Vec3(0.0f));
+            const bool selected = actor->id() == ctx_->selection.selected_object_id_;
+            const core::Vec3 color = selected ? core::Vec3(1.0f, 0.72f, 0.30f) : core::Vec3(0.32f, 0.86f, 1.0f);
+            drawRangeSphereWire(ctx_->rasterizer, origin, radius, color, selected ? 0.62f : 0.20f,
+                                selected ? 2 : 1);
+        }
+    }
 }
 
 void ViewportOverlayRenderer::drawSkyIcon() {

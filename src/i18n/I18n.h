@@ -347,7 +347,8 @@ enum class Str {
     PhysicsMotionKinematic, PhysicsManualMass, PhysicsMass, PhysicsLinearDamping, PhysicsAngularDamping,
     PhysicsLockRotation, PhysicsInitialVelocity, PhysicsInitialAngularVelocity,
     CategoryGeometry, CategoryPhysics, PrimitiveCollisionVolume,
-    ViewportShowMenu, ViewportShowColliders, ViewportShowOutlines, ViewportShowMapGrid,
+    ViewportShowMenu, ViewportShowColliders, ViewportShowOutlines, ViewportShowMapGrid, ViewportShowAudioRanges,
+    ViewportShowCameraAngleGuides,
     ParamPanelTitle, ParamPanelEmptyHint, HintLightInParamPanel,
     SettingsAxisMode, AxisModeYUp, AxisModeZUp, StatusAxisModeChanged, StatusDefaultSceneChanged,
 
@@ -362,6 +363,7 @@ enum class Str {
     ClassEditorViewportHint,
     ClassEditorComponentMesh,
     ClassEditorComponentCollider,
+    ClassEditorComponentSound,
     ClassEditorAddComponent,
     ClassEditorRemoveComponent,
     ClassEditorNoComponents,

@@ -6,6 +6,8 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstdint>
+#include <cstdio>
 #include <filesystem>
 #include <memory>
 #include <string>
@@ -16,6 +18,8 @@
 #include "editor/EditorStatus.h"
 #include "editor/ProjectWorkflow.h"
 #include "editor/TextureService.h"
+#include "editor/MeshService.h"
+#include "editor/AudioService.h"
 #include "editor/EditorPreferences.h"
 #include "editor/EditorViewState.h"
 #include "editor/EditorSession.h"
@@ -24,6 +28,8 @@
 #include "app/KeyBindings.h"
 #include "i18n/I18n.h"
 #include "render/TextureAsset.h"
+#include "render/StaticMeshAsset.h"
+#include "audio/AudioAsset.h"
 #include "ui/Logo.h"
 #include "ui/Theme.h"
 #include "ui/UiScroll.h"
@@ -32,6 +38,18 @@ namespace cec {
 namespace editor {
 
 namespace detail_dialogpanels {
+
+const char* playerActionLabel(core::PlayerAction action) {
+    switch (action) {
+        case core::PlayerAction::Forward: return pick("前进", "Move Forward");
+        case core::PlayerAction::Backward: return pick("后退", "Move Backward");
+        case core::PlayerAction::Left: return pick("左移", "Move Left");
+        case core::PlayerAction::Right: return pick("右移", "Move Right");
+        case core::PlayerAction::Sprint: return pick("冲刺", "Sprint");
+        default: return "";
+    }
+}
+
 bool isModifierKey(int vk) {
     switch (vk) {
         case VK_SHIFT:
@@ -59,6 +77,26 @@ bool isSupportedImageFile(const std::string& name) {
     for (char& c : ext) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
     return ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".bmp" || ext == ".tga" || ext == ".gif" ||
            ext == ".tif" || ext == ".tiff" || ext == ".webp" || ext == ".ico";
+}
+
+bool isImportMeshSourceFile(const std::string& name) {
+    std::string ext = std::filesystem::u8path(name).extension().u8string();
+    for (char& c : ext) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return ext == ".glb" || ext == ".fbx";
+}
+
+std::string formatImportFileSize(unsigned long long bytes) {
+    char buffer[64] = {};
+    if (bytes >= 1024ull * 1024ull * 1024ull) {
+        std::snprintf(buffer, sizeof(buffer), "%.2f GB", static_cast<double>(bytes) / (1024.0 * 1024.0 * 1024.0));
+    } else if (bytes >= 1024ull * 1024ull) {
+        std::snprintf(buffer, sizeof(buffer), "%.2f MB", static_cast<double>(bytes) / (1024.0 * 1024.0));
+    } else if (bytes >= 1024ull) {
+        std::snprintf(buffer, sizeof(buffer), "%.1f KB", static_cast<double>(bytes) / 1024.0);
+    } else {
+        std::snprintf(buffer, sizeof(buffer), "%llu B", bytes);
+    }
+    return buffer;
 }
 
 constexpr int kImportPreviewImageId = 2670001;
@@ -216,6 +254,13 @@ ErrorDialogPanel::ErrorDialogPanel(EditorContext& ctx) : ctx_(ctx) {
 void ErrorDialogPanel::open(const std::string& path, const std::string& reason) {
     path_ = path;
     reason_ = reason;
+    module_incompatible_ = false;
+}
+
+void ErrorDialogPanel::openModuleIncompatible(const std::string& project_path) {
+    path_ = project_path;
+    reason_.clear();
+    module_incompatible_ = true;
 }
 
 void ErrorDialogPanel::handleModalInput() {
@@ -224,7 +269,7 @@ void ErrorDialogPanel::handleModalInput() {
 }
 
 void ErrorDialogPanel::drawSelf(core::Ui& ui) {
-    const bool has_reason = !reason_.empty();
+    const bool has_reason = module_incompatible_ || !reason_.empty();
     setDialogSize(560, has_reason ? 236 : 204);
     beginModalFrame(ui);
     const int box_w = frameWidth();
@@ -233,16 +278,30 @@ void ErrorDialogPanel::drawSelf(core::Ui& ui) {
     const int by = frameY();
 
     title_label_->setBounds(bx + 20, by + 18, box_w - 40, 0);
-    title_label_->setText(tr(Str::DialogLoadFailedTitle));
+    title_label_->setText(module_incompatible_
+                              ? pick("C++ 项目模块不兼容", "C++ Project Module Incompatible")
+                              : tr(Str::DialogLoadFailedTitle));
     path_label_->setBounds(bx + 20, by + 56, box_w - 40, 0);
-    path_label_->setText(trf(Str::DialogLoadFailedPath, path_.c_str()));
+    if (module_incompatible_) {
+        const std::string project_name = std::filesystem::u8path(path_).filename().u8string();
+        path_label_->setText((std::string(pick("项目：", "Project: ")) +
+                              (project_name.empty() ? path_ : project_name)).c_str());
+    } else {
+        path_label_->setText(trf(Str::DialogLoadFailedPath, path_.c_str()));
+    }
     hint_label_->setBounds(bx + 20, by + 84, box_w - 40, 0);
-    hint_label_->setText(tr(Str::DialogLoadFailedHint));
+    hint_label_->setText(module_incompatible_
+                             ? pick("项目 C++ 运行时模块与当前核心 ABI 不一致，已阻止加载以避免崩溃。",
+                                    "The project C++ runtime module is ABI-incompatible with the current core and was blocked to prevent a crash.")
+                             : tr(Str::DialogLoadFailedHint));
     hint_label_->setColorOverride(true, theme::palette().text_dim);
     reason_label_->visible = has_reason;
     if (has_reason) {
         reason_label_->setBounds(bx + 20, by + 112, box_w - 40, 0);
-        reason_label_->setText(trf(Str::DialogLoadFailedReason, reason_.c_str()));
+        reason_label_->setText(module_incompatible_
+                                   ? pick("请重新编译项目后重试：InitEnv.bat build Release",
+                                          "Rebuild the project and retry: InitEnv.bat build Release")
+                                   : trf(Str::DialogLoadFailedReason, reason_.c_str()));
         reason_label_->setColorOverride(true, theme::palette().warning);
     }
 
@@ -321,6 +380,7 @@ SettingsDialogPanel::SettingsDialogPanel(EditorContext& ctx) : ctx_(ctx) {
         button->setOnClick([this, i]() {
             settings_page_ = i;
             capture_action_ = -1;
+            capture_player_action_ = -1;
         });
     }
     antialias_check_ = static_cast<core::UiCheckbox*>(addChild(std::make_unique<core::UiCheckbox>("", false)));
@@ -397,11 +457,28 @@ SettingsDialogPanel::SettingsDialogPanel(EditorContext& ctx) : ctx_(ctx) {
                 capture_action_ = -1;
             } else {
                 capture_action_ = i;
+                capture_player_action_ = -1;
             }
         });
         core::UiButton* cancel = static_cast<core::UiButton*>(addChild(std::make_unique<core::UiButton>("")));
         cancel_btn_[i] = cancel;
         cancel->setOnClick([this]() { capture_action_ = -1; });
+    }
+    for (int i = 0; i < kMaxPlayerActions; ++i) {
+        player_action_label_[i] = static_cast<core::UiLabel*>(addChild(std::make_unique<core::UiLabel>("", 12)));
+        core::UiButton* chord = static_cast<core::UiButton*>(addChild(std::make_unique<core::UiButton>("")));
+        player_chord_btn_[i] = chord;
+        chord->setOnClick([this, i]() {
+            if (capture_player_action_ == i) {
+                capture_player_action_ = -1;
+            } else {
+                capture_player_action_ = i;
+                capture_action_ = -1;
+            }
+        });
+        core::UiButton* cancel = static_cast<core::UiButton*>(addChild(std::make_unique<core::UiButton>("")));
+        player_cancel_btn_[i] = cancel;
+        cancel->setOnClick([this]() { capture_player_action_ = -1; });
     }
     reset_btn_ = static_cast<core::UiButton*>(addChild(std::make_unique<core::UiButton>("")));
     reset_btn_->setOnClick([this]() {
@@ -411,6 +488,8 @@ SettingsDialogPanel::SettingsDialogPanel(EditorContext& ctx) : ctx_(ctx) {
         } else if (settings_page_ == 1) {
             ctx_.document.setAxisModeIndex(static_cast<int>(core::AxisMode::ZUp));
             if (!ctx_.document.project_.maps().empty()) ctx_.document.setDefaultMapIndex(0);
+            ctx_.document.project_.playerBindings().resetDefaults();
+            saveProjectSettings();
         } else if (settings_page_ == 2) {
             ctx_.preferences.shortcuts_.resetDefaults();
         } else if (settings_page_ == 3) {
@@ -422,11 +501,13 @@ SettingsDialogPanel::SettingsDialogPanel(EditorContext& ctx) : ctx_(ctx) {
             ctx_.view.effect_view_ = 0;
         }
         capture_action_ = -1;
+        capture_player_action_ = -1;
         ctx_.preferences.saveSettings();
     });
     close_btn_ = static_cast<core::UiButton*>(addChild(std::make_unique<core::UiButton>("")));
     close_btn_->setOnClick([this]() {
         capture_action_ = -1;
+        capture_player_action_ = -1;
         ctx_.dialogs.closeActive();
     });
 }
@@ -435,6 +516,7 @@ void SettingsDialogPanel::open() {
     settings_page_ = 0;
     settings_nav_scroll_ = 0.0f;
     capture_action_ = -1;
+    capture_player_action_ = -1;
     axis_mode_index_ = static_cast<int>(ctx_.document.axisMode());
     default_map_index_ = ctx_.document.project_.defaultMapIndex();
     lang_index_ = currentLanguageIndex();
@@ -443,10 +525,58 @@ void SettingsDialogPanel::open() {
 
 void SettingsDialogPanel::close() {
     capture_action_ = -1;
+    capture_player_action_ = -1;
+}
+
+void SettingsDialogPanel::saveProjectSettings() {
+    if (ctx_.document.project_path_.empty()) return;
+    if (!ctx_.document.saveProjectToFile(ctx_.document.project_path_)) {
+        ctx_.status.setStatusTransient(pick("保存项目设置失败", "Failed to save project settings"), 3.0f);
+    }
+}
+
+void SettingsDialogPanel::applyPlayerBinding(core::PlayerAction action, const core::KeyChord& chord) {
+    if (chord.empty()) return;
+    core::PlayerKeyBindings& bindings = ctx_.document.project_.playerBindings();
+    const core::KeyChord previous = bindings.get(action);
+    for (int i = 0; i < static_cast<int>(core::PlayerAction::Count); ++i) {
+        const core::PlayerAction other = static_cast<core::PlayerAction>(i);
+        if (other == action) continue;
+        const core::KeyChord& existing = bindings.get(other);
+        if (existing.key == chord.key && existing.ctrl == chord.ctrl && existing.shift == chord.shift &&
+            existing.alt == chord.alt) {
+            bindings.set(other, previous);
+        }
+    }
+    bindings.set(action, chord);
+    saveProjectSettings();
 }
 
 void SettingsDialogPanel::handleModalInput() {
     const core::InputState& input = ctx_.input;
+    if (capture_player_action_ >= 0) {
+        if (input.key_pressed[VK_ESCAPE]) {
+            capture_player_action_ = -1;
+            return;
+        }
+        for (int vk = 1; vk < 256; ++vk) {
+            if (!input.key_pressed[vk]) continue;
+            core::KeyChord chord;
+            if (isModifierKey(vk)) {
+                if (vk != VK_SHIFT && vk != VK_CONTROL && vk != VK_MENU) continue;
+                chord.key = vk;
+            } else {
+                chord.key = vk;
+                chord.ctrl = input.ctrl;
+                chord.shift = input.shift;
+                chord.alt = input.alt;
+            }
+            applyPlayerBinding(static_cast<core::PlayerAction>(capture_player_action_), chord);
+            capture_player_action_ = -1;
+            break;
+        }
+        return;
+    }
     if (capture_action_ >= 0) {
         if (input.key_pressed[VK_ESCAPE]) {
             capture_action_ = -1;
@@ -461,8 +591,9 @@ void SettingsDialogPanel::handleModalInput() {
             chord.shift = input.shift;
             chord.alt = input.alt;
             ctx_.preferences.shortcuts_.set(static_cast<ShortcutAction>(capture_action_), chord);
-            capture_action_ = -1;
-            ctx_.preferences.saveSettings();
+        capture_action_ = -1;
+        capture_player_action_ = -1;
+        ctx_.preferences.saveSettings();
             break;
         }
         return;
@@ -702,6 +833,13 @@ void SettingsDialogPanel::drawSelf(core::Ui& ui) {
         }
     }
     const bool show_graphics = settings_page_ == 4;
+    if (!show_project) {
+        for (int i = 0; i < kMaxPlayerActions; ++i) {
+            player_action_label_[i]->visible = false;
+            player_chord_btn_[i]->visible = false;
+            player_cancel_btn_[i]->visible = false;
+        }
+    }
     for (auto* label : graphics_labels_) label->visible = show_graphics;
     for (auto* list : graphics_lists_) list->visible = show_graphics;
     for (auto* check : graphics_checks_) check->visible = show_graphics;
@@ -787,6 +925,51 @@ void SettingsDialogPanel::drawSelf(core::Ui& ui) {
         }
         axis_mode_dropdown_->setBounds(control_x, content_y + 8 + (row_h - 2 - 22) / 2, field_w, 22);
         default_scene_dropdown_->setBounds(control_x, content_y + 8 + row_h + (row_h - 2 - 22) / 2, field_w, 22);
+        const int player_total = static_cast<int>(core::PlayerAction::Count);
+        const int player_header_y = content_y + 8 + 2 * row_h + 12;
+        ui.text(row_x + 4, player_header_y, pick("玩家键位（保存在项目文件中）", "Player Controls (saved in project)"),
+                theme::palette().text_dim, 11, false, row_w - 8);
+        const int player_row_h = 34;
+        const int player_rows_y = player_header_y + 24;
+        const int chord_w = 150;
+        for (int i = 0; i < kMaxPlayerActions; ++i) {
+            if (i >= player_total) {
+                player_action_label_[i]->visible = false;
+                player_chord_btn_[i]->visible = false;
+                player_cancel_btn_[i]->visible = false;
+                continue;
+            }
+            const int ry = player_rows_y + i * player_row_h;
+            const bool visible = ry >= content_y + 4 && ry + player_row_h <= content_y + content_h + 4;
+            player_action_label_[i]->visible = visible;
+            player_chord_btn_[i]->visible = visible;
+            player_cancel_btn_[i]->visible = visible && capture_player_action_ == i;
+            if (!visible) continue;
+            const core::PlayerAction action = static_cast<core::PlayerAction>(i);
+            ui.fill(row_x, ry, row_w, player_row_h - 6,
+                    (i % 2 == 0) ? theme::palette().panel_bg_soft : theme::palette().panel_bg);
+            player_action_label_[i]->setBounds(row_x + 12, ry + (player_row_h - 6 - 16) / 2,
+                                               row_w - chord_w - 40, 0);
+            player_action_label_[i]->setText(detail_dialogpanels::playerActionLabel(action));
+            player_action_label_[i]->setColorOverride(true, theme::palette().text);
+            const int btn_h = player_row_h - 12;
+            const int bxx = row_x + row_w - chord_w - 8;
+            const int byy = ry + (player_row_h - 6 - btn_h) / 2;
+            player_chord_btn_[i]->setBounds(bxx, byy, chord_w, btn_h);
+            if (capture_player_action_ == i) {
+                player_chord_btn_[i]->setLabel(tr(Str::SettingsPressKey));
+                player_cancel_btn_[i]->setBounds(bxx - 84, byy, 76, btn_h);
+                player_cancel_btn_[i]->setLabel(tr(Str::ConfirmCancel));
+            } else {
+                player_chord_btn_[i]->setLabel(ctx_.document.project_.playerBindings().get(action).toString());
+            }
+        }
+        if (player_total < kMaxPlayerActions) {
+            ui.text(row_x + 4, player_rows_y + player_total * player_row_h + 8,
+                    pick("点击按键组合后按下新按键；重复按键会自动交换。",
+                         "Click a binding, then press a key; conflicts are swapped."),
+                    theme::palette().text_faint, 10, false, row_w - 8);
+        }
     } else if (show_debug) {
         const int lifetime_row_y = content_y + 10;
         screen_log_lifetime_label_->setBounds(content_x + 4, lifetime_row_y + 1, content_w - 150, 0);
@@ -1454,6 +1637,367 @@ void TextureImportDialogPanel::drawSelf(core::Ui& ui) {
     cancel_btn_->setLabel(tr(Str::ConfirmCancel));
     ok_btn_->setBounds(bx + box_w - 24 - cw - 116, footer_y, cw, 30);
     ok_btn_->setLabel(replace_target_.empty() ? pick("导入", "Import") : pick("重新导入", "Reimport"));
+}
+
+// ---------------------------------------------------------------- AssetImport --
+
+AssetImportDialogPanel::AssetImportDialogPanel(EditorContext& ctx) : ctx_(ctx) {
+    setDialogSize(980, 640);
+    title_label_ = static_cast<core::UiLabel*>(addChild(std::make_unique<core::UiLabel>("", 16, true)));
+    sep_ = static_cast<core::UiSeparator*>(addChild(std::make_unique<core::UiSeparator>()));
+    thispc_btn_ = static_cast<core::UiButton*>(addChild(std::make_unique<core::UiButton>("")));
+    thispc_btn_->setOnClick([this]() {
+        if (dir_.empty()) return;
+        dir_.clear();
+        refreshEntries();
+    });
+    path_field_ = static_cast<core::UiTextField*>(addChild(std::make_unique<core::UiTextField>(&path_input_)));
+    path_field_->setOnChange([this](const std::string& value) {
+        std::error_code ec;
+        if (value.empty()) {
+            dir_.clear();
+            refreshEntries();
+        } else {
+            const std::filesystem::path typed = std::filesystem::u8path(value);
+            if (std::filesystem::is_directory(typed, ec)) {
+                dir_ = typed;
+                refreshEntries();
+            }
+        }
+    });
+    up_btn_ = static_cast<core::UiButton*>(addChild(std::make_unique<core::UiButton>("")));
+    up_btn_->setLabel("..");
+    up_btn_->setOnClick([this]() {
+        if (dir_.empty()) return;
+        const std::filesystem::path parent = dir_.parent_path();
+        if (parent.empty() || parent == dir_) {
+            dir_.clear();
+        } else {
+            dir_ = parent;
+        }
+        refreshEntries();
+    });
+    refresh_btn_ = static_cast<core::UiButton*>(addChild(std::make_unique<core::UiButton>("")));
+    refresh_btn_->setOnClick([this]() {
+        error_.clear();
+        refreshEntries();
+    });
+    empty_label_ = static_cast<core::UiLabel*>(addChild(std::make_unique<core::UiLabel>("", 12)));
+    selection_label_ = static_cast<core::UiLabel*>(addChild(std::make_unique<core::UiLabel>("", 12)));
+    error_label_ = static_cast<core::UiLabel*>(addChild(std::make_unique<core::UiLabel>("", 12)));
+    for (int i = 0; i < kMaxRows; ++i) {
+        core::UiButton* row = static_cast<core::UiButton*>(addChild(std::make_unique<core::UiButton>("")));
+        row_btns_[i] = row;
+        row->visible = false;
+        row->setOnClick([this, i]() {
+            if (row_is_dir_[i]) {
+                dir_ = dir_ / std::filesystem::u8path(row_names_[i]);
+                refreshEntries();
+            } else {
+                selected_ = row_index_[i];
+                error_.clear();
+                refreshSelectionInfo();
+            }
+        });
+    }
+    ok_btn_ = static_cast<core::UiButton*>(addChild(std::make_unique<core::UiButton>("")));
+    ok_btn_->setOnClick([this]() { confirm(); });
+    cancel_btn_ = static_cast<core::UiButton*>(addChild(std::make_unique<core::UiButton>("")));
+    cancel_btn_->setOnClick([this]() {
+        rememberDirectory(true);
+        ctx_.dialogs.closeActive();
+    });
+}
+
+void AssetImportDialogPanel::rememberDirectory(bool save) {
+    std::error_code ec;
+    if (dir_.empty() || !std::filesystem::is_directory(dir_, ec)) return;
+    ctx_.preferences.settings_.last_import_dir = dir_.u8string();
+    if (save) ctx_.preferences.saveSettings();
+}
+
+bool AssetImportDialogPanel::acceptsEntry(const std::string& name) const {
+    if (kind_ == AssetImportKind::StaticMesh) return isImportMeshSourceFile(name);
+    return core::isSupportedAudioFile(name);
+}
+
+void AssetImportDialogPanel::open(AssetImportKind kind, const std::filesystem::path& initial_dir) {
+    kind_ = kind;
+    selected_ = -1;
+    scroll_ = 0.0f;
+    error_.clear();
+    selected_name_.clear();
+    selected_info_.clear();
+    std::error_code ec;
+    dir_ = initial_dir;
+    if (dir_.empty() || !std::filesystem::is_directory(dir_, ec)) dir_ = std::filesystem::current_path(ec);
+    refreshEntries();
+}
+
+void AssetImportDialogPanel::refreshEntries() {
+    entries_.clear();
+    selected_ = -1;
+    scroll_ = 0.0f;
+    selected_name_.clear();
+    selected_info_.clear();
+    std::error_code ec;
+    if (dir_.empty()) {
+        path_input_.clear();
+        const DWORD drives = GetLogicalDrives();
+        for (int i = 0; i < 26; ++i) {
+            if ((drives & (1u << i)) == 0) continue;
+            std::string name;
+            name.push_back(static_cast<char>('A' + i));
+            name += ":\\";
+            entries_.push_back({name, true});
+        }
+        return;
+    }
+    path_input_ = dir_.u8string();
+    rememberDirectory(false);
+    for (std::filesystem::directory_iterator it(dir_, ec), end; !ec && it != end; it.increment(ec)) {
+        if (it->is_directory(ec)) {
+            const std::string name = it->path().filename().u8string();
+            if (name.empty() || name[0] == '.') continue;
+            entries_.push_back({name, true});
+        } else if (it->is_regular_file(ec)) {
+            const std::string name = it->path().filename().u8string();
+            if (name.empty() || name[0] == '.') continue;
+            if (!acceptsEntry(name)) continue;
+            entries_.push_back({name, false});
+        }
+    }
+    std::sort(entries_.begin(), entries_.end(),
+              [](const std::pair<std::string, bool>& a, const std::pair<std::string, bool>& b) {
+                  if (a.second != b.second) return a.second;
+                  return a.first < b.first;
+              });
+}
+
+void AssetImportDialogPanel::refreshSelectionInfo() {
+    selected_info_.clear();
+    if (selected_ < 0 || selected_ >= static_cast<int>(entries_.size()) || entries_[static_cast<size_t>(selected_)].second) {
+        return;
+    }
+    const std::string& name = entries_[static_cast<size_t>(selected_)].first;
+    selected_name_ = name;
+    const std::filesystem::path source = dir_ / std::filesystem::u8path(name);
+    std::error_code ec;
+    const std::uintmax_t size = std::filesystem::file_size(source, ec);
+    const std::string size_text = ec ? std::string(pick("未知", "Unknown")) : formatImportFileSize(size);
+    if (kind_ == AssetImportKind::StaticMesh) {
+        selected_info_ = std::string(pick("源文件：GLB / FBX 模型\n", "Source: GLB / FBX model\n")) +
+                         pick("导入格式：静态 .pdmesh / 骨骼 .pdskel / 动作 .pdanim\n",
+                              "Targets: static .pdmesh / skeletal .pdskel / animation .pdanim\n") +
+                         pick("保存内容：顶点、索引、材质槽、内嵌图片、骨架、蒙皮权重与动作关键帧\n",
+                              "Contents: vertices, indices, material slots, embedded images, skeleton, skin weights, animation keys\n") +
+                         pick("文件大小：", "File size: ") + size_text;
+    } else {
+        selected_info_ = std::string(pick("源文件：音频文件\n", "Source: audio file\n")) +
+                         pick("导入格式：.pdaudio（统一 16 位 PCM）\n", "Target: .pdaudio (unified 16-bit PCM)\n") +
+                         pick("保存内容：保留声道数与采样率，解码为多声道交错 PCM\n",
+                              "Contents: keeps channels and sample rate, decoded to interleaved PCM\n") +
+                         pick("文件大小：", "File size: ") + size_text;
+    }
+}
+
+void AssetImportDialogPanel::confirm() {
+    if (selected_ < 0 || selected_ >= static_cast<int>(entries_.size())) {
+        error_ = pick("请选择要导入的文件", "Select a file to import");
+        return;
+    }
+    const auto& entry = entries_[static_cast<size_t>(selected_)];
+    if (entry.second) return;
+    const std::string source = (dir_ / std::filesystem::u8path(entry.first)).u8string();
+    const bool is_mesh = kind_ == AssetImportKind::StaticMesh;
+    std::string source_extension = std::filesystem::u8path(source).extension().u8string();
+    for (char& c : source_extension) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    const bool is_fbx = source_extension == ".fbx";
+    auto reportFailure = [&](const std::string& message) {
+        const std::string kind_name = is_mesh ? pick("模型", "model") : pick("音频", "audio");
+        error_ = message.empty() ? std::string(pick("导入失败", "Import failed")) : message;
+        LOG_FILE_WARN("{} import failed: {} ({})", kind_name, source, error_);
+        rememberDirectory(true);
+        ctx_.status.setStatusTransient(std::string(pick("导入失败：", "Import failed: ")) + error_, 5.0f);
+        ctx_.dialogs.showError(entry.first, error_);
+    };
+    std::string error;
+    std::string target;
+    ModelImportResult model_result;
+    if (is_mesh) {
+        target = ctx_.meshes.importModel(source, &model_result, &error);
+    } else {
+        target = ctx_.audios.importAudio(source, &error);
+    }
+    if (target.empty()) {
+        reportFailure(error);
+        return;
+    }
+    rememberDirectory(true);
+    ctx_.dialogs.closeActive();
+    if (is_mesh) {
+        const std::string summary = pick("已导入模型：静态网格 ", "Model imported: static ") +
+                                    std::to_string(model_result.static_meshes.size()) + pick("，骨骼网格 ",
+                                                                                              ", skeletal ") +
+                                    std::to_string(model_result.skeletal_meshes.size()) + pick("，骨骼动作 ",
+                                                                                               ", animations ") +
+                                    std::to_string(model_result.animations.size());
+        ctx_.status.setStatusTransient(summary, 5.0f);
+        LOG_FILE_INFO("model imported: {} ({} static, {} skeletal, {} animations, fbx={})", source,
+                      model_result.static_meshes.size(), model_result.skeletal_meshes.size(),
+                      model_result.animations.size(), is_fbx);
+    } else {
+        ctx_.status.setStatusTransient(std::string(pick("已导入音频：", "Audio imported: ")) + target, 4.0f);
+    }
+}
+
+void AssetImportDialogPanel::handleModalInput() {
+    if (ctx_.input.key_pressed[VK_ESCAPE] && !ctx_.ui.isEditingText()) {
+        rememberDirectory(true);
+        ctx_.dialogs.closeActive();
+    }
+}
+
+void AssetImportDialogPanel::drawSelf(core::Ui& ui) {
+    beginModalFrame(ui);
+    const int box_w = frameWidth();
+    const int box_h = frameHeight();
+    const int bx = frameX();
+    const int by = frameY();
+    const bool is_mesh = kind_ == AssetImportKind::StaticMesh;
+
+    title_label_->setBounds(bx + 24, by + 18, box_w - 48, 0);
+    title_label_->setText(is_mesh ? pick("导入模型（GLB / FBX）", "Import Model (GLB / FBX)")
+                                  : pick("导入音频", "Import Audio"));
+    sep_->setBounds(bx + 24, by + 50, box_w - 48, 1);
+
+    const int tpc_w = 76;
+    const int up_w = 44;
+    const int refresh_w = 76;
+    const int path_w = box_w - 48 - tpc_w - up_w - refresh_w - 24;
+    thispc_btn_->setBounds(bx + 24, by + 56, tpc_w, 26);
+    thispc_btn_->setLabel(pick("此电脑", "This PC"));
+    const int path_x = bx + 24 + tpc_w + 8;
+    path_field_->setBounds(path_x, by + 56, std::max(80, path_w), 26);
+    up_btn_->setBounds(path_x + path_w + 8, by + 56, up_w, 26);
+    refresh_btn_->setBounds(path_x + path_w + 8 + up_w + 8, by + 56, refresh_w, 26);
+    refresh_btn_->setLabel(pick("刷新", "Refresh"));
+
+    ui.text(bx + 24, by + 92,
+            is_mesh ? pick("支持 .glb 与 .fbx；自动提取静态网格体(.pdmesh)、骨骼网格体(.pdskel)与骨骼动作(.pdanim)",
+                           "Supports .glb and .fbx; extracts static meshes (.pdmesh), skeletal meshes (.pdskel) and animations (.pdanim).")
+                    : pick("可导入 wav / mp3 / flac / ogg / opus / m4a / aac / wma 等音频；导入后统一转换为 .pdaudio（PCM16）",
+                           "Import wav / mp3 / flac / ogg / opus / m4a / aac / wma audio; converted to unified .pdaudio (PCM16)."),
+            theme::palette().text_dim, 11, false, box_w - 48);
+
+    const int list_x = bx + 24;
+    const int list_y = by + 116;
+    const int list_w = 440;
+    const int list_h = 380;
+    ui.fill(list_x, list_y, list_w, list_h, theme::palette().panel_bg);
+    ui.stroke(list_x, list_y, list_w, list_h, theme::palette().panel_border);
+    ui.blockRect(list_x, list_y, list_w, list_h);
+
+    const int row_h = 28;
+    const int total = static_cast<int>(entries_.size());
+    const int inner_h = list_h - 8;
+    const float max_scroll = std::max(0.0f, static_cast<float>(total * row_h - inner_h));
+    scroll_ = core::UiScroll::update(ctx_.input, list_x, list_y, list_w, list_h, scroll_,
+                                     static_cast<float>(total * row_h), static_cast<float>(inner_h),
+                                     static_cast<float>(row_h));
+
+    empty_label_->visible = (total == 0);
+    if (total == 0) {
+        empty_label_->setBounds(list_x + 12, list_y + 10, list_w - 24, 0);
+        empty_label_->setText(is_mesh ? pick("该目录下没有子目录或可导入的 .glb / .fbx 文件",
+                                             "No subfolders or supported .glb / .fbx files in this folder")
+                                      : pick("该目录下没有子目录或可导入的音频文件",
+                                             "No subfolders or supported audio files in this folder"));
+        empty_label_->setColorOverride(true, theme::palette().text_faint);
+    }
+
+    for (int i = 0; i < kMaxRows; ++i) {
+        if (i >= total) {
+            row_btns_[i]->visible = false;
+            row_is_dir_[i] = false;
+            continue;
+        }
+        const int ry = list_y + 4 + i * row_h - static_cast<int>(scroll_);
+        const bool visible = !(ry + row_h <= list_y + 4 || ry >= list_y + list_h - 4);
+        row_btns_[i]->visible = visible;
+        if (!visible) continue;
+        const auto& entry = entries_[static_cast<size_t>(i)];
+        row_names_[i] = entry.first;
+        row_is_dir_[i] = entry.second;
+        row_index_[i] = i;
+        const std::string label = entry.second ? (entry.first + "/") : entry.first;
+        row_btns_[i]->setBounds(list_x + 6, ry, list_w - 12, row_h - 4);
+        row_btns_[i]->setLabel(label);
+        row_btns_[i]->setActive(!entry.second && selected_ == i);
+    }
+    if (max_scroll > 0.0f) {
+        core::UiScroll::drawBar(ui, list_x + list_w - 10, list_y + 6, 4, list_h - 12, scroll_,
+                                static_cast<float>(total * row_h), static_cast<float>(inner_h));
+    }
+
+    const int preview_x = list_x + list_w + 16;
+    const int preview_y = list_y;
+    const int preview_panel_w = std::max(120, box_w - 48 - list_w - 16);
+    const int preview_panel_h = list_h;
+    ui.fill(preview_x, preview_y, preview_panel_w, preview_panel_h, theme::palette().panel_bg);
+    ui.stroke(preview_x, preview_y, preview_panel_w, preview_panel_h, theme::palette().panel_border);
+    ui.blockRect(preview_x, preview_y, preview_panel_w, preview_panel_h);
+    if (!selected_info_.empty()) {
+        int ty = preview_y + 14;
+        size_t start = 0;
+        int line_index = 0;
+        while (start <= selected_info_.size()) {
+            const size_t end = selected_info_.find('\n', start);
+            const std::string line = selected_info_.substr(start, end == std::string::npos ? std::string::npos : end - start);
+            if (!line.empty()) {
+                ui.text(preview_x + 14, ty, line.c_str(),
+                        line_index == 0 ? theme::palette().text : theme::palette().text_dim, line_index == 0 ? 12 : 11,
+                        line_index == 0, preview_panel_w - 28);
+                ty += line_index == 0 ? 26 : 20;
+            }
+            ++line_index;
+            if (end == std::string::npos) break;
+            start = end + 1;
+        }
+    } else {
+        ui.text(preview_x + 14, preview_y + 14,
+                is_mesh ? pick("选择左侧 .glb / .fbx 文件查看导入说明",
+                               "Pick a .glb / .fbx file on the left to see import info")
+                        : pick("选择左侧音频文件查看导入说明", "Pick an audio file on the left to see import info"),
+                theme::palette().text_faint, 11, false, preview_panel_w - 28);
+    }
+
+    const int info_y = list_y + list_h + 10;
+    selection_label_->setBounds(bx + 24, info_y, box_w - 48, 0);
+    if (!selected_name_.empty()) {
+        selection_label_->setText((std::string(pick("已选择：", "Selected: ")) + selected_name_).c_str());
+        selection_label_->setColorOverride(true, theme::palette().text);
+    } else {
+        selection_label_->setText(is_mesh
+                                      ? pick("点击子目录进入，选择 .glb 或 .fbx 文件后点击导入",
+                                             "Open folders and pick a .glb or .fbx file, then import")
+                                      : pick("点击子目录进入，选择音频文件后点击导入，将自动转换为 .pdaudio",
+                                             "Open folders and pick an audio file; import converts it to .pdaudio"));
+        selection_label_->setColorOverride(true, theme::palette().text_dim);
+    }
+    error_label_->visible = !error_.empty();
+    if (!error_.empty()) {
+        error_label_->setBounds(bx + 24, info_y + 20, box_w - 48, 0);
+        error_label_->setText(error_.c_str());
+        error_label_->setColorOverride(true, theme::palette().warning);
+    }
+
+    const int footer_y = by + box_h - 46;
+    const int cw = 108;
+    cancel_btn_->setBounds(bx + box_w - 24 - cw, footer_y, cw, 30);
+    cancel_btn_->setLabel(tr(Str::ConfirmCancel));
+    ok_btn_->setBounds(bx + box_w - 24 - cw - 116, footer_y, cw, 30);
+    ok_btn_->setLabel(pick("导入", "Import"));
 }
 
 }  // namespace editor

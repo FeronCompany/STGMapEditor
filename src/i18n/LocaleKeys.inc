@@ -321,6 +321,7 @@ const char* const kStrKeys[kStrCount] = {
     "PhysicsLockRotation", "PhysicsInitialVelocity", "PhysicsInitialAngularVelocity",
     "CategoryGeometry", "CategoryPhysics", "PrimitiveCollisionVolume",
     "ViewportShowMenu", "ViewportShowColliders", "ViewportShowOutlines", "ViewportShowMapGrid",
+    "ViewportShowAudioRanges", "ViewportShowCameraAngleGuides",
     "ParamPanelTitle", "ParamPanelEmptyHint", "HintLightInParamPanel",
     "SettingsAxisMode", "AxisModeYUp", "AxisModeZUp", "StatusAxisModeChanged", "StatusDefaultSceneChanged",
     "ButtonClassEditor",
@@ -334,6 +335,7 @@ const char* const kStrKeys[kStrCount] = {
     "ClassEditorViewportHint",
     "ClassEditorComponentMesh",
     "ClassEditorComponentCollider",
+    "ClassEditorComponentSound",
     "ClassEditorAddComponent",
     "ClassEditorRemoveComponent",
     "ClassEditorNoComponents",
@@ -426,4 +428,3 @@ const char* const kStrKeys[kStrCount] = {
     "LightCategorySky",
     "StatusSunSelected",
 };
-

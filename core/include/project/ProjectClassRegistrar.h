@@ -91,9 +91,11 @@ public:
 
 inline int registerProjectClasses(const HostApi* host) {
     if (!isHostApiCompatible(host)) return -1;
+    if (!host->register_actor_class_checked) return -1;
     for (const ProjectClassRegistration& entry : projectClassRegistry()) {
-        if (host->register_actor_class(entry.type_key.c_str(), entry.display_name.c_str(),
-                                       entry.base_type_key.c_str(), entry.factory) != 0) {
+        if (host->register_actor_class_checked(projectModuleAbiSignature(), entry.type_key.c_str(),
+                                               entry.display_name.c_str(), entry.base_type_key.c_str(),
+                                               entry.factory) != 0) {
             return -2;
         }
     }

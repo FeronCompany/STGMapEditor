@@ -57,10 +57,14 @@ add_executable(STGMapEditor WIN32
     src/editor/EditorInputRouter.cpp
     src/editor/EditorPreferences.cpp
     src/editor/EditorSession.cpp
+    src/editor/PlayerController.cpp
     src/editor/EditorStatus.cpp
     src/editor/InteractionController.cpp
     src/editor/MaterialService.cpp
     src/editor/TextureService.cpp
+    src/editor/MeshService.cpp
+    src/editor/AudioService.cpp
+    src/editor/AudioPlayer.cpp
     src/editor/SunSkyController.cpp
     src/editor/TransformGizmo.cpp
     src/editor/EditorContext.cpp
@@ -86,12 +90,14 @@ add_executable(STGMapEditor WIN32
     src/panels/CanvasOverlayPanel.cpp
     src/panels/LeftDockPanel.cpp
     src/panels/DialogPanels.cpp
+    src/panels/AudioPlayerPanel.cpp
     src/panels/CreateClassPanel.cpp
     src/panels/MaterialBrowserPanel.cpp
     src/workbench/MainWorkbench.cpp
     src/workbench/ClassEditorWorkbench.cpp
     src/workbench/MaterialEditorWorkbench.cpp
     src/workbench/TextureEditorWorkbench.cpp
+    src/workbench/AudioEditorWorkbench.cpp
     src/workbench/WorkbenchHost.cpp
     src/workbench/DialogRouter.cpp
     src/workbench/ViewportCameraController.cpp
@@ -103,7 +109,7 @@ add_executable(STGMapEditor WIN32
 )
 
 target_include_directories(STGMapEditor PRIVATE src assets)
-target_link_libraries(STGMapEditor PRIVATE cec::core comdlg32 shell32 ole32 uuid)
+target_link_libraries(STGMapEditor PRIVATE cec::core comdlg32 shell32 ole32 uuid xaudio2)
 add_dependencies(STGMapEditor cec_sdk)
 
 if(MSVC)
@@ -127,6 +133,7 @@ set_target_properties(cec_core PROPERTIES
 add_executable(StgRuntime WIN32
     src/runtime/GameRuntime.cpp
     src/editor/ProjectModule.cpp
+    src/editor/PlayerController.cpp
 )
 target_include_directories(StgRuntime PRIVATE src)
 target_link_libraries(StgRuntime PRIVATE cec::core)
@@ -151,11 +158,17 @@ if(BUILD_TESTING)
     add_executable(stg_physics_check tests/PhysicsCheck.cpp)
     target_link_libraries(stg_physics_check PRIVATE cec::core)
     set_target_properties(stg_physics_check PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
-    add_executable(stg_editor_logic_check tests/EditorLogicCheck.cpp)
+    add_executable(stg_editor_logic_check tests/EditorLogicCheck.cpp src/editor/PlayerController.cpp src/editor/ProjectModule.cpp
+        src/editor/EditorCamera.cpp)
     target_include_directories(stg_editor_logic_check PRIVATE src)
     target_link_libraries(stg_editor_logic_check PRIVATE cec::core)
     set_target_properties(stg_editor_logic_check PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
     add_test(NAME editor_logic COMMAND stg_editor_logic_check)
+    # 统一资产格式验证：.pdmesh / .pdaudio 读写、GLB 转换与 WAV 解码。
+    add_executable(stg_asset_format_check tests/AssetFormatCheck.cpp)
+    target_link_libraries(stg_asset_format_check PRIVATE cec::core)
+    set_target_properties(stg_asset_format_check PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
+    add_test(NAME asset_formats COMMAND stg_asset_format_check)
     set(bad_shader_dir "${CMAKE_CURRENT_BINARY_DIR}/tests/invalid_shaders")
     configure_file(core/shaders/Output.hlsl "${bad_shader_dir}/Output.hlsl" COPYONLY)
     file(GENERATE OUTPUT "${bad_shader_dir}/Mesh.hlsl" CONTENT "#error expected_shader_reload_failure\n")

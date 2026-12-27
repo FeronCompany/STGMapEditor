@@ -117,6 +117,7 @@ void Project::clear() {
     focused_tab_.clear();
     maps_.clear();
     view_state_ = ProjectViewState{};
+    player_bindings_.resetDefaults();
     removed_paths_.clear();
     active_map_ = 0;
 }
@@ -201,15 +202,17 @@ std::string Project::saveToString() const {
     if (!runtime_module_.empty()) out << "runtime_module " << std::quoted(runtime_module_) << "\n";
     out << "axis_mode " << axisModeKey(axis_mode_) << "\n";
     out << "view_show_regions " << (view_state_.show_regions ? 1 : 0) << "\n";
-    out << "view_show_contours " << (view_state_.show_contours ? 1 : 0) << "\n";
     out << "view_show_light_gizmos " << (view_state_.show_light_gizmos ? 1 : 0) << "\n";
-    out << "view_show_colliders " << (view_state_.show_colliders ? 1 : 0) << "\n";
-    out << "view_show_object_outlines " << (view_state_.show_object_outlines ? 1 : 0) << "\n";
     out << "opened_tabs " << opened_tabs_.size() << "\n";
     for (const std::string& tab_id : opened_tabs_) {
         out << "tab " << std::quoted(tab_id) << "\n";
     }
     if (!focused_tab_.empty()) out << "focused_tab " << std::quoted(focused_tab_) << "\n";
+    for (int i = 0; i < static_cast<int>(PlayerAction::Count); ++i) {
+        const PlayerAction action = static_cast<PlayerAction>(i);
+        out << "player_bind " << std::quoted(playerActionId(action)) << ' '
+            << std::quoted(player_bindings_.get(action).toString()) << "\n";
+    }
     out << "maps " << maps_.size() << "\n";
     out << std::setprecision(9);
     for (const ProjectMap& map : maps_) {
@@ -281,14 +284,8 @@ int Project::loadFromString(const std::string& text, const std::string& base_dir
             loaded.axis_mode_ = axisModeFromKey(trimmed.substr(10));
         } else if (trimmed.rfind("view_show_regions ", 0) == 0) {
             loaded.view_state_.show_regions = std::atoi(trimmed.substr(18).c_str()) != 0;
-        } else if (trimmed.rfind("view_show_contours ", 0) == 0) {
-            loaded.view_state_.show_contours = std::atoi(trimmed.substr(19).c_str()) != 0;
         } else if (trimmed.rfind("view_show_light_gizmos ", 0) == 0) {
             loaded.view_state_.show_light_gizmos = std::atoi(trimmed.substr(23).c_str()) != 0;
-        } else if (trimmed.rfind("view_show_colliders ", 0) == 0) {
-            loaded.view_state_.show_colliders = std::atoi(trimmed.substr(20).c_str()) != 0;
-        } else if (trimmed.rfind("view_show_object_outlines ", 0) == 0) {
-            loaded.view_state_.show_object_outlines = std::atoi(trimmed.substr(26).c_str()) != 0;
         } else if (trimmed.rfind("opened_tabs ", 0) == 0) {
             // 页签数量仅作提示，实际以随后的 tab 行为准。
         } else if (trimmed.rfind("tab ", 0) == 0) {
@@ -298,6 +295,17 @@ int Project::loadFromString(const std::string& text, const std::string& base_dir
         } else if (trimmed.rfind("focused_tab ", 0) == 0) {
             std::istringstream row(trimmed.substr(12));
             row >> std::quoted(loaded.focused_tab_);
+        } else if (trimmed.rfind("player_bind ", 0) == 0) {
+            std::istringstream row(trimmed.substr(12));
+            std::string action_id;
+            std::string chord_text;
+            if (row >> std::quoted(action_id) >> std::quoted(chord_text)) {
+                PlayerAction action;
+                KeyChord chord;
+                if (playerActionFromId(action_id, &action) && KeyChord::parse(chord_text, &chord)) {
+                    loaded.player_bindings_.set(action, chord);
+                }
+            }
         } else if (trimmed.rfind("maps ", 0) == 0) {
             map_count = std::atoi(trimmed.substr(5).c_str());
             break;

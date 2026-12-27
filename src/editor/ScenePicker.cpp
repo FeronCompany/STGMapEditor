@@ -9,6 +9,8 @@
 
 #include "scene/Actor.h"
 #include "scene/ActorClasses.h"
+#include "scene/CameraComponent.h"
+#include "scene/SoundSourceComponent.h"
 #include "scene/World.h"
 
 namespace cec {
@@ -24,6 +26,8 @@ bool ScenePicker::projectToCanvas(const core::Vec3& world, float* out_x, float* 
 }
 
 bool ScenePicker::pickLight(int canvas_x, int canvas_y, int* out_light_index) const {
+    // 相机图标绘制在光源图标之上，命中时优先选中相机 Actor。
+    if (pickCameraIcon(canvas_x, canvas_y) != 0) return false;
     const auto& lights = ctx_->document.world_.lights();
     if (lights.empty()) return false;
 
@@ -50,6 +54,16 @@ bool ScenePicker::pickLight(int canvas_x, int canvas_y, int* out_light_index) co
 }
 
 bool ScenePicker::pickObject(int canvas_x, int canvas_y, int* out_object_id) const {
+    const int camera_id = pickCameraIcon(canvas_x, canvas_y);
+    if (camera_id != 0) {
+        if (out_object_id) *out_object_id = camera_id;
+        return true;
+    }
+    const int icon_id = pickSoundSourceIcon(canvas_x, canvas_y);
+    if (icon_id != 0) {
+        if (out_object_id) *out_object_id = icon_id;
+        return true;
+    }
     core::Ray ray = ctx_->view.camera_.rayFromScreen(canvas_x, canvas_y);
     float best_t = 1e30f;
     int best_id = 0;
@@ -67,6 +81,10 @@ bool ScenePicker::pickObject(int canvas_x, int canvas_y, int* out_object_id) con
 }
 
 int ScenePicker::pickHoverObject(int canvas_x, int canvas_y) const {
+    const int camera_id = pickCameraIcon(canvas_x, canvas_y);
+    if (camera_id != 0) return camera_id;
+    const int icon_id = pickSoundSourceIcon(canvas_x, canvas_y);
+    if (icon_id != 0) return icon_id;
     core::Ray ray = ctx_->view.camera_.rayFromScreen(canvas_x, canvas_y);
     float terrain_t = 1e30f;
     core::Vec3 terrain_hit(0.0f);
@@ -81,6 +99,53 @@ int ScenePicker::pickHoverObject(int canvas_x, int canvas_y) const {
         if (core::rayAabb(ray, box, &t) && t < best_t && t <= terrain_t + 0.5f) {
             best_t = t;
             best_id = obj->id();
+        }
+    }
+    return best_id;
+}
+
+int ScenePicker::pickCameraIcon(int canvas_x, int canvas_y) const {
+    constexpr float kHitRadius = 19.0f;
+    float best = kHitRadius * kHitRadius;
+    int best_id = 0;
+    for (const std::shared_ptr<core::Actor>& actor : ctx_->document.world_.actors()) {
+        if (!actor) continue;
+        const core::CameraComponent* camera = actor->getComponent<core::CameraComponent>();
+        if (!camera) continue;
+        float sx = 0.0f, sy = 0.0f;
+        if (!projectToCanvas(camera->worldPosition(*actor), &sx, &sy)) continue;
+        const float dx = sx - static_cast<float>(canvas_x);
+        const float dy = sy - static_cast<float>(canvas_y);
+        const float d2 = dx * dx + dy * dy;
+        if (d2 <= best) {
+            best = d2;
+            best_id = actor->id();
+        }
+    }
+    return best_id;
+}
+
+int ScenePicker::pickSoundSourceIcon(int canvas_x, int canvas_y) const {
+    constexpr float kHitRadius = 23.0f;
+    float best = kHitRadius * kHitRadius;
+    int best_id = 0;
+    for (const std::shared_ptr<core::Actor>& actor : ctx_->document.world_.actors()) {
+        if (!actor) continue;
+        const core::SoundSourceComponent* sound = actor->getComponent<core::SoundSourceComponent>();
+        if (!sound) continue;
+        const core::Vec3 world = sound->worldTransformMatrix(*actor).transformPoint(core::Vec3(0.0f));
+        float sx = 0.0f, sy = 0.0f;
+        if (!projectToCanvas(world, &sx, &sy)) continue;
+        const float dx = sx - static_cast<float>(canvas_x);
+        const float dy = sy - static_cast<float>(canvas_y);
+        const float d2 = dx * dx + dy * dy;
+        const float badge_dx = sx + 18.0f - static_cast<float>(canvas_x);
+        const float badge_dy = sy - 17.0f - static_cast<float>(canvas_y);
+        const bool badge_hit = sound->playbackMode() == core::SoundPlaybackMode::Global &&
+                               badge_dx * badge_dx + badge_dy * badge_dy <= 11.0f * 11.0f;
+        if (badge_hit || d2 <= best) {
+            best = badge_hit ? 0.0f : d2;
+            best_id = actor->id();
         }
     }
     return best_id;

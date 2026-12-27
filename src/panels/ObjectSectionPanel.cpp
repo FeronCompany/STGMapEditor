@@ -1,6 +1,7 @@
 #include "panels/ObjectSectionPanel.h"
 
 #include <algorithm>
+#include <cmath>
 #include <memory>
 #include <string>
 #include <vector>
@@ -43,6 +44,9 @@ ObjectSectionPanel::ObjectSectionPanel(EditorContext& ctx) : ctx_(ctx) {
                 if (ctx_.tool.object_category_ == ObjectCategory::Custom) {
                     ctx_.placement.place_enabled_ = false;
                     ctx_.placement.place_collision_volume_ = false;
+                    ctx_.placement.place_audio_source_ = false;
+                    ctx_.placement.place_player_actor_ = false;
+                    ctx_.placement.place_camera_actor_ = false;
                     ctx_.placement.place_custom_class_key_.clear();
                     ctx_.tool.object_category_ = ObjectCategory::Basic;
                 }
@@ -51,6 +55,9 @@ ObjectSectionPanel::ObjectSectionPanel(EditorContext& ctx) : ctx_(ctx) {
             if (ctx_.tool.object_category_ != ObjectCategory::Custom) {
                 ctx_.placement.place_enabled_ = false;
                 ctx_.placement.place_collision_volume_ = false;
+                ctx_.placement.place_audio_source_ = false;
+                ctx_.placement.place_player_actor_ = false;
+                ctx_.placement.place_camera_actor_ = false;
                 ctx_.placement.place_custom_class_key_.clear();
                 ctx_.tool.object_category_ = ObjectCategory::Custom;
             }
@@ -79,6 +86,9 @@ ObjectSectionPanel::ObjectSectionPanel(EditorContext& ctx) : ctx_(ctx) {
             } else {
                 ctx_.placement.place_enabled_ = true;
                 ctx_.placement.place_collision_volume_ = false;
+                ctx_.placement.place_audio_source_ = false;
+                ctx_.placement.place_player_actor_ = false;
+                ctx_.placement.place_camera_actor_ = false;
                 ctx_.tool.object_category_ = ObjectCategory::Custom;
                 ctx_.placement.place_custom_class_key_ = key;
                 ctx_.status.setStatus(tr(Str::HintPlaceCustomClass));
@@ -102,6 +112,9 @@ ObjectSectionPanel::ObjectSectionPanel(EditorContext& ctx) : ctx_(ctx) {
             } else {
                 ctx_.placement.place_enabled_ = true;
                 ctx_.placement.place_collision_volume_ = false;
+                ctx_.placement.place_audio_source_ = false;
+                ctx_.placement.place_player_actor_ = false;
+                ctx_.placement.place_camera_actor_ = false;
                 ctx_.tool.object_category_ = ObjectCategory::Light;
                 ctx_.placement.place_light_type_ = type;
                 ctx_.status.setStatus(tr(Str::HintPlaceLight));
@@ -162,6 +175,15 @@ ObjectSectionPanel::ObjectSectionPanel(EditorContext& ctx) : ctx_(ctx) {
         ctx_.preferences.settings_.primitives_physics_expanded = expanded;
         ctx_.preferences.saveSettings();
     });
+    cat_audio_ = static_cast<core::UiCollapseHeader*>(
+        addChild(std::make_unique<core::UiCollapseHeader>("", ctx_.preferences.settings_.primitives_audio_expanded)));
+    cat_audio_->setOnToggle([this](bool expanded) {
+        ctx_.preferences.settings_.primitives_audio_expanded = expanded;
+        ctx_.preferences.saveSettings();
+    });
+    cat_camera_ = static_cast<core::UiCollapseHeader*>(
+        addChild(std::make_unique<core::UiCollapseHeader>("", camera_expanded_)));
+    cat_camera_->setOnToggle([this](bool expanded) { camera_expanded_ = expanded; });
 
     for (int i = 0; i < core::primitiveKindCount(); ++i) {
         core::UiListRow* row = static_cast<core::UiListRow*>(addChild(std::make_unique<core::UiListRow>("")));
@@ -169,12 +191,17 @@ ObjectSectionPanel::ObjectSectionPanel(EditorContext& ctx) : ctx_(ctx) {
         row->setOnClick([this, i]() {
             const core::PrimitiveKind kind = static_cast<core::PrimitiveKind>(i);
             const bool active = ctx_.placement.place_enabled_ && ctx_.tool.object_category_ == ObjectCategory::Basic &&
-                                !ctx_.placement.place_collision_volume_ && ctx_.placement.place_kind_ == kind;
+                                !ctx_.placement.place_collision_volume_ && !ctx_.placement.place_audio_source_ &&
+                                !ctx_.placement.place_player_actor_ && !ctx_.placement.place_camera_actor_ &&
+                                ctx_.placement.place_kind_ == kind;
             if (active) {
                 ctx_.placement.place_enabled_ = false;
             } else {
                 ctx_.placement.place_kind_ = kind;
                 ctx_.placement.place_collision_volume_ = false;
+                ctx_.placement.place_audio_source_ = false;
+                ctx_.placement.place_player_actor_ = false;
+                ctx_.placement.place_camera_actor_ = false;
                 ctx_.tool.object_category_ = ObjectCategory::Basic;
                 ctx_.placement.place_enabled_ = true;
             }
@@ -196,6 +223,9 @@ ObjectSectionPanel::ObjectSectionPanel(EditorContext& ctx) : ctx_(ctx) {
             ctx_.placement.place_collision_volume_ = false;
         } else {
             ctx_.placement.place_collision_volume_ = true;
+            ctx_.placement.place_audio_source_ = false;
+            ctx_.placement.place_player_actor_ = false;
+            ctx_.placement.place_camera_actor_ = false;
             ctx_.tool.object_category_ = ObjectCategory::Basic;
             ctx_.placement.place_enabled_ = true;
         }
@@ -205,10 +235,103 @@ ObjectSectionPanel::ObjectSectionPanel(EditorContext& ctx) : ctx_(ctx) {
             drawCollisionVolumeIcon(ui, collision_icon_x_, collision_icon_y_, collision_icon_color_);
         })));
 
+    // 音频分类：音源对象，点击后进入放置模式，在场景中自动创建音源 Actor。
+    audio_source_row_ = static_cast<core::UiListRow*>(addChild(std::make_unique<core::UiListRow>("")));
+    audio_source_row_->setOnClick([this]() {
+        const bool active = ctx_.placement.place_enabled_ && ctx_.tool.object_category_ == ObjectCategory::Basic &&
+                            ctx_.placement.place_audio_source_;
+        if (active) {
+            ctx_.placement.place_enabled_ = false;
+            ctx_.placement.place_audio_source_ = false;
+            ctx_.placement.place_player_actor_ = false;
+            ctx_.placement.place_camera_actor_ = false;
+        } else {
+            ctx_.placement.place_audio_source_ = true;
+            ctx_.placement.place_collision_volume_ = false;
+            ctx_.placement.place_player_actor_ = false;
+            ctx_.placement.place_camera_actor_ = false;
+            ctx_.placement.place_custom_class_key_.clear();
+            ctx_.tool.object_category_ = ObjectCategory::Basic;
+            ctx_.placement.place_enabled_ = true;
+        }
+    });
+    audio_source_icon_ = static_cast<core::UiPaint*>(addChild(std::make_unique<core::UiPaint>([this](core::Ui& ui) {
+        const core::Rgba color = audio_icon_color_;
+        const int cx = audio_icon_x_ + 9;
+        const int cy = audio_icon_y_ + 9;
+        ui.fill(cx - 7, cy - 2, 4, 5, color);
+        for (int dx = 0; dx < 6; ++dx) {
+            const int half = 2 + (dx * 4) / 5;
+            ui.fill(cx - 3 + dx, cy - half, 1, half * 2 + 1, color);
+        }
+        for (int radius : {4, 7}) {
+            for (int y = -radius; y <= radius; ++y) {
+                if (std::abs(y) > (radius * 7) / 10) continue;
+                const int x = static_cast<int>(std::lround(std::sqrt(radius * radius - y * y)));
+                ui.fill(cx + 2 + x - 1, cy + y, 2, 1, color);
+            }
+        }
+    })));
+
+    // 角色分类：主角 Actor（立方体模型 + 摄像头组件）。
+    cat_character_ = static_cast<core::UiCollapseHeader*>(
+        addChild(std::make_unique<core::UiCollapseHeader>("", character_expanded_)));
+    cat_character_->setOnToggle([this](bool expanded) { character_expanded_ = expanded; });
+    player_row_ = static_cast<core::UiListRow*>(addChild(std::make_unique<core::UiListRow>("")));
+    player_row_->setOnClick([this]() {
+        const bool active = ctx_.placement.place_enabled_ && ctx_.tool.object_category_ == ObjectCategory::Basic &&
+                            ctx_.placement.place_player_actor_;
+        if (active) {
+            ctx_.placement.place_enabled_ = false;
+            ctx_.placement.place_player_actor_ = false;
+        } else {
+            ctx_.placement.place_player_actor_ = true;
+            ctx_.placement.place_collision_volume_ = false;
+            ctx_.placement.place_audio_source_ = false;
+            ctx_.placement.place_camera_actor_ = false;
+            ctx_.placement.place_custom_class_key_.clear();
+            ctx_.tool.object_category_ = ObjectCategory::Basic;
+            ctx_.placement.place_enabled_ = true;
+        }
+    });
+    player_icon_ = static_cast<core::UiPaint*>(addChild(std::make_unique<core::UiPaint>([this](core::Ui& ui) {
+        const core::Rgba color = player_icon_color_;
+        const int cx = player_icon_x_ + 9;
+        const int cy = player_icon_y_ + 9;
+        ui.disk(cx, cy - 5, 3, color);
+        ui.fill(cx - 4, cy - 1, 8, 6, color);
+        ui.fill(cx - 4, cy + 6, 3, 4, color);
+        ui.fill(cx + 1, cy + 6, 3, 4, color);
+    })));
+
+    camera_row_ = static_cast<core::UiListRow*>(addChild(std::make_unique<core::UiListRow>("")));
+    camera_row_->setOnClick([this]() {
+        const bool active = ctx_.placement.place_enabled_ && ctx_.tool.object_category_ == ObjectCategory::Basic &&
+                            ctx_.placement.place_camera_actor_;
+        if (active) {
+            ctx_.placement.place_enabled_ = false;
+            ctx_.placement.place_camera_actor_ = false;
+        } else {
+            ctx_.placement.place_camera_actor_ = true;
+            ctx_.placement.place_collision_volume_ = false;
+            ctx_.placement.place_audio_source_ = false;
+            ctx_.placement.place_player_actor_ = false;
+            ctx_.placement.place_custom_class_key_.clear();
+            ctx_.tool.object_category_ = ObjectCategory::Basic;
+            ctx_.placement.place_enabled_ = true;
+        }
+    });
+    camera_icon_ = static_cast<core::UiPaint*>(addChild(std::make_unique<core::UiPaint>([this](core::Ui& ui) {
+        drawCameraIcon(ui, camera_icon_x_, camera_icon_y_, camera_icon_color_);
+    })));
+
     no_placement_btn_ = static_cast<core::UiButton*>(addChild(std::make_unique<core::UiButton>("")));
     no_placement_btn_->setOnClick([this]() {
         ctx_.placement.place_enabled_ = false;
         ctx_.placement.place_collision_volume_ = false;
+        ctx_.placement.place_audio_source_ = false;
+        ctx_.placement.place_player_actor_ = false;
+        ctx_.placement.place_camera_actor_ = false;
         ctx_.placement.place_custom_class_key_.clear();
         ctx_.tool.object_category_ = ObjectCategory::Basic;
     });
@@ -258,14 +381,26 @@ void ObjectSectionPanel::drawSelf(core::Ui& ui) {
     // 基础物体区可见性（受分类展开/折叠状态控制）
     const bool geometry_open = is_basic && ctx_.preferences.settings_.primitives_geometry_expanded;
     const bool physics_open = is_basic && ctx_.preferences.settings_.primitives_physics_expanded;
+    const bool audio_open = is_basic && ctx_.preferences.settings_.primitives_audio_expanded;
     for (int i = 0; i < core::primitiveKindCount(); ++i) {
         primitive_rows_[i]->visible = geometry_open;
         primitive_icons_[i]->visible = geometry_open;
     }
     cat_geometry_->visible = is_basic;
     cat_physics_->visible = is_basic;
+    cat_audio_->visible = is_basic;
     collision_volume_row_->visible = physics_open;
     collision_volume_icon_->visible = physics_open;
+    audio_source_row_->visible = audio_open;
+    audio_source_icon_->visible = audio_open;
+    const bool camera_open = is_basic && camera_expanded_;
+    cat_camera_->visible = is_basic;
+    camera_row_->visible = camera_open;
+    camera_icon_->visible = camera_open;
+    const bool character_open = is_basic && character_expanded_;
+    cat_character_->visible = is_basic;
+    player_row_->visible = character_open;
+    player_icon_->visible = character_open;
     no_placement_btn_->visible = is_basic;
     place_size_slider_->visible = is_basic;
     sep_sel_->visible = is_basic;
@@ -360,7 +495,9 @@ void ObjectSectionPanel::drawSelf(core::Ui& ui) {
             const int ry = cy + i * (row_h + 3);
             const core::PrimitiveKind kind = static_cast<core::PrimitiveKind>(i);
             const bool active = ctx_.placement.place_enabled_ && ctx_.tool.object_category_ == ObjectCategory::Basic &&
-                                !ctx_.placement.place_collision_volume_ && ctx_.placement.place_kind_ == kind;
+                                !ctx_.placement.place_collision_volume_ && !ctx_.placement.place_audio_source_ &&
+                                !ctx_.placement.place_player_actor_ && !ctx_.placement.place_camera_actor_ &&
+                                ctx_.placement.place_kind_ == kind;
             primitive_rows_[i]->setBounds(cx, ry, cw, row_h);
             primitive_rows_[i]->setLabel(primitiveLabel(i));
             primitive_rows_[i]->setActive(active);
@@ -385,6 +522,23 @@ void ObjectSectionPanel::drawSelf(core::Ui& ui) {
         collision_icon_x_ = cx + 8;
         collision_icon_y_ = ry + 4;
         collision_icon_color_ = active ? theme::palette().text_on_active : theme::palette().text_dim;
+        cy += row_h + 5;
+    }
+    // 音频分类：音源对象
+    cat_audio_->setBounds(cx, cy, cw, 22);
+    cat_audio_->setLabel(pick("音频", "Audio"));
+    cat_audio_->setExpanded(ctx_.preferences.settings_.primitives_audio_expanded);
+    cy += 26;
+    if (ctx_.preferences.settings_.primitives_audio_expanded) {
+        const int ry = cy;
+        const bool active = ctx_.placement.place_enabled_ && ctx_.tool.object_category_ == ObjectCategory::Basic &&
+                            ctx_.placement.place_audio_source_;
+        audio_source_row_->setBounds(cx, ry, cw, row_h);
+        audio_source_row_->setLabel(pick("音源", "Sound Source"));
+        audio_source_row_->setActive(active);
+        audio_icon_x_ = cx + 8;
+        audio_icon_y_ = ry + 4;
+        audio_icon_color_ = active ? theme::palette().text_on_active : theme::palette().text_dim;
         cy += row_h + 5;
     }
     // 光源分类：统一列出点光源 / 圆锥光源 / 定向光源，点击条目进行放置。
@@ -425,6 +579,40 @@ void ObjectSectionPanel::drawSelf(core::Ui& ui) {
         sky_icon_y_ = cy + 4;
         sky_icon_color_ = ctx_.selection.sky_selected_ ? theme::palette().text_on_active
                            : (has_sky ? theme::palette().text_faint : theme::palette().text_dim);
+        cy += row_h + 5;
+    }
+    // 相机分类：只有摄像头组件的 Actor，可作为主视口目标相机。
+    cat_camera_->setBounds(cx, cy, cw, 22);
+    cat_camera_->setLabel(pick("相机", "Camera"));
+    cat_camera_->setExpanded(camera_expanded_);
+    cy += 26;
+    if (camera_expanded_) {
+        const int ry = cy;
+        const bool active = ctx_.placement.place_enabled_ && ctx_.tool.object_category_ == ObjectCategory::Basic &&
+                            ctx_.placement.place_camera_actor_;
+        camera_row_->setBounds(cx, ry, cw, row_h);
+        camera_row_->setLabel(pick("相机", "Camera"));
+        camera_row_->setActive(active);
+        camera_icon_x_ = cx + 8;
+        camera_icon_y_ = ry + 4;
+        camera_icon_color_ = active ? theme::palette().text_on_active : theme::palette().text_dim;
+        cy += row_h + 5;
+    }
+    // 角色分类：主角 Actor（立方体模型 + 摄像头组件）
+    cat_character_->setBounds(cx, cy, cw, 22);
+    cat_character_->setLabel(pick("角色", "Characters"));
+    cat_character_->setExpanded(character_expanded_);
+    cy += 26;
+    if (character_expanded_) {
+        const int ry = cy;
+        const bool active = ctx_.placement.place_enabled_ && ctx_.tool.object_category_ == ObjectCategory::Basic &&
+                            ctx_.placement.place_player_actor_;
+        player_row_->setBounds(cx, ry, cw, row_h);
+        player_row_->setLabel(pick("主角", "Player"));
+        player_row_->setActive(active);
+        player_icon_x_ = cx + 8;
+        player_icon_y_ = ry + 4;
+        player_icon_color_ = active ? theme::palette().text_on_active : theme::palette().text_dim;
         cy += row_h + 5;
     }
     no_placement_btn_->setBounds(cx, cy, cw, 24);

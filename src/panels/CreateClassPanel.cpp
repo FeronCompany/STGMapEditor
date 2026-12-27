@@ -214,9 +214,12 @@ void CreateClassDialogPanel::rebuildTree() {
                              "StaticMeshComponent", false, true, 0};
     const TreeNode collider_node{"cpp_collider", "ColliderComponent", "cpp_component", "collider",
                                  "ColliderComponent", false, true, 0};
+    const TreeNode sound_node{"cpp_sound_source", "SoundSourceComponent", "cpp_component", "sound_source",
+                              "SoundSourceComponent", false, true, 0};
     raw.push_back(component_node);
     raw.push_back(mesh_node);
     raw.push_back(collider_node);
+    raw.push_back(sound_node);
 
     std::set<std::string> script_names;
     for (const ScriptClassRecord& record : projectScriptClasses()) script_names.insert(record.name);
@@ -352,6 +355,8 @@ bool CreateClassDialogPanel::createCppClassFiles(const std::filesystem::path& pr
                 base_include = "scene/StaticMeshComponent.h";
             } else if (base_type_key == "collider") {
                 base_include = "scene/ColliderComponent.h";
+            } else if (base_type_key == "sound_source") {
+                base_include = "scene/SoundSourceComponent.h";
             } else {
                 base_include = "scene/Component.h";
             }
@@ -361,6 +366,12 @@ bool CreateClassDialogPanel::createCppClassFiles(const std::filesystem::path& pr
                 cpp_base = "cec::core::BaseGeometry";
             } else if (base_node->type_key == "collision_volume") {
                 cpp_base = "cec::core::CollisionVolume";
+            } else if (base_node->type_key == "audio_source") {
+                cpp_base = "cec::core::AudioSource";
+            } else if (base_node->type_key == "player_actor") {
+                cpp_base = "cec::core::PlayerActor";
+            } else if (base_node->type_key == "camera_actor") {
+                cpp_base = "cec::core::CameraActor";
             } else if (base_node->type_key == "actor") {
                 cpp_base = "cec::core::Actor";
             } else if (const core::ActorClassInfo* info = core::findActorClass(base_node->type_key)) {

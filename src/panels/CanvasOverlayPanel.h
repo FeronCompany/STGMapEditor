@@ -24,11 +24,14 @@ private:
     core::UiLabel* warning_label_ = nullptr;
     core::UiPaint* sun_icon_paint_ = nullptr;
     core::UiPaint* light_icon_paint_ = nullptr;
+    core::UiPaint* sound_source_icon_paint_ = nullptr;
     core::UiPaint* gizmo_paint_ = nullptr;
+    core::UiPaint* camera_icon_paint_ = nullptr;
+    core::UiPaint* camera_handle_paint_ = nullptr;
     core::UiMenu* viewport_menu_ = nullptr;
-    std::string viewport_menu_items_[3];
-    const char* viewport_menu_ptrs_[3] = {nullptr, nullptr, nullptr};
-    bool viewport_menu_checked_[3] = {false, false, false};
+    std::string viewport_menu_items_[5];
+    const char* viewport_menu_ptrs_[5] = {nullptr, nullptr, nullptr, nullptr, nullptr};
+    bool viewport_menu_checked_[5] = {false, false, false, false, false};
 
     int badge_x_ = 0;
     int badge_y_ = 0;

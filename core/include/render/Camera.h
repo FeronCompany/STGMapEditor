@@ -34,6 +34,9 @@ class CEC_CORE_API OrbitCamera : public Camera {
 public:
     Vec3 position() const override;
     Mat4 view() const override;
+    // 世界空间中的观察方向与右方向（单位向量）。
+    Vec3 forward() const;
+    Vec3 right() const;
 
     void orbit(float dx_pixels, float dy_pixels);
     void pan(float dx_pixels, float dy_pixels);

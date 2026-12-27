@@ -21,6 +21,9 @@
 #include "editor/ViewportGizmoOverlay.h"
 #include "editor/ViewportOverlayRenderer.h"
 #include "app/EditorFormat.h"
+#include "scene/Actor.h"
+#include "scene/CameraComponent.h"
+#include "scene/SoundSourceComponent.h"
 #include "ui/Theme.h"
 #include "ui/ViewportWidgets.h"
 
@@ -87,6 +90,23 @@ void drawLightIconBadge(core::Ui& ui, core::LightType type, int cx, int cy, bool
     ui.circle(cx, cy, 14, border);
     drawLightTypeGlyph(ui, type, cx, cy, glyph);
 }
+
+void drawCameraIconBadge(core::Ui& ui, int cx, int cy, bool selected, bool hot, float alpha_scale = 1.0f) {
+    const auto alpha = [&](int a) { return static_cast<unsigned char>(core::clampf(a * alpha_scale, 0.0f, 255.0f)); };
+    const core::Rgba border = selected ? core::rgba(255, 205, 80, alpha(235))
+                                       : (hot ? theme::palette().accent : theme::palette().light_handle_ring);
+    const core::Rgba bg = theme::palette().light_handle_bg;
+    const core::Rgba glyph = selected ? core::rgba(255, 220, 110, alpha(255))
+                                      : core::rgba(245, 248, 255, alpha(245));
+    ui.disk(cx, cy, 17, core::rgba(14, 18, 24, alpha(200)));
+    ui.disk(cx, cy, 15, core::rgba(bg.r, bg.g, bg.b, alpha(235)));
+    ui.circle(cx, cy, 16, border);
+    ui.roundedRect(cx - 10, cy - 4, 20, 11, 2, glyph);
+    ui.fill(cx - 5, cy - 8, 7, 4, glyph);
+    ui.fill(cx - 7, cy - 6, 11, 2, glyph);
+    ui.disk(cx, cy + 1, 5, core::rgba(bg.r, bg.g, bg.b, alpha(255)));
+    ui.disk(cx, cy + 1, 2, glyph);
+}
 }  // namespace detail_canvasoverlay
 using namespace detail_canvasoverlay;
 
@@ -109,13 +129,17 @@ CanvasOverlayPanel::CanvasOverlayPanel(EditorContext& ctx) : ctx_(ctx) {
             log_y += 24;
         }
     })));
-    // 视口显示内容多选下拉菜单：碰撞体 / 物体轮廓线。
+    // 视口显示内容多选下拉菜单：碰撞体 / 物体轮廓线 / 地图网格线 / 音频范围线 / 角度辅助线。
     viewport_menu_ = static_cast<core::UiMenu*>(addChild(std::make_unique<core::UiMenu>("")));
+    viewport_menu_->setKeepOpenOnSelect(true);
     viewport_menu_->setOnSelect([this](int index) {
-        if (index == 0) ctx_.view.show_colliders_ = !ctx_.view.show_colliders_;
-        else if (index == 1) ctx_.view.show_object_outlines_ = !ctx_.view.show_object_outlines_;
-        else if (index == 2) ctx_.view.show_contours_ = !ctx_.view.show_contours_;
-        ctx_.project_workflow.persistEditorMetadata();
+        if (index == 0) ctx_.preferences.setViewportShowColliders(!ctx_.view.show_colliders_);
+        else if (index == 1) ctx_.preferences.setViewportShowObjectOutlines(!ctx_.view.show_object_outlines_);
+        else if (index == 2) ctx_.preferences.setViewportShowMapGrid(!ctx_.view.show_contours_);
+        else if (index == 3) ctx_.preferences.setViewportShowAudioRanges(!ctx_.view.show_audio_ranges_);
+        else if (index == 4) {
+            ctx_.preferences.setViewportShowCameraAngleGuides(!ctx_.view.show_camera_angle_guides_);
+        }
     });
     // 太阳图标：纯 2D UI 图标（圆盘 + 放射光线），不再使用 3D 球体网格；
     // 同时绘制从太阳图标到太阳方向手柄的连线。
@@ -197,6 +221,58 @@ CanvasOverlayPanel::CanvasOverlayPanel(EditorContext& ctx) : ctx_(ctx) {
         }
     })));
 
+    // 音源对象的编辑器可视化图标：仅作为编辑器视口浮层绘制，游戏运行时没有该图标。
+    sound_source_icon_paint_ = static_cast<core::UiPaint*>(addChild(std::make_unique<core::UiPaint>([this](core::Ui& ui) {
+        for (const std::shared_ptr<core::Actor>& actor : ctx_.document.world_.actors()) {
+            if (!actor) continue;
+            const core::SoundSourceComponent* sound = actor->getComponent<core::SoundSourceComponent>();
+            if (!sound) continue;
+            const core::Vec3 world = sound->worldTransformMatrix(*actor).transformPoint(core::Vec3(0.0f));
+            float sx = 0.0f, sy = 0.0f;
+            if (!ctx_.picker.projectToCanvas(world, &sx, &sy)) continue;
+            const int cx = ctx_.layout.canvas_.x + static_cast<int>(sx + 0.5f);
+            const int cy = ctx_.layout.canvas_.y + static_cast<int>(sy + 0.5f);
+            if (cx < ctx_.layout.canvas_.x - 24 || cy < ctx_.layout.canvas_.y - 24 ||
+                cx > ctx_.layout.canvas_.x + ctx_.layout.canvas_.w + 24 ||
+                cy > ctx_.layout.canvas_.y + ctx_.layout.canvas_.h + 24) {
+                continue;
+            }
+            const float mdx = static_cast<float>(ctx_.input.mouse.x - cx);
+            const float mdy = static_cast<float>(ctx_.input.mouse.y - cy);
+            const bool selected = actor->id() == ctx_.selection.selected_object_id_;
+            const bool hot = selected || (mdx * mdx + mdy * mdy <= 20.0f * 20.0f);
+            const core::Rgba ring = selected ? core::rgba(255, 205, 80, 235)
+                                             : (hot ? theme::palette().accent : theme::palette().light_handle_ring);
+            const core::Rgba glyph = selected ? core::rgba(255, 220, 110, 255) : core::rgba(245, 248, 255, 245);
+            ui.disk(cx, cy, 19, core::rgba(14, 18, 24, 205));
+            ui.disk(cx, cy, 17, theme::palette().light_handle_bg);
+            ui.circle(cx, cy, 18, ring);
+            // 稍大的扬声器图标 + 两道声波。
+            ui.fill(cx - 11, cy - 3, 6, 7, glyph);
+            for (int dx = 0; dx < 8; ++dx) {
+                const int half = 3 + (dx * 6) / 7;
+                ui.fill(cx - 5 + dx, cy - half, 1, half * 2 + 1, glyph);
+            }
+            for (int radius : {6, 10}) {
+                for (int y = -radius; y <= radius; ++y) {
+                    if (std::abs(y) > (radius * 7) / 10) continue;
+                    const int x = static_cast<int>(std::lround(std::sqrt(radius * radius - y * y)));
+                    ui.fill(cx + 4 + x, cy + y, 2, 1, glyph);
+                }
+            }
+            // 不限范围（全局）音源不绘制范围球，在扬声器图标旁显示醒目的 G 徽标。
+            if (sound->playbackMode() == core::SoundPlaybackMode::Global) {
+                const int gx = cx + 18;
+                const int gy = cy - 17;
+                ui.disk(gx, gy, 10, core::rgba(14, 18, 24, 240));
+                ui.circle(gx, gy, 10, core::rgba(255, 200, 70, 255));
+                const int gw = ui.textWidth("G", 12, true);
+                ui.text(gx - gw / 2, gy - 8, "G", core::rgba(255, 220, 100, 255), 12, true);
+            }
+            ui.blockRect(cx - 22, cy - 28, 52, 50);
+        }
+    })));
+
     gizmo_paint_ = static_cast<core::UiPaint*>(addChild(std::make_unique<core::UiPaint>([this](core::Ui& ui) {
         if (ctx_.tool.tool_ == ToolMode::Object && ctx_.view.show_light_gizmos_) {
             float cx = 0.0f, cy = 0.0f, hx = 0.0f, hy = 0.0f, ppm = 1.0f;
@@ -257,6 +333,59 @@ CanvasOverlayPanel::CanvasOverlayPanel(EditorContext& ctx) : ctx_(ctx) {
             }
         }
         ctx_.overlay.drawAxisIndicator();
+    })));
+
+    // 相机组件图标最后绘制，始终显示在其它视口图标与手柄之上。
+    camera_icon_paint_ = static_cast<core::UiPaint*>(addChild(std::make_unique<core::UiPaint>([this](core::Ui& ui) {
+        for (const std::shared_ptr<core::Actor>& actor : ctx_.document.world_.actors()) {
+            if (!actor) continue;
+            const core::CameraComponent* camera = actor->getComponent<core::CameraComponent>();
+            if (!camera) continue;
+            float sx = 0.0f, sy = 0.0f;
+            if (!ctx_.picker.projectToCanvas(camera->worldPosition(*actor), &sx, &sy)) continue;
+            const int cx = ctx_.layout.canvas_.x + static_cast<int>(sx + 0.5f);
+            const int cy = ctx_.layout.canvas_.y + static_cast<int>(sy + 0.5f);
+            if (cx < ctx_.layout.canvas_.x - 20 || cy < ctx_.layout.canvas_.y - 20 ||
+                cx > ctx_.layout.canvas_.x + ctx_.layout.canvas_.w + 20 ||
+                cy > ctx_.layout.canvas_.y + ctx_.layout.canvas_.h + 20) {
+                continue;
+            }
+            const float mdx = static_cast<float>(ctx_.input.mouse.x - cx);
+            const float mdy = static_cast<float>(ctx_.input.mouse.y - cy);
+            const bool selected = actor->id() == ctx_.selection.selected_object_id_;
+            const bool hot = selected || (mdx * mdx + mdy * mdy <= 18.0f * 18.0f);
+            drawCameraIconBadge(ui, cx, cy, selected, hot);
+            ui.blockRect(cx - 20, cy - 20, 40, 40);
+        }
+        if (ctx_.tool.tool_ == ToolMode::Object && ctx_.placement.place_enabled_ &&
+            ctx_.placement.place_camera_actor_ && ctx_.interaction.hover_valid_) {
+            float sx = 0.0f, sy = 0.0f;
+            if (ctx_.picker.projectToCanvas(ctx_.interaction.hover_point_, &sx, &sy)) {
+                const int cx = ctx_.layout.canvas_.x + static_cast<int>(sx + 0.5f);
+                const int cy = ctx_.layout.canvas_.y + static_cast<int>(sy + 0.5f);
+                drawCameraIconBadge(ui, cx, cy, false, true, 0.55f);
+            }
+        }
+    })));
+
+    // 相机方向与视场角手柄：参考光源手柄，最后绘制在相机图标之上。
+    camera_handle_paint_ = static_cast<core::UiPaint*>(addChild(std::make_unique<core::UiPaint>([this](core::Ui& ui) {
+        if (ctx_.tool.tool_ != ToolMode::Object) return;
+        const core::MouseState& mouse = ctx_.input.mouse;
+        auto handle_hot = [&](int sx, int sy, bool dragging) {
+            const float dx = static_cast<float>(mouse.x - sx);
+            const float dy = static_cast<float>(mouse.y - sy);
+            return dragging || dx * dx + dy * dy <= 14.0f * 14.0f;
+        };
+        CameraFovHandleScreen fov;
+        if (ctx_.gizmo.cameraFovHandleScreen(&fov)) {
+            const int sx = ctx_.layout.canvas_.x + static_cast<int>(fov.handle_x + 0.5f);
+            const int sy = ctx_.layout.canvas_.y + static_cast<int>(fov.handle_y + 0.5f);
+            const bool hot = handle_hot(sx, sy, ctx_.interaction.cameraFovDragging());
+            ui.fill(sx - 6, sy - 6, 12, 12, theme::palette().light_handle_bg);
+            ui.stroke(sx - 6, sy - 6, 12, 12, hot ? theme::palette().accent : theme::palette().accent_soft);
+            ui.fill(sx - 2, sy - 2, 4, 4, theme::palette().accent);
+        }
     })));
 }
 
@@ -345,18 +474,24 @@ void CanvasOverlayPanel::drawSelf(core::Ui& ui) {
     drawCameraSpeedControl(ui, detail_canvasoverlay::kCameraSpeedSliderId, speed_rect.x, speed_rect.y, speed_rect.w,
                            speed_rect.h, &ctx_.view.camera_move_speed_, tr(Str::SliderCameraSpeed));
 
-    // 相机速度滑条右侧的视口显示内容下拉框（多选：碰撞体 / 物体轮廓线）。
+    // 相机速度滑条右侧的视口显示内容下拉框（多选）。
     const EditorRect& menu_rect = ctx_.layout.viewport_menu_rect_;
     viewport_menu_items_[0] = tr(Str::ViewportShowColliders);
     viewport_menu_items_[1] = tr(Str::ViewportShowOutlines);
     viewport_menu_items_[2] = tr(Str::ViewportShowMapGrid);
+    viewport_menu_items_[3] = tr(Str::ViewportShowAudioRanges);
+    viewport_menu_items_[4] = tr(Str::ViewportShowCameraAngleGuides);
     viewport_menu_ptrs_[0] = viewport_menu_items_[0].c_str();
     viewport_menu_ptrs_[1] = viewport_menu_items_[1].c_str();
     viewport_menu_ptrs_[2] = viewport_menu_items_[2].c_str();
+    viewport_menu_ptrs_[3] = viewport_menu_items_[3].c_str();
+    viewport_menu_ptrs_[4] = viewport_menu_items_[4].c_str();
     viewport_menu_checked_[0] = ctx_.view.show_colliders_;
     viewport_menu_checked_[1] = ctx_.view.show_object_outlines_;
     viewport_menu_checked_[2] = ctx_.view.show_contours_;
-    viewport_menu_->setItems(viewport_menu_ptrs_, viewport_menu_checked_, 3);
+    viewport_menu_checked_[3] = ctx_.view.show_audio_ranges_;
+    viewport_menu_checked_[4] = ctx_.view.show_camera_angle_guides_;
+    viewport_menu_->setItems(viewport_menu_ptrs_, viewport_menu_checked_, 5);
     viewport_menu_->setLabel(tr(Str::ViewportShowMenu));
     viewport_menu_->setBounds(menu_rect.x, menu_rect.y + 4, menu_rect.w, 26);
 

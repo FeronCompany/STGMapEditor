@@ -24,6 +24,12 @@ public:
         int object_category = 0;
         bool primitives_geometry_expanded = true;
         bool primitives_physics_expanded = true;
+        bool primitives_audio_expanded = true;
+        bool viewport_show_colliders = false;
+        bool viewport_show_object_outlines = false;
+        bool viewport_show_map_grid = true;
+        bool viewport_show_audio_ranges = true;
+        bool viewport_show_camera_angle_guides = true;
         bool has_lang = false;
         std::string lang = "zh";
         bool param_panel_open = true;
@@ -59,6 +65,11 @@ public:
     void bindContext(EditorContext& ctx) { ctx_ = &ctx; }
     core::GraphicsSettings effectiveGraphics() const;
     void setAntialiasEnabled(bool enabled);
+    void setViewportShowColliders(bool visible);
+    void setViewportShowObjectOutlines(bool visible);
+    void setViewportShowMapGrid(bool visible);
+    void setViewportShowAudioRanges(bool visible);
+    void setViewportShowCameraAngleGuides(bool visible);
     void loadSettings();
     void saveSettings() const;
     void applyLanguage();

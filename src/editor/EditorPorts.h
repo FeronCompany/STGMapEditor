@@ -41,20 +41,25 @@ public:
     virtual void openMaterialEditor(const std::string& material_id) = 0;
     virtual void openMaterialBrowser() = 0;
     virtual void openTextureEditor(const std::string& relative_path) = 0;
+    virtual void openAudioEditor(const std::string& relative_path) = 0;
     // 打开处于“待手动裁剪为正方形”状态的纹理编辑器（尚未写入最终文件）。
     virtual void openPendingTextureEditor(const std::string& relative_path, core::TextureAssetData data) = 0;
     virtual void notifyTexturePathRenamed(const std::string& old_path, const std::string& new_path) = 0;
     virtual void resetMaterialEditorForDeletedMaterial(const std::string& material_id) = 0;
+    virtual void resetAudioEditorForDeletedAudio(const std::string& relative_path) = 0;
     virtual void returnToMainWorkbench() = 0;
     virtual void switchToPreviousWorkbench() = 0;
     virtual WorkbenchKind activeWorkbench() const = 0;
     virtual std::string editingMaterialId() const = 0;
     virtual std::string editingTexturePath() const = 0;
+    virtual std::string editingAudioPath() const = 0;
     virtual void notifyMaterialEditorIdChanged(const std::string& old_id, const std::string& new_id) = 0;
     virtual int workbenchTabCount() const = 0;
     virtual WorkbenchTabInfo workbenchTabAt(int index) const = 0;
     virtual void activateWorkbenchTab(const std::string& tab_id) = 0;
     virtual void closeWorkbenchTab(const std::string& tab_id) = 0;
+    // 纹理资产被删除后关闭对应的纹理编辑器工作台。
+    virtual void resetTextureEditorForDeletedTexture(const std::string& relative_path) = 0;
 };
 
 // 工作台运行时端口：仅供壳层与内部服务使用的布局/输入/渲染/持久化能力。
@@ -73,6 +78,7 @@ public:
     virtual void setClassEditorCameraSpeed(float speed) = 0;
     virtual void layoutWorkbenches(int width, int height) = 0;
     virtual void handleActiveWorkbenchInput() = 0;
+    virtual bool handleActiveWorkbenchSave() = 0;
     virtual bool handleActiveWorkbenchUndo() = 0;
     virtual bool renderActiveWorkbenchViewport() = 0;
     virtual bool splitterHot() const = 0;
@@ -88,6 +94,9 @@ public:
     virtual void openProject(ProjectDialogMode mode) = 0;
     virtual void openTextureImport() = 0;
     virtual void openTextureReimport(const std::string& relative_path) = 0;
+    virtual void openMeshImport() = 0;
+    virtual void openAudioImport() = 0;
+    virtual void openAudioPlayer(const std::string& relative_path) = 0;
     virtual void showError(const std::string& path, const std::string& reason) = 0;
     virtual void requestDeleteMap() = 0;
     virtual void requestDeleteClass(const std::string& type_key) = 0;
@@ -96,6 +105,9 @@ public:
     virtual ModalKind activeModal() const = 0;
     virtual void closeActive() = 0;
     virtual void handleModalInput() = 0;
+    // 项目 C++ 模块 ABI 不兼容：显示带重新编译指引的阻塞式提示。
+    // 追加在接口末尾，保持旧调用方的虚表槽位不变。
+    virtual void showModuleIncompatible(const std::string& project_path) = 0;
 };
 
 }  // namespace editor

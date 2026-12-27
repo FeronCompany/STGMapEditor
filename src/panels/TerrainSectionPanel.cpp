@@ -63,10 +63,7 @@ TerrainSectionPanel::TerrainSectionPanel(EditorContext& ctx) : ctx_(ctx) {
         ctx_.project_workflow.persistEditorMetadata();
     });
     show_contours_box_ = static_cast<core::UiCheckbox*>(addChild(std::make_unique<core::UiCheckbox>("", false)));
-    show_contours_box_->setOnChange([this](bool value) {
-        ctx_.view.show_contours_ = value;
-        ctx_.project_workflow.persistEditorMetadata();
-    });
+    show_contours_box_->setOnChange([this](bool value) { ctx_.preferences.setViewportShowMapGrid(value); });
     antialias_box_ = static_cast<core::UiCheckbox*>(addChild(std::make_unique<core::UiCheckbox>("", false)));
     antialias_box_->setOnChange([this](bool value) { ctx_.preferences.setAntialiasEnabled(value); });
 

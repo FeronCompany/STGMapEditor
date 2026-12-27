@@ -13,12 +13,13 @@
 
 #include <algorithm>
 #include <cmath>
-#include <cmath>
 
+#include "app/EditorFormat.h"
 #include "diagnostics/Log.h"
 #include "i18n/I18n.h"
 #include "render/Sun.h"
 #include "scene/ActorClasses.h"
+#include "scene/CameraComponent.h"
 #include "scene/World.h"
 
 namespace cec {
@@ -84,6 +85,70 @@ bool ViewportGizmoOverlay::lightDirectionHandleScreen(float* out_hx, float* out_
     if (!ctx_->picker.projectToCanvas(handle, &hx, &hy)) return false;
     if (out_hx) *out_hx = hx;
     if (out_hy) *out_hy = hy;
+    return true;
+}
+
+core::Actor* ViewportGizmoOverlay::selectedRootCameraActor() const {
+    if (!ctx_ || ctx_->selection.selected_object_id_ == 0) return nullptr;
+    core::Actor* actor = ctx_->document.world_.findActor(ctx_->selection.selected_object_id_);
+    if (!actor || dynamic_cast<core::CameraComponent*>(actor->rootComponent()) == nullptr) return nullptr;
+    return actor;
+}
+
+core::CameraComponent* ViewportGizmoOverlay::selectedRootCamera() const {
+    core::Actor* actor = selectedRootCameraActor();
+    return actor ? dynamic_cast<core::CameraComponent*>(actor->rootComponent()) : nullptr;
+}
+
+float ViewportGizmoOverlay::cameraGizmoDepth(const core::Vec3& origin) const {
+    return std::max(2.0f, gizmoLength(origin) * 1.1f);
+}
+
+float ViewportGizmoOverlay::cameraDirectionHandleLength(const core::Vec3& origin) const {
+    return cameraGizmoDepth(origin);
+}
+
+bool ViewportGizmoOverlay::cameraAimGizmoFrame(TransformGizmoFrame* out) const {
+    if (!out || ctx_->tool.tool_ != ToolMode::Object || ctx_->tool.transform_mode_ != TransformMode::Move) {
+        return false;
+    }
+    core::Actor* actor = selectedRootCameraActor();
+    const auto* camera = selectedRootCamera();
+    if (!actor || !camera) return false;
+    const core::Vec3 origin = camera->worldPosition(*actor);
+    const core::Vec3 aim = origin + camera->worldForward(*actor) * cameraDirectionHandleLength(origin);
+    out->origin = aim;
+    out->length = std::max(2.0f, gizmoLength(aim) * 0.7f);
+    return true;
+}
+
+bool ViewportGizmoOverlay::cameraFovHandleScreen(CameraFovHandleScreen* out) const {
+    core::Actor* actor = selectedRootCameraActor();
+    const auto* camera = dynamic_cast<const core::CameraComponent*>(actor ? actor->rootComponent() : nullptr);
+    if (!actor || !camera) return false;
+    const core::Vec3 origin = camera->worldPosition(*actor);
+    const core::Vec3 forward = camera->worldForward(*actor);
+    const core::Vec3 up = camera->worldUp(*actor);
+    core::Vec3 right = core::cross(forward, up);
+    if (core::length(right) < 1e-4f) right = core::cross(forward, core::Vec3(0.0f, 1.0f, 0.0f));
+    if (core::length(right) < 1e-4f) right = core::Vec3(1.0f, 0.0f, 0.0f);
+    right = core::normalize(right);
+    const float depth = cameraGizmoDepth(origin);
+    const core::Vec3 center = origin + forward * depth;
+    const core::Vec3 unit = center + right * depth;
+    const float aspect = std::clamp(static_cast<float>(ctx_->layout.canvas_.w) /
+                                        static_cast<float>(std::max(1, ctx_->layout.canvas_.h)),
+                                    0.5f, 2.5f);
+    const float half_height =
+        depth * std::tan(std::clamp(camera->fovDegrees(), 1.0f, 179.0f) * core::kDegToRad * 0.5f);
+    const core::Vec3 handle = center + right * (half_height * aspect);
+    CameraFovHandleScreen result;
+    if (!ctx_->picker.projectToCanvas(center, &result.center_x, &result.center_y) ||
+        !ctx_->picker.projectToCanvas(unit, &result.unit_x, &result.unit_y) ||
+        !ctx_->picker.projectToCanvas(handle, &result.handle_x, &result.handle_y)) {
+        return false;
+    }
+    if (out) *out = result;
     return true;
 }
 
@@ -355,11 +420,25 @@ void ViewportGizmoOverlay::drawTransformGizmo() {
     frame.origin = center;
     frame.length = gizmoLength(center);
     const int hot = (ctx_->interaction.gizmo_drag_axis_ >= 0) ? ctx_->interaction.gizmo_drag_axis_ : ctx_->interaction.gizmo_axis_;
-    drawTransformGizmoHandles(ctx_->rasterizer, frame, mode, hot, ctx_->document.axisMode());
+    drawTransformGizmoHandles(ctx_->rasterizer, frame, mode, hot < kCameraAimHandleBase ? hot : kGizmoHandleNone,
+                              ctx_->document.axisMode());
+    TransformGizmoFrame aim_frame;
+    if (cameraAimGizmoFrame(&aim_frame)) {
+        const int aim_hot = hot >= kCameraAimHandleBase ? hot - kCameraAimHandleBase : kGizmoHandleNone;
+        drawTransformGizmoHandles(ctx_->rasterizer, aim_frame, TransformMode::Move, aim_hot,
+                                  ctx_->document.axisMode());
+    }
 }
 
 int ViewportGizmoOverlay::pickGizmoAxis(int canvas_x, int canvas_y) const {
     if (ctx_->tool.tool_ != ToolMode::Object) return kGizmoHandleNone;
+    const GizmoViewport viewport{0, 0, std::max(1, ctx_->layout.canvas_.w), std::max(1, ctx_->layout.canvas_.h)};
+    TransformGizmoFrame aim_frame;
+    if (cameraAimGizmoFrame(&aim_frame)) {
+        const int aim_handle = pickTransformGizmoHandle(ctx_->view.camera_, viewport, aim_frame, TransformMode::Move,
+                                                        ctx_->document.axisMode(), canvas_x, canvas_y);
+        if (aim_handle >= 0) return kCameraAimHandleBase + aim_handle;
+    }
     core::Vec3 center(0.0f);
     bool is_light = false;
     if (!selectedTransformCenter(&center, &is_light)) return kGizmoHandleNone;
@@ -367,11 +446,30 @@ int ViewportGizmoOverlay::pickGizmoAxis(int canvas_x, int canvas_y) const {
     TransformGizmoFrame frame;
     frame.origin = center;
     frame.length = gizmoLength(center);
-    const GizmoViewport viewport{0, 0, std::max(1, ctx_->layout.canvas_.w), std::max(1, ctx_->layout.canvas_.h)};
-    return pickTransformGizmoHandle(ctx_->view.camera_, viewport, frame, mode, ctx_->document.axisMode(), canvas_x, canvas_y);
+    return pickTransformGizmoHandle(ctx_->view.camera_, viewport, frame, mode, ctx_->document.axisMode(), canvas_x,
+                                    canvas_y);
 }
 
 void ViewportGizmoOverlay::beginGizmoDrag(int axis, int canvas_x, int canvas_y) {
+    if (axis >= kCameraAimHandleBase) {
+        TransformGizmoFrame aim_frame;
+        if (!cameraAimGizmoFrame(&aim_frame)) return;
+        ctx_->interaction.gizmo_drag_axis_ = axis;
+        ctx_->interaction.gizmo_drag_direction_ = false;
+        ctx_->interaction.gizmo_drag_undo_ = false;
+        ctx_->interaction.gizmo_start_pos_ = aim_frame.origin;
+        ctx_->interaction.gizmo_start_scale_ = core::Vec3(1.0f);
+        ctx_->interaction.gizmo_start_rot_ = core::Vec3(0.0f);
+        const GizmoViewport viewport{0, 0, std::max(1, ctx_->layout.canvas_.w), std::max(1, ctx_->layout.canvas_.h)};
+        ctx_->interaction.gizmo_drag_state_ = TransformGizmoDragState();
+        if (!beginTransformGizmoDrag(ctx_->view.camera_, viewport, aim_frame, TransformMode::Move,
+                                     axis - kCameraAimHandleBase, canvas_x, canvas_y,
+                                     &ctx_->interaction.gizmo_drag_state_)) {
+            ctx_->interaction.gizmo_drag_axis_ = kGizmoHandleNone;
+            ctx_->interaction.gizmo_drag_direction_ = false;
+        }
+        return;
+    }
     core::Vec3* pos = nullptr;
     core::Vec3* rot = nullptr;
     core::Vec3* scale = nullptr;
@@ -406,6 +504,35 @@ void ViewportGizmoOverlay::beginGizmoDrag(int axis, int canvas_x, int canvas_y) 
 }
 
 void ViewportGizmoOverlay::updateGizmoDrag(int canvas_x, int canvas_y) {
+    if (ctx_->interaction.gizmo_drag_axis_ >= kCameraAimHandleBase) {
+        core::Actor* actor = selectedRootCameraActor();
+        core::CameraComponent* camera = selectedRootCamera();
+        if (!actor || !camera) return;
+        const GizmoViewport viewport{0, 0, std::max(1, ctx_->layout.canvas_.w), std::max(1, ctx_->layout.canvas_.h)};
+        TransformGizmoDelta delta;
+        if (!updateTransformGizmoDrag(ctx_->view.camera_, viewport, ctx_->interaction.gizmo_drag_state_, canvas_x,
+                                      canvas_y, ctx_->input.shift, &delta)) {
+            return;
+        }
+        const core::Vec3 target = ctx_->interaction.gizmo_drag_state_.start_origin + delta.translation;
+        core::Vec3 direction = target - camera->worldPosition(*actor);
+        if (core::length(direction) <= 1e-5f) return;
+        direction = core::normalize(direction);
+        const core::Vec3 old_direction = camera->worldForward(*actor);
+        if (core::length(direction - old_direction) <= 1e-4f) return;
+        if (!ctx_->interaction.gizmo_drag_undo_) {
+            ctx_->history.pushUndo(Str::UndoTransform);
+            ctx_->interaction.gizmo_drag_undo_ = true;
+        }
+        const float pitch = std::clamp(-std::asin(std::clamp(direction.y, -1.0f, 1.0f)), -1.5f, 1.5f);
+        const float yaw = std::atan2(direction.x, direction.z);
+        actor->setRotation(core::Vec3(pitch, yaw, 0.0f));
+        camera->setLocalRotation(core::Vec3(0.0f));
+        ctx_->status.setStatus(formatString(pick("相机 #%d 方向 (%.2f, %.2f, %.2f)",
+                                                 "Camera #%d direction (%.2f, %.2f, %.2f)"),
+                                             actor->id(), direction.x, direction.y, direction.z));
+        return;
+    }
     core::Vec3* pos = nullptr;
     core::Vec3* rot = nullptr;
     core::Vec3* scale = nullptr;

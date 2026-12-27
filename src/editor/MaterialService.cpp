@@ -143,9 +143,12 @@ void MaterialService::deleteProjectMaterial(const std::string& material_id) {
             for (const std::shared_ptr<core::Component>& component : actor->components()) {
                 if (!component) continue;
                 if (auto* mesh = dynamic_cast<core::StaticMeshComponent*>(component.get())) {
-                    if (mesh->material.material_id == removed_id) {
-                        mesh->material.material_id = "builtin:default";
-                        mesh->material.clearOverrides();
+                    for (int i = 0; i < mesh->materialSlotCount(); ++i) {
+                        core::MaterialSlot* slot = mesh->materialSlot(i);
+                        if (slot && slot->material_id == removed_id) {
+                            slot->material_id = "builtin:default";
+                            slot->clearOverrides();
+                        }
                     }
                 }
             }
@@ -163,6 +166,26 @@ void MaterialService::deleteProjectMaterial(const std::string& material_id) {
     ctx_->status.setStatusTransient(was_instance ? pick("已删除材质实例", "Material instance deleted")
                                                  : pick("已删除材质", "Material deleted"),
                                     3.0f);
+}
+
+int MaterialService::referenceCountInCurrentMap(const std::string& material_id) const {
+    if (!ctx_ || material_id.empty()) return 0;
+    int count = 0;
+    for (const std::shared_ptr<core::Actor>& actor : ctx_->document.world_.actors()) {
+        if (!actor) continue;
+        for (const std::shared_ptr<core::Component>& component : actor->components()) {
+            const auto* mesh = dynamic_cast<const core::StaticMeshComponent*>(component.get());
+            if (!mesh) continue;
+            for (int i = 0; i < mesh->materialSlotCount(); ++i) {
+                const core::MaterialSlot* slot = mesh->materialSlot(i);
+                if (slot && slot->material_id == material_id) ++count;
+            }
+        }
+    }
+    for (const core::MaterialSlot& slot : ctx_->document.world_.terrainMaterials().slots()) {
+        if (slot.material_id == material_id) ++count;
+    }
+    return count;
 }
 
 void MaterialService::renameMaterialReferences(const std::string& old_id, const std::string& new_id) {
@@ -184,4 +207,4 @@ void MaterialService::renameMaterialReferences(const std::string& old_id, const 
 }
 
 }  // namespace editor
-}  // namespace cec
+}  // namespace cec

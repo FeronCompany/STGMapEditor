@@ -6,6 +6,7 @@
 
 #include "concurrency/Timer.h"
 #include "editor/EditorCamera.h"
+#include "editor/PlayerController.h"
 #include "platform/Window.h"
 #include "render/Rasterizer.h"
 #include "render/SceneRenderer.h"
@@ -61,23 +62,33 @@ public:
     int nativeMoveActorSimple(core::ScriptCallContext& context);
     int nativeApplyImpulse(core::ScriptCallContext& context);
     int nativeApplyImpulseWithDirection(core::ScriptCallContext& context);
+    int nativeSetMainViewportCamera(core::ScriptCallContext& context);
 
     int startTestSession();
     int startPlaySession();
     void togglePauseSession();
     void endRunSession();
-    void updatePlayWindow();
+    bool updatePlayWindow();
+    void renderPlayWindow();
     void clearScreenLogs();
     core::Rgba screenLogColor(core::LogLevel level) const;
     void resetDebugSettings();
     void bindSessionScriptActors();
     void callSessionActorHook(const char* hook_name);
     void startSessionMapScript();
+    void startAutoPlaySounds();
+    void syncPlayCameraFromWorld();
+    void syncTestViewCamera();
     void restoreSessionSnapshot();
     void renderPlayScene();
 
 private:
     EditorContext* ctx_ = nullptr;
+    PlayerController player_controller_;
+    bool play_mouse_captured_ = false;
+    int main_viewport_camera_actor_id_ = 0;
+    EditorCamera test_camera_saved_;
+    bool test_camera_override_active_ = false;
 };
 
 }  // namespace editor

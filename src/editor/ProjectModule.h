@@ -24,7 +24,8 @@ public:
     ProjectModule& operator=(const ProjectModule&) = delete;
 
     // 按项目文件与项目配置加载项目运行库；失败时写入 error。
-    bool load(const std::filesystem::path& project_dir, const core::Project& project, std::string* out_error);
+    bool load(const std::filesystem::path& project_dir, const core::Project& project, std::string* out_error,
+              bool* out_registration_failed = nullptr);
     // 卸载模块并清理其登记到内核的 ProjectCpp 类。
     void unload();
     bool loaded() const { return handle_ != nullptr; }
@@ -61,6 +62,9 @@ void clearProjectScriptClasses();
 // 扫描项目 script/material_nodes 下的 .pdscript 材质节点类并登记为 PdScript 来源。
 bool loadProjectMaterialNodeScripts(const std::filesystem::path& project_dir, const core::Project& project,
                                     std::string* out_error);
+// 删除项目材质节点脚本文件并重新加载节点类；返回是否完成文件删除，重载错误写入 out_error。
+bool deleteProjectMaterialNodeScript(const std::filesystem::path& project_dir, const core::Project& project,
+                                     const std::string& source_path, std::string* out_error);
 // 当前已加载的脚本类列表。
 const std::vector<ScriptClassRecord>& projectScriptClasses();
 // 编辑器侧常驻脚本解释器：已加载项目脚本类，用于创建脚本类 Actor 时执行字段/init 初始化。
@@ -88,6 +92,9 @@ int scriptApplyImpulseWithDirection(core::World& world, core::AxisMode axis_mode
 // - moveActorSimple(actor, "x,y,z", speed, stopOnObstacle)；
 // - moveActorSimple(actor, x, y, z, speed, stopOnObstacle)。
 int scriptMoveActorSimple(core::World& world, core::AxisMode axis_mode, core::ScriptCallContext& context);
+// setMainViewportCamera：按 Actor 名称或 ID 切换主视口到目标相机；0 或空字符串恢复默认视角规则。
+int scriptSetMainViewportCamera(core::World& world, core::ScriptCallContext& context,
+                                int* active_camera_actor_id);
 
 }  // namespace editor
 }  // namespace cec

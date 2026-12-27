@@ -22,6 +22,7 @@
 #include <sstream>
 #include <string>
 #include <system_error>
+#include <vector>
 
 #include "diagnostics/Log.h"
 #include "ui/Theme.h"
@@ -76,6 +77,39 @@ std::filesystem::path legacySettingsFilePath() {
     return documentsRoot() / "STGMapEditor" / "stg_editor_settings.txt";
 }
 
+std::filesystem::path localPreferencesDirectory() {
+    PWSTR folder = nullptr;
+    std::filesystem::path base;
+    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData, KF_FLAG_CREATE, nullptr, &folder)) && folder) {
+        const std::string utf8 = wideToUtf8(folder);
+        CoTaskMemFree(folder);
+        if (!utf8.empty()) base = std::filesystem::u8path(utf8);
+    }
+    if (base.empty()) {
+        const char* local = std::getenv("LOCALAPPDATA");
+        if (local && *local) base = std::filesystem::u8path(local);
+    }
+    if (base.empty()) return {};
+    return base / "PDCreator";
+}
+
+std::filesystem::path executableDirectory() {
+    std::wstring buffer(32768, L'\0');
+    const DWORD length = GetModuleFileNameW(nullptr, buffer.data(), static_cast<DWORD>(buffer.size()));
+    if (length == 0 || length >= buffer.size()) return {};
+    buffer.resize(length);
+    return std::filesystem::path(buffer).parent_path();
+}
+
+std::vector<std::filesystem::path> fallbackSettingsFilePaths() {
+    std::vector<std::filesystem::path> paths;
+    const std::filesystem::path local = localPreferencesDirectory();
+    if (!local.empty()) paths.push_back(local / "stg_editor_settings.txt");
+    const std::filesystem::path executable = executableDirectory();
+    if (!executable.empty()) paths.push_back(executable / "stg_editor_settings.txt");
+    return paths;
+}
+
 std::string trimSpaces(const std::string& text) {
     const size_t first = text.find_first_not_of(" \t\r\n");
     if (first == std::string::npos) return std::string();
@@ -116,9 +150,59 @@ void EditorPreferences::setAntialiasEnabled(bool enabled) {
     saveSettings();
 }
 
+void EditorPreferences::setViewportShowColliders(bool visible) {
+    ctx_->view.show_colliders_ = visible;
+    settings_.viewport_show_colliders = visible;
+    saveSettings();
+}
+
+void EditorPreferences::setViewportShowObjectOutlines(bool visible) {
+    ctx_->view.show_object_outlines_ = visible;
+    settings_.viewport_show_object_outlines = visible;
+    saveSettings();
+}
+
+void EditorPreferences::setViewportShowMapGrid(bool visible) {
+    ctx_->view.show_contours_ = visible;
+    settings_.viewport_show_map_grid = visible;
+    saveSettings();
+}
+
+void EditorPreferences::setViewportShowAudioRanges(bool visible) {
+    ctx_->view.show_audio_ranges_ = visible;
+    settings_.viewport_show_audio_ranges = visible;
+    saveSettings();
+}
+
+void EditorPreferences::setViewportShowCameraAngleGuides(bool visible) {
+    ctx_->view.show_camera_angle_guides_ = visible;
+    settings_.viewport_show_camera_angle_guides = visible;
+    saveSettings();
+}
+
 void EditorPreferences::loadSettings() {
-    std::ifstream in(settingsFilePath());
-    if (!in.is_open()) in.open(legacySettingsFilePath());
+    std::vector<std::filesystem::path> candidates{settingsFilePath(), legacySettingsFilePath()};
+    for (const std::filesystem::path& fallback : fallbackSettingsFilePaths()) candidates.push_back(fallback);
+    std::stable_sort(candidates.begin(), candidates.end(), [](const std::filesystem::path& left,
+                                                             const std::filesystem::path& right) {
+        std::error_code left_ec;
+        std::error_code right_ec;
+        const auto left_time = std::filesystem::last_write_time(left, left_ec);
+        const auto right_time = std::filesystem::last_write_time(right, right_ec);
+        if (left_ec != right_ec) return left_ec.value() == 0;
+        if (left_ec) return false;
+        return left_time > right_time;
+    });
+    std::ifstream in;
+    std::filesystem::path loaded_path;
+    for (const std::filesystem::path& candidate : candidates) {
+        in.open(candidate);
+        if (in.is_open()) {
+            loaded_path = candidate;
+            break;
+        }
+        in.clear();
+    }
     if (!in.is_open()) return;
     UserSettings s;
     std::string line;
@@ -151,6 +235,18 @@ void EditorPreferences::loadSettings() {
             s.primitives_geometry_expanded = (val == "1");
         } else if (key == "primitives_physics_expanded") {
             s.primitives_physics_expanded = (val == "1");
+        } else if (key == "primitives_audio_expanded") {
+            s.primitives_audio_expanded = (val == "1");
+        } else if (key == "viewport_show_colliders") {
+            s.viewport_show_colliders = (val == "1");
+        } else if (key == "viewport_show_object_outlines") {
+            s.viewport_show_object_outlines = (val == "1");
+        } else if (key == "viewport_show_map_grid") {
+            s.viewport_show_map_grid = (val == "1");
+        } else if (key == "viewport_show_audio_ranges") {
+            s.viewport_show_audio_ranges = (val == "1");
+        } else if (key == "viewport_show_camera_angle_guides") {
+            s.viewport_show_camera_angle_guides = (val == "1");
         } else if (key == "lang") {
             s.has_lang = true;
             if (val == "0") s.lang = "zh";
@@ -204,17 +300,11 @@ void EditorPreferences::loadSettings() {
     }
     s.loaded = true;
     settings_ = s;
+    LOG_FILE_INFO("editor preferences loaded from {}", loaded_path.u8string());
 }
 
 void EditorPreferences::saveSettings() const {
-    const std::filesystem::path path = settingsFilePath();
-    std::error_code ec;
-    std::filesystem::create_directories(path.parent_path(), ec);
-    std::ofstream out(path, std::ios::binary);
-    if (!out.is_open()) {
-        LOG_FILE_WARN("cannot write editor preferences: {}", path.u8string());
-        return;
-    }
+    std::ostringstream out;
     out << graphics_.serialize();
     out << "maximized " << (window_maximized_ ? 1 : 0) << "\n";
     out << "window_width " << window_normal_width_ << "\n";
@@ -223,6 +313,12 @@ void EditorPreferences::saveSettings() const {
     out << "object_category " << static_cast<int>(ctx_->tool.object_category_) << "\n";
     out << "primitives_geometry_expanded " << (settings_.primitives_geometry_expanded ? 1 : 0) << "\n";
     out << "primitives_physics_expanded " << (settings_.primitives_physics_expanded ? 1 : 0) << "\n";
+    out << "primitives_audio_expanded " << (settings_.primitives_audio_expanded ? 1 : 0) << "\n";
+    out << "viewport_show_colliders " << (ctx_->view.show_colliders_ ? 1 : 0) << "\n";
+    out << "viewport_show_object_outlines " << (ctx_->view.show_object_outlines_ ? 1 : 0) << "\n";
+    out << "viewport_show_map_grid " << (ctx_->view.show_contours_ ? 1 : 0) << "\n";
+    out << "viewport_show_audio_ranges " << (ctx_->view.show_audio_ranges_ ? 1 : 0) << "\n";
+    out << "viewport_show_camera_angle_guides " << (ctx_->view.show_camera_angle_guides_ ? 1 : 0) << "\n";
     out << "lang " << std::quoted(languageCode(language())) << "\n";
     out << "param_panel_open " << (ctx_->dock.dock_open_[3] ? 1 : 0) << "\n";
     out << "material_editor_graph_ratio " << settings_.material_editor_graph_ratio << "\n";
@@ -251,7 +347,31 @@ void EditorPreferences::saveSettings() const {
         out << "shortcut." << ShortcutBindings::id(action) << " " << shortcuts_.get(action).toString() << "\n";
     }
     out.flush();
-    if (out.good()) LOG_FILE_INFO("editor preferences saved to {}", path.u8string());
+    if (!out.good()) {
+        LOG_FILE_WARN("cannot prepare editor preferences");
+        return;
+    }
+    const std::filesystem::path primary = settingsFilePath();
+    std::vector<std::filesystem::path> targets{primary};
+    for (const std::filesystem::path& fallback : fallbackSettingsFilePaths()) targets.push_back(fallback);
+    for (size_t i = 0; i < targets.size(); ++i) {
+        const std::filesystem::path& path = targets[i];
+        std::error_code ec;
+        std::filesystem::create_directories(path.parent_path(), ec);
+        std::ofstream file(path, std::ios::binary | std::ios::trunc);
+        if (!file.is_open()) continue;
+        file << out.str();
+        file.flush();
+        if (!file.good()) continue;
+        if (i == 0) {
+            LOG_FILE_INFO("editor preferences saved to {}", path.u8string());
+        } else {
+            LOG_FILE_WARN("cannot write editor preferences {}; saved to fallback {}", primary.u8string(),
+                          path.u8string());
+        }
+        return;
+    }
+    LOG_FILE_WARN("cannot write editor preferences: {}", primary.u8string());
 }
 
 void EditorPreferences::applyLanguage() {

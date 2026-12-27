@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <cstdlib>
 #include <fstream>
 #include <map>
 #include <set>
@@ -20,6 +21,7 @@
 #include "project/ProjectModuleApi.h"
 #include "render/MaterialNodeClass.h"
 #include "scene/ActorClasses.h"
+#include "scene/CameraComponent.h"
 #include "scene/Project.h"
 #include "scene/World.h"
 
@@ -76,14 +78,55 @@ std::filesystem::path resolveRuntimeModulePath(const std::filesystem::path& proj
     return candidates[0];
 }
 
+std::filesystem::path loadedCoreModulePath() {
+    HMODULE module = GetModuleHandleW(L"cec_core.dll");
+    if (!module) return {};
+    wchar_t path[MAX_PATH] = {};
+    const DWORD length = GetModuleFileNameW(module, path, MAX_PATH);
+    if (length == 0 || length >= MAX_PATH) return {};
+    return std::filesystem::path(std::wstring(path, length));
+}
+
+bool projectModuleOlderThanCore(const std::filesystem::path& dll_path) {
+    const std::filesystem::path core_path = loadedCoreModulePath();
+    if (core_path.empty()) return false;
+    std::error_code ec;
+    const auto dll_time = std::filesystem::last_write_time(dll_path, ec);
+    if (ec) return false;
+    const auto core_time = std::filesystem::last_write_time(core_path, ec);
+    return !ec && dll_time < core_time;
+}
+
+bool rebuildProjectModule(const std::filesystem::path& project_dir, std::string* out_error) {
+    const std::filesystem::path bat = project_dir / "InitEnv.bat";
+    const std::filesystem::path cmake = project_dir / "CMakeLists.txt";
+    std::error_code ec;
+    if (!std::filesystem::is_regular_file(bat, ec) || !std::filesystem::is_regular_file(cmake, ec)) {
+        if (out_error) *out_error = "InitEnv.bat or CMakeLists.txt is missing";
+        return false;
+    }
+    const std::filesystem::path build_log = project_dir / "build" / "module_rebuild.log";
+    std::filesystem::create_directories(build_log.parent_path(), ec);
+    const std::wstring command = L"cmd.exe /c \"\"" + bat.wstring() + L"\" build Release > \"" +
+                                 build_log.wstring() + L"\" 2>&1\"";
+    const int code = _wsystem(command.c_str());
+    if (code != 0) {
+        if (out_error) *out_error = "project module rebuild failed (exit code " + std::to_string(code) +
+                                    "), see " + build_log.u8string();
+        return false;
+    }
+    return true;
+}
+
 }  // namespace detail_projectmodule
 using namespace detail_projectmodule;
 
 ProjectModule::~ProjectModule() { unload(); }
 
 bool ProjectModule::load(const std::filesystem::path& project_dir, const core::Project& project,
-                         std::string* out_error) {
+                         std::string* out_error, bool* out_registration_failed) {
     unload();
+    if (out_registration_failed) *out_registration_failed = false;
     core::removeActorClassesBySource(core::ActorClassSource::ProjectCpp);
     core::removeMaterialNodeClassesBySource(core::MaterialNodeClassSource::ProjectCpp);
     const std::filesystem::path dll_path = resolveRuntimeModulePath(project_dir, project);
@@ -93,6 +136,24 @@ bool ProjectModule::load(const std::filesystem::path& project_dir, const core::P
                          " (run InitEnv.bat / build the project first)";
         }
         return false;
+    }
+    std::string auto_rebuild_error;
+    if (projectModuleOlderThanCore(dll_path)) {
+        std::error_code build_ec;
+        const bool can_rebuild = std::filesystem::is_regular_file(project_dir / "InitEnv.bat", build_ec) &&
+                                 std::filesystem::is_regular_file(project_dir / "CMakeLists.txt", build_ec);
+        if (!can_rebuild) {
+            LOG_FILE_INFO("stale project module has no build scripts; skip auto rebuild: {}", dll_path.u8string());
+        } else {
+            std::string build_error;
+            if (rebuildProjectModule(project_dir, &build_error)) {
+                LOG_FILE_INFO("stale project module rebuilt before loading: {}", dll_path.u8string());
+            } else {
+                // 无法重建时仍继续加载；核心侧的 ABI 校验会拒绝不兼容的旧模块并给出明确错误，避免直接崩溃。
+                LOG_FILE_WARN("stale project module could not be rebuilt: {}", build_error);
+                auto_rebuild_error = build_error;
+            }
+        }
     }
     // 先复制到运行缓存，避免编辑器加载后占用 build 输出目录中的 DLL 导致无法重新构建。
     std::error_code ec;
@@ -126,10 +187,17 @@ bool ProjectModule::load(const std::filesystem::path& project_dir, const core::P
     const core::project::HostApi& host = core::project::defaultHostApi();
     const int result = reinterpret_cast<RegisterFn>(proc)(&host);
     if (result != 0) {
+        if (out_registration_failed) *out_registration_failed = true;
         FreeLibrary(handle);
         core::removeActorClassesBySource(core::ActorClassSource::ProjectCpp);
         core::removeMaterialNodeClassesBySource(core::MaterialNodeClassSource::ProjectCpp);
-        if (out_error) *out_error = "Project module registration failed (code " + std::to_string(result) + ")";
+        if (out_error) {
+            *out_error = "Project module registration failed (code " + std::to_string(result) +
+                         "). If it was built against an older core SDK, rebuild the project (InitEnv.bat build) "
+                         "so its C++ Actor/Component layout matches cec_core.";
+            if (!auto_rebuild_error.empty()) *out_error += " Auto rebuild failed: " + auto_rebuild_error;
+        }
+        LOG_FILE_WARN("project module rejected: {} (registration code {})", dll_path.u8string(), result);
         return false;
     }
     handle_ = handle;
@@ -163,7 +231,8 @@ const core::ActorClassInfo* findActorClassByName(const std::string& name) {
 
 bool isComponentBaseClassName(const std::string& name) {
     static const char* kNames[] = {"component", "actorcomponent", "static_mesh", "staticmeshcomponent",
-                                   "collider", "collidercomponent"};
+                                   "collider", "collidercomponent", "sound_source", "sound_source_component",
+                                   "soundsourcecomponent"};
     const std::string key = lowerAscii(name);
     for (const char* candidate : kNames) {
         if (key == candidate) return true;
@@ -271,6 +340,41 @@ bool loadProjectMaterialNodeScripts(const std::filesystem::path& project_dir, co
     }
     if (out_error) *out_error = error;
     return ok;
+}
+
+bool deleteProjectMaterialNodeScript(const std::filesystem::path& project_dir, const core::Project& project,
+                                     const std::string& source_path, std::string* out_error) {
+    if (out_error) out_error->clear();
+    namespace fs = std::filesystem;
+    auto fail = [&](const std::string& message) {
+        if (out_error) *out_error = message;
+        return false;
+    };
+    if (source_path.empty()) return fail("Invalid material node script path");
+    const std::string script_rel = project.scriptDirectory().empty() ? std::string("script") : project.scriptDirectory();
+    const fs::path node_dir = project_dir / fs::u8path(script_rel) / "material_nodes";
+    std::error_code ec;
+    const fs::path canonical_file = fs::weakly_canonical(fs::u8path(source_path), ec);
+    if (ec) return fail("Cannot resolve material node script path: " + ec.message());
+    const fs::path canonical_dir = fs::weakly_canonical(node_dir, ec);
+    if (ec) return fail("Cannot resolve material node script directory: " + ec.message());
+    const fs::path relative = fs::relative(canonical_file, canonical_dir, ec);
+    if (ec || relative.empty() || relative.is_absolute() || *relative.begin() == fs::path("..")) {
+        return fail("Material node script must be inside the project script/material_nodes directory");
+    }
+    if (!fs::is_regular_file(canonical_file, ec)) return fail("Material node script file not found");
+    if (detail_projectmodule::lowerAscii(canonical_file.extension().u8string()) != ".pdscript") {
+        return fail("Material node script must be a .pdscript file");
+    }
+    if (!fs::remove(canonical_file, ec) || ec) {
+        return fail("Failed to delete material node script: " +
+                    (ec ? ec.message() : std::string("unknown error")));
+    }
+    LOG_FILE_INFO("material node script deleted: {}", canonical_file.u8string());
+    std::string reload_error;
+    const bool reload_ok = loadProjectMaterialNodeScripts(project_dir, project, &reload_error);
+    if (!reload_ok && out_error) *out_error = reload_error;
+    return true;
 }
 
 bool loadProjectScriptClasses(const std::filesystem::path& project_dir, const core::Project& project,
@@ -620,6 +724,33 @@ int scriptMoveActorSimple(core::World& world, core::AxisMode axis_mode, core::Sc
     if (world.moveActorSimple(actor->id(), target, speed, stop_on_obstacle) != 0) {
         return context.fail("moveActorSimple failed to start movement");
     }
+    context.result = core::ScriptValue(true);
+    return 0;
+}
+
+int scriptSetMainViewportCamera(core::World& world, core::ScriptCallContext& context,
+                                int* active_camera_actor_id) {
+    if (!active_camera_actor_id) return context.fail("setMainViewportCamera has no active camera state");
+    if (context.arguments.size() != 1) {
+        return context.fail("setMainViewportCamera expects (actor) or (0) to restore the default camera");
+    }
+    const core::ScriptValue& selector = context.arguments[0];
+    const bool clear = (selector.isNumber() && selector.asInt() == 0) ||
+                       (selector.isString() && selector.asString().empty());
+    if (clear) {
+        *active_camera_actor_id = 0;
+        context.result = core::ScriptValue(true);
+        return 0;
+    }
+    if (!selector.isNumber() && !selector.isString()) {
+        return context.fail("setMainViewportCamera expects an actor name or id");
+    }
+    core::Actor* actor = findActorBySelector(world, selector);
+    if (!actor) return context.fail("setMainViewportCamera actor not found");
+    if (!actor->getComponent<core::CameraComponent>()) {
+        return context.fail("setMainViewportCamera actor has no camera component");
+    }
+    *active_camera_actor_id = actor->id();
     context.result = core::ScriptValue(true);
     return 0;
 }

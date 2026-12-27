@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "editor/EditorPorts.h"
+#include "input/KeyBindings.h"
 #include "ui/UiNode.h"
 
 namespace cec {
@@ -47,6 +48,8 @@ public:
 
     // 设置错误路径与原因。
     void open(const std::string& path, const std::string& reason);
+    // 显示项目 C++ 模块 ABI 不兼容提示与重新编译指引。
+    void openModuleIncompatible(const std::string& project_path);
     void handleModalInput();
 
 protected:
@@ -56,6 +59,7 @@ private:
     EditorContext& ctx_;
     std::string path_;
     std::string reason_;
+    bool module_incompatible_ = false;
     core::UiLabel* title_label_ = nullptr;
     core::UiLabel* path_label_ = nullptr;
     core::UiLabel* hint_label_ = nullptr;
@@ -100,10 +104,12 @@ protected:
 
 private:
     static constexpr int kMaxActions = 20;
+    static constexpr int kMaxPlayerActions = 8;
 
     EditorContext& ctx_;
     int settings_page_ = 0;
     int capture_action_ = -1;
+    int capture_player_action_ = -1;
     int axis_mode_index_ = 0;
     int default_map_index_ = 0;
     float settings_nav_scroll_ = 0.0f;
@@ -149,6 +155,11 @@ private:
     core::UiLabel* action_label_[kMaxActions] = {};
     core::UiButton* chord_btn_[kMaxActions] = {};
     core::UiButton* cancel_btn_[kMaxActions] = {};
+    core::UiLabel* player_action_label_[kMaxPlayerActions] = {};
+    core::UiButton* player_chord_btn_[kMaxPlayerActions] = {};
+    core::UiButton* player_cancel_btn_[kMaxPlayerActions] = {};
+    void applyPlayerBinding(core::PlayerAction action, const core::KeyChord& chord);
+    void saveProjectSettings();
     core::UiButton* reset_btn_ = nullptr;
     core::UiButton* close_btn_ = nullptr;
 };
@@ -245,6 +256,59 @@ private:
     core::UiButton* refresh_btn_ = nullptr;
     core::UiButton* mode_compress_btn_ = nullptr;
     core::UiButton* mode_crop_btn_ = nullptr;
+    core::UiLabel* empty_label_ = nullptr;
+    core::UiLabel* error_label_ = nullptr;
+    core::UiLabel* selection_label_ = nullptr;
+    core::UiButton* row_btns_[kMaxRows] = {};
+    core::UiButton* ok_btn_ = nullptr;
+    core::UiButton* cancel_btn_ = nullptr;
+    std::string row_names_[kMaxRows];
+    bool row_is_dir_[kMaxRows] = {};
+    int row_index_[kMaxRows] = {};
+};
+
+// 通用资产导入类型：模型（GLB / FBX）或音频（多格式）。
+enum class AssetImportKind { StaticMesh = 0, Audio = 1 };
+
+// 模型/音频导入对话框（对象化控件树）：选择目录与源文件，导入为 .pdmesh/.pdskel/.pdanim 或 .pdaudio。
+class AssetImportDialogPanel : public core::UiModalPanel {
+public:
+    explicit AssetImportDialogPanel(EditorContext& ctx);
+
+    // 以指定资产类型和初始目录打开对话框并重新枚举条目。
+    void open(AssetImportKind kind, const std::filesystem::path& initial_dir);
+    // 重新枚举当前目录下的子目录与可导入源文件。
+    void refreshEntries();
+    // 导入选中的源文件并关闭对话框。
+    void confirm();
+    void handleModalInput();
+
+protected:
+    void drawSelf(core::Ui& ui) override;
+
+private:
+    static constexpr int kMaxRows = 64;
+
+    bool acceptsEntry(const std::string& name) const;
+    void refreshSelectionInfo();
+    void rememberDirectory(bool save);
+
+    EditorContext& ctx_;
+    AssetImportKind kind_ = AssetImportKind::StaticMesh;
+    std::filesystem::path dir_;
+    std::vector<std::pair<std::string, bool>> entries_;
+    int selected_ = -1;
+    float scroll_ = 0.0f;
+    std::string path_input_;
+    std::string error_;
+    std::string selected_name_;
+    std::string selected_info_;
+    core::UiLabel* title_label_ = nullptr;
+    core::UiSeparator* sep_ = nullptr;
+    core::UiButton* thispc_btn_ = nullptr;
+    core::UiTextField* path_field_ = nullptr;
+    core::UiButton* up_btn_ = nullptr;
+    core::UiButton* refresh_btn_ = nullptr;
     core::UiLabel* empty_label_ = nullptr;
     core::UiLabel* error_label_ = nullptr;
     core::UiLabel* selection_label_ = nullptr;

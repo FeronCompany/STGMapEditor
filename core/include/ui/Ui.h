@@ -1,5 +1,6 @@
 #pragma once
 
+#include <functional>
 #include <map>
 #include <string>
 #include <vector>
@@ -62,6 +63,9 @@ public:
     void panel(int x, int y, int w, int h);
     void text(int x, int y, const char* utf8, Rgba color, int size = 14, bool bold = false, int max_width = 4096);
     int textWidth(const char* utf8, int size = 14, bool bold = false);
+    // 单行文本：超出 max_width 时以省略号截断；hovered 时在文本单元内水平循环滚动显示完整文本。
+    void marqueeText(int id, int x, int y, const char* utf8, Rgba color, int size = 14, bool bold = false,
+                     int max_width = 4096, bool hovered = false);
     void header(int x, int y, int w, const char* utf8);
 
     // 自定义按钮配色（用于删除确认等需要区分语义颜色的按钮）。
@@ -89,8 +93,10 @@ public:
                         int clip_w);
     // 顶部菜单按钮；items 为菜单项，checked 为勾选状态（可空），返回本帧被点击的条目下标（无则 -1）。
     // submenus 为可空的一级子菜单数组（长度与 items 相同），点击子项时 out_sub_item 写入子项下标。
+    // keep_open_on_select 为 true 时，选择条目后菜单保持展开，由外部点击或再次点击菜单按钮关闭。
     int menu(int id, int x, int y, int w, int h, const char* label, const char* const* items, const bool* checked,
-             int count, const MenuSubmenu* submenus = nullptr, int* out_sub_item = nullptr);
+             int count, const MenuSubmenu* submenus = nullptr, int* out_sub_item = nullptr,
+             bool keep_open_on_select = false);
     // 垂直列表行；active 表示当前选中项。
     bool listRow(int id, int x, int y, int w, int h, const char* label, bool active = false);
     // 滑条；log_scale 为 true 时按指数曲线映射（越靠右增量越大，要求 lo > 0 且 hi > lo）。
@@ -101,6 +107,15 @@ public:
 
     // 下拉框；选择结果写回 selected。
     void dropdown(int id, int x, int y, int w, int h, const char* const* items, int count, int* selected);
+    // 带搜索框的下拉列表：展开后顶部可输入关键字实时过滤 items，选择结果写回 selected（原始下标）。
+    // on_preview 非空时每项右侧显示无边框试听图标，点击图标以原始下标回调且不选中、不关闭；关闭列表时以 -1 回调。
+    // display_items 为列表项主文本（如音频名），item_details 为列表项右侧次要文本（如类型与时长）；缺省时主文本取 items。
+    void searchableDropdown(int id, int x, int y, int w, int h, const char* label,
+                            const std::vector<std::string>& items, int* selected, std::string* search,
+                            const char* placeholder = "",
+                            const std::function<void(int)>& on_preview = {},
+                            const std::vector<std::string>& display_items = {},
+                            const std::vector<std::string>& item_details = {});
     // 取色器；颜色写回 color，选色后的下一帧返回 true。
     bool colorPicker(int id, int x, int y, int w, int h, Vec3* color);
     // 直接在指定锚点（弹窗水平中心 x、期望顶部 y）打开调色盘，颜色实时写回 color。
@@ -129,6 +144,7 @@ public:
     bool popupOpen() const { return open_id_ != 0; }
     bool popupContains(int x, int y) const;
     void closePopup() {
+        if (popup_kind_ == PopupKind::SearchList && text_id_ == search_field_id_) text_id_ = 0;
         open_id_ = 0;
         popup_kind_ = PopupKind::None;
         palette_edit_channel_ = -1;
@@ -137,6 +153,15 @@ public:
         menu_submenus_ = nullptr;
         menu_sub_open_ = -1;
         menu_sub_pending_ = -1;
+        stopSearchPreview();
+        search_preview_callback_ = nullptr;
+        search_text_ = nullptr;
+        search_items_.clear();
+        search_display_items_.clear();
+        search_item_details_.clear();
+        search_focus_pending_ = false;
+        marquee_id_ = 0;
+        marquee_time_ = 0.0f;
     }
     void cancelEditing() {
         edit_id_ = 0;
@@ -208,7 +233,7 @@ private:
     std::string color_picker_random_label_ = "Random color";
 
     // 浮层（下拉框 / 菜单 / 调色盘）状态
-    enum class PopupKind { None, List, Menu, Palette };
+    enum class PopupKind { None, List, Menu, Palette, SearchList };
     int open_id_ = 0;
     PopupKind popup_kind_ = PopupKind::None;
     int popup_x_ = 0;
@@ -220,6 +245,7 @@ private:
     int popup_count_ = 0;
     int* popup_selected_ = nullptr;
     const bool* menu_checked_ = nullptr;
+    bool menu_keep_open_ = false;
     int menu_pending_ = -1;
     int menu_pending_id_ = 0;
     const MenuSubmenu* menu_submenus_ = nullptr;
@@ -240,10 +266,25 @@ private:
     bool palette_edit_dragging_ = false;
     bool palette_edit_fresh_ = false;
     bool popup_just_opened_ = false;
+    std::vector<std::string> search_items_;
+    std::vector<std::string> search_display_items_;
+    std::vector<std::string> search_item_details_;
+    std::string* search_text_ = nullptr;
+    std::string search_placeholder_;
+    int search_field_id_ = 0;
+    int search_scroll_ = 0;
+    bool search_focus_pending_ = false;
+    std::function<void(int)> search_preview_callback_;
+    int search_preview_index_ = -1;
+    int marquee_id_ = 0;
+    float marquee_time_ = 0.0f;
+    float frame_delta_time_ = 0.016f;
 
     void openPopup(int id, PopupKind kind, int x, int y, int w, int h);
     void drawMenuPopup();
     void drawPalettePopup();
+    void drawSearchablePopup();
+    void stopSearchPreview();
 
     // 文本编辑状态（数值输入框）
     UiRenderer* gpu_ = nullptr;

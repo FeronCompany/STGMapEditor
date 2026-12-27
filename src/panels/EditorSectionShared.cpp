@@ -90,6 +90,15 @@ void drawCollisionVolumeIcon(Ui& ui, int x, int y, Rgba color) {
     ui.line(x + 11, y + 6, x + 4, y + 9, color);
 }
 
+void drawCameraIcon(Ui& ui, int x, int y, Rgba color) {
+    ui.stroke(x + 2, y + 6, 13, 10, color);
+    ui.line(x + 5, y + 6, x + 6, y + 3, color);
+    ui.line(x + 6, y + 3, x + 10, y + 3, color);
+    ui.line(x + 10, y + 3, x + 11, y + 6, color);
+    ui.circle(x + 8, y + 11, 3, color, 18);
+    ui.fill(x + 8, y + 11, 1, 1, color);
+}
+
 void drawLightTypeIcon(Ui& ui, core::LightType type, int x, int y, Rgba color) {
     switch (type) {
         case core::LightType::Point:

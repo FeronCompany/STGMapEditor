@@ -13,6 +13,8 @@
 #include "scene/ColliderComponent.h"
 #include "scene/MaterialSlot.h"
 #include "scene/StaticMeshComponent.h"
+#include "scene/SkeletalMeshComponent.h"
+#include "scene/SoundSourceComponent.h"
 #include "script/MapScript.h"
 #include "workbench/ClassEditorWorkbench.h"
 #include "workbench/MaterialEditorWorkbench.h"
@@ -346,15 +348,23 @@ void EditorDocument::chooseMeshAsset(core::StaticMeshComponent& mesh) {
     }
     namespace fs = std::filesystem;
     const fs::path root = fs::u8path(world_.asset_root);
+    const std::string resource_dir =
+        project_.resourceDirectory().empty() ? std::string("data") : project_.resourceDirectory();
+    fs::path initial_dir = root / fs::u8path(resource_dir) / "meshes";
+    std::error_code ec;
+    if (!fs::is_directory(initial_dir, ec)) initial_dir = root;
     std::string selected;
     if (!pickDocumentFile(static_cast<HWND>(ctx_->window.handle()), false, {}, &selected,
-                          L"glTF Binary (*.glb)\0*.glb\0\0", L"glb", root.c_str())) return;
+                          L"Static Mesh (*.pdmesh;*.glb)\0*.pdmesh;*.glb\0All Files (*.*)\0*.*\0\0", L"pdmesh",
+                          initial_dir.c_str()))
+        return;
 
-    std::error_code ec;
     const fs::path relative = fs::relative(fs::u8path(selected), root, ec);
     if (ec || relative.empty() || relative.is_absolute() || *relative.begin() == ".." ||
-        _wcsicmp(relative.extension().c_str(), L".glb") != 0) {
-        ctx_->status.setStatus(pick("请选择工程目录内的 .glb 文件。", "Choose a .glb file inside the project."));
+        (_wcsicmp(relative.extension().c_str(), L".glb") != 0 &&
+         _wcsicmp(relative.extension().c_str(), L".pdmesh") != 0)) {
+        ctx_->status.setStatus(pick("请选择工程目录内的 .pdmesh 或 .glb 文件。",
+                                    "Choose a .pdmesh or .glb file inside the project."));
         return;
     }
     const std::string path = relative.generic_u8string();
@@ -364,6 +374,72 @@ void EditorDocument::chooseMeshAsset(core::StaticMeshComponent& mesh) {
         return;
     }
     ctx_->status.setStatusTransient(std::string(pick("已引用网格：", "Mesh assigned: ")) + path);
+}
+
+void EditorDocument::chooseSkeletalMeshAsset(core::SkeletalMeshComponent& mesh) {
+    if (world_.asset_root.empty()) {
+        ctx_->status.setStatus(pick("请先保存工程再选择骨骼网格体。", "Save the project before choosing a skeletal mesh."));
+        return;
+    }
+    namespace fs = std::filesystem;
+    const fs::path root = fs::u8path(world_.asset_root);
+    const std::string resource_dir =
+        project_.resourceDirectory().empty() ? std::string("data") : project_.resourceDirectory();
+    fs::path initial_dir = root / fs::u8path(resource_dir) / "skeletal_meshes";
+    std::error_code ec;
+    if (!fs::is_directory(initial_dir, ec)) initial_dir = root;
+    std::string selected;
+    if (!pickDocumentFile(static_cast<HWND>(ctx_->window.handle()), false, {}, &selected,
+                          L"Skeletal Mesh (*.pdskel)\0*.pdskel\0All Files (*.*)\0*.*\0\0", L"pdskel",
+                          initial_dir.c_str()))
+        return;
+    const fs::path relative = fs::relative(fs::u8path(selected), root, ec);
+    if (ec || relative.empty() || relative.is_absolute() || *relative.begin() == ".." ||
+        _wcsicmp(relative.extension().c_str(), L".pdskel") != 0) {
+        ctx_->status.setStatus(pick("请选择工程目录内的 .pdskel 文件。",
+                                    "Choose a .pdskel file inside the project."));
+        return;
+    }
+    const std::string path = relative.generic_u8string();
+    std::string error;
+    if (!ctx_->history.setSkeletalMeshAsset(mesh, path, &error)) {
+        ctx_->status.setStatus(std::string(pick("骨骼网格体加载失败：", "Skeletal mesh load failed: ")) + error);
+        return;
+    }
+    ctx_->status.setStatusTransient(std::string(pick("已引用骨骼网格体：", "Skeletal mesh assigned: ")) + path);
+}
+
+void EditorDocument::chooseAnimationAsset(core::SkeletalMeshComponent& mesh) {
+    if (world_.asset_root.empty()) {
+        ctx_->status.setStatus(pick("请先保存工程再选择骨骼动作。", "Save the project before choosing an animation."));
+        return;
+    }
+    namespace fs = std::filesystem;
+    const fs::path root = fs::u8path(world_.asset_root);
+    const std::string resource_dir =
+        project_.resourceDirectory().empty() ? std::string("data") : project_.resourceDirectory();
+    fs::path initial_dir = root / fs::u8path(resource_dir) / "animations";
+    std::error_code ec;
+    if (!fs::is_directory(initial_dir, ec)) initial_dir = root;
+    std::string selected;
+    if (!pickDocumentFile(static_cast<HWND>(ctx_->window.handle()), false, {}, &selected,
+                          L"Skeletal Animation (*.pdanim)\0*.pdanim\0All Files (*.*)\0*.*\0\0", L"pdanim",
+                          initial_dir.c_str()))
+        return;
+    const fs::path relative = fs::relative(fs::u8path(selected), root, ec);
+    if (ec || relative.empty() || relative.is_absolute() || *relative.begin() == ".." ||
+        _wcsicmp(relative.extension().c_str(), L".pdanim") != 0) {
+        ctx_->status.setStatus(pick("请选择工程目录内的 .pdanim 文件。",
+                                    "Choose a .pdanim file inside the project."));
+        return;
+    }
+    const std::string path = relative.generic_u8string();
+    std::string error;
+    if (!ctx_->history.setAnimationAsset(mesh, path, &error)) {
+        ctx_->status.setStatus(std::string(pick("骨骼动作加载失败：", "Animation load failed: ")) + error);
+        return;
+    }
+    ctx_->status.setStatusTransient(std::string(pick("已引用骨骼动作：", "Animation assigned: ")) + path);
 }
 
 void EditorDocument::initDefaultProject() {
@@ -388,13 +464,10 @@ void EditorDocument::syncActiveMap() {
     core::ProjectMap& map = project_.maps()[static_cast<size_t>(index)];
     map.scene_text = world_.saveSceneToString();
     if (!ctx_) return;
-    // 视口显示开关属于项目级状态，相机视角属于地图级状态，统一随场景同步。
+    // 项目保存只记录区域与光源辅助显示；视口显示开关属于用户偏好，相机视角属于地图级状态。
     core::ProjectViewState& view_state = project_.viewState();
     view_state.show_regions = ctx_->view.show_regions_;
-    view_state.show_contours = ctx_->view.show_contours_;
     view_state.show_light_gizmos = ctx_->view.show_light_gizmos_;
-    view_state.show_colliders = ctx_->view.show_colliders_;
-    view_state.show_object_outlines = ctx_->view.show_object_outlines_;
     const EditorCamera& camera = ctx_->view.camera_;
     map.camera_x = camera.target.x;
     map.camera_y = camera.target.y;
@@ -453,11 +526,13 @@ bool EditorDocument::saveProjectToFile(const std::string& path) {
 }
 
 void EditorDocument::loadProjectResourcesFor(const std::filesystem::path& project_dir, const core::Project& project,
-                                        std::string* out_error) {
+                                        std::string* out_error, bool* out_module_registration_failed) {
     clearProjectScriptClasses();
     std::string module_error;
     std::string script_error;
-    const bool module_ok = project_module_.load(project_dir, project, &module_error);
+    bool module_registration_failed = false;
+    const bool module_ok =
+        project_module_.load(project_dir, project, &module_error, &module_registration_failed);
     if (!module_ok) {
         LOG_FILE_WARN("project module load failed: {}", module_error);
     }
@@ -476,6 +551,7 @@ void EditorDocument::loadProjectResourcesFor(const std::filesystem::path& projec
         combined += script_error;
     }
     if (out_error) *out_error = combined;
+    if (out_module_registration_failed) *out_module_registration_failed = module_registration_failed;
 }
 
 std::shared_ptr<core::Actor> EditorDocument::createActorForClass(const std::string& type_key) {
@@ -519,9 +595,19 @@ bool readScriptVec3ComponentField(const core::ScriptInterpreter& interpreter, co
            readScriptVec3FieldName(interpreter, instance, component_name + "_" + field, out);
 }
 
-// 将类编辑器中保存的组件参数（<component>.offset/.rotation/.scale/.mesh）应用到脚本类 Actor。
+bool readScriptNumberComponentField(const core::ScriptInterpreter& interpreter, const core::ScriptValue& instance,
+                                    const std::string& component_name, const std::string& field, double* out) {
+    core::ScriptValue value;
+    const bool found = interpreter.getInstanceField(instance, component_name + "." + field, &value) ||
+                       interpreter.getInstanceField(instance, component_name + "_" + field, &value);
+    if (!found || !value.isNumber()) return false;
+    if (out) *out = value.asDouble();
+    return true;
+}
+
+// 将类编辑器中保存的组件参数（<component>.offset/.rotation/.scale/.mesh 等）应用到脚本类 Actor。
 void applyScriptComponentParams(const core::ScriptInterpreter& interpreter, const core::ScriptValue& instance,
-                                core::Actor& actor) {
+                                core::Actor& actor, core::World* mesh_world) {
     if (!instance.isObject()) return;
     for (const std::shared_ptr<core::Component>& component_ptr : actor.components()) {
         core::Component* component = component_ptr.get();
@@ -547,13 +633,86 @@ void applyScriptComponentParams(const core::ScriptInterpreter& interpreter, cons
                 mesh->setMesh(static_cast<core::PrimitiveKind>(kind));
             }
         }
-        core::ScriptValue material_value;
-        if ((interpreter.getInstanceField(instance, name + ".material", &material_value) ||
-             interpreter.getInstanceField(instance, name + "_material", &material_value)) &&
-            material_value.isString()) {
-            if (auto* mesh = dynamic_cast<core::StaticMeshComponent*>(component)) {
-                mesh->material.material_id = material_value.asString();
-                mesh->material.clearOverrides();
+        if (auto* mesh = dynamic_cast<core::StaticMeshComponent*>(component)) {
+            core::ScriptValue asset_value;
+            if ((interpreter.getInstanceField(instance, name + ".mesh_asset", &asset_value) ||
+                 interpreter.getInstanceField(instance, name + "_mesh_asset", &asset_value)) &&
+                asset_value.isString()) {
+                const std::string& asset_id = asset_value.asString();
+                if (asset_id.empty()) {
+                    if (!mesh->meshAssetId().empty() || mesh->meshAsset()) mesh->setMesh(mesh->mesh());
+                } else if (mesh_world) {
+                    std::string error;
+                    if (!mesh_world->setMeshAsset(*mesh, asset_id, &error)) {
+                        mesh->setMeshResource(nullptr, asset_id);
+                        LOG_FILE_WARN("script class mesh asset load failed: {}: {}", asset_id, error);
+                    }
+                } else {
+                    mesh->setMeshResource(nullptr, asset_id);
+                }
+            }
+            std::vector<std::string> material_ids;
+            core::ScriptValue materials_value;
+            if ((interpreter.getInstanceField(instance, name + ".materials", &materials_value) ||
+                 interpreter.getInstanceField(instance, name + "_materials", &materials_value)) &&
+                materials_value.isArray()) {
+                for (const core::ScriptValue& item : materials_value.asArray()) {
+                    if (item.isString()) material_ids.push_back(item.asString());
+                }
+            }
+            if (material_ids.empty()) {
+                core::ScriptValue material_value;
+                if ((interpreter.getInstanceField(instance, name + ".material", &material_value) ||
+                     interpreter.getInstanceField(instance, name + "_material", &material_value)) &&
+                    material_value.isString()) {
+                    material_ids.push_back(material_value.asString());
+                }
+            }
+            for (size_t i = 0; i < material_ids.size(); ++i) {
+                core::MaterialSlot* slot = mesh->materialSlot(static_cast<int>(i));
+                if (!slot) break;
+                slot->material_id = material_ids[i];
+                slot->clearOverrides();
+            }
+        }
+        if (auto* sound = dynamic_cast<core::SoundSourceComponent*>(component)) {
+            core::ScriptValue audio_value;
+            if ((interpreter.getInstanceField(instance, name + ".audio", &audio_value) ||
+                 interpreter.getInstanceField(instance, name + "_audio", &audio_value)) &&
+                audio_value.isString()) {
+                sound->setAudioAsset(audio_value.asString());
+            }
+            core::ScriptValue mode_value;
+            if ((interpreter.getInstanceField(instance, name + ".mode", &mode_value) ||
+                 interpreter.getInstanceField(instance, name + "_mode", &mode_value))) {
+                if (mode_value.isString()) {
+                    sound->setPlaybackMode(core::soundPlaybackModeFromKey(mode_value.asString()));
+                } else if (mode_value.isNumber()) {
+                    sound->setPlaybackMode(mode_value.asInt() == 0 ? core::SoundPlaybackMode::Global
+                                                                    : core::SoundPlaybackMode::Range);
+                }
+            }
+            double number = 0.0;
+            if (readScriptNumberComponentField(interpreter, instance, name, "volume", &number)) {
+                sound->setVolume(static_cast<float>(number));
+            }
+            if (readScriptNumberComponentField(interpreter, instance, name, "start_offset", &number)) {
+                sound->setStartOffset(static_cast<float>(number));
+            }
+            if (readScriptNumberComponentField(interpreter, instance, name, "start_delay", &number)) {
+                sound->setStartDelay(static_cast<float>(number));
+            }
+            if (readScriptNumberComponentField(interpreter, instance, name, "pitch", &number)) {
+                sound->setPitch(static_cast<float>(number));
+            }
+            if (readScriptNumberComponentField(interpreter, instance, name, "min_distance", &number)) {
+                sound->setMinDistance(static_cast<float>(number));
+            }
+            if (readScriptNumberComponentField(interpreter, instance, name, "max_distance", &number)) {
+                sound->setMaxDistance(static_cast<float>(number));
+            }
+            if (readScriptNumberComponentField(interpreter, instance, name, "attenuation", &number)) {
+                sound->setAttenuationExponent(static_cast<float>(number));
             }
         }
     }
@@ -584,8 +743,16 @@ void copyComponentParams(const core::Component& src, core::Component& dst) {
     if (const auto* src_mesh = dynamic_cast<const core::StaticMeshComponent*>(&src)) {
         if (auto* dst_mesh = dynamic_cast<core::StaticMeshComponent*>(&dst)) {
             dst_mesh->setMesh(src_mesh->mesh());
-            dst_mesh->material = src_mesh->material;
+            if (!src_mesh->meshAssetId().empty() || src_mesh->meshAsset()) {
+                dst_mesh->setMeshResource(src_mesh->meshAsset(), src_mesh->meshAssetId());
+            }
             dst_mesh->surface = src_mesh->surface;
+            const int slots = std::min(src_mesh->materialSlotCount(), dst_mesh->materialSlotCount());
+            for (int i = 0; i < slots; ++i) {
+                const core::MaterialSlot* source_slot = src_mesh->materialSlot(i);
+                core::MaterialSlot* destination_slot = dst_mesh->materialSlot(i);
+                if (source_slot && destination_slot) *destination_slot = *source_slot;
+            }
         }
     } else if (const auto* src_collider = dynamic_cast<const core::ColliderComponent*>(&src)) {
         if (auto* dst_collider = dynamic_cast<core::ColliderComponent*>(&dst)) {
@@ -605,6 +772,20 @@ void copyComponentParams(const core::Component& src, core::Component& dst) {
             dst_collider->setRestitution(src_collider->restitution());
             dst_collider->setLayer(src_collider->layer());
             dst_collider->setMask(src_collider->mask());
+        }
+    } else if (const auto* src_sound = dynamic_cast<const core::SoundSourceComponent*>(&src)) {
+        if (auto* dst_sound = dynamic_cast<core::SoundSourceComponent*>(&dst)) {
+            dst_sound->setAudioAsset(src_sound->audioAsset());
+            dst_sound->setPlaybackMode(src_sound->playbackMode());
+            dst_sound->setVolume(src_sound->volume());
+            dst_sound->setStartOffset(src_sound->startOffset());
+            dst_sound->setStartDelay(src_sound->startDelay());
+            dst_sound->setPitch(src_sound->pitch());
+            dst_sound->setMinDistance(src_sound->minDistance());
+            dst_sound->setMaxDistance(src_sound->maxDistance());
+            dst_sound->setAttenuationExponent(src_sound->attenuationExponent());
+            dst_sound->setAutoPlay(src_sound->autoPlay());
+            dst_sound->setLoop(src_sound->loop());
         }
     }
 }
@@ -849,7 +1030,7 @@ std::shared_ptr<core::Actor> EditorDocument::createActorForClassImpl(const std::
         PdClassData data;
         const std::string script_class = info->display_name.empty() ? info->type_key : info->display_name;
         if (readPdScriptClassData(std::filesystem::u8path(info->source_path), script_class, &data)) {
-            applyPdClassToActor(*actor, data);
+            applyPdClassToActor(*actor, data, &world_);
         }
     }
 
@@ -870,7 +1051,7 @@ std::shared_ptr<core::Actor> EditorDocument::createActorForClassImpl(const std::
                 if (interpreter->callClassMethod(instance, "init") != 0) {
                     LOG_FILE_WARN("script class '{}' init failed: {}", script_class, interpreter->lastError());
                 }
-                applyScriptComponentParams(*interpreter, instance, *actor);
+                applyScriptComponentParams(*interpreter, instance, *actor, &world_);
             }
         }
     }

@@ -32,6 +32,21 @@ Mat4 OrbitCamera::view() const {
     return Mat4::lookAt(position(), target, Vec3(0.0f, 1.0f, 0.0f));
 }
 
+Vec3 OrbitCamera::forward() const {
+    const Vec3 direction = target - position();
+    const float direction_length = length(direction);
+    if (direction_length <= 1e-6f) return Vec3(0.0f, 0.0f, -1.0f);
+    return direction * (1.0f / direction_length);
+}
+
+Vec3 OrbitCamera::right() const {
+    const Vec3 direction = forward();
+    Vec3 side = cross(direction, Vec3(0.0f, 1.0f, 0.0f));
+    const float side_length = length(side);
+    if (side_length > 1e-5f) return side * (1.0f / side_length);
+    return Vec3(-std::cos(yaw), 0.0f, std::sin(yaw));
+}
+
 void OrbitCamera::orbit(float dx_pixels, float dy_pixels) {
     yaw -= dx_pixels * 0.006f;
     pitch += dy_pixels * 0.005f;

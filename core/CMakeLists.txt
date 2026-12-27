@@ -46,8 +46,14 @@ add_library(cec_core SHARED
     src/render/MaterialNodeClass.cpp
     src/render/Mesh.cpp
     src/render/MeshAsset.cpp
+    src/render/StaticMeshAsset.cpp
+    src/render/SkeletalMeshAsset.cpp
+    src/render/SkeletalAnimationAsset.cpp
+    src/render/FbxReader.cpp
     src/render/MeshTopology.cpp
     src/render/GlbReader.cpp
+    src/audio/AudioAsset.cpp
+    src/audio/SoundSystem.cpp
     src/render/Rasterizer.cpp
     src/render/RasterizerGpu.cpp
     src/render/GpuProfiler.h
@@ -60,11 +66,14 @@ add_library(cec_core SHARED
     src/render/Sun.cpp
     src/scene/Actor.cpp
     src/scene/ActorClasses.cpp
+    src/scene/CameraComponent.cpp
     src/scene/ColliderComponent.cpp
     src/scene/Component.cpp
     src/scene/Project.cpp
     src/scene/RegionMap.cpp
     src/scene/StaticMeshComponent.cpp
+    src/scene/SkeletalMeshComponent.cpp
+    src/scene/SoundSourceComponent.cpp
     src/scene/Terrain.cpp
     src/scene/TerrainMaterials.cpp
     src/scene/World.cpp
@@ -104,7 +113,7 @@ function(cec_shader file entry profile)
 endfunction()
 set(common "${shader_dir}/Common.hlsli")
 set(shadows "${shader_dir}/Shadows.hlsli" "${shader_dir}/Surface.hlsli" "${shader_dir}/MaterialShading.hlsli")
-target_link_libraries(cec_core PRIVATE windowscodecs ole32 windowsapp)
+target_link_libraries(cec_core PRIVATE windowscodecs ole32 windowsapp mfplat mfreadwrite mfuuid xaudio2)
 cec_shader(Depth PS_Cutout ps_5_0 ${common})
 foreach(entry IN ITEMS Ambient Contact Temporal Display Bloom)
     cec_shader(Effects ${entry} ps_5_0 ${common})

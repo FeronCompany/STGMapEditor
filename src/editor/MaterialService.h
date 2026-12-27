@@ -25,6 +25,8 @@ public:
     // 基于基础材质创建材质实例并保存到项目材质实例目录，返回实例 id（失败为空）。
     std::string createMaterialInstance(const std::string& source_material_id);
     void deleteProjectMaterial(const std::string& material_id);
+    // 统计当前地图中引用该材质的材质槽数量（组件全部槽位与地形多材质槽）。
+    int referenceCountInCurrentMap(const std::string& material_id) const;
     void renameMaterialReferences(const std::string& old_id, const std::string& new_id);
 
 private:

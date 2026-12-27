@@ -36,10 +36,12 @@ public:
 
     void initDefaultProject();
     void chooseMeshAsset(core::StaticMeshComponent& mesh);
+    void chooseSkeletalMeshAsset(core::SkeletalMeshComponent& mesh);
+    void chooseAnimationAsset(core::SkeletalMeshComponent& mesh);
     void syncActiveMap();
     bool saveProjectToFile(const std::string& path);
     void loadProjectResourcesFor(const std::filesystem::path& project_dir, const core::Project& project,
-                                 std::string* out_error);
+                                 std::string* out_error, bool* out_module_registration_failed = nullptr);
     std::shared_ptr<core::Actor> createActorForClass(const std::string& type_key);
     void applyClassTemplateToInstances(const std::string& type_key, const core::Actor& class_template,
                                        bool apply_defaults = true);

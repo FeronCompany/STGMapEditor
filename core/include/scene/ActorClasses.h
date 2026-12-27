@@ -50,6 +50,39 @@ public:
     std::shared_ptr<Actor> clone() const override;
 };
 
+// 内置相机 Actor：仅包含摄像头组件，可作为主视口的目标相机。
+class CEC_CORE_API CameraActor : public Actor {
+public:
+    CameraActor();
+    explicit CameraActor(const Vec3& position);
+
+    const char* typeKey() const override { return "camera_actor"; }
+    const char* defaultNamePrefix() const override { return "Camera"; }
+    std::shared_ptr<Actor> clone() const override;
+};
+
+// 内置音源 Actor：根组件为音源组件，放置到场景后由脚本控制单次/循环播放。
+class CEC_CORE_API AudioSource : public Actor {
+public:
+    AudioSource();
+    explicit AudioSource(const Vec3& position);
+
+    const char* typeKey() const override { return "audio_source"; }
+    const char* defaultNamePrefix() const override { return "AudioSource"; }
+    std::shared_ptr<Actor> clone() const override;
+};
+
+// 内置主角 Actor：立方体模型 + 摄像头组件；游玩模式由输入控制器驱动。
+class CEC_CORE_API PlayerActor : public Actor {
+public:
+    PlayerActor();
+    explicit PlayerActor(const Vec3& position);
+
+    const char* typeKey() const override { return "player_actor"; }
+    const char* defaultNamePrefix() const override { return "Player"; }
+    std::shared_ptr<Actor> clone() const override;
+};
+
 // 登记或更新一个 Actor 类描述；factory 用于构造该类的默认实例（可为空）。
 CEC_CORE_API void registerActorClass(const ActorClassInfo& info, ActorClassFactory factory = ActorClassFactory());
 // 登记工程 C++ 子类（source = ProjectCpp）。

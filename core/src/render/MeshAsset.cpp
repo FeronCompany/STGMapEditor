@@ -3,9 +3,13 @@
 #include <algorithm>
 #include <filesystem>
 #include <utility>
+#include <vector>
 
 #include "diagnostics/Log.h"
 #include "render/GlbReader.h"
+#include "render/SkeletalAnimationAsset.h"
+#include "render/SkeletalMeshAsset.h"
+#include "render/StaticMeshAsset.h"
 #include "scene/World.h"
 
 namespace cec {
@@ -17,8 +21,9 @@ bool fail(std::string* error, const std::string& message) {
     return false;
 }
 
-bool resolvePath(const std::string& root, const std::string& path, std::string& id, std::string& absolute,
-                 std::string* error) {
+bool resolveProjectPath(const std::string& root, const std::string& path,
+                        const std::vector<std::string>& extensions, std::string& id, std::string& absolute,
+                        std::string* error) {
     namespace fs = std::filesystem;
     if (root.empty() || path.empty() || path.find_first_of("\r\n:\0", 0, 4) != std::string::npos)
         return fail(error, "Invalid project or mesh path");
@@ -32,7 +37,8 @@ bool resolvePath(const std::string& root, const std::string& path, std::string& 
         if (key.empty() || *key.begin() == ".." || !fs::is_regular_file(file)) return fail(error, "Mesh outside project");
         auto ext = file.extension().u8string();
         for (char& c : ext) if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
-        if (ext != ".glb") return fail(error, "Expected a GLB file");
+        if (std::find(extensions.begin(), extensions.end(), ext) == extensions.end())
+            return fail(error, "Unexpected asset file extension");
         absolute = file.u8string();
         id = key.generic_u8string();
         return true;
@@ -41,9 +47,18 @@ bool resolvePath(const std::string& root, const std::string& path, std::string& 
     }
 }
 
+bool resolvePath(const std::string& root, const std::string& path, std::string& id, std::string& absolute,
+                 std::string* error) {
+    return resolveProjectPath(root, path, {".glb", meshAssetExtension()}, id, absolute, error);
+}
+
 std::shared_ptr<const MeshAsset> load(const std::string& path, std::string* error) {
     MeshAsset input;
-    if (!readStaticGlb(path, &input, error)) return {};
+    std::string ext = std::filesystem::u8path(path).extension().u8string();
+    for (char& c : ext) if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
+    const bool loaded = ext == meshAssetExtension() ? loadStaticMeshAsset(path, &input, error)
+                                                    : readStaticGlb(path, &input, error);
+    if (!loaded) return {};
     auto asset = makeMeshAsset(std::move(input), error);
     if (asset) {
         const auto& topology = asset->topology;
@@ -149,7 +164,83 @@ bool World::reloadMeshAsset(const std::string& relative_path, std::string* error
     for (const auto& actor : actors_) if (actor) {
         for (const auto& ptr : actor->components()) {
             auto* item = dynamic_cast<StaticMeshComponent*>(ptr.get());
-            if (item && item->meshAssetId() == id) item->setMeshResource(resource, id);
+            if (item && dynamic_cast<SkeletalMeshComponent*>(item) == nullptr && item->meshAssetId() == id)
+                item->setMeshResource(resource, id);
+        }
+    }
+    return true;
+}
+
+bool World::setSkeletalMeshAsset(SkeletalMeshComponent& component, const std::string& relative_path,
+                                 std::string* error) {
+    std::string id, path;
+    if (error) error->clear();
+    if (!detail_mesh_asset::resolveProjectPath(asset_root, relative_path, {skeletalMeshAssetExtension()}, id, path,
+                                               error))
+        return false;
+    auto resource = skeletal_cache_[path].lock();
+    if (!resource) {
+        SkeletalMeshData data;
+        if (!loadSkeletalMeshAsset(path, &data, error)) return false;
+        resource = makeSkeletalMeshAsset(std::move(data), error);
+        if (!resource) return false;
+    }
+    skeletal_cache_[path] = resource;
+    component.setSkeletalResource(std::move(resource), id);
+    return true;
+}
+
+bool World::reloadSkeletalMeshAsset(const std::string& relative_path, std::string* error) {
+    std::string id, path;
+    if (!detail_mesh_asset::resolveProjectPath(asset_root, relative_path, {skeletalMeshAssetExtension()}, id, path,
+                                               error))
+        return false;
+    SkeletalMeshData data;
+    if (!loadSkeletalMeshAsset(path, &data, error)) return false;
+    auto resource = makeSkeletalMeshAsset(std::move(data), error);
+    if (!resource) return false;
+    skeletal_cache_[path] = resource;
+    for (const auto& actor : actors_) if (actor) {
+        for (const auto& ptr : actor->components()) {
+            auto* item = dynamic_cast<SkeletalMeshComponent*>(ptr.get());
+            if (item && item->meshAssetId() == id) item->setSkeletalResource(resource, id);
+        }
+    }
+    return true;
+}
+
+bool World::setAnimationAsset(SkeletalMeshComponent& component, const std::string& relative_path,
+                              std::string* error) {
+    std::string id, path;
+    if (error) error->clear();
+    if (!detail_mesh_asset::resolveProjectPath(asset_root, relative_path, {skeletalAnimationAssetExtension()}, id,
+                                               path, error))
+        return false;
+    auto resource = animation_cache_[path].lock();
+    if (!resource) {
+        SkeletalAnimationAsset data;
+        if (!loadSkeletalAnimationAsset(path, &data, error)) return false;
+        if (!makeSkeletalAnimationAsset(std::move(data), &resource, error)) return false;
+    }
+    animation_cache_[path] = resource;
+    component.setAnimationResource(std::move(resource), id);
+    return true;
+}
+
+bool World::reloadAnimationAsset(const std::string& relative_path, std::string* error) {
+    std::string id, path;
+    if (!detail_mesh_asset::resolveProjectPath(asset_root, relative_path, {skeletalAnimationAssetExtension()}, id,
+                                               path, error))
+        return false;
+    SkeletalAnimationAsset data;
+    if (!loadSkeletalAnimationAsset(path, &data, error)) return false;
+    std::shared_ptr<const SkeletalAnimationAsset> resource;
+    if (!makeSkeletalAnimationAsset(std::move(data), &resource, error)) return false;
+    animation_cache_[path] = resource;
+    for (const auto& actor : actors_) if (actor) {
+        for (const auto& ptr : actor->components()) {
+            auto* item = dynamic_cast<SkeletalMeshComponent*>(ptr.get());
+            if (item && item->animationAssetId() == id) item->setAnimationResource(resource, id);
         }
     }
     return true;

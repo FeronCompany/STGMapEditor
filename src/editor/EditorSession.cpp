@@ -4,6 +4,7 @@
 #include "editor/ProjectWorkflow.h"
 #include "editor/MaterialService.h"
 #include "editor/EditorPreferences.h"
+#include "editor/EditorStatus.h"
 #include "editor/EditorViewState.h"
 
 #include <algorithm>
@@ -14,11 +15,19 @@
 
 #include <memory>
 #include "diagnostics/Log.h"
+#include "audio/SoundSystem.h"
+#include "scene/ActorClasses.h"
+#include "scene/CameraComponent.h"
+#include "scene/SoundSourceComponent.h"
 #include "ui/Theme.h"
 #include "editor/ProjectModule.h"
 
 namespace cec {
 namespace editor {
+
+namespace detail_editor_session {
+constexpr int kVirtualKeyAlt = 0x12;
+}
 
 int EditorSession::nativeMoveActorSimple(core::ScriptCallContext& context) {
     return scriptMoveActorSimple(ctx_->document.world_, ctx_->document.axisMode(), context);
@@ -31,8 +40,34 @@ int EditorSession::nativeApplyImpulseWithDirection(core::ScriptCallContext& cont
     return scriptApplyImpulseWithDirection(ctx_->document.world_, ctx_->document.axisMode(), context);
 }
 
+int EditorSession::nativeSetMainViewportCamera(core::ScriptCallContext& context) {
+    int target = main_viewport_camera_actor_id_;
+    const int result = scriptSetMainViewportCamera(ctx_->document.world_, context, &target);
+    if (result != 0) return result;
+    main_viewport_camera_actor_id_ = target;
+    if (run_mode_ == RunMode::Test) {
+        if (target != 0) {
+            if (!test_camera_override_active_) {
+                test_camera_saved_ = ctx_->view.camera_;
+                test_camera_override_active_ = true;
+            }
+            syncTestViewCamera();
+        } else if (test_camera_override_active_) {
+            ctx_->view.camera_ = test_camera_saved_;
+            test_camera_override_active_ = false;
+        }
+    } else if (run_mode_ == RunMode::Play) {
+        syncPlayCameraFromWorld();
+    }
+    return 0;
+}
+
 int EditorSession::startPlaySession() {
     if (run_mode_ != RunMode::None) endRunSession();
+    player_controller_.reset();
+    main_viewport_camera_actor_id_ = 0;
+    test_camera_override_active_ = false;
+    play_mouse_captured_ = false;
     std::string title = tr(Str::AppTitle);
     if (!ctx_->document.project_.maps().empty()) {
         const int active = std::max(
@@ -49,6 +84,7 @@ int EditorSession::startPlaySession() {
     }
     // 主窗口负责等待垂直同步，预览不能再阻塞同一帧。
     play_window_.setVSync(false);
+    play_window_.activate();
     if (!ctx_->options.ui_gdi && play_window_.backbufferView() &&
         play_ui_renderer_.init(play_window_.d3dDevice(), play_window_.d3dContext())) {
         play_ui_.setGpuRenderer(&play_ui_renderer_);
@@ -61,8 +97,16 @@ int EditorSession::startPlaySession() {
     session_snapshot_ = ctx_->document.world_.saveSceneToString();
     run_mode_ = RunMode::Play;
     session_paused_ = false;
+    ctx_->status.setStatusTransient(pick("游玩中：按 Alt+X 退出", "Playing: press Alt+X to exit"), 5.0f);
     ctx_->document.world_.setPaused(false);
+    core::SoundSystem::instance().setAssetRoot(ctx_->document.world_.asset_root);
+    core::SoundSystem::instance().setEnabled(true);
+    syncPlayCameraFromWorld();
+    core::SoundSystem::instance().setListener(play_camera_.position(), play_camera_.right());
     startSessionMapScript();
+    syncPlayCameraFromWorld();
+    core::SoundSystem::instance().setListener(play_camera_.position(), play_camera_.right());
+    startAutoPlaySounds();
     return 0;
 }
 
@@ -72,8 +116,14 @@ int EditorSession::startTestSession() {
     session_snapshot_ = ctx_->document.world_.saveSceneToString();
     run_mode_ = RunMode::Test;
     session_paused_ = false;
+    main_viewport_camera_actor_id_ = 0;
+    test_camera_override_active_ = false;
     ctx_->document.world_.setPaused(false);
+    core::SoundSystem::instance().setAssetRoot(ctx_->document.world_.asset_root);
+    core::SoundSystem::instance().setEnabled(true);
+    core::SoundSystem::instance().setListener(ctx_->view.camera_.position(), ctx_->view.camera_.right());
     startSessionMapScript();
+    startAutoPlaySounds();
     return 0;
 }
 
@@ -102,13 +152,24 @@ void EditorSession::endRunSession() {
         LOG_FILE_ERROR("map script destroy failed: {}", session_script_.lastError());
     }
     if (previous_mode == RunMode::Play) {
+        if (play_mouse_captured_) {
+            play_window_.setMouseCaptured(false);
+            play_mouse_captured_ = false;
+        }
         play_ui_.setGpuRenderer(nullptr);
         play_window_.setUiOverlay(nullptr);
         play_ui_renderer_.shutdown();
         play_render_result_ = {};
         play_window_.destroy();
     }
+    player_controller_.reset();
+    if (previous_mode == RunMode::Test && test_camera_override_active_) {
+        ctx_->view.camera_ = test_camera_saved_;
+        test_camera_override_active_ = false;
+    }
+    main_viewport_camera_actor_id_ = 0;
     restoreSessionSnapshot();
+    core::SoundSystem::instance().setEnabled(false);
     ctx_->document.world_.setPaused(false);
     run_mode_ = RunMode::None;
     session_paused_ = false;
@@ -117,11 +178,11 @@ void EditorSession::endRunSession() {
     LOG_FILE_INFO("run session ended");
 }
 
-void EditorSession::updatePlayWindow() {
-    if (run_mode_ != RunMode::Play) return;
-    if (!play_window_.pump(&play_input_)) {
+bool EditorSession::updatePlayWindow() {
+    if (run_mode_ != RunMode::Play) return false;
+    if (!play_window_.pump(&play_input_, true)) {
         endRunSession();
-        return;
+        return false;
     }
     const int pw = std::max(1, play_window_.width());
     const int ph = std::max(1, play_window_.height());
@@ -132,6 +193,37 @@ void EditorSession::updatePlayWindow() {
         play_window_.setUiOverlay(nullptr);
         play_ui_renderer_.shutdown();
     }
+    const bool foreground = play_window_.isForeground();
+    if (foreground != play_mouse_captured_) {
+        play_window_.setMouseCaptured(foreground);
+        play_mouse_captured_ = foreground;
+        if (foreground) {
+            play_input_.mouse.delta_x = 0;
+            play_input_.mouse.delta_y = 0;
+        }
+    }
+    if (play_input_.key_pressed[0x1B] ||
+        ((play_input_.alt || play_input_.key_down[detail_editor_session::kVirtualKeyAlt]) &&
+         play_input_.key_pressed['X'])) {
+        endRunSession();
+        return false;
+    }
+    if (!session_paused_ && foreground) {
+        player_controller_.update(ctx_->document.world_, play_input_,
+                                  std::clamp(play_input_.delta_time, 0.0f, 0.1f),
+                                  ctx_->document.project_.playerBindings());
+    }
+    syncPlayCameraFromWorld();
+    if (play_mouse_captured_) {
+        play_window_.centerMouse();
+        play_input_.mouse.x = pw / 2;
+        play_input_.mouse.y = ph / 2;
+    }
+    return true;
+}
+
+void EditorSession::renderPlayWindow() {
+    if (run_mode_ != RunMode::Play) return;
     renderPlayScene();
     play_window_.present(play_render_result_.direct);
 }
@@ -193,6 +285,67 @@ void EditorSession::callSessionActorHook(const char* hook_name) {
             LOG_FILE_ERROR("script actor hook '{}' failed: {}", hook_name, interpreter.lastError());
         }
     }
+}
+
+void EditorSession::startAutoPlaySounds() {
+    core::SoundSystem& sound_system = core::SoundSystem::instance();
+    size_t started = 0;
+    for (const std::shared_ptr<core::Actor>& actor : ctx_->document.world_.actors()) {
+        if (!actor) continue;
+        for (const std::shared_ptr<core::Component>& component : actor->components()) {
+            const auto* sound = dynamic_cast<const core::SoundSourceComponent*>(component.get());
+            if (sound && sound->autoPlay() && sound_system.play(*sound, sound->loop())) ++started;
+        }
+    }
+    if (started > 0) LOG_FILE_INFO("auto-play sounds started: {}", started);
+}
+
+void EditorSession::syncPlayCameraFromWorld() {
+    const core::CameraComponent* chosen = nullptr;
+    const core::Actor* owner = nullptr;
+    if (main_viewport_camera_actor_id_ != 0) {
+        core::Actor* override_actor = ctx_->document.world_.findActor(main_viewport_camera_actor_id_);
+        const core::CameraComponent* override_camera =
+            override_actor ? override_actor->getComponent<core::CameraComponent>() : nullptr;
+        if (override_camera) {
+            chosen = override_camera;
+            owner = override_actor;
+        } else {
+            main_viewport_camera_actor_id_ = 0;
+        }
+    }
+    for (const std::shared_ptr<core::Actor>& actor : ctx_->document.world_.actors()) {
+        if (chosen) break;
+        if (!actor) continue;
+        const core::CameraComponent* camera = actor->getComponent<core::CameraComponent>();
+        if (!camera) continue;
+        if (dynamic_cast<const core::PlayerActor*>(actor.get())) {
+            chosen = camera;
+            owner = actor.get();
+            break;
+        }
+        if (!chosen) {
+            chosen = camera;
+            owner = actor.get();
+        }
+    }
+    if (chosen && owner) chosen->applyTo(play_camera_, *owner);
+}
+
+void EditorSession::syncTestViewCamera() {
+    if (run_mode_ != RunMode::Test || main_viewport_camera_actor_id_ == 0) return;
+    core::Actor* actor = ctx_->document.world_.findActor(main_viewport_camera_actor_id_);
+    const core::CameraComponent* camera =
+        actor ? actor->getComponent<core::CameraComponent>() : nullptr;
+    if (!camera) {
+        main_viewport_camera_actor_id_ = 0;
+        if (test_camera_override_active_) {
+            ctx_->view.camera_ = test_camera_saved_;
+            test_camera_override_active_ = false;
+        }
+        return;
+    }
+    camera->applyTo(ctx_->view.camera_, *actor);
 }
 
 void EditorSession::startSessionMapScript() {
@@ -270,6 +423,10 @@ void EditorSession::setupScriptBindings() {
                                                  [this](core::ScriptCallContext& context) -> int {
                                                      return nativeApplyImpulseWithDirection(context);
                                                  });
+    session_script_.interpreter().registerNative("setMainViewportCamera",
+                                                 [this](core::ScriptCallContext& context) -> int {
+                                                     return nativeSetMainViewportCamera(context);
+                                                 });
 }
 
 void EditorSession::renderPlayScene() {
@@ -294,20 +451,26 @@ void EditorSession::renderPlayScene() {
         if (play_render_result_.effective.aa != core::AntiAliasing::Off) play_frame_.applyAntiAlias();
         play_frame_.resolveToBgra(play_window_.surface(), pw, ph, 0, 0);
     }
-    if (play_ui_.usingGpu() || !screen_logs_.empty()) {
-        play_ui_.setStyle(&theme::palette());
-        play_ui_.beginFrame(play_window_.surface(), pw, ph, play_input_, play_window_.deviceContext());
-        int log_y = 12;
-        for (const ScreenLogEntry& entry : screen_logs_) {
-            const core::Rgba color = screenLogColor(entry.level);
-            const int text_w = play_ui_.textWidth(entry.text.c_str(), 14);
-            play_ui_.fill(12, log_y, text_w + 24, 26, theme::palette().canvas_badge_bg);
-            play_ui_.fill(12, log_y, 3, 26, color);
-            play_ui_.text(24, log_y + 4, entry.text.c_str(), color, 14);
-            log_y += 28;
-        }
-        play_ui_.endFrame();
+    play_ui_.setStyle(&theme::palette());
+    play_ui_.beginFrame(play_window_.surface(), pw, ph, play_input_, play_window_.deviceContext());
+    int log_y = 12;
+    for (const ScreenLogEntry& entry : screen_logs_) {
+        const core::Rgba color = screenLogColor(entry.level);
+        const int text_w = play_ui_.textWidth(entry.text.c_str(), 14);
+        play_ui_.fill(12, log_y, text_w + 24, 26, theme::palette().canvas_badge_bg);
+        play_ui_.fill(12, log_y, 3, 26, color);
+        play_ui_.text(24, log_y + 4, entry.text.c_str(), color, 14);
+        log_y += 28;
     }
+    const char* exit_hint = pick("Alt+X 退出游玩", "Alt+X: Exit Play");
+    const int hint_font = 12;
+    const int hint_w = play_ui_.textWidth(exit_hint, hint_font) + 20;
+    const int hint_h = 26;
+    const int hint_x = std::max(12, pw - hint_w - 12);
+    const int hint_y = 12;
+    play_ui_.fill(hint_x, hint_y, hint_w, hint_h, theme::palette().canvas_badge_bg);
+    play_ui_.text(hint_x + 10, hint_y + 4, exit_hint, theme::palette().text, hint_font);
+    play_ui_.endFrame();
 }
 }  // namespace editor
 }  // namespace cec

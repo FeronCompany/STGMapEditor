@@ -7,7 +7,9 @@
 #include "editor/SunSkyController.h"
 #include "editor/InteractionController.h"
 
+#include <algorithm>
 #include <utility>
+#include <vector>
 
 #include "diagnostics/Log.h"
 #include "workbench/ClassEditorWorkbench.h"
@@ -56,6 +58,85 @@ bool EditorHistory::setMeshAsset(core::StaticMeshComponent& mesh, const std::str
     if (mesh.meshAssetId() == relative_path) {
         if (!world.reloadMeshAsset(relative_path, error)) return false;
     } else if (!world.setMeshAsset(mesh, relative_path, error)) return false;
+    pushSnapshot(std::move(snapshot));
+    return true;
+}
+
+bool EditorHistory::setSkeletalMeshAsset(core::SkeletalMeshComponent& mesh, const std::string& relative_path,
+                                         std::string* error) {
+    WorldSnapshot snapshot = captureWorldSnapshot(Str::UndoClassComponentParam);
+    auto& world = ctx_->document.world_;
+    if (mesh.meshAssetId() == relative_path) {
+        if (!world.reloadSkeletalMeshAsset(relative_path, error)) return false;
+    } else if (!world.setSkeletalMeshAsset(mesh, relative_path, error)) {
+        return false;
+    }
+    pushSnapshot(std::move(snapshot));
+    return true;
+}
+
+bool EditorHistory::setAnimationAsset(core::SkeletalMeshComponent& mesh, const std::string& relative_path,
+                                      std::string* error) {
+    WorldSnapshot snapshot = captureWorldSnapshot(Str::UndoClassComponentParam);
+    auto& world = ctx_->document.world_;
+    if (mesh.animationAssetId() == relative_path) {
+        if (!world.reloadAnimationAsset(relative_path, error)) return false;
+    } else if (!world.setAnimationAsset(mesh, relative_path, error)) {
+        return false;
+    }
+    pushSnapshot(std::move(snapshot));
+    return true;
+}
+
+bool EditorHistory::assignSkeletalMeshAsset(core::Actor& actor, const std::string& relative_path,
+                                            std::string* error) {
+    WorldSnapshot snapshot = captureWorldSnapshot(Str::UndoClassComponentParam);
+    auto& world = ctx_->document.world_;
+    core::SkeletalMeshComponent* skeletal = actor.getComponent<core::SkeletalMeshComponent>();
+    if (skeletal) {
+        if (skeletal->meshAssetId() == relative_path) {
+            if (!world.reloadSkeletalMeshAsset(relative_path, error)) return false;
+        } else if (!world.setSkeletalMeshAsset(*skeletal, relative_path, error)) {
+            return false;
+        }
+        pushSnapshot(std::move(snapshot));
+        return true;
+    }
+    auto created = std::make_shared<core::SkeletalMeshComponent>();
+    if (!world.setSkeletalMeshAsset(*created, relative_path, error)) return false;
+    core::Component* old_mesh = nullptr;
+    for (const std::shared_ptr<core::Component>& component : actor.components()) {
+        auto* static_mesh = component ? dynamic_cast<core::StaticMeshComponent*>(component.get()) : nullptr;
+        if (static_mesh) {
+            old_mesh = static_mesh;
+            break;
+        }
+    }
+    if (old_mesh) {
+        created->setName(old_mesh->name());
+        created->setLocalOffset(old_mesh->localOffset());
+        created->setLocalRotation(old_mesh->localRotation());
+        created->setLocalScale(old_mesh->localScale());
+        core::StaticMeshComponent* old_static = static_cast<core::StaticMeshComponent*>(
+            dynamic_cast<core::StaticMeshComponent*>(old_mesh));
+        if (old_static) {
+            created->surface = old_static->surface;
+            const int slots = std::min(created->materialSlotCount(), old_static->materialSlotCount());
+            for (int i = 0; i < slots; ++i) {
+                core::MaterialSlot* target = created->materialSlot(i);
+                const core::MaterialSlot* source = old_static->materialSlot(i);
+                if (target && source) *target = *source;
+            }
+        }
+        core::Component* parent = old_mesh->parent();
+        actor.addComponent(created);
+        if (parent) actor.attachComponent(created.get(), parent, false);
+        const std::vector<core::Component*> children = old_mesh->children();
+        for (core::Component* child : children) actor.attachComponent(child, created.get(), false);
+        actor.removeComponent(old_mesh);
+    } else {
+        actor.addComponent(created);
+    }
     pushSnapshot(std::move(snapshot));
     return true;
 }

@@ -39,5 +39,28 @@ private:
     std::vector<std::pair<std::string, KeyChord>> entries_;
 };
 
+// 玩家操作动作；绑定数据由项目保存，编辑器与运行时共用。
+enum class PlayerAction { Forward = 0, Backward, Left, Right, Sprint, Count };
+
+CEC_CORE_API const char* playerActionId(PlayerAction action);
+CEC_CORE_API bool playerActionFromId(const std::string& id, PlayerAction* out);
+
+// 项目级玩家键位绑定：每个动作一个按键组合，支持按住判断与修饰键作为主键。
+class CEC_CORE_API PlayerKeyBindings {
+public:
+    PlayerKeyBindings();
+
+    void resetDefaults();
+    const KeyChord& get(PlayerAction action) const;
+    void set(PlayerAction action, const KeyChord& chord);
+    // 动作绑定键当前是否按住（含修饰键匹配；Shift/Ctrl/Alt 可作为动作主键）。
+    bool held(PlayerAction action, const InputState& input) const;
+    // 动作绑定键本帧是否刚按下。
+    bool pressed(PlayerAction action, const InputState& input) const;
+
+private:
+    ShortcutMap map_;
+};
+
 }  // namespace core
 }  // namespace cec

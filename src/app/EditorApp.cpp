@@ -12,6 +12,8 @@
 #include "editor/InteractionController.h"
 #include "editor/MaterialService.h"
 #include "editor/TextureService.h"
+#include "editor/MeshService.h"
+#include "editor/AudioService.h"
 #include "editor/PlacementController.h"
 #include "editor/ProjectWorkflow.h"
 #include "editor/ScenePicker.h"
@@ -44,6 +46,7 @@
 #include "panels/CanvasOverlayPanel.h"
 #include "panels/CreateClassPanel.h"
 #include "panels/DialogPanels.h"
+#include "panels/AudioPlayerPanel.h"
 #include "panels/LeftDockPanel.h"
 #include "panels/ObjectSectionPanel.h"
 #include "panels/ParamPanel.h"
@@ -58,6 +61,7 @@
 #include "workbench/ClassEditorWorkbench.h"
 #include "workbench/MainWorkbench.h"
 #include "workbench/MaterialEditorWorkbench.h"
+#include "audio/SoundSystem.h"
 
 #ifndef STG_VERSION
 #define STG_VERSION "0.1.0"
@@ -85,6 +89,8 @@ EditorApp::EditorApp()
       project_workflow_(std::make_unique<ProjectWorkflow>()),
       materials_(std::make_unique<MaterialService>()),
       textures_(std::make_unique<TextureService>()),
+      meshes_(std::make_unique<MeshService>()),
+      audios_(std::make_unique<AudioService>()),
       history_(std::make_unique<EditorHistory>()),
       preferences_(std::make_unique<EditorPreferences>()),
       status_(std::make_unique<EditorStatus>()),
@@ -108,13 +114,16 @@ EditorApp::~EditorApp() = default;
 void EditorApp::bindServices() {
     context_ = std::make_unique<EditorContext>(
         options_, ui_, input_, window_, frame_, rasterizer_, layout_, stats_, *document_, *project_workflow_, *materials_,
-        *textures_, *history_, *preferences_, *status_, *selection_, *tool_, *placement_, *view_, *sun_sky_, *interaction_,
+        *textures_, *meshes_, *audios_, *history_, *preferences_, *status_, *selection_, *tool_, *placement_, *view_,
+        *sun_sky_, *interaction_,
         *dock_, *session_, *picker_, *gizmo_, *overlay_, *diagnostics_, *workbench_host_, *workbench_host_,
         *dialog_router_);
     document_->bindContext(*context_);
     project_workflow_->bindContext(*context_);
     materials_->bindContext(*context_);
     textures_->bindContext(*context_);
+    meshes_->bindContext(*context_);
+    audios_->bindContext(*context_);
     history_->bindContext(*context_);
     preferences_->bindContext(*context_);
     sun_sky_->bindContext(*context_);
@@ -430,12 +439,14 @@ void EditorApp::initToolAndDockState() {
     {
         const core::ProjectViewState& view_state = document_->project_.viewState();
         view_->show_regions_ = view_state.show_regions;
-        view_->show_contours_ = view_state.show_contours;
         view_->show_light_gizmos_ = view_state.show_light_gizmos;
-        view_->show_colliders_ = view_state.show_colliders;
-        view_->show_object_outlines_ = view_state.show_object_outlines;
     }
     if (interactive_mode_ && loaded.loaded) {
+        view_->show_colliders_ = loaded.viewport_show_colliders;
+        view_->show_object_outlines_ = loaded.viewport_show_object_outlines;
+        view_->show_contours_ = loaded.viewport_show_map_grid;
+        view_->show_audio_ranges_ = loaded.viewport_show_audio_ranges;
+        view_->show_camera_angle_guides_ = loaded.viewport_show_camera_angle_guides;
         tool_->object_category_ = static_cast<ObjectCategory>(std::clamp(loaded.object_category, 0, 2));
         dock_->dock_open_[static_cast<int>(ToolMode::Terrain)] = loaded.dock_terrain;
         dock_->dock_open_[static_cast<int>(ToolMode::Region)] = loaded.dock_region;
@@ -573,7 +584,8 @@ void EditorApp::throttleToFrameLimit() {
 
 bool EditorApp::stepFrame(bool screenshot_mode, bool bench_mode) {
     frame_start_ = std::chrono::steady_clock::now();
-    if (!window_.pump(&input_)) return false;
+    const bool play_active_before = session_ && session_->run_mode_ == RunMode::Play;
+    if (!window_.pump(&input_, play_active_before)) return false;
     core::Timer::instance().pump();
     if (ui_.usingGpu() && !window_.backbufferView()) {
         ui_.setGpuRenderer(nullptr);
@@ -582,11 +594,14 @@ bool EditorApp::stepFrame(bool screenshot_mode, bool bench_mode) {
     }
     const float frame_dt = core::clampf(input_.delta_time, 0.0f, 0.1f);
     updateWorldAndSession(frame_dt);
+    // 游玩窗体已经独立渲染；主编辑器此时暂停重复渲染，避免与游玩窗口抢占帧时间。
+    if (session_ && session_->run_mode_ == RunMode::Play && !screenshot_mode && !bench_mode) return true;
     updateWindowState();
     layoutViewportFrame();
     const bool first_frame = frames_drawn_ == 0;
     auto t_stage = std::chrono::steady_clock::now();
     handleInput();
+    if (session_ && session_->run_mode_ == RunMode::Test) session_->syncTestViewCamera();
     updateCursor();
     renderActiveViewport();
     const bool rendered_direct = workbench_host_->activeWorkbench() == WorkbenchKind::Main && view_->render_result_.direct;
@@ -611,9 +626,16 @@ bool EditorApp::stepFrame(bool screenshot_mode, bool bench_mode) {
 }
 
 void EditorApp::updateWorldAndSession(float frame_dt) {
-    if (session_->run_mode_ != RunMode::None) document_->world_.update(frame_dt);
+    if (session_->run_mode_ == RunMode::Play) {
+        if (!session_->updatePlayWindow()) return;
+        core::SoundSystem::instance().setListener(session_->play_camera_.position(), session_->play_camera_.right());
+        document_->world_.update(frame_dt);
+    } else if (session_->run_mode_ == RunMode::Test) {
+        core::SoundSystem::instance().setListener(view_->camera_.position(), view_->camera_.right());
+        document_->world_.update(frame_dt);
+    }
     if (document_->world_.probes.baking) document_->world_.probes.advance(document_->world_, 2);
-    if (session_->run_mode_ == RunMode::Play) session_->updatePlayWindow();
+    if (session_->run_mode_ == RunMode::Play) session_->renderPlayWindow();
 }
 
 void EditorApp::updateWindowState() {
@@ -805,7 +827,12 @@ void EditorApp::buildUiTree() {
         static_cast<CreateClassDialogPanel*>(ui_modal_->addChild(std::make_unique<CreateClassDialogPanel>(*context_)));
     TextureImportDialogPanel* texture_import =
         static_cast<TextureImportDialogPanel*>(ui_modal_->addChild(std::make_unique<TextureImportDialogPanel>(*context_)));
-    dialog_router_->registerDialogs(confirm, error, about, settings, project, create_class, texture_import);
+    AssetImportDialogPanel* asset_import =
+        static_cast<AssetImportDialogPanel*>(ui_modal_->addChild(std::make_unique<AssetImportDialogPanel>(*context_)));
+    AudioPlayerDialogPanel* audio_player =
+        static_cast<AudioPlayerDialogPanel*>(ui_modal_->addChild(std::make_unique<AudioPlayerDialogPanel>(*context_)));
+    dialog_router_->registerDialogs(confirm, error, about, settings, project, create_class, texture_import,
+                                    asset_import, audio_player);
 }
 
 void EditorApp::drawUi() {

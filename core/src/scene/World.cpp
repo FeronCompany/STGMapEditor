@@ -9,10 +9,13 @@
 #include <iomanip>
 #include <sstream>
 
+#include "audio/SoundSystem.h"
 #include "diagnostics/Log.h"
 #include "physics/ColliderShape.h"
 #include "render/Sun.h"
 #include "scene/ColliderComponent.h"
+#include "scene/SoundSourceComponent.h"
+#include "scene/CameraComponent.h"
 
 namespace cec {
 namespace core {
@@ -172,6 +175,7 @@ int World::init(int cells_x, int cells_z, float cell_size) {
 
 void World::setPaused(bool paused) {
     paused_ = paused;
+    SoundSystem::instance().setPaused(paused);
     for (const std::shared_ptr<Actor>& actor : actors_) {
         if (actor) actor->setPaused(paused);
     }
@@ -206,7 +210,9 @@ int World::applyImpulseToActor(int actor_id, const Vec3& impulse) {
 }
 
 void World::update(float dt) {
+    SoundSystem::instance().setAssetRoot(asset_root);
     if (paused_ || dt <= 0.0f) return;
+    SoundSystem::instance().update(dt);
     if (!movers_.empty()) {
         for (size_t i = 0; i < movers_.size();) {
             const ActorMoveState move = movers_[i];
@@ -254,6 +260,13 @@ void World::update(float dt) {
             ++i;
         }
     }
+    for (const std::shared_ptr<Actor>& actor : actors_) {
+        if (!actor) continue;
+        for (const std::shared_ptr<Component>& component : actor->components()) {
+            auto* skeletal = component ? dynamic_cast<SkeletalMeshComponent*>(component.get()) : nullptr;
+            if (skeletal) skeletal->advanceAnimation(dt);
+        }
+    }
     syncPhysicsFromScene();
     physics_.step(dt);
     writeBackPhysicsToActors();
@@ -275,6 +288,8 @@ int World::destroy() {
     paused_ = false;
     physics_.clear();
     physics_signature_.clear();
+    skeletal_cache_.clear();
+    animation_cache_.clear();
     for (auto& mesh : primitives_) mesh.clear();
     return 0;
 }
@@ -657,7 +672,7 @@ int World::saveScene(const std::string& path) const {
 int World::saveSceneText(const std::string& path, const std::string& text) {
     if (text.empty()) return -1;
     const auto file = std::filesystem::u8path(path);
-    if (text.compare(0, 12, "cec_scene 18") == 0) {
+    if (text.compare(0, 12, "cec_scene 18") == 0 || text.compare(0, 12, "cec_scene 19") == 0) {
         std::ifstream old(file, std::ios::binary);
         std::string tag;
         int version = 0;
@@ -685,10 +700,12 @@ int World::saveSceneText(const std::string& path, const std::string& text) {
 std::string World::saveSceneToString() const {
     std::ostringstream out;
     bool external = false;
+    bool skeletal = false;
     for (const auto& actor : actors_) if (actor) {
         for (const auto& c : actor->components()) {
             const auto* mesh = dynamic_cast<const StaticMeshComponent*>(c.get());
             if (!mesh) continue;
+            if (dynamic_cast<const SkeletalMeshComponent*>(mesh) != nullptr) skeletal = true;
             if (mesh->meshAsset() && mesh->meshAssetId().empty()) {
                 LOG_FILE_ERROR("Cannot serialize a transient mesh without an asset reference");
                 return {};
@@ -696,7 +713,7 @@ std::string World::saveSceneToString() const {
             if (!mesh->meshAssetId().empty()) external = true;
         }
     }
-    out << std::setprecision(9) << "cec_scene " << (external ? 18 : 17) << '\n';
+    out << std::setprecision(9) << "cec_scene " << (skeletal ? 19 : (external ? 18 : 17)) << '\n';
     out << "grid " << terrain_.cellsX() << ' ' << terrain_.cellsZ() << ' ' << terrain_.cellSize() << "\n";
 
     const std::vector<float>& heights = terrain_.heights();
@@ -756,8 +773,29 @@ std::string World::saveSceneToString() const {
                 }
             }
             const StaticMeshComponent* mesh_component = dynamic_cast<const StaticMeshComponent*>(component.get());
+            const SkeletalMeshComponent* skeletal_component =
+                dynamic_cast<const SkeletalMeshComponent*>(component.get());
             const ColliderComponent* collider = dynamic_cast<const ColliderComponent*>(component.get());
-            if (mesh_component) {
+            const SoundSourceComponent* sound_component = dynamic_cast<const SoundSourceComponent*>(component.get());
+            const CameraComponent* camera_component = dynamic_cast<const CameraComponent*>(component.get());
+            if (skeletal_component) {
+                out << skeletal_component->typeKey() << ' ' << parent_index << ' '
+                    << skeletal_component->localOffset().x << ' ' << skeletal_component->localOffset().y << ' '
+                    << skeletal_component->localOffset().z << ' ' << skeletal_component->localRotation().x << ' '
+                    << skeletal_component->localRotation().y << ' ' << skeletal_component->localRotation().z << ' '
+                    << skeletal_component->localScale().x << ' ' << skeletal_component->localScale().y << ' '
+                    << skeletal_component->localScale().z << ' ' << std::quoted(skeletal_component->meshAssetId()) << ' '
+                    << skeletal_component->materialSlotCount() << " slots";
+                for (int i = 0; i < skeletal_component->materialSlotCount(); ++i) {
+                    out << ' ' << std::quoted(i < static_cast<int>(skeletal_component->slot_ids_.size())
+                                                  ? skeletal_component->slot_ids_[static_cast<size_t>(i)]
+                                                  : std::string());
+                }
+                out << ' ' << std::quoted(skeletal_component->animationAssetId()) << ' '
+                    << skeletal_component->animationClipIndex() << ' ' << skeletal_component->animationTime() << ' '
+                    << skeletal_component->animationSpeed() << ' ' << (skeletal_component->animationLoop() ? 1 : 0)
+                    << ' ' << (skeletal_component->animationPlaying() ? 1 : 0) << '\n';
+            } else if (mesh_component) {
                 out << mesh_component->typeKey() << ' ' << parent_index << ' '
                     << primitiveKindKey(mesh_component->mesh());
                 // v16：网格体组件的局部变换（偏移 / 旋转 / 缩放）一并序列化。
@@ -793,6 +831,26 @@ std::string World::saveSceneToString() const {
                     out << ' ' << v.x << ' ' << v.y << ' ' << v.z;
                 }
                 out << "\n";
+            } else if (sound_component) {
+                out << sound_component->typeKey() << ' ' << parent_index << ' '
+                    << sound_component->localOffset().x << ' ' << sound_component->localOffset().y << ' '
+                    << sound_component->localOffset().z << ' ' << sound_component->localRotation().x << ' '
+                    << sound_component->localRotation().y << ' ' << sound_component->localRotation().z << ' '
+                    << sound_component->localScale().x << ' ' << sound_component->localScale().y << ' '
+                    << sound_component->localScale().z << ' ' << std::quoted(sound_component->audioAsset()) << ' '
+                    << soundPlaybackModeKey(sound_component->playbackMode()) << ' ' << sound_component->volume() << ' '
+                    << sound_component->startOffset() << ' ' << sound_component->startDelay() << ' '
+                    << sound_component->pitch() << ' ' << sound_component->minDistance() << ' '
+                    << sound_component->maxDistance() << ' ' << sound_component->attenuationExponent() << ' '
+                    << (sound_component->autoPlay() ? 1 : 0) << ' ' << (sound_component->loop() ? 1 : 0) << "\n";
+            } else if (camera_component) {
+                out << camera_component->typeKey() << ' ' << parent_index << ' '
+                    << camera_component->localOffset().x << ' ' << camera_component->localOffset().y << ' '
+                    << camera_component->localOffset().z << ' ' << camera_component->localRotation().x << ' '
+                    << camera_component->localRotation().y << ' ' << camera_component->localRotation().z << ' '
+                    << camera_component->localScale().x << ' ' << camera_component->localScale().y << ' '
+                    << camera_component->localScale().z << ' ' << camera_component->fovDegrees() << ' '
+                    << camera_component->nearPlane() << ' ' << camera_component->farPlane() << "\n";
             } else {
                 out << component->typeKey() << ' ' << parent_index << "\n";
             }
@@ -839,7 +897,7 @@ int World::loadSceneFromString(const std::string& text) {
     std::string token;
     int version = 0;
     in >> token >> version;
-    if (!in || token != "cec_scene" || version > 18) {
+    if (!in || token != "cec_scene" || version > 19) {
         LOG_FILE_ERROR("not a scene data");
         return -1;
     }
@@ -856,6 +914,8 @@ int World::loadSceneFromString(const std::string& text) {
         if (terrain_.init(cells_x, cells_z, cell_size) != 0 || region_map_.init(cells_x, cells_z) != 0) return -1;
     }
     mesh_cache_.clear();
+    skeletal_cache_.clear();
+    animation_cache_.clear();
 
     size_t count = 0;
     in >> token >> count;
@@ -958,7 +1018,51 @@ int World::loadSceneFromString(const std::string& text) {
                 crow >> component_key >> parent_index;
                 if (!crow) return -1;
                 std::shared_ptr<Component> component;
-                if (component_key == "static_mesh") {
+                if (component_key == "skeletal_mesh") {
+                    Vec3 offset(0.0f);
+                    Vec3 local_rotation(0.0f);
+                    Vec3 local_scale(1.0f);
+                    std::string id;
+                    unsigned slots = 0;
+                    crow >> offset.x >> offset.y >> offset.z >> local_rotation.x >> local_rotation.y >>
+                        local_rotation.z >> local_scale.x >> local_scale.y >> local_scale.z >> std::quoted(id) >>
+                        slots;
+                    if (!crow || slots == 0 || slots > 4096) return -1;
+                    auto mesh = std::make_shared<SkeletalMeshComponent>();
+                    mesh->setLocalOffset(offset);
+                    mesh->setLocalRotation(local_rotation);
+                    mesh->setLocalScale(local_scale);
+                    std::string error;
+                    if (id.empty()) {
+                        mesh->setSkeletalResource(nullptr, id);
+                    } else if (!setSkeletalMeshAsset(*mesh, id, &error)) {
+                        mesh->setSkeletalResource(nullptr, id);
+                        LOG_FILE_WARN("Missing skeletal mesh {}: {}", id, error);
+                    }
+                    mesh->extra_slots_.resize(slots - 1);
+                    std::string marker;
+                    if (!(crow >> marker) || marker != "slots") return -1;
+                    mesh->slot_ids_.resize(slots);
+                    for (auto& key : mesh->slot_ids_)
+                        if (!(crow >> std::quoted(key)) || key.size() > 4096) return -1;
+                    std::string animation_id;
+                    int clip = 0;
+                    float time = 0.0f;
+                    float speed = 1.0f;
+                    int loop = 1;
+                    int playing = 1;
+                    if (!(crow >> std::quoted(animation_id) >> clip >> time >> speed >> loop >> playing)) return -1;
+                    if (!animation_id.empty() && !setAnimationAsset(*mesh, animation_id, &error)) {
+                        mesh->setAnimationResource(nullptr, animation_id);
+                        LOG_FILE_WARN("Missing animation {}: {}", animation_id, error);
+                    }
+                    mesh->setAnimationClip(clip);
+                    mesh->setAnimationTime(time);
+                    mesh->setAnimationSpeed(speed);
+                    mesh->setAnimationLoop(loop != 0);
+                    mesh->setAnimationPlaying(playing != 0);
+                    component = mesh;
+                } else if (component_key == "static_mesh") {
                     std::string mesh_key;
                     crow >> mesh_key;
                     if (!crow) return -1;
@@ -1044,6 +1148,66 @@ int World::loadSceneFromString(const std::string& text) {
                         collider->setOverrideVertices(override_verts);
                     }
                     component = collider;
+                } else if (component_key == "sound_source") {
+                    Vec3 offset(0.0f);
+                    Vec3 local_rotation(0.0f);
+                    Vec3 local_scale(1.0f);
+                    std::string audio_asset;
+                    std::string mode_key;
+                    float volume = 0.8f;
+                    float start_offset = 0.0f;
+                    float start_delay = 0.0f;
+                    float pitch = 1.0f;
+                    float min_distance = 2.0f;
+                    float max_distance = 30.0f;
+                    float attenuation = 2.0f;
+                    crow >> offset.x >> offset.y >> offset.z >> local_rotation.x >> local_rotation.y >>
+                        local_rotation.z >> local_scale.x >> local_scale.y >> local_scale.z >>
+                        std::quoted(audio_asset) >> mode_key >> volume >> start_offset >> start_delay >> pitch >>
+                        min_distance >> max_distance >> attenuation;
+                    if (!crow) return -1;
+                    auto sound = std::make_shared<SoundSourceComponent>();
+                    sound->setLocalOffset(offset);
+                    sound->setLocalRotation(local_rotation);
+                    sound->setLocalScale(local_scale);
+                    sound->setAudioAsset(audio_asset);
+                    sound->setPlaybackMode(soundPlaybackModeFromKey(mode_key));
+                    sound->setVolume(volume);
+                    sound->setStartOffset(start_offset);
+                    sound->setStartDelay(start_delay);
+                    sound->setPitch(pitch);
+                    sound->setMinDistance(min_distance);
+                    sound->setMaxDistance(max_distance);
+                    sound->setAttenuationExponent(attenuation);
+                    int auto_play = 0;
+                    int loop = 1;
+                    if (crow >> auto_play >> loop) {
+                        sound->setAutoPlay(auto_play != 0);
+                        sound->setLoop(loop != 0);
+                    } else {
+                        sound->setAutoPlay(false);
+                        sound->setLoop(true);
+                    }
+                    component = sound;
+                } else if (component_key == "camera") {
+                    Vec3 offset(0.0f);
+                    Vec3 local_rotation(0.0f);
+                    Vec3 local_scale(1.0f);
+                    float fov = 70.0f;
+                    float near_plane = 0.1f;
+                    float far_plane = 1000.0f;
+                    crow >> offset.x >> offset.y >> offset.z >> local_rotation.x >> local_rotation.y >>
+                        local_rotation.z >> local_scale.x >> local_scale.y >> local_scale.z >> fov >> near_plane >>
+                        far_plane;
+                    if (!crow) return -1;
+                    auto camera = std::make_shared<CameraComponent>();
+                    camera->setLocalOffset(offset);
+                    camera->setLocalRotation(local_rotation);
+                    camera->setLocalScale(local_scale);
+                    camera->setNearPlane(near_plane);
+                    camera->setFarPlane(far_plane);
+                    camera->setFovDegrees(fov);
+                    component = camera;
                 } else {
                     LOG_FILE_WARN("unknown component key in scene, skipped: {}", component_key);
                     continue;

@@ -5,9 +5,24 @@
 #include "render/Rasterizer.h"
 
 namespace cec {
+namespace core {
+class Actor;
+class CameraComponent;
+}
 namespace editor {
 
 struct EditorContext;
+
+constexpr int kCameraAimHandleBase = 100;
+
+struct CameraFovHandleScreen {
+    float center_x = 0.0f;
+    float center_y = 0.0f;
+    float unit_x = 0.0f;
+    float unit_y = 0.0f;
+    float handle_x = 0.0f;
+    float handle_y = 0.0f;
+};
 
 // 视口 gizmo/太阳手柄几何与拖动计算（绘制与命中判定）。
 class ViewportGizmoOverlay {
@@ -16,6 +31,12 @@ public:
     bool lightRangeHandleScreen(float* out_cx, float* out_cy, float* out_hx, float* out_hy, float* out_ppm) const;
     float lightDirectionHandleLength(const core::Vec3& position) const;
     bool lightDirectionHandleScreen(float* out_hx, float* out_hy) const;
+    core::Actor* selectedRootCameraActor() const;
+    core::CameraComponent* selectedRootCamera() const;
+    float cameraGizmoDepth(const core::Vec3& origin) const;
+    float cameraDirectionHandleLength(const core::Vec3& origin) const;
+    bool cameraAimGizmoFrame(TransformGizmoFrame* out) const;
+    bool cameraFovHandleScreen(CameraFovHandleScreen* out) const;
     float gizmoLength(const core::Vec3& center) const;
     core::Vec3 sunOrbitCenter() const;
     core::Vec3 sunToSunDir() const;

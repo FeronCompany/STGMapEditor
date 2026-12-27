@@ -19,7 +19,10 @@ public:
     core::Vec3 lightPlacementPosition() const;
     void drawPlacementGhost();
     void drawSelectionGizmo();
+    void drawCameraGizmos();
     void drawLightGizmos();
+    // 范围音源的编辑器音频范围标识：按最大可听距离绘制球面线框。
+    void drawAudioRangeGizmos();
     void drawSkyIcon();
     void drawAxisIndicator();
 

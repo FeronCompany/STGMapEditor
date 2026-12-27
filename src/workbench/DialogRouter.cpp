@@ -14,6 +14,7 @@
 #include "i18n/I18n.h"
 #include "panels/CreateClassPanel.h"
 #include "panels/DialogPanels.h"
+#include "panels/AudioPlayerPanel.h"
 #include "scene/ActorClasses.h"
 
 namespace cec {
@@ -21,7 +22,8 @@ namespace editor {
 
 void DialogRouter::registerDialogs(ConfirmDialogPanel* confirm, ErrorDialogPanel* error, AboutDialogPanel* about,
                                    SettingsDialogPanel* settings, ProjectDialogPanel* project,
-                                   CreateClassDialogPanel* create_class, TextureImportDialogPanel* texture_import) {
+                                   CreateClassDialogPanel* create_class, TextureImportDialogPanel* texture_import,
+                                   AssetImportDialogPanel* asset_import, AudioPlayerDialogPanel* audio_player) {
     confirm_panel_ = confirm;
     error_panel_ = error;
     about_panel_ = about;
@@ -29,6 +31,8 @@ void DialogRouter::registerDialogs(ConfirmDialogPanel* confirm, ErrorDialogPanel
     project_panel_ = project;
     create_class_panel_ = create_class;
     texture_import_panel_ = texture_import;
+    asset_import_panel_ = asset_import;
+    audio_player_panel_ = audio_player;
     if (confirm_panel_) confirm_panel_->visible = false;
     if (error_panel_) error_panel_->visible = false;
     if (about_panel_) about_panel_->visible = false;
@@ -36,6 +40,8 @@ void DialogRouter::registerDialogs(ConfirmDialogPanel* confirm, ErrorDialogPanel
     if (project_panel_) project_panel_->visible = false;
     if (create_class_panel_) create_class_panel_->visible = false;
     if (texture_import_panel_) texture_import_panel_->visible = false;
+    if (asset_import_panel_) asset_import_panel_->visible = false;
+    if (audio_player_panel_) audio_player_panel_->visible = false;
 }
 
 void DialogRouter::setActive(ModalKind kind) {
@@ -47,6 +53,8 @@ void DialogRouter::setActive(ModalKind kind) {
     if (project_panel_) project_panel_->visible = (kind == ModalKind::Project);
     if (create_class_panel_) create_class_panel_->visible = (kind == ModalKind::CreateClass);
     if (texture_import_panel_) texture_import_panel_->visible = (kind == ModalKind::TextureImport);
+    if (asset_import_panel_) asset_import_panel_->visible = (kind == ModalKind::AssetImport);
+    if (audio_player_panel_) audio_player_panel_->visible = (kind == ModalKind::AudioPlayer);
 }
 
 void DialogRouter::openSettings() {
@@ -130,9 +138,69 @@ void DialogRouter::openTextureReimport(const std::string& relative_path) {
     ctx_->ui.cancelEditing();
 }
 
+void DialogRouter::openMeshImport() {
+    if (!ctx_ || !asset_import_panel_) return;
+    if (active_modal_ == ModalKind::AssetImport) return;
+    std::error_code ec;
+    std::filesystem::path dir;
+    const std::string& last_dir = ctx_->preferences.settings_.last_import_dir;
+    if (!last_dir.empty()) {
+        const std::filesystem::path remembered = std::filesystem::u8path(last_dir);
+        if (std::filesystem::is_directory(remembered, ec)) dir = remembered;
+    }
+    if (dir.empty() && !ctx_->document.project_path_.empty()) {
+        dir = std::filesystem::u8path(ctx_->document.project_path_).parent_path();
+    }
+    if (dir.empty() || !std::filesystem::is_directory(dir, ec)) dir = std::filesystem::current_path(ec);
+    asset_import_panel_->open(AssetImportKind::StaticMesh, dir);
+    setActive(ModalKind::AssetImport);
+    ctx_->ui.closePopup();
+    ctx_->ui.cancelEditing();
+}
+
+void DialogRouter::openAudioImport() {
+    if (!ctx_ || !asset_import_panel_) return;
+    if (active_modal_ == ModalKind::AssetImport) return;
+    std::error_code ec;
+    std::filesystem::path dir;
+    const std::string& last_dir = ctx_->preferences.settings_.last_import_dir;
+    if (!last_dir.empty()) {
+        const std::filesystem::path remembered = std::filesystem::u8path(last_dir);
+        if (std::filesystem::is_directory(remembered, ec)) dir = remembered;
+    }
+    if (dir.empty() && !ctx_->document.project_path_.empty()) {
+        dir = std::filesystem::u8path(ctx_->document.project_path_).parent_path();
+    }
+    if (dir.empty() || !std::filesystem::is_directory(dir, ec)) dir = std::filesystem::current_path(ec);
+    asset_import_panel_->open(AssetImportKind::Audio, dir);
+    setActive(ModalKind::AssetImport);
+    ctx_->ui.closePopup();
+    ctx_->ui.cancelEditing();
+}
+
+void DialogRouter::openAudioPlayer(const std::string& relative_path) {
+    if (!ctx_ || !audio_player_panel_ || relative_path.empty()) return;
+    if (active_modal_ == ModalKind::AudioPlayer) {
+        audio_player_panel_->open(relative_path);
+        return;
+    }
+    audio_player_panel_->open(relative_path);
+    setActive(ModalKind::AudioPlayer);
+    ctx_->ui.closePopup();
+    ctx_->ui.cancelEditing();
+}
+
 void DialogRouter::showError(const std::string& path, const std::string& reason) {
     if (!ctx_ || !error_panel_) return;
     error_panel_->open(path, reason);
+    setActive(ModalKind::Error);
+    ctx_->ui.closePopup();
+    ctx_->ui.cancelEditing();
+}
+
+void DialogRouter::showModuleIncompatible(const std::string& project_path) {
+    if (!ctx_ || !error_panel_) return;
+    error_panel_->openModuleIncompatible(project_path);
     setActive(ModalKind::Error);
     ctx_->ui.closePopup();
     ctx_->ui.cancelEditing();
@@ -197,6 +265,7 @@ void DialogRouter::closeActive() {
     if (active_modal_ == ModalKind::CreateClass && create_class_panel_ && create_class_panel_->isBusy()) return;
     if (active_modal_ == ModalKind::Confirm && confirm_panel_) confirm_panel_->close();
     if (active_modal_ == ModalKind::Settings && settings_panel_) settings_panel_->close();
+    if (active_modal_ == ModalKind::AudioPlayer && audio_player_panel_) audio_player_panel_->close();
     setActive(ModalKind::None);
     if (ctx_) ctx_->ui.cancelEditing();
 }
@@ -223,6 +292,12 @@ void DialogRouter::handleModalInput() {
             break;
         case ModalKind::TextureImport:
             if (texture_import_panel_) texture_import_panel_->handleModalInput();
+            break;
+        case ModalKind::AssetImport:
+            if (asset_import_panel_) asset_import_panel_->handleModalInput();
+            break;
+        case ModalKind::AudioPlayer:
+            if (audio_player_panel_) audio_player_panel_->handleModalInput();
             break;
         default:
             break;

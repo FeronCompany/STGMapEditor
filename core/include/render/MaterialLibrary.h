@@ -31,6 +31,8 @@ public:
     // 纹理改名后批量替换材质/实例中的贴图引用（保留 #normal/#roughness 层后缀），写回变更材质并返回替换数量。
     int replaceTextureReferences(const std::string& old_path, const std::string& new_path,
                                  const std::string& resource_dir);
+    // 清除材质/实例中对指定纹理资产的贴图引用（节点贴图清空、实例贴图覆盖项移除），写回变更材质并返回清理数量。
+    int clearTextureReferences(const std::string& old_path, const std::string& resource_dir);
 
     const MaterialAsset* find(const std::string& id) const;
     const MaterialAsset* findBuiltin(const std::string& key) const;

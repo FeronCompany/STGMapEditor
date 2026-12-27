@@ -24,6 +24,8 @@ class EditorViewState;
 class InteractionController;
 class MaterialService;
 class TextureService;
+class MeshService;
+class AudioService;
 class PlacementController;
 class ProjectWorkflow;
 class ScenePicker;
@@ -88,6 +90,8 @@ private:
     std::unique_ptr<ProjectWorkflow> project_workflow_;
     std::unique_ptr<MaterialService> materials_;
     std::unique_ptr<TextureService> textures_;
+    std::unique_ptr<MeshService> meshes_;
+    std::unique_ptr<AudioService> audios_;
     std::unique_ptr<EditorHistory> history_;
     std::unique_ptr<EditorPreferences> preferences_;
     std::unique_ptr<EditorStatus> status_;

@@ -243,6 +243,64 @@ bool TextureService::saveAsset(const std::string& relative_path, const core::Tex
     return core::saveTextureAsset(absolutePath(relative_path).u8string(), data, error);
 }
 
+int TextureService::referenceCountInMaterials(const std::string& relative_path) const {
+    if (!ctx_ || relative_path.empty()) return 0;
+    auto materialUsesTexture = [&](const core::MaterialAsset* material) {
+        if (!material) return false;
+        for (const core::MaterialTextureInfo& info : core::enumerateMaterialTextures(*material)) {
+            std::string unused;
+            if (core::replaceTextureReference(info.path, relative_path, "", &unused)) return true;
+        }
+        for (const core::MaterialTextureOverride& item : material->instance_texture_overrides) {
+            std::string unused;
+            if (core::replaceTextureReference(item.path, relative_path, "", &unused)) return true;
+        }
+        return false;
+    };
+    int count = 0;
+    for (const core::MaterialAsset* material : ctx_->materials.materials_.projectMaterials()) {
+        if (materialUsesTexture(material)) ++count;
+    }
+    for (const core::MaterialAsset* material : ctx_->materials.materials_.instanceMaterials()) {
+        if (materialUsesTexture(material)) ++count;
+    }
+    return count;
+}
+
+bool TextureService::deleteAsset(const std::string& relative_path, std::string* error) {
+    auto fail = [&](const std::string& message) {
+        if (error) *error = message;
+        return false;
+    };
+    if (!ctx_ || projectRoot().empty()) {
+        return fail(pick("请先保存项目后再删除纹理", "Save the project before deleting textures"));
+    }
+    const std::filesystem::path relative = std::filesystem::u8path(relative_path).lexically_normal();
+    if (relative.empty() || relative.has_root_path() ||
+        lowerAscii(relative.extension().u8string()) != core::textureAssetExtension() ||
+        relative.parent_path() != std::filesystem::u8path(textureRelativeDir()).lexically_normal()) {
+        return fail(pick("纹理路径无效", "Invalid texture path"));
+    }
+    const std::filesystem::path absolute = absolutePath(relative.generic_u8string());
+    std::error_code ec;
+    if (!std::filesystem::is_regular_file(absolute, ec)) {
+        return fail(pick("纹理文件不存在", "Texture file not found"));
+    }
+    if (!std::filesystem::remove(absolute, ec) || ec) {
+        return fail(std::string(pick("删除纹理失败：", "Failed to delete texture: ")) +
+                    (ec ? ec.message() : std::string(pick("文件删除失败", "File removal failed"))));
+    }
+    const std::string relative_key = relative.generic_u8string();
+    const int cleared = ctx_->materials.materials_.clearTextureReferences(relative_key,
+                                                                           ctx_->materials.materialResourceDir());
+    ctx_->materials.materials_.touch();
+    ctx_->workbenches.resetTextureEditorForDeletedTexture(relative_key);
+    core::invalidateTextureAssets();
+    ++revision_;
+    LOG_FILE_INFO("texture deleted: {} ({} material references cleared)", relative_key, cleared);
+    return true;
+}
+
 bool TextureService::generateNormalMap(const std::string& relative_path, float strength, std::string* error) {
     core::TextureAssetData data;
     if (!loadAsset(relative_path, &data, error)) return false;

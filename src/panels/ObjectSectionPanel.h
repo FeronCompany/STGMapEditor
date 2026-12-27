@@ -58,6 +58,26 @@ private:
 
     core::UiCollapseHeader* cat_geometry_ = nullptr;
     core::UiCollapseHeader* cat_physics_ = nullptr;
+    core::UiCollapseHeader* cat_audio_ = nullptr;
+    core::UiCollapseHeader* cat_camera_ = nullptr;
+    bool camera_expanded_ = true;
+    core::UiListRow* camera_row_ = nullptr;
+    core::UiPaint* camera_icon_ = nullptr;
+    int camera_icon_x_ = 0;
+    int camera_icon_y_ = 0;
+    core::Rgba camera_icon_color_{};
+    core::UiCollapseHeader* cat_character_ = nullptr;
+    bool character_expanded_ = true;
+    core::UiListRow* player_row_ = nullptr;
+    core::UiPaint* player_icon_ = nullptr;
+    int player_icon_x_ = 0;
+    int player_icon_y_ = 0;
+    core::Rgba player_icon_color_{};
+    core::UiListRow* audio_source_row_ = nullptr;
+    core::UiPaint* audio_source_icon_ = nullptr;
+    int audio_icon_x_ = 0;
+    int audio_icon_y_ = 0;
+    core::Rgba audio_icon_color_{};
     core::UiListRow* primitive_rows_[7] = {};
     core::UiPaint* primitive_icons_[7] = {};
     core::UiListRow* collision_volume_row_ = nullptr;

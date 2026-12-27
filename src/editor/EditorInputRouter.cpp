@@ -86,7 +86,7 @@ bool EditorInputRouter::handleGlobalShortcuts() {
     if (ctx_->preferences.shortcuts_.pressed(ShortcutAction::Save, ctx_->input)) {
         const KeyChord save_chord = ctx_->preferences.shortcuts_.get(ShortcutAction::Save);
         if (save_chord.ctrl || save_chord.alt || save_chord.shift || !ctx_->ui.isEditingText()) {
-            ctx_->project_workflow.saveProject();
+            if (!ctx_->workbench_runtime.handleActiveWorkbenchSave()) ctx_->project_workflow.saveProject();
             return true;
         }
     }
@@ -102,7 +102,8 @@ bool EditorInputRouter::handleGlobalShortcuts() {
     }
     if (!ctx_->ui.isEditingText() &&
         ctx_->preferences.shortcuts_.pressed(ShortcutAction::Undo, ctx_->input)) {
-        if (ctx_->workbenches.activeWorkbench() == WorkbenchKind::TextureEditor) {
+        if (ctx_->workbenches.activeWorkbench() == WorkbenchKind::TextureEditor ||
+            ctx_->workbenches.activeWorkbench() == WorkbenchKind::AudioEditor) {
             ctx_->workbench_runtime.handleActiveWorkbenchUndo();
         } else {
             ctx_->history.undo();
@@ -260,7 +261,9 @@ void EditorInputRouter::handleToolShortcuts(bool typing) {
     if (pressed(ShortcutAction::ToolObject)) ctx_->dock.openDockPanel(ToolMode::Object);
     if (pressed(ShortcutAction::ToggleRegions)) ctx_->view.show_regions_ = !ctx_->view.show_regions_;
     if (pressed(ShortcutAction::ToggleLightGizmos)) ctx_->view.show_light_gizmos_ = !ctx_->view.show_light_gizmos_;
-    if (pressed(ShortcutAction::ToggleContours)) ctx_->view.show_contours_ = !ctx_->view.show_contours_;
+    if (pressed(ShortcutAction::ToggleContours)) {
+        ctx_->preferences.setViewportShowMapGrid(!ctx_->view.show_contours_);
+    }
     if (pressed(ShortcutAction::BrushShrink)) ctx_->tool.brush_radius_ = std::max(2.0f, ctx_->tool.brush_radius_ - 3.0f);
     if (pressed(ShortcutAction::BrushGrow)) ctx_->tool.brush_radius_ = std::min(120.0f, ctx_->tool.brush_radius_ + 3.0f);
     if (pressed(ShortcutAction::Focus) && ctx_->interaction.hover_valid_) {

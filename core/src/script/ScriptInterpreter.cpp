@@ -22,6 +22,7 @@
 #include "scene/Actor.h"
 #include "scene/ColliderComponent.h"
 #include "scene/Component.h"
+#include "scene/SoundSourceComponent.h"
 #include "scene/StaticMeshComponent.h"
 
 namespace cec {
@@ -288,6 +289,30 @@ struct ScriptInterpreter::Impl {
             Component* added = actor->addChildComponent(parent, child);
             if (!added) return context.fail("Actor.addChildComponent failed");
             context.result = ScriptValue::makeNative(added, context.arguments[1].nativeTypeName(), child);
+            return 0;
+        };
+        native_methods["SoundSourceComponent"]["playOnce"] = [](ScriptCallContext& context) -> int {
+            auto* sound = static_cast<SoundSourceComponent*>(context.self_native);
+            if (!sound) return context.fail("SoundSourceComponent.playOnce requires a bound component instance");
+            context.result = ScriptValue(sound->playOnce());
+            return 0;
+        };
+        native_methods["SoundSourceComponent"]["playLoop"] = [](ScriptCallContext& context) -> int {
+            auto* sound = static_cast<SoundSourceComponent*>(context.self_native);
+            if (!sound) return context.fail("SoundSourceComponent.playLoop requires a bound component instance");
+            context.result = ScriptValue(sound->playLoop());
+            return 0;
+        };
+        native_methods["SoundSourceComponent"]["stop"] = [](ScriptCallContext& context) -> int {
+            auto* sound = static_cast<SoundSourceComponent*>(context.self_native);
+            if (!sound) return context.fail("SoundSourceComponent.stop requires a bound component instance");
+            sound->stop();
+            return 0;
+        };
+        native_methods["SoundSourceComponent"]["isPlaying"] = [](ScriptCallContext& context) -> int {
+            auto* sound = static_cast<SoundSourceComponent*>(context.self_native);
+            if (!sound) return context.fail("SoundSourceComponent.isPlaying requires a bound component instance");
+            context.result = ScriptValue(sound->isPlaying());
             return 0;
         };
     }
@@ -1087,6 +1112,11 @@ struct ScriptInterpreter::Impl {
             component->setName(field_name);
             return ScriptValue::makeNative(component.get(), type_name, component);
         }
+        if (type_name == "SoundSourceComponent") {
+            auto component = std::make_shared<SoundSourceComponent>();
+            component->setName(field_name);
+            return ScriptValue::makeNative(component.get(), type_name, component);
+        }
         if (type_name == "int" || type_name == "long") return ScriptValue(static_cast<long long>(0));
         if (type_name == "float" || type_name == "double") return ScriptValue(0.0);
         if (type_name == "bool") return ScriptValue(false);
@@ -1130,6 +1160,26 @@ struct ScriptInterpreter::Impl {
             context.self_native = self->native_handle;
             context.self_native_type = self->native_type;
         }
+        const int result_code = function(context);
+        if (result_code != 0) {
+            const std::string message =
+                context.error.empty() ? ("native method '" + method_name + "' failed") : context.error;
+            throw ScriptError(call_loc, message);
+        }
+        return context.result;
+    }
+
+    ScriptValue callNativeValueMethod(const std::string& type_name, const std::string& method_name,
+                                      const ScriptNativeFunction& function, const ScriptValue& self,
+                                      std::vector<ScriptValue> args, const SourceLoc& call_loc) {
+        if (paused) return ScriptValue();
+        if (!function) throw ScriptError(call_loc, "native method '" + method_name + "' is not callable");
+        ScriptCallContext context;
+        context.interpreter = owner;
+        context.function_name = method_name;
+        context.arguments = std::move(args);
+        context.self_native = self.nativePointer();
+        context.self_native_type = self.nativeTypeName();
         const int result_code = function(context);
         if (result_code != 0) {
             const std::string message =
@@ -1235,6 +1285,16 @@ struct ScriptInterpreter::Impl {
                 return callScriptFunction(info, context.this_object, owner, args, expr.loc);
             }
             const ScriptValue target = evalExpr(*callee.left, context);
+            if (target.isNative()) {
+                const std::string native_type =
+                    target.nativeTypeName().empty() ? std::string("Actor") : target.nativeTypeName();
+                if (const ScriptNativeFunction* native_method = findNativeMethod(native_type, callee.name)) {
+                    std::vector<ScriptValue> args = evalArguments(expr.arguments, context);
+                    return callNativeValueMethod(native_type, callee.name, *native_method, target, std::move(args),
+                                                 expr.loc);
+                }
+                throw ScriptError(expr.loc, "native type '" + native_type + "' has no method '" + callee.name + "'");
+            }
             if (!target.isObject() || !target.asObject()) {
                 throw ScriptError(expr.loc, "cannot call method '" + callee.name + "' on a non-object value");
             }

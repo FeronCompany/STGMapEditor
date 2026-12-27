@@ -10,6 +10,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <string>
+#include <utility>
 
 namespace cec {
 namespace core {
@@ -64,10 +65,36 @@ Vec3 paletteCellColor(int col, int row) {
     return Vec3(t, t, t);
 }
 
+// 试听图标：无边框小扬声器与声波；试听进行中显示停止方块。
+void drawPreviewGlyph(Ui& ui, int cx, int cy, const Rgba& color, bool active) {
+    if (active) {
+        ui.fill(cx - 4, cy - 4, 8, 8, color);
+        return;
+    }
+    ui.fill(cx - 7, cy - 2, 4, 5, color);
+    for (int dx = 0; dx < 6; ++dx) {
+        const int half = 2 + dx / 2;
+        ui.fill(cx - 3 + dx, cy - half, 1, half * 2 + 1, color);
+    }
+    for (int radius : {4, 7}) {
+        for (int y = -radius; y <= radius; ++y) {
+            if (std::abs(y) > (radius * 6) / 10) continue;
+            const int x = static_cast<int>(std::lround(std::sqrt(static_cast<double>(radius * radius - y * y))));
+            ui.fill(cx + 2 + x, cy + y, 1, 1, color);
+        }
+    }
+}
+
 }  // namespace detail_ui
 using namespace detail_ui;
 
 void Ui::openPopup(int id, PopupKind kind, int x, int y, int w, int h) {
+    if (popup_kind_ == PopupKind::SearchList) {
+        stopSearchPreview();
+        search_preview_callback_ = nullptr;
+        search_display_items_.clear();
+        search_item_details_.clear();
+    }
     open_id_ = id;
     popup_kind_ = kind;
     popup_w_ = w;
@@ -119,8 +146,63 @@ void Ui::dropdown(int id, int x, int y, int w, int h, const char* const* items, 
     }
 }
 
+void Ui::searchableDropdown(int id, int x, int y, int w, int h, const char* label,
+                            const std::vector<std::string>& items, int* selected, std::string* search,
+                            const char* placeholder, const std::function<void(int)>& on_preview,
+                            const std::vector<std::string>& display_items,
+                            const std::vector<std::string>& item_details) {
+    const bool inside = mouse_.x >= x && mouse_.y >= y && mouse_.x < x + w && mouse_.y < y + h;
+    blockRect(x, y, w, h);
+    if (inside) {
+        over_ui_ = true;
+        setCursorHand(true);
+        if (press_) {
+            if (open_id_ == id) {
+                closePopup();
+            } else {
+                search_items_ = items;
+                search_display_items_ = display_items.size() == items.size() ? display_items : items;
+                search_item_details_ =
+                    item_details.size() == items.size() ? item_details : std::vector<std::string>();
+                popup_selected_ = selected;
+                if (search) search->clear();
+                search_text_ = search;
+                search_placeholder_ = placeholder ? placeholder : "";
+                search_scroll_ = 0;
+                search_field_id_ = id + 1000001;
+                search_focus_pending_ = true;
+                text_id_ = 0;
+                text_edit_len_ = 0;
+                text_edit_[0] = 0;
+                text_edit_cursor_ = 0;
+                text_edit_selection_anchor_ = 0;
+                text_dragging_ = false;
+                const int popup_w = std::max(w, 240);
+                openPopup(id, PopupKind::SearchList, x, y + h + 2, popup_w, 330);
+                search_preview_callback_ = on_preview;
+                search_preview_index_ = -1;
+                marquee_id_ = 0;
+                marquee_time_ = 0.0f;
+            }
+        }
+    }
+    const bool open = (open_id_ == id);
+    Rgba background = style().button;
+    if (open) background = style().button_active;
+    else if (inside) background = style().button_hover;
+    fill(x, y, w, h, background);
+    stroke(x, y, w, h, open ? style().button_active_border : style().button_border);
+    const char* text_value = label ? label : "";
+    const int label_w = textWidth(text_value, 12);
+    text(x + std::max(4, (w - label_w) / 2 - 6), y + (h - 17) / 2, text_value,
+         open ? style().text_on_active : style().text, 12, false, std::max(8, w - 24));
+    const int ax = x + w - 14;
+    const int ay = y + h / 2 - 2;
+    for (int i = 0; i < 4; ++i) fill(ax + i, ay + i, 7 - i * 2, 1, style().arrow);
+}
+
 int Ui::menu(int id, int x, int y, int w, int h, const char* label, const char* const* items, const bool* checked,
-             int count, const MenuSubmenu* submenus, int* out_sub_item) {
+             int count, const MenuSubmenu* submenus, int* out_sub_item, bool keep_open_on_select) {
     const bool inside = mouse_.x >= x && mouse_.y >= y && mouse_.x < x + w && mouse_.y < y + h;
     blockRect(x, y, w, h);
     if (inside) {
@@ -131,6 +213,7 @@ int Ui::menu(int id, int x, int y, int w, int h, const char* label, const char* 
                 open_id_ = 0;
                 popup_kind_ = PopupKind::None;
                 menu_submenus_ = nullptr;
+                menu_keep_open_ = false;
                 menu_sub_open_ = -1;
             } else if (items && count > 0) {
                 const int extra = (checked != nullptr) ? 40 : 24;
@@ -143,6 +226,7 @@ int Ui::menu(int id, int x, int y, int w, int h, const char* label, const char* 
                 popup_count_ = count;
                 menu_checked_ = checked;
                 menu_submenus_ = submenus;
+                menu_keep_open_ = keep_open_on_select;
                 menu_sub_open_ = -1;
                 menu_sub_pending_ = -1;
                 menu_sub_w_ = 0;
@@ -218,9 +302,17 @@ void Ui::drawPopups() {
             }
             palette_edit_channel_ = -1;
         }
+        stopSearchPreview();
+        search_preview_callback_ = nullptr;
+        if (popup_kind_ == PopupKind::SearchList && text_id_ == search_field_id_) text_id_ = 0;
+        search_text_ = nullptr;
+        search_display_items_.clear();
+        search_item_details_.clear();
+        search_focus_pending_ = false;
         open_id_ = 0;
         popup_kind_ = PopupKind::None;
         menu_submenus_ = nullptr;
+        menu_keep_open_ = false;
         menu_sub_open_ = -1;
         menu_sub_pending_ = -1;
         menu_sub_w_ = 0;
@@ -234,6 +326,10 @@ void Ui::drawPopups() {
     }
     if (popup_kind_ == PopupKind::Menu) {
         drawMenuPopup();
+        return;
+    }
+    if (popup_kind_ == PopupKind::SearchList) {
+        drawSearchablePopup();
         return;
     }
     if (!popup_items_ || !popup_selected_) return;
@@ -269,6 +365,183 @@ void Ui::drawPopups() {
         open_id_ = 0;
     }
     popup_just_opened_ = false;
+}
+
+void Ui::drawSearchablePopup() {
+    const int pad = 6;
+    const int search_h = 28;
+    const int row_h = 24;
+    const int max_rows = 10;
+    const int list_top = popup_y_ + pad + search_h + 6;
+    std::string empty;
+    std::string* search = search_text_ ? search_text_ : &empty;
+    std::string query = *search;
+    for (char& c : query) {
+        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+    }
+    std::vector<int> filtered;
+    filtered.reserve(search_items_.size());
+    for (int i = 0; i < static_cast<int>(search_items_.size()); ++i) {
+        std::string label = search_items_[static_cast<size_t>(i)];
+        for (char& c : label) {
+            if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+        }
+        if (query.empty() || label.find(query) != std::string::npos) filtered.push_back(i);
+    }
+    const int visible_rows = std::min(static_cast<int>(filtered.size()), max_rows);
+    popup_h_ = pad * 2 + search_h + 6 + std::max(1, visible_rows) * row_h;
+    const int list_x = popup_x_ + pad;
+    const int list_w = popup_w_ - pad * 2;
+    const bool previewable = static_cast<bool>(search_preview_callback_);
+    constexpr int preview_w = 24;
+    constexpr int name_text_max_w = 134;
+
+    fill(popup_x_ + 2, popup_y_ + 3, popup_w_, popup_h_, style().popup_shadow);
+    fill(popup_x_, popup_y_, popup_w_, popup_h_, style().panel_bg_soft);
+    stroke(popup_x_, popup_y_, popup_w_, popup_h_, style().panel_border);
+    blockRect(popup_x_, popup_y_, popup_w_, popup_h_);
+
+    const bool over_list = mouse_.x >= popup_x_ && mouse_.x < popup_x_ + popup_w_ &&
+                           mouse_.y >= list_top && mouse_.y < list_top + visible_rows * row_h;
+    if (over_list && mouse_.wheel != 0) {
+        search_scroll_ -= mouse_.wheel * row_h;
+    }
+    const int max_scroll = std::max(0, static_cast<int>(filtered.size()) - max_rows) * row_h;
+    search_scroll_ = std::clamp(search_scroll_, 0, max_scroll);
+
+    textField(search_field_id_, popup_x_ + pad, popup_y_ + pad, popup_w_ - pad * 2, search_h, search);
+    if (search_focus_pending_) {
+        search_focus_pending_ = false;
+        text_id_ = search_field_id_;
+        text_edit_len_ = 0;
+        text_edit_[0] = 0;
+        text_edit_cursor_ = 0;
+        text_edit_selection_anchor_ = 0;
+        text_dragging_ = false;
+    }
+    if (search->empty() && !search_placeholder_.empty() && text_id_ != search_field_id_) {
+        text(popup_x_ + pad + 8, popup_y_ + pad + 5, search_placeholder_.c_str(), style().text_faint, 12);
+    }
+
+    if (filtered.empty()) {
+        text(list_x + 6, list_top + 4, "", style().text_faint, 12);
+        if (key_escape_) {
+            if (text_id_ == search_field_id_) text_id_ = 0;
+            stopSearchPreview();
+            search_preview_callback_ = nullptr;
+            open_id_ = 0;
+            popup_kind_ = PopupKind::None;
+            search_text_ = nullptr;
+            search_display_items_.clear();
+            search_item_details_.clear();
+            search_focus_pending_ = false;
+        }
+        popup_just_opened_ = false;
+        return;
+    }
+
+    const int first = search_scroll_ / row_h;
+    int picked = -1;
+    for (int row = 0; row < visible_rows; ++row) {
+        const int list_index = first + row;
+        if (list_index >= static_cast<int>(filtered.size())) break;
+        const int original_index = filtered[static_cast<size_t>(list_index)];
+        const int iy = list_top + row * row_h;
+        const bool hot = mouse_.x >= list_x && mouse_.x < list_x + list_w && mouse_.y >= iy &&
+                         mouse_.y < iy + row_h;
+        const int preview_x = list_x + list_w - preview_w - 2;
+        const bool preview_hot = previewable && mouse_.x >= preview_x && mouse_.x < preview_x + preview_w &&
+                                 mouse_.y >= iy && mouse_.y < iy + row_h;
+        const std::string& display_text =
+            original_index < static_cast<int>(search_display_items_.size())
+                ? search_display_items_[static_cast<size_t>(original_index)]
+                : search_items_[static_cast<size_t>(original_index)];
+        const std::string* detail = original_index < static_cast<int>(search_item_details_.size())
+                                        ? &search_item_details_[static_cast<size_t>(original_index)]
+                                        : nullptr;
+        const int detail_font = 10;
+        const int detail_w = (detail && !detail->empty()) ? textWidth(detail->c_str(), detail_font) : 0;
+        int right_limit = list_x + list_w - 2;
+        if (previewable) right_limit -= preview_w;
+        int detail_x = 0;
+        if (detail_w > 0) {
+            detail_x = right_limit - detail_w;
+            right_limit = detail_x - 3;
+        }
+        const int name_x = list_x + 5;
+        const int name_max_w = std::max(24, std::min(name_text_max_w, right_limit - name_x));
+        if (hot) {
+            over_ui_ = true;
+            setCursorHand(true);
+            fill(list_x, iy, list_w, row_h, style().popup_hover);
+        }
+        if (popup_selected_ && original_index == *popup_selected_) {
+            fill(list_x + 1, iy + 2, 3, row_h - 4, style().accent);
+        }
+        marqueeText(0x40000000 | (original_index & 0xFFFF), name_x, iy + (row_h - 17) / 2,
+                    display_text.c_str(), style().text, 12, false, name_max_w, hot);
+        if (detail_w > 0) {
+            text(detail_x, iy + (row_h - 14) / 2, detail->c_str(), style().text_dim, detail_font, false,
+                 detail_w + 2);
+        }
+        bool preview_clicked = false;
+        if (preview_hot && mouse_pressed_ && !popup_just_opened_) {
+            preview_clicked = true;
+            if (search_preview_index_ == original_index) {
+                search_preview_index_ = -1;
+                if (search_preview_callback_) search_preview_callback_(-1);
+            } else {
+                search_preview_index_ = original_index;
+                if (search_preview_callback_) search_preview_callback_(original_index);
+            }
+            if (text_id_ == 0) text_id_ = search_field_id_;
+        }
+        if (previewable) {
+            const bool active = search_preview_index_ == original_index;
+            const Rgba color = active ? style().accent
+                                      : (preview_hot ? style().text_bright : style().text_dim);
+            drawPreviewGlyph(*this, preview_x + preview_w / 2 - 1, iy + row_h / 2, color, active);
+        }
+        if (hot && mouse_pressed_ && !popup_just_opened_ && !preview_clicked) picked = original_index;
+    }
+    if (search_scroll_ + max_rows * row_h < static_cast<int>(filtered.size()) * row_h) {
+        fill(popup_x_ + popup_w_ - 5, list_top, 3, visible_rows * row_h, style().track_bg);
+        const int total_h = static_cast<int>(filtered.size()) * row_h;
+        const int bar_h = std::max(16, visible_rows * row_h * visible_rows * row_h / std::max(1, total_h));
+        const int bar_y = list_top + search_scroll_ * std::max(1, visible_rows * row_h - bar_h) /
+                                       std::max(1, max_scroll);
+        fill(popup_x_ + popup_w_ - 5, bar_y, 3, bar_h, style().accent);
+    }
+
+    if (picked >= 0) {
+        if (popup_selected_) *popup_selected_ = picked;
+        if (text_id_ == search_field_id_) text_id_ = 0;
+        stopSearchPreview();
+        search_preview_callback_ = nullptr;
+        search_text_ = nullptr;
+        search_display_items_.clear();
+        search_item_details_.clear();
+        search_focus_pending_ = false;
+        open_id_ = 0;
+        popup_kind_ = PopupKind::None;
+    } else if (key_escape_) {
+        if (text_id_ == search_field_id_) text_id_ = 0;
+        stopSearchPreview();
+        search_preview_callback_ = nullptr;
+        search_text_ = nullptr;
+        search_display_items_.clear();
+        search_item_details_.clear();
+        search_focus_pending_ = false;
+        open_id_ = 0;
+        popup_kind_ = PopupKind::None;
+    }
+    popup_just_opened_ = false;
+}
+
+void Ui::stopSearchPreview() {
+    if (search_preview_index_ < 0) return;
+    search_preview_index_ = -1;
+    if (search_preview_callback_) search_preview_callback_(-1);
 }
 
 void Ui::drawMenuPopup() {
@@ -381,18 +654,28 @@ void Ui::drawMenuPopup() {
         menu_pending_id_ = open_id_;
         menu_pending_ = picked;
         menu_sub_pending_ = picked_sub;
-        open_id_ = 0;
-        popup_kind_ = PopupKind::None;
-        menu_submenus_ = nullptr;
-        menu_sub_open_ = -1;
-        menu_sub_x_ = 0;
-        menu_sub_y_ = 0;
-        menu_sub_w_ = 0;
-        menu_sub_h_ = 0;
+        if (menu_keep_open_) {
+            menu_sub_open_ = -1;
+            menu_sub_x_ = 0;
+            menu_sub_y_ = 0;
+            menu_sub_w_ = 0;
+            menu_sub_h_ = 0;
+        } else {
+            open_id_ = 0;
+            popup_kind_ = PopupKind::None;
+            menu_submenus_ = nullptr;
+            menu_keep_open_ = false;
+            menu_sub_open_ = -1;
+            menu_sub_x_ = 0;
+            menu_sub_y_ = 0;
+            menu_sub_w_ = 0;
+            menu_sub_h_ = 0;
+        }
     } else if (mouse_pressed_ && !popup_just_opened_ && !inside_any) {
         open_id_ = 0;
         popup_kind_ = PopupKind::None;
         menu_submenus_ = nullptr;
+        menu_keep_open_ = false;
         menu_sub_open_ = -1;
         menu_sub_x_ = 0;
         menu_sub_y_ = 0;

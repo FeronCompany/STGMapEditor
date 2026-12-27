@@ -26,6 +26,28 @@ int registerActorClassBridge(const char* type_key, const char* display_name, con
     return 0;
 }
 
+int registerActorClassLegacyBridge(const char* type_key, const char* display_name, const char* base_type_key,
+                                   ProjectActorFactory factory) {
+    (void)display_name;
+    (void)base_type_key;
+    (void)factory;
+    LOG_FILE_WARN("Legacy project module actor registration rejected for '{}': rebuild the project against the "
+                  "current core SDK (InitEnv.bat build)",
+                  type_key ? type_key : "");
+    return -1;
+}
+
+int registerActorClassCheckedBridge(uint32_t core_abi_signature, const char* type_key, const char* display_name,
+                                    const char* base_type_key, ProjectActorFactory factory) {
+    if (core_abi_signature != projectModuleAbiSignature()) {
+        LOG_FILE_WARN("Project module actor ABI mismatch for '{}': module={} core={}; rebuild the project against "
+                      "the current core SDK",
+                      type_key ? type_key : "", core_abi_signature, projectModuleAbiSignature());
+        return -1;
+    }
+    return registerActorClassBridge(type_key, display_name, base_type_key, factory);
+}
+
 void logInfoBridge(const char* message) {
     if (message) LOG_FILE_INFO("[project] {}", message);
 }
@@ -68,8 +90,9 @@ int registerMaterialNodeClassBridge(const MaterialNodeClassDesc* desc) {
 using namespace detail_projectmodule;
 
 const HostApi& defaultHostApi() {
-    static const HostApi api = HostApi{kProjectModuleApiVersion, &registerActorClassBridge, &logInfoBridge,
-                                        &logWarnBridge, &registerMaterialNodeClassBridge};
+    static const HostApi api = HostApi{kProjectModuleApiVersion, &registerActorClassLegacyBridge, &logInfoBridge,
+                                        &logWarnBridge, &registerMaterialNodeClassBridge,
+                                        &registerActorClassCheckedBridge};
     return api;
 }
 

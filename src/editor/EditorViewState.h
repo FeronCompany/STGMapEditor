@@ -15,6 +15,8 @@ struct EditorViewState {
     bool show_regions_ = true;
     bool show_contours_ = true;
     bool show_light_gizmos_ = true;
+    bool show_audio_ranges_ = true;
+    bool show_camera_angle_guides_ = true;
     bool show_colliders_ = false;
     bool show_object_outlines_ = false;
     int render_mode_ = 0;

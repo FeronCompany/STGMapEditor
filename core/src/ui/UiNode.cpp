@@ -327,7 +327,7 @@ void UiMenu::drawSelf(Ui& ui) {
     int sub_picked = -1;
     const int picked =
         ui.menu(widget_id_, x(), y(), width(), height(), label_.c_str(), items_, checked_, count_, submenus_,
-                &sub_picked);
+                &sub_picked, keep_open_on_select_);
     if (picked >= 0) {
         if (sub_picked >= 0) {
             if (on_sub_select_) on_sub_select_(picked, sub_picked);

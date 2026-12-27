@@ -68,11 +68,21 @@ public:
     // 显示窗口，可按保存的窗口状态直接最大化显示。
     void show(bool maximized = false);
 
-    bool pump(InputState* io);
+    // own_messages_only 为 true 时只取本窗口消息，避免多窗口共用线程队列时互相抢走输入。
+    bool pump(InputState* io, bool own_messages_only = false);
+    // 显示并把窗口激活到前台，供独立游玩窗体获取键鼠输入。
+    void activate();
     // direct 表示场景已画到本窗口后台；capture 仅在需要截图时回读合成后的窗口。
     bool present(bool direct = false, bool capture = false);
     // 设置当前鼠标指针形状；鼠标位于窗口内时立即生效。
     void setCursorKind(CursorKind kind);
+    // 鼠标捕获：隐藏并锁定到窗口内，用于第一人称鼠标视角；释放后恢复系统指针。
+    void setMouseCaptured(bool captured);
+    bool mouseCaptured() const { return mouse_captured_; }
+    // 将鼠标移到窗口客户区中心。
+    void centerMouse();
+    // 窗口是否为当前前台窗口。
+    bool isForeground() const;
     // 垂直同步开关：开启时上屏与桌面合成器对齐。
     void setUiOverlay(void* renderer) { ui_overlay_ = renderer; }
     void* d3dDevice() const { return d3d_device_; }
@@ -121,6 +131,7 @@ private:
     int ime_anchor_y_ = 0;
     int ime_anchor_height_ = 0;
     bool vsync_ = true;
+    bool mouse_captured_ = false;
     int refresh_hz_ = 60;
     double last_present_s_ = 0.0;
     long long last_time_ = 0;

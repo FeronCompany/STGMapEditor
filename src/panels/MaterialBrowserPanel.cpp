@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -13,15 +14,23 @@
 #include "editor/EditorDocument.h"
 #include "editor/MaterialService.h"
 #include "editor/TextureService.h"
+#include "editor/MeshService.h"
+#include "editor/AudioService.h"
+#include "editor/EditorHistory.h"
+#include "editor/EditorStatus.h"
 #include "editor/EditorTypes.h"
 #include "editor/DockState.h"
 #include "editor/ProjectModule.h"
+#include "editor/SelectionState.h"
 #include "i18n/I18n.h"
 #include "render/Camera.h"
 #include "render/MaterialLibrary.h"
 #include "render/MaterialNodeClass.h"
 #include "render/Mesh.h"
 #include "render/TextureAsset.h"
+#include "scene/Actor.h"
+#include "scene/StaticMeshComponent.h"
+#include "scene/SkeletalMeshComponent.h"
 #include "script/ScriptInterpreter.h"
 #include "ui/Theme.h"
 #include "ui/UiScroll.h"
@@ -39,15 +48,28 @@ constexpr int kIdTabMaterials = 2140010;
 constexpr int kIdTabInstances = 2140012;
 constexpr int kIdTabNodes = 2140011;
 constexpr int kIdTabTextures = 2140013;
+constexpr int kIdTabMeshes = 2140014;
+constexpr int kIdTabAudios = 2140015;
+constexpr int kIdTabSkeletalMeshes = 2140016;
+constexpr int kIdTabAnimations = 2140017;
 constexpr int kIdNewNode = 2140020;
 constexpr int kIdNodeNameField = 2140021;
 constexpr int kIdNodeDisplayField = 2140022;
 constexpr int kIdNodeBaseDropdown = 2140023;
 constexpr int kIdNodeCreate = 2140024;
 constexpr int kIdNodeCancel = 2140025;
+constexpr int kIdAssetDelete = 2140030;
 constexpr int kRowIdBase = 2140100;
 constexpr int kNodeRowIdBase = 2140200;
 constexpr int kTextureRowIdBase = 2140400;
+constexpr int kMeshRowIdBase = 2140500;
+constexpr int kAudioRowIdBase = 2140600;
+constexpr int kSkeletalMeshRowIdBase = 2140800;
+constexpr int kAnimationRowIdBase = 2140900;
+constexpr int kAudioNameMaxWidth = 146;
+constexpr int kIdAudioMenuPlay = 2140610;
+constexpr int kIdAudioMenuDelete = 2140611;
+constexpr int kIdAudioMenuEdit = 2140612;
 
 std::string trimText(const std::string& text) {
     const size_t first = text.find_first_not_of(" \t\r\n");
@@ -196,7 +218,7 @@ void MaterialBrowserPanel::refreshRows() {
 
 bool MaterialBrowserPanel::drawTaggedRow(core::Ui& ui, int id, int x, int y, int w, int h, const std::string& label,
                                          const std::string& tag, bool custom, bool active, bool reserve_thumb,
-                                         const ThumbnailCache* thumbnail) {
+                                         const ThumbnailCache* thumbnail, int label_max_width, bool marquee) {
     const core::MouseState& mouse = ctx_.input.mouse;
     const bool inside = mouse.x >= x && mouse.y >= y && mouse.x < x + w && mouse.y < y + h;
     if (inside) {
@@ -242,8 +264,13 @@ bool MaterialBrowserPanel::drawTaggedRow(core::Ui& ui, int id, int x, int y, int
     const std::string tag_text = tag;
     const int tag_w = tag.empty() ? 0 : (ui.textWidth(tag_text.c_str(), tag_font, true) + 10);
     const int tag_x = x + w - tag_w - 6;
-    const int label_max = std::max(10, (tag.empty() ? x + w - 10 : tag_x - 4) - label_x);
-    ui.text(label_x, y + (h - 17) / 2, label.c_str(), text_color, 13, active, label_max);
+    int label_max = std::max(10, (tag.empty() ? x + w - 10 : tag_x - 4) - label_x);
+    if (label_max_width > 0) label_max = std::min(label_max, label_max_width);
+    if (marquee) {
+        ui.marqueeText(id, label_x, y + (h - 17) / 2, label.c_str(), text_color, 13, active, label_max, inside);
+    } else {
+        ui.text(label_x, y + (h - 17) / 2, label.c_str(), text_color, 13, active, label_max);
+    }
     if (!tag.empty()) {
         const int tag_h = 16;
         const int tag_y = y + (h - tag_h) / 2;
@@ -552,7 +579,7 @@ void MaterialBrowserPanel::drawMaterialsTab(core::Ui& ui, int cx, int cy, int cw
             ui.button(kIdDelete, mx + 4, item_y, menu_w - 8, 24, pick("删除材质", "Delete Material"), false)) {
             const std::string target = menu_material_id_;
             menu_material_id_.clear();
-            ctx_.materials.deleteProjectMaterial(target);
+            requestDeleteMaterial(target);
         }
         const bool inside_menu = mouse.x >= mx && mouse.x < mx + menu_w && mouse.y >= my && mouse.y < my + menu_h;
         if (mouse.left_pressed && !inside_menu) menu_material_id_.clear();
@@ -619,7 +646,7 @@ void MaterialBrowserPanel::drawInstancesTab(core::Ui& ui, int cx, int cy, int cw
                       pick("删除实例", "Delete Instance"), false)) {
             const std::string target = menu_material_id_;
             menu_material_id_.clear();
-            ctx_.materials.deleteProjectMaterial(target);
+            requestDeleteMaterial(target);
         }
         const bool inside_menu = mouse.x >= mx && mouse.x < mx + menu_w && mouse.y >= my && mouse.y < my + menu_h;
         if (mouse.left_pressed && !inside_menu) menu_material_id_.clear();
@@ -689,6 +716,15 @@ void MaterialBrowserPanel::drawCustomNodesTab(core::Ui& ui, int cx, int cy, int 
     const int detail_h = selected_info ? 118 : 0;
     const int list_bottom = bottom - detail_h;
     const int view_h = std::max(20, list_bottom - cy);
+    const int list_top = cy;
+    if (!menu_asset_key_.empty()) {
+        const core::MaterialNodeClassInfo* menu_info = core::findMaterialNodeClassInfo(menu_asset_key_);
+        if (!menu_info || (menu_info->source != core::MaterialNodeClassSource::PdScript &&
+                           menu_info->source != core::MaterialNodeClassSource::Custom) ||
+            menu_info->source_path.empty()) {
+            menu_asset_key_.clear();
+        }
+    }
     const int row_h = 26;
     const int row_gap = 3;
     const int row_step = row_h + row_gap;
@@ -708,11 +744,22 @@ void MaterialBrowserPanel::drawCustomNodesTab(core::Ui& ui, int cx, int cy, int 
             if (ry + row_h <= cy || ry >= list_bottom) continue;
             const bool active = info.type_key == selected_node_type_;
             if (drawTaggedRow(ui, kNodeRowIdBase + i, cx, ry, cw, row_h, info.display_name,
-                              sourceLabel(info.source), true, active)) {
+                              sourceLabel(info.source), true, active) &&
+                menu_asset_key_.empty()) {
                 selected_node_type_ = info.type_key;
             }
             if (mouse.right_pressed && mouse.x >= cx && mouse.y >= ry && mouse.x < cx + cw && mouse.y < ry + row_h) {
                 selected_node_type_ = info.type_key;
+                const bool deletable = (info.source == core::MaterialNodeClassSource::PdScript ||
+                                        info.source == core::MaterialNodeClassSource::Custom) &&
+                                       !info.source_path.empty();
+                if (deletable) {
+                    menu_asset_key_ = info.type_key;
+                    menu_asset_x_ = mouse.x;
+                    menu_asset_y_ = mouse.y;
+                } else {
+                    menu_asset_key_.clear();
+                }
             }
         }
         core::UiScroll::drawBar(ui, cx + cw - 4, cy, 4, view_h, node_scroll_,
@@ -748,6 +795,12 @@ void MaterialBrowserPanel::drawCustomNodesTab(core::Ui& ui, int cx, int cy, int 
             ui.text(cx + 8, ty, path_line.c_str(), theme::palette().text_faint, 10, false, cw - 16);
         }
         ui.blockRect(cx, dy, cw, detail_h);
+    }
+    if (!menu_asset_key_.empty()) {
+        std::string target;
+        if (drawAssetDeleteMenu(ui, cx, list_top, cw, bottom, pick("删除节点脚本", "Delete Node Script"), &target)) {
+            requestDeleteNode(target);
+        }
     }
 }
 
@@ -832,6 +885,9 @@ const MaterialBrowserPanel::ThumbnailCache* MaterialBrowserPanel::prepareTexture
 void MaterialBrowserPanel::drawTexturesTab(core::Ui& ui, int cx, int cy, int cw, int bottom) {
     const std::string root = ctx_.textures.textureResourceDir();
     if (ctx_.textures.revision() != seen_texture_revision_ || root != seen_texture_root_) refreshTextureRows();
+    if (!menu_asset_key_.empty() && !ctx_.textures.exists(menu_asset_key_)) menu_asset_key_.clear();
+    const core::MouseState& mouse = ctx_.input.mouse;
+    const int list_top = cy;
     const int view_h = std::max(20, bottom - cy);
     const int row_h = 30;
     const int row_gap = 4;
@@ -856,20 +912,719 @@ void MaterialBrowserPanel::drawTexturesTab(core::Ui& ui, int cx, int cy, int cw,
         const bool active = editing == row.relative_path;
         const ThumbnailCache* thumbnail = prepareTextureThumbnail(row, &thumbnail_budget);
         if (drawTaggedRow(ui, kTextureRowIdBase + i, cx, ry, cw, row_h, row.label, row.tag, true, active, true,
-                          thumbnail)) {
+                          thumbnail) &&
+            menu_asset_key_.empty()) {
             ctx_.workbenches.openTextureEditor(row.relative_path);
+        }
+        if (mouse.right_pressed && mouse.x >= cx && mouse.y >= ry && mouse.x < cx + cw && mouse.y < ry + row_h) {
+            menu_asset_key_ = row.relative_path;
+            menu_asset_x_ = mouse.x;
+            menu_asset_y_ = mouse.y;
         }
     }
     core::UiScroll::drawBar(ui, cx + cw - 4, cy, 4, view_h, texture_scroll_,
                             static_cast<float>(total * row_step), static_cast<float>(view_h));
+    if (!menu_asset_key_.empty()) {
+        std::string target;
+        if (drawAssetDeleteMenu(ui, cx, list_top, cw, bottom, pick("删除纹理", "Delete Texture"), &target)) {
+            requestDeleteTexture(target);
+        }
+    }
+}
+
+void MaterialBrowserPanel::refreshMeshRows() {
+    mesh_rows_.clear();
+    seen_mesh_root_ = ctx_.meshes.meshResourceDir();
+    for (int i = 0; i < core::primitiveKindCount(); ++i) {
+        MeshRow row;
+        row.label = primitiveLabel(i);
+        row.tag = pick("内置 · 只读", "Built-in · Read-only");
+        row.builtin = true;
+        row.primitive = i;
+        mesh_rows_.push_back(std::move(row));
+    }
+    for (const MeshAssetEntry& asset : ctx_.meshes.listMeshes()) {
+        MeshRow row;
+        row.relative_path = asset.relative_path;
+        row.label = asset.display_name;
+        row.tag = std::to_string(asset.triangle_count) + pick(" 三角形 · ", " tris · ") +
+                  std::to_string(asset.material_count) + pick(" 材质", " mats");
+        mesh_rows_.push_back(std::move(row));
+    }
+    seen_mesh_revision_ = ctx_.meshes.revision();
+}
+
+void MaterialBrowserPanel::refreshAudioRows() {
+    project_audio_rows_.clear();
+    builtin_audio_rows_.clear();
+    seen_audio_root_ = ctx_.audios.audioResourceDir();
+    for (const AudioAssetEntry& asset : ctx_.audios.listAudios()) {
+        AudioRow row;
+        row.relative_path = asset.relative_path;
+        row.label = asset.display_name;
+        const int total_seconds = std::max(0, static_cast<int>(asset.duration_seconds));
+        char duration[16] = {};
+        std::snprintf(duration, sizeof(duration), "%02d:%02d", total_seconds / 60, total_seconds % 60);
+        row.tag = std::string(pick("导入·可编辑 · ", "Imported·Editable · ")) + duration;
+        row.builtin = false;
+        project_audio_rows_.push_back(std::move(row));
+    }
+    for (const std::string& name : ctx_.audios.builtinAudioFiles()) {
+        AudioRow row;
+        row.relative_path = core::makeBuiltinAudioReference(name);
+        row.label = name;
+        row.tag = pick("内置 · 只读", "Built-in · Read-only");
+        row.builtin = true;
+        builtin_audio_rows_.push_back(std::move(row));
+    }
+    seen_audio_revision_ = ctx_.audios.revision();
+}
+
+void MaterialBrowserPanel::refreshSkeletalMeshRows() {
+    skeletal_mesh_rows_.clear();
+    seen_skeletal_mesh_root_ = ctx_.meshes.skeletalMeshResourceDir();
+    for (const SkeletalMeshAssetEntry& asset : ctx_.meshes.listSkeletalMeshes()) {
+        SkeletalMeshRow row;
+        row.relative_path = asset.relative_path;
+        row.label = asset.display_name;
+        row.tag = std::to_string(asset.triangle_count) + pick(" 三角形 · ", " tris · ") +
+                  std::to_string(asset.joint_count) + pick(" 骨骼", " joints");
+        skeletal_mesh_rows_.push_back(std::move(row));
+    }
+    seen_skeletal_mesh_revision_ = ctx_.meshes.revision();
+}
+
+void MaterialBrowserPanel::refreshAnimationRows() {
+    animation_rows_.clear();
+    seen_animation_root_ = ctx_.meshes.animationResourceDir();
+    for (const AnimationAssetEntry& asset : ctx_.meshes.listAnimations()) {
+        AnimationRow row;
+        row.relative_path = asset.relative_path;
+        row.label = asset.display_name;
+        char duration[32] = {};
+        std::snprintf(duration, sizeof(duration), "%.1fs", static_cast<double>(asset.total_duration));
+        row.tag = std::to_string(asset.clip_count) + pick(" 动作 · ", " clips · ") + duration + " · " +
+                  std::to_string(asset.joint_count) + pick(" 骨骼", " joints");
+        animation_rows_.push_back(std::move(row));
+    }
+    seen_animation_revision_ = ctx_.meshes.revision();
+}
+
+void MaterialBrowserPanel::drawMeshesTab(core::Ui& ui, int cx, int cy, int cw, int bottom) {
+    const std::string root = ctx_.meshes.meshResourceDir();
+    if (ctx_.meshes.revision() != seen_mesh_revision_ || root != seen_mesh_root_) refreshMeshRows();
+    if (!menu_asset_key_.empty() && !ctx_.meshes.exists(menu_asset_key_)) menu_asset_key_.clear();
+    const core::MouseState& mouse = ctx_.input.mouse;
+    const int list_top = cy;
+    const int view_h = std::max(20, bottom - cy);
+    const int row_h = 30;
+    const int row_gap = 4;
+    const int row_step = row_h + row_gap;
+    const int total = static_cast<int>(mesh_rows_.size());
+    if (total == 0) {
+        ui.text(cx, cy + 4,
+                pick("暂无导入网格体。通过“文件 → 导入 → 导入静态网格体”添加。",
+                     "No imported meshes yet. Use File > Import > Import Static Mesh."),
+                theme::palette().text_faint, 11, false, cw);
+        return;
+    }
+    mesh_scroll_ = core::UiScroll::update(ctx_.input, cx, cy, cw, view_h, mesh_scroll_,
+                                          static_cast<float>(total * row_step), static_cast<float>(view_h),
+                                          static_cast<float>(row_step));
+    core::Actor* actor = ctx_.document.world_.findActor(ctx_.selection.selected_object_id_);
+    core::StaticMeshComponent* mesh_component = nullptr;
+    if (actor) {
+        for (const std::shared_ptr<core::Component>& component : actor->components()) {
+            auto* static_mesh = component ? dynamic_cast<core::StaticMeshComponent*>(component.get()) : nullptr;
+            if (static_mesh && dynamic_cast<core::SkeletalMeshComponent*>(static_mesh) == nullptr) {
+                mesh_component = static_mesh;
+                break;
+            }
+        }
+    }
+    for (int i = 0; i < total; ++i) {
+        const MeshRow& row = mesh_rows_[static_cast<size_t>(i)];
+        const int ry = cy + i * row_step - static_cast<int>(mesh_scroll_);
+        if (ry + row_h <= cy || ry >= bottom) continue;
+        const bool active =
+            mesh_component && (row.builtin ? (mesh_component->meshAssetId().empty() &&
+                                              static_cast<int>(mesh_component->mesh()) == row.primitive)
+                                           : mesh_component->meshAssetId() == row.relative_path);
+        if (drawTaggedRow(ui, kMeshRowIdBase + i, cx, ry, cw, row_h, row.label, row.tag, true, active) &&
+            menu_asset_key_.empty()) {
+            if (!mesh_component) {
+                ctx_.status.setStatusTransient(
+                    pick("请先选中带静态网格体组件的对象，再点击网格应用。",
+                         "Select an actor with a static mesh component first, then click a mesh to apply it."),
+                    4.0f);
+                continue;
+            }
+            if (row.builtin) {
+                const auto kind = static_cast<core::PrimitiveKind>(row.primitive);
+                if (mesh_component->meshAssetId().empty() && mesh_component->mesh() == kind) {
+                    ctx_.status.setStatusTransient(
+                        std::string(pick("当前已使用内置网格体：", "Already using built-in mesh: ")) + row.label, 2.5f);
+                    continue;
+                }
+                ctx_.history.pushUndo(Str::UndoClassComponentParam);
+                mesh_component->setMesh(kind);
+                ctx_.status.setStatusTransient(
+                    std::string(pick("已应用内置网格体：", "Built-in mesh applied: ")) + row.label, 3.0f);
+                continue;
+            }
+            std::string error;
+            if (!ctx_.history.setMeshAsset(*mesh_component, row.relative_path, &error)) {
+                ctx_.status.setStatusTransient(std::string(pick("网格加载失败：", "Mesh load failed: ")) + error, 5.0f);
+            } else {
+                ctx_.status.setStatusTransient(std::string(pick("已应用网格：", "Mesh applied: ")) + row.relative_path,
+                                               3.0f);
+            }
+        }
+        if (!row.builtin && mouse.right_pressed && mouse.x >= cx && mouse.y >= ry && mouse.x < cx + cw &&
+            mouse.y < ry + row_h) {
+            menu_asset_key_ = row.relative_path;
+            menu_asset_x_ = mouse.x;
+            menu_asset_y_ = mouse.y;
+        }
+    }
+    core::UiScroll::drawBar(ui, cx + cw - 4, cy, 4, view_h, mesh_scroll_,
+                            static_cast<float>(total * row_step), static_cast<float>(view_h));
+    if (!menu_asset_key_.empty()) {
+        std::string target;
+        if (drawAssetDeleteMenu(ui, cx, list_top, cw, bottom, pick("删除网格体", "Delete Mesh"), &target)) {
+            requestDeleteMesh(target);
+        }
+    }
+}
+
+void MaterialBrowserPanel::drawAudiosTab(core::Ui& ui, int cx, int cy, int cw, int bottom) {
+    const std::string root = ctx_.audios.audioResourceDir();
+    if (ctx_.audios.revision() != seen_audio_revision_ || root != seen_audio_root_) refreshAudioRows();
+    if (!menu_audio_path_.empty() && !ctx_.audios.exists(menu_audio_path_)) menu_audio_path_.clear();
+    const core::MouseState& mouse = ctx_.input.mouse;
+    if (mouse.right_pressed) menu_audio_path_.clear();
+    const std::string editing = ctx_.workbenches.editingAudioPath();
+    const int list_top = cy;
+    const int row_h = 30;
+    const int row_gap = 4;
+    const int row_step = row_h + row_gap;
+    const int header_h = 26;
+    const int section_gap = 6;
+    const int available = std::max(0, bottom - cy);
+    const int list_space = std::max(0, available - header_h * 2 - section_gap);
+    const int project_want = audio_project_expanded_
+                                 ? std::max(22, static_cast<int>(project_audio_rows_.size()) * row_step)
+                                 : 0;
+    const int builtin_want = audio_builtin_expanded_
+                                 ? std::max(22, static_cast<int>(builtin_audio_rows_.size()) * row_step)
+                                 : 0;
+    int project_height = 0;
+    int builtin_height = 0;
+    if (audio_project_expanded_ && audio_builtin_expanded_) {
+        if (project_want + builtin_want <= list_space) {
+            project_height = project_want;
+            builtin_height = builtin_want;
+        } else if (project_want <= list_space / 2) {
+            project_height = project_want;
+            builtin_height = list_space - project_height;
+        } else if (builtin_want <= list_space / 2) {
+            builtin_height = builtin_want;
+            project_height = list_space - builtin_height;
+        } else {
+            project_height = list_space / 2;
+            builtin_height = list_space - project_height;
+        }
+    } else if (audio_project_expanded_) {
+        project_height = list_space;
+    } else if (audio_builtin_expanded_) {
+        builtin_height = list_space;
+    }
+    auto drawSection = [&](const char* title, const std::vector<AudioRow>& rows, bool* expanded, int id_header,
+                           int id_base, float* scroll, int list_height, const char* empty_text,
+                           bool project_section) {
+        const std::string label = std::string(title) + " (" + std::to_string(rows.size()) + ")";
+        if (ui.collapseHeader(id_header, cx, cy, cw, label.c_str(), *expanded)) *expanded = !*expanded;
+        cy += header_h;
+        if (!*expanded) return;
+        const int view_h = std::max(20, list_height);
+        const int total = static_cast<int>(rows.size());
+        if (total == 0) {
+            ui.text(cx, cy + 2,
+                    empty_text,
+                    theme::palette().text_faint, 11, false, cw);
+            cy += view_h + section_gap;
+            return;
+        }
+        *scroll = core::UiScroll::update(ctx_.input, cx, cy, cw, view_h, *scroll,
+                                         static_cast<float>(total * row_step), static_cast<float>(view_h),
+                                         static_cast<float>(row_step));
+        const bool audio_menu_open = !menu_audio_path_.empty();
+        for (int i = 0; i < total; ++i) {
+            const AudioRow& row = rows[static_cast<size_t>(i)];
+            const int ry = cy + i * row_step - static_cast<int>(*scroll);
+            if (ry + row_h <= cy || ry >= cy + view_h) continue;
+            const bool active = project_section && editing == row.relative_path;
+            if (drawTaggedRow(ui, id_base + i, cx, ry, cw, row_h, row.label, row.tag, !row.builtin, active, false,
+                              nullptr, kAudioNameMaxWidth, true) && !audio_menu_open &&
+                menu_audio_path_.empty()) {
+                ctx_.dialogs.openAudioPlayer(row.relative_path);
+            }
+            if (audio_menu_open && mouse.left_pressed) row_pressed_id_ = 0;
+            if (project_section && mouse.right_pressed && mouse.x >= cx && mouse.y >= ry && mouse.x < cx + cw &&
+                mouse.y < ry + row_h) {
+                menu_audio_path_ = row.relative_path;
+                menu_audio_x_ = mouse.x;
+                menu_audio_y_ = mouse.y;
+            }
+            if (project_section && menu_audio_path_ == row.relative_path) {
+                ui.stroke(cx, ry, cw, row_h, theme::palette().accent);
+            }
+        }
+        core::UiScroll::drawBar(ui, cx + cw - 4, cy, 4, view_h, *scroll,
+                                static_cast<float>(total * row_step), static_cast<float>(view_h));
+        cy += view_h + section_gap;
+    };
+    drawSection(pick("项目音频", "Project Audio"), project_audio_rows_, &audio_project_expanded_, 2140700,
+                kAudioRowIdBase, &project_audio_scroll_, project_height,
+                pick("暂无项目音频。通过“文件 → 导入 → 导入音频”添加。",
+                     "No project audio. Use File > Import > Import Audio."),
+                true);
+    drawSection(pick("内置音频", "Built-in Audio"), builtin_audio_rows_, &audio_builtin_expanded_, 2140701,
+                kAudioRowIdBase + 10000, &builtin_audio_scroll_, builtin_height,
+                pick("暂无系统内置音频", "No built-in system audio"), false);
+    if (!menu_audio_path_.empty()) drawAudioMenu(ui, cx, list_top, cw, bottom);
+}
+
+void MaterialBrowserPanel::drawSkeletalMeshesTab(core::Ui& ui, int cx, int cy, int cw, int bottom) {
+    const std::string root = ctx_.meshes.skeletalMeshResourceDir();
+    if (ctx_.meshes.revision() != seen_skeletal_mesh_revision_ || root != seen_skeletal_mesh_root_)
+        refreshSkeletalMeshRows();
+    if (!menu_asset_key_.empty() && !ctx_.meshes.exists(menu_asset_key_)) menu_asset_key_.clear();
+    const core::MouseState& mouse = ctx_.input.mouse;
+    const int list_top = cy;
+    const int view_h = std::max(20, bottom - cy);
+    const int row_h = 30;
+    const int row_step = row_h + 4;
+    const int total = static_cast<int>(skeletal_mesh_rows_.size());
+    if (total == 0) {
+        ui.text(cx, cy + 4,
+                pick("暂无骨骼网格体。通过“文件 → 导入 → 导入模型”导入 FBX。",
+                     "No skeletal meshes yet. Use File > Import > Import Model with an FBX."),
+                theme::palette().text_faint, 11, false, cw);
+        return;
+    }
+    skeletal_mesh_scroll_ =
+        core::UiScroll::update(ctx_.input, cx, cy, cw, view_h, skeletal_mesh_scroll_,
+                               static_cast<float>(total * row_step), static_cast<float>(view_h),
+                               static_cast<float>(row_step));
+    core::Actor* actor = ctx_.document.world_.findActor(ctx_.selection.selected_object_id_);
+    core::SkeletalMeshComponent* skeletal =
+        actor ? actor->getComponent<core::SkeletalMeshComponent>() : nullptr;
+    for (int i = 0; i < total; ++i) {
+        const SkeletalMeshRow& row = skeletal_mesh_rows_[static_cast<size_t>(i)];
+        const int ry = cy + i * row_step - static_cast<int>(skeletal_mesh_scroll_);
+        if (ry + row_h <= cy || ry >= bottom) continue;
+        const bool active = skeletal && skeletal->meshAssetId() == row.relative_path;
+        if (drawTaggedRow(ui, kSkeletalMeshRowIdBase + i, cx, ry, cw, row_h, row.label, row.tag, true, active) &&
+            menu_asset_key_.empty()) {
+            if (!actor) {
+                ctx_.status.setStatusTransient(
+                    pick("请先选中对象，再点击骨骼网格体应用。",
+                         "Select an actor first, then click a skeletal mesh to apply it."),
+                    4.0f);
+                continue;
+            }
+            std::string error;
+            if (!ctx_.history.assignSkeletalMeshAsset(*actor, row.relative_path, &error)) {
+                ctx_.status.setStatusTransient(std::string(pick("骨骼网格体加载失败：", "Skeletal mesh load failed: ")) +
+                                                   error,
+                                               5.0f);
+            } else {
+                ctx_.status.setStatusTransient(
+                    std::string(pick("已应用骨骼网格体：", "Skeletal mesh applied: ")) + row.relative_path, 3.0f);
+                skeletal = actor->getComponent<core::SkeletalMeshComponent>();
+            }
+        }
+        if (mouse.right_pressed && mouse.x >= cx && mouse.y >= ry && mouse.x < cx + cw && mouse.y < ry + row_h) {
+            menu_asset_key_ = row.relative_path;
+            menu_asset_x_ = mouse.x;
+            menu_asset_y_ = mouse.y;
+        }
+    }
+    core::UiScroll::drawBar(ui, cx + cw - 4, cy, 4, view_h, skeletal_mesh_scroll_,
+                            static_cast<float>(total * row_step), static_cast<float>(view_h));
+    if (!menu_asset_key_.empty()) {
+        std::string target;
+        if (drawAssetDeleteMenu(ui, cx, list_top, cw, bottom, pick("删除骨骼网格体", "Delete Skeletal Mesh"),
+                                &target)) {
+            requestDeleteSkeletalMesh(target);
+        }
+    }
+}
+
+void MaterialBrowserPanel::drawAnimationsTab(core::Ui& ui, int cx, int cy, int cw, int bottom) {
+    const std::string root = ctx_.meshes.animationResourceDir();
+    if (ctx_.meshes.revision() != seen_animation_revision_ || root != seen_animation_root_)
+        refreshAnimationRows();
+    if (!menu_asset_key_.empty() && !ctx_.meshes.exists(menu_asset_key_)) menu_asset_key_.clear();
+    const core::MouseState& mouse = ctx_.input.mouse;
+    const int list_top = cy;
+    const int view_h = std::max(20, bottom - cy);
+    const int row_h = 30;
+    const int row_step = row_h + 4;
+    const int total = static_cast<int>(animation_rows_.size());
+    if (total == 0) {
+        ui.text(cx, cy + 4,
+                pick("暂无骨骼动作。通过“文件 → 导入 → 导入模型”导入 FBX。",
+                     "No animations yet. Use File > Import > Import Model with an FBX."),
+                theme::palette().text_faint, 11, false, cw);
+        return;
+    }
+    animation_scroll_ = core::UiScroll::update(ctx_.input, cx, cy, cw, view_h, animation_scroll_,
+                                               static_cast<float>(total * row_step), static_cast<float>(view_h),
+                                               static_cast<float>(row_step));
+    core::Actor* actor = ctx_.document.world_.findActor(ctx_.selection.selected_object_id_);
+    core::SkeletalMeshComponent* skeletal =
+        actor ? actor->getComponent<core::SkeletalMeshComponent>() : nullptr;
+    for (int i = 0; i < total; ++i) {
+        const AnimationRow& row = animation_rows_[static_cast<size_t>(i)];
+        const int ry = cy + i * row_step - static_cast<int>(animation_scroll_);
+        if (ry + row_h <= cy || ry >= bottom) continue;
+        const bool active = skeletal && skeletal->animationAssetId() == row.relative_path;
+        if (drawTaggedRow(ui, kAnimationRowIdBase + i, cx, ry, cw, row_h, row.label, row.tag, true, active) &&
+            menu_asset_key_.empty()) {
+            if (!skeletal) {
+                ctx_.status.setStatusTransient(
+                    pick("请先选中带骨骼网格体组件的对象，再点击动作应用。",
+                         "Select an actor with a skeletal mesh component first, then click an animation."),
+                    4.0f);
+                continue;
+            }
+            std::string error;
+            if (!ctx_.history.setAnimationAsset(*skeletal, row.relative_path, &error)) {
+                ctx_.status.setStatusTransient(std::string(pick("骨骼动作加载失败：", "Animation load failed: ")) + error,
+                                               5.0f);
+            } else {
+                ctx_.status.setStatusTransient(
+                    std::string(pick("已应用骨骼动作：", "Animation applied: ")) + row.relative_path, 3.0f);
+            }
+        }
+        if (mouse.right_pressed && mouse.x >= cx && mouse.y >= ry && mouse.x < cx + cw && mouse.y < ry + row_h) {
+            menu_asset_key_ = row.relative_path;
+            menu_asset_x_ = mouse.x;
+            menu_asset_y_ = mouse.y;
+        }
+    }
+    core::UiScroll::drawBar(ui, cx + cw - 4, cy, 4, view_h, animation_scroll_,
+                            static_cast<float>(total * row_step), static_cast<float>(view_h));
+    if (!menu_asset_key_.empty()) {
+        std::string target;
+        if (drawAssetDeleteMenu(ui, cx, list_top, cw, bottom, pick("删除骨骼动作", "Delete Animation"), &target)) {
+            requestDeleteAnimation(target);
+        }
+    }
+}
+
+void MaterialBrowserPanel::drawAudioMenu(core::Ui& ui, int cx, int top, int cw, int bottom) {
+    if (menu_audio_path_.empty()) return;
+    const core::MouseState& mouse = ctx_.input.mouse;
+    const int menu_w = 200;
+    const int item_h = 28;
+    const int menu_h = item_h * 3 + 8;
+    const int mx = std::clamp(menu_audio_x_, cx, std::max(cx, cx + cw - menu_w));
+    const int my = std::clamp(menu_audio_y_, top, std::max(top, bottom - menu_h));
+    ui.fill(mx, my, menu_w, menu_h, theme::palette().panel_bg_soft);
+    ui.stroke(mx, my, menu_w, menu_h, theme::palette().panel_border);
+    ui.blockRect(mx, my, menu_w, menu_h);
+    int item_y = my + 4;
+    if (ui.button(kIdAudioMenuPlay, mx + 4, item_y, menu_w - 8, 24, pick("播放（弹出播放）", "Play (Popup)"), false)) {
+        const std::string target = menu_audio_path_;
+        menu_audio_path_.clear();
+        ctx_.dialogs.openAudioPlayer(target);
+    }
+    item_y += item_h;
+    if (ui.button(kIdAudioMenuDelete, mx + 4, item_y, menu_w - 8, 24, pick("删除", "Delete"), false)) {
+        const std::string target = menu_audio_path_;
+        menu_audio_path_.clear();
+        requestDeleteAudio(target);
+    }
+    item_y += item_h;
+    if (ui.button(kIdAudioMenuEdit, mx + 4, item_y, menu_w - 8, 24, pick("音频编辑器", "Audio Editor"), false)) {
+        const std::string target = menu_audio_path_;
+        menu_audio_path_.clear();
+        ctx_.workbenches.openAudioEditor(target);
+    }
+    const bool inside_menu = mouse.x >= mx && mouse.x < mx + menu_w && mouse.y >= my && mouse.y < my + menu_h;
+    if (mouse.left_pressed && !inside_menu) menu_audio_path_.clear();
+}
+
+void MaterialBrowserPanel::requestDeleteAudio(const std::string& relative_path) {
+    if (relative_path.empty() || !ctx_.audios.exists(relative_path)) return;
+    const int references = ctx_.audios.referenceCountInCurrentMap(relative_path);
+    ConfirmRequest request;
+    if (references > 0) {
+        request.message = std::string(pick("该音频正被当前地图的 ", "This audio is used by ")) +
+                          std::to_string(references) +
+                          pick(" 个音源使用，删除后这些音源的音频引用将被清除。仍要删除吗？",
+                               " sound source(s) in this map and their audio references will be cleared. Delete anyway?");
+    } else {
+        request.message = std::string(pick("确定删除音频 ", "Delete audio ")) + relative_path +
+                          pick(" 吗？此操作无法撤销。", "? This cannot be undone.");
+    }
+    request.on_confirm = [this, relative_path](bool) {
+        std::string error;
+        if (!ctx_.audios.deleteAsset(relative_path, &error)) {
+            ctx_.status.setStatusTransient(
+                std::string(pick("删除音频失败：", "Failed to delete audio: ")) + error, 4.0f);
+            return;
+        }
+        ctx_.audios.clearReferencesInCurrentMap(relative_path);
+        ctx_.workbenches.resetAudioEditorForDeletedAudio(relative_path);
+        ctx_.status.setStatusTransient(std::string(pick("已删除音频：", "Audio deleted: ")) + relative_path, 3.0f);
+    };
+    ctx_.dialogs.requestConfirm(std::move(request));
+}
+
+void MaterialBrowserPanel::clearMenus() {
+    menu_material_id_.clear();
+    menu_audio_path_.clear();
+    menu_asset_key_.clear();
+    row_pressed_id_ = 0;
+}
+
+bool MaterialBrowserPanel::drawAssetDeleteMenu(core::Ui& ui, int cx, int top, int cw, int bottom, const char* label,
+                                               std::string* out_key) {
+    if (menu_asset_key_.empty()) return false;
+    const core::MouseState& mouse = ctx_.input.mouse;
+    const int menu_w = 190;
+    const int menu_h = 28 + 8;
+    const int mx = std::clamp(menu_asset_x_, cx, std::max(cx, cx + cw - menu_w));
+    const int my = std::clamp(menu_asset_y_, top, std::max(top, bottom - menu_h));
+    ui.fill(mx, my, menu_w, menu_h, theme::palette().panel_bg_soft);
+    ui.stroke(mx, my, menu_w, menu_h, theme::palette().panel_border);
+    ui.blockRect(mx, my, menu_w, menu_h);
+    bool clicked = false;
+    if (ui.button(kIdAssetDelete, mx + 4, my + 4, menu_w - 8, 24, label, false)) {
+        if (out_key) *out_key = menu_asset_key_;
+        menu_asset_key_.clear();
+        clicked = true;
+    }
+    const bool inside_menu = mouse.x >= mx && mouse.x < mx + menu_w && mouse.y >= my && mouse.y < my + menu_h;
+    if (!clicked && mouse.left_pressed && !inside_menu) menu_asset_key_.clear();
+    return clicked;
+}
+
+void MaterialBrowserPanel::requestDeleteMaterial(const std::string& material_id) {
+    if (material_id.empty() || ctx_.materials.materials_.isReadOnly(material_id)) return;
+    const core::MaterialAsset* material = ctx_.materials.materials_.find(material_id);
+    if (!material) return;
+    const bool is_instance = material->is_instance;
+    const std::string material_name = material->name;
+    int derived_instances = 0;
+    if (!is_instance) {
+        for (const core::MaterialAsset* instance : ctx_.materials.materials_.instanceMaterials()) {
+            if (instance && instance->base_material_id == material_id) ++derived_instances;
+        }
+    }
+    const int references = ctx_.materials.referenceCountInCurrentMap(material_id);
+    std::string message = std::string(is_instance ? pick("确定删除材质实例 ", "Delete material instance ")
+                                                  : pick("确定删除材质 ", "Delete material ")) +
+                          material_name + pick(" 吗？", "?");
+    if (derived_instances > 0) {
+        message += std::string(" ") + pick("同时将删除 ", "This also deletes ") + std::to_string(derived_instances) +
+                   pick(" 个派生材质实例。", " derived material instance(s).");
+    }
+    if (references > 0) {
+        message += std::string(" ") + pick("当前地图有 ", "The current map has ") + std::to_string(references) +
+                   pick(" 个材质槽正在引用该材质，删除后这些槽将回退为内置默认材质。",
+                        " material slot(s) referencing it; they will fall back to the built-in default material.");
+    }
+    message += std::string(" ") + pick("此操作无法撤销。", "This cannot be undone.");
+    ConfirmRequest request;
+    request.message = std::move(message);
+    request.on_confirm = [this, material_id](bool) { ctx_.materials.deleteProjectMaterial(material_id); };
+    ctx_.dialogs.requestConfirm(std::move(request));
+}
+
+void MaterialBrowserPanel::requestDeleteTexture(const std::string& relative_path) {
+    if (relative_path.empty() || !ctx_.textures.exists(relative_path)) return;
+    const int references = ctx_.textures.referenceCountInMaterials(relative_path);
+    ConfirmRequest request;
+    if (references > 0) {
+        request.message = std::string(pick("该纹理正被 ", "This texture is used by ")) + std::to_string(references) +
+                          pick(" 个材质引用，删除后这些材质中的贴图引用将被清除。仍要删除吗？",
+                               " material(s) and those texture references will be cleared. Delete anyway?");
+    } else {
+        request.message = std::string(pick("确定删除纹理 ", "Delete texture ")) + relative_path +
+                          pick(" 吗？此操作无法撤销。", "? This cannot be undone.");
+    }
+    request.on_confirm = [this, relative_path](bool) {
+        std::string error;
+        if (!ctx_.textures.deleteAsset(relative_path, &error)) {
+            ctx_.status.setStatusTransient(std::string(pick("删除纹理失败：", "Failed to delete texture: ")) + error,
+                                           4.0f);
+            return;
+        }
+        ctx_.status.setStatusTransient(std::string(pick("已删除纹理：", "Texture deleted: ")) + relative_path, 3.0f);
+    };
+    ctx_.dialogs.requestConfirm(std::move(request));
+}
+
+void MaterialBrowserPanel::requestDeleteMesh(const std::string& relative_path) {
+    if (relative_path.empty() || !ctx_.meshes.exists(relative_path)) return;
+    const int references = ctx_.meshes.staticMeshReferenceCount(relative_path);
+    ConfirmRequest request;
+    if (references > 0) {
+        request.message = std::string(pick("该网格体正被当前地图的 ", "This mesh is used by ")) +
+                          std::to_string(references) +
+                          pick(" 个静态网格体组件使用，删除后这些组件将回退为各自的内置图元。仍要删除吗？",
+                               " static mesh component(s) in this map and they will fall back to their built-in "
+                               "primitives. Delete anyway?");
+    } else {
+        request.message = std::string(pick("确定删除网格体 ", "Delete mesh ")) + relative_path +
+                          pick(" 吗？此操作无法撤销。", "? This cannot be undone.");
+    }
+    request.on_confirm = [this, relative_path](bool) {
+        std::string error;
+        if (!ctx_.meshes.deleteMeshAsset(relative_path, &error)) {
+            ctx_.status.setStatusTransient(std::string(pick("删除网格体失败：", "Failed to delete mesh: ")) + error,
+                                           4.0f);
+            return;
+        }
+        ctx_.status.setStatusTransient(std::string(pick("已删除网格体：", "Mesh deleted: ")) + relative_path, 3.0f);
+    };
+    ctx_.dialogs.requestConfirm(std::move(request));
+}
+
+void MaterialBrowserPanel::requestDeleteSkeletalMesh(const std::string& relative_path) {
+    if (relative_path.empty() || !ctx_.meshes.exists(relative_path)) return;
+    const int references = ctx_.meshes.skeletalMeshReferenceCount(relative_path);
+    ConfirmRequest request;
+    if (references > 0) {
+        request.message = std::string(pick("该骨骼网格体正被当前地图的 ", "This skeletal mesh is used by ")) +
+                          std::to_string(references) +
+                          pick(" 个组件使用，删除后这些组件将清除骨骼网格体引用。仍要删除吗？",
+                               " component(s) in this map and their skeletal mesh references will be cleared. Delete "
+                               "anyway?");
+    } else {
+        request.message = std::string(pick("确定删除骨骼网格体 ", "Delete skeletal mesh ")) + relative_path +
+                          pick(" 吗？此操作无法撤销。", "? This cannot be undone.");
+    }
+    request.on_confirm = [this, relative_path](bool) {
+        std::string error;
+        if (!ctx_.meshes.deleteSkeletalMeshAsset(relative_path, &error)) {
+            ctx_.status.setStatusTransient(
+                std::string(pick("删除骨骼网格体失败：", "Failed to delete skeletal mesh: ")) + error, 4.0f);
+            return;
+        }
+        ctx_.status.setStatusTransient(
+            std::string(pick("已删除骨骼网格体：", "Skeletal mesh deleted: ")) + relative_path, 3.0f);
+    };
+    ctx_.dialogs.requestConfirm(std::move(request));
+}
+
+void MaterialBrowserPanel::requestDeleteAnimation(const std::string& relative_path) {
+    if (relative_path.empty() || !ctx_.meshes.exists(relative_path)) return;
+    const int references = ctx_.meshes.animationReferenceCount(relative_path);
+    ConfirmRequest request;
+    if (references > 0) {
+        request.message = std::string(pick("该骨骼动作正被当前地图的 ", "This animation is used by ")) +
+                          std::to_string(references) +
+                          pick(" 个组件使用，删除后这些组件的动作绑定将被解除。仍要删除吗？",
+                               " component(s) in this map and their animation binding will be cleared. Delete anyway?");
+    } else {
+        request.message = std::string(pick("确定删除骨骼动作 ", "Delete animation ")) + relative_path +
+                          pick(" 吗？此操作无法撤销。", "? This cannot be undone.");
+    }
+    request.on_confirm = [this, relative_path](bool) {
+        std::string error;
+        if (!ctx_.meshes.deleteAnimationAsset(relative_path, &error)) {
+            ctx_.status.setStatusTransient(
+                std::string(pick("删除骨骼动作失败：", "Failed to delete animation: ")) + error, 4.0f);
+            return;
+        }
+        ctx_.status.setStatusTransient(std::string(pick("已删除骨骼动作：", "Animation deleted: ")) + relative_path,
+                                       3.0f);
+    };
+    ctx_.dialogs.requestConfirm(std::move(request));
+}
+
+void MaterialBrowserPanel::requestDeleteNode(const std::string& type_key) {
+    const core::MaterialNodeClassInfo* info = core::findMaterialNodeClassInfo(type_key);
+    if (!info || (info->source != core::MaterialNodeClassSource::PdScript &&
+                  info->source != core::MaterialNodeClassSource::Custom) ||
+        info->source_path.empty()) {
+        return;
+    }
+    if (ctx_.document.project_path_.empty()) return;
+    const std::filesystem::path project_dir = std::filesystem::u8path(ctx_.document.project_path_).parent_path();
+    const std::string source_path = info->source_path;
+    const std::string display_name = info->display_name.empty() ? type_key : info->display_name;
+    int derived_classes = 0;
+    for (const core::MaterialNodeClassInfo& other : core::listMaterialNodeClasses()) {
+        if (other.type_key != type_key && core::materialNodeClassInheritsFrom(other.type_key, type_key)) {
+            ++derived_classes;
+        }
+    }
+    int material_references = 0;
+    auto materialUsesType = [&](const core::MaterialAsset* material) {
+        if (!material) return false;
+        for (const core::MaterialNode& node : material->graph.nodes) {
+            if (node.type == type_key) return true;
+        }
+        return false;
+    };
+    for (const core::MaterialAsset* material : ctx_.materials.materials_.projectMaterials()) {
+        if (materialUsesType(material)) ++material_references;
+    }
+    for (const core::MaterialAsset* material : ctx_.materials.materials_.instanceMaterials()) {
+        if (materialUsesType(material)) ++material_references;
+    }
+    std::string message = std::string(pick("确定删除材质节点脚本 ", "Delete material node script ")) + display_name +
+                          pick(" 吗？", "?");
+    if (derived_classes > 0) {
+        message += std::string(" ") + pick("同时影响 ", "This also affects ") + std::to_string(derived_classes) +
+                   pick(" 个派生节点类，删除后这些类可能无法加载。",
+                        " derived node class(es); they may fail to load after deletion.");
+    }
+    if (material_references > 0) {
+        message += std::string(" ") + pick("有 ", "There are ") + std::to_string(material_references) +
+                   pick(" 个材质正在使用该节点类。", " material(s) using this node class.");
+    }
+    message += std::string(" ") + pick("此操作无法撤销。", "This cannot be undone.");
+    ConfirmRequest request;
+    request.message = std::move(message);
+    request.on_confirm = [this, project_dir, source_path, type_key](bool) {
+        std::string error;
+        if (!deleteProjectMaterialNodeScript(project_dir, ctx_.document.project_, source_path, &error)) {
+            ctx_.status.setStatusTransient(
+                std::string(pick("删除节点脚本失败：", "Failed to delete node script: ")) + error, 4.0f);
+            return;
+        }
+        if (selected_node_type_ == type_key) selected_node_type_.clear();
+        if (!error.empty()) {
+            node_status_ =
+                std::string(pick("已删除节点脚本，但部分节点类重新加载失败：",
+                                 "Node script deleted, but reloading some node classes failed: ")) +
+                error;
+            ctx_.status.setStatusTransient(node_status_, 5.0f);
+            return;
+        }
+        node_status_ = pick("已删除材质节点脚本", "Material node script deleted");
+        ctx_.status.setStatusTransient(std::string(pick("已删除材质节点脚本：", "Material node script deleted: ")) +
+                                           source_path,
+                                       3.0f);
+    };
+    ctx_.dialogs.requestConfirm(std::move(request));
 }
 
 void MaterialBrowserPanel::drawSelf(core::Ui& ui) {
     const int cx = ctx_.layout.left_panel_.x + 14;
     const int cw = ctx_.layout.left_panel_.w - 28;
     int cy = ctx_.dock.docker_content_y_;
+    if (active_tab_ != 5) menu_audio_path_.clear();
 
-    ui.header(cx, cy, cw, pick("材质浏览器", "Material Browser"));
+    ui.header(cx, cy, cw, pick("内容浏览器", "Content Browser"));
     cy += 22;
 
     if (ctx_.materials.materials_.revision() != seen_revision_) {
@@ -880,24 +1635,47 @@ void MaterialBrowserPanel::drawSelf(core::Ui& ui) {
 
     const int tab_gap = 4;
     const int tab_w = (cw - tab_gap) / 2;
+    const int material_tabs_y = cy;
     if (ui.button(kIdTabMaterials, cx, cy, tab_w, 24, pick("材质", "Materials"), active_tab_ == 0)) {
         active_tab_ = 0;
-        menu_material_id_.clear();
+        clearMenus();
     }
     if (ui.button(kIdTabInstances, cx + tab_w + tab_gap, cy, cw - tab_w - tab_gap, 24,
                   pick("材质实例", "Instances"), active_tab_ == 1)) {
         active_tab_ = 1;
-        menu_material_id_.clear();
+        clearMenus();
     }
     cy += 28;
     if (ui.button(kIdTabNodes, cx, cy, tab_w, 24, pick("自定义节点", "Custom Nodes"), active_tab_ == 2)) {
         active_tab_ = 2;
-        menu_material_id_.clear();
+        clearMenus();
     }
     if (ui.button(kIdTabTextures, cx + tab_w + tab_gap, cy, cw - tab_w - tab_gap, 24,
                   pick("纹理浏览器", "Textures"), active_tab_ == 3)) {
         active_tab_ = 3;
-        menu_material_id_.clear();
+        clearMenus();
+    }
+    ui.stroke(cx - 3, material_tabs_y - 3, cw + 6, 58, theme::palette().panel_border);
+    cy += 30;
+    if (ui.button(kIdTabMeshes, cx, cy, tab_w, 24, pick("网格体", "Meshes"), active_tab_ == 4)) {
+        active_tab_ = 4;
+        clearMenus();
+    }
+    if (ui.button(kIdTabAudios, cx + tab_w + tab_gap, cy, cw - tab_w - tab_gap, 24,
+                  pick("音频", "Audio"), active_tab_ == 5)) {
+        active_tab_ = 5;
+        clearMenus();
+    }
+    cy += 30;
+    if (ui.button(kIdTabSkeletalMeshes, cx, cy, tab_w, 24, pick("骨骼网格体", "Skeletal Meshes"),
+                  active_tab_ == 6)) {
+        active_tab_ = 6;
+        clearMenus();
+    }
+    if (ui.button(kIdTabAnimations, cx + tab_w + tab_gap, cy, cw - tab_w - tab_gap, 24,
+                  pick("骨骼动作", "Animations"), active_tab_ == 7)) {
+        active_tab_ = 7;
+        clearMenus();
     }
     cy += 30;
 
@@ -908,8 +1686,16 @@ void MaterialBrowserPanel::drawSelf(core::Ui& ui) {
         drawInstancesTab(ui, cx, cy, cw, bottom);
     } else if (active_tab_ == 2) {
         drawCustomNodesTab(ui, cx, cy, cw, bottom);
-    } else {
+    } else if (active_tab_ == 3) {
         drawTexturesTab(ui, cx, cy, cw, bottom);
+    } else if (active_tab_ == 4) {
+        drawMeshesTab(ui, cx, cy, cw, bottom);
+    } else if (active_tab_ == 5) {
+        drawAudiosTab(ui, cx, cy, cw, bottom);
+    } else if (active_tab_ == 6) {
+        drawSkeletalMeshesTab(ui, cx, cy, cw, bottom);
+    } else {
+        drawAnimationsTab(ui, cx, cy, cw, bottom);
     }
 }
 

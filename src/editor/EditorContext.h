@@ -26,6 +26,8 @@ class EditorDocument;
 class ProjectWorkflow;
 class MaterialService;
 class TextureService;
+class MeshService;
+class AudioService;
 class EditorHistory;
 class EditorPreferences;
 class EditorStatus;
@@ -58,6 +60,8 @@ struct EditorContext {
     ProjectWorkflow& project_workflow;
     MaterialService& materials;
     TextureService& textures;
+    MeshService& meshes;
+    AudioService& audios;
     EditorHistory& history;
     EditorPreferences& preferences;
     EditorStatus& status;
@@ -81,7 +85,8 @@ struct EditorContext {
     EditorContext(AppOptions& options_, core::Ui& ui_, const core::InputState& input_,
                   core::Win32Window& window_, core::FrameBuffer& frame_, core::Rasterizer& rasterizer_,
                   EditorLayout& layout_, const FrameStats& stats_,                   EditorDocument& document_, ProjectWorkflow& project_workflow_,
-                  MaterialService& materials_, TextureService& textures_, EditorHistory& history_, EditorPreferences& preferences_,
+                  MaterialService& materials_, TextureService& textures_, MeshService& meshes_, AudioService& audios_,
+                  EditorHistory& history_, EditorPreferences& preferences_,
                   EditorStatus& status_, SelectionState& selection_, ToolState& tool_, PlacementController& placement_,
                   EditorViewState& view_, SunSkyController& sun_sky_, InteractionController& interaction_,
                   DockState& dock_, EditorSession& session_, ScenePicker& picker_, ViewportGizmoOverlay& gizmo_,

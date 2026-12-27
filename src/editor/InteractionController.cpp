@@ -25,6 +25,7 @@
 #include "editor/EditorActors.h"
 #include "i18n/I18n.h"
 #include "scene/ActorClasses.h"
+#include "scene/CameraComponent.h"
 
 namespace cec {
 namespace editor {
@@ -155,6 +156,10 @@ void InteractionController::handleObjectTool() {
 }
 
 bool InteractionController::updateActiveDrag(int canvas_x, int canvas_y, int light_count) {
+    if (mode_ == InteractionMode::CameraFov) {
+        updateCameraFovDrag(canvas_x, canvas_y);
+        return true;
+    }
     if (mode_ == InteractionMode::LightRadius) {
         updateLightRadiusDrag(canvas_x, canvas_y, light_count);
         return true;
@@ -232,6 +237,46 @@ void InteractionController::updateLightDirectionDrag(int light_count) {
         ctx_->status.setStatus(trf(Str::StatusLightDirection, ctx_->selection.selected_light_ + 1,
                                    static_cast<double>(dir.x), static_cast<double>(dir.y), static_cast<double>(dir.z)));
     }
+}
+
+void InteractionController::updateCameraFovDrag(int canvas_x, int canvas_y) {
+    const core::MouseState& m = ctx_->input.mouse;
+    if (!m.left) {
+        mode_ = InteractionMode::None;
+        camera_fov_undo_ = false;
+        return;
+    }
+    core::Actor* actor = ctx_->gizmo.selectedRootCameraActor();
+    core::CameraComponent* camera = ctx_->gizmo.selectedRootCamera();
+    if (!actor || !camera) {
+        mode_ = InteractionMode::None;
+        return;
+    }
+    CameraFovHandleScreen info;
+    if (!ctx_->gizmo.cameraFovHandleScreen(&info)) {
+        mode_ = InteractionMode::None;
+        return;
+    }
+    const float axis_x = info.unit_x - info.center_x;
+    const float axis_y = info.unit_y - info.center_y;
+    const float axis_len = std::sqrt(axis_x * axis_x + axis_y * axis_y);
+    if (axis_len < 1e-3f || camera_fov_drag_start_pixels_ < 1.0f) return;
+    const float ux = axis_x / axis_len;
+    const float uy = axis_y / axis_len;
+    const float current_pixels = (static_cast<float>(canvas_x) - info.center_x) * ux +
+                                 (static_cast<float>(canvas_y) - info.center_y) * uy;
+    const float tan_half =
+        std::clamp(camera_fov_drag_start_tan_ * current_pixels / camera_fov_drag_start_pixels_,
+                   std::tan(10.0f * core::kDegToRad * 0.5f), std::tan(170.0f * core::kDegToRad * 0.5f));
+    const float fov = 2.0f * std::atan(tan_half) * core::kRadToDeg;
+    if (std::fabs(fov - camera->fovDegrees()) <= 0.01f) return;
+    if (!camera_fov_undo_) {
+        ctx_->history.pushUndo(Str::UndoClassComponentParam);
+        camera_fov_undo_ = true;
+    }
+    camera->setFovDegrees(fov);
+    ctx_->status.setStatus(
+        formatString(pick("相机 #%d 视场角 %.1f°", "Camera #%d FOV %.1f°"), actor->id(), camera->fovDegrees()));
 }
 
 void InteractionController::handleOutsideCanvas() {
@@ -312,6 +357,7 @@ bool InteractionController::handlePress(int canvas_x, int canvas_y, int light_co
     if (handleSkyIconClick(canvas_x, canvas_y)) return true;
     if (handleSunHandleClick(canvas_x, canvas_y)) return true;
     if (handleLightDirectionHandleClick(canvas_x, canvas_y, light_count)) return true;
+    if (handleCameraFovHandleClick(canvas_x, canvas_y)) return true;
     if (handleGizmoClick(canvas_x, canvas_y)) return true;
     if (handleLightRangeHandleClick(canvas_x, canvas_y, light_count)) return true;
     if (handleShiftAddLight(light_count)) return true;
@@ -383,6 +429,31 @@ bool InteractionController::handleLightDirectionHandleClick(int canvas_x, int ca
     light_direction_drag_x_ = m.x;
     light_direction_drag_y_ = m.y;
     light_direction_drag_start_ = light.direction;
+    return true;
+}
+
+bool InteractionController::handleCameraFovHandleClick(int canvas_x, int canvas_y) {
+    core::Actor* actor = ctx_->gizmo.selectedRootCameraActor();
+    core::CameraComponent* camera = ctx_->gizmo.selectedRootCamera();
+    if (!actor || !camera) return false;
+    CameraFovHandleScreen info;
+    if (!ctx_->gizmo.cameraFovHandleScreen(&info)) return false;
+    const float dx = static_cast<float>(canvas_x) - info.handle_x;
+    const float dy = static_cast<float>(canvas_y) - info.handle_y;
+    if (dx * dx + dy * dy > 14.0f * 14.0f) return false;
+    const float axis_x = info.unit_x - info.center_x;
+    const float axis_y = info.unit_y - info.center_y;
+    const float axis_len = std::sqrt(axis_x * axis_x + axis_y * axis_y);
+    if (axis_len < 1e-3f) return false;
+    const float ux = axis_x / axis_len;
+    const float uy = axis_y / axis_len;
+    const float start_pixels =
+        (info.handle_x - info.center_x) * ux + (info.handle_y - info.center_y) * uy;
+    if (start_pixels < 1.0f) return false;
+    camera_fov_drag_start_tan_ = std::tan(std::clamp(camera->fovDegrees(), 10.0f, 170.0f) * core::kDegToRad * 0.5f);
+    camera_fov_drag_start_pixels_ = start_pixels;
+    camera_fov_undo_ = false;
+    mode_ = InteractionMode::CameraFov;
     return true;
 }
 
@@ -494,6 +565,7 @@ void InteractionController::resetReleaseState() {
     if (mode_ != InteractionMode::LightRadius && mode_ != InteractionMode::LightDirection) {
         mode_ = InteractionMode::None;
     }
+    camera_fov_undo_ = false;
     gizmo_drag_axis_ = -1;
     gizmo_drag_direction_ = false;
     gizmo_drag_undo_ = false;

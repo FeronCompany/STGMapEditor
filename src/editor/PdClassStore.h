@@ -7,6 +7,9 @@
 #include "scene/Actor.h"
 
 namespace cec {
+namespace core {
+class World;
+}
 namespace editor {
 
 // pdclass 块中保存的类自有组件数据（父子关系使用数组下标，-1 表示根/无父组件）。
@@ -16,6 +19,8 @@ struct PdComponentData {
     // 网格体组件
     int mesh = 0;
     std::string material_id;  // 材质槽材质名（如 builtin:pbr / project:MyMat）
+    std::string mesh_asset_id;  // 项目静态网格体引用；为空时使用内置图元
+    std::vector<std::string> material_ids;  // 网格体依次各材质槽的材质名
     bool pbr = false;
     float metallic = 0.0f;
     float roughness = 0.55f;
@@ -44,6 +49,18 @@ struct PdComponentData {
     float restitution = 0.1f;
     unsigned int layer = 1u;
     unsigned int mask = 0xffffffffu;
+    // 音源组件
+    std::string audio_asset;
+    int playback_mode = 1;
+    float sound_volume = 0.8f;
+    float start_offset = 0.0f;
+    float start_delay = 0.0f;
+    float pitch = 1.0f;
+    float min_distance = 2.0f;
+    float max_distance = 30.0f;
+    float attenuation = 2.0f;
+    bool auto_play = false;
+    bool loop = true;
 };
 
 // 类编辑器数据（默认参数 + 自有组件）。直接以 pdclass { ... } 块存放在 .pdscript 的 class 内。
@@ -76,8 +93,8 @@ bool savePdClassToScript(const std::filesystem::path& script_path, const std::st
 bool saveScriptComponentParamsToScript(const std::filesystem::path& script_path, const std::string& class_name,
                                        const core::Actor& actor,
                                        const std::vector<const core::Component*>& excluded_components = {});
-// 将 pdclass 块中的默认参数覆盖与自有组件应用到实例。
-void applyPdClassToActor(core::Actor& actor, const PdClassData& data);
+// 将 pdclass 块中的默认参数覆盖与自有组件应用到实例；mesh_world 非空时同时解析项目网格体资源。
+void applyPdClassToActor(core::Actor& actor, const PdClassData& data, core::World* mesh_world = nullptr);
 
 }  // namespace editor
 }  // namespace cec

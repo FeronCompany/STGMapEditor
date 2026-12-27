@@ -5,6 +5,8 @@
 #include <vector>
 
 #include "scene/ColliderComponent.h"
+#include "scene/CameraComponent.h"
+#include "scene/SoundSourceComponent.h"
 #include "scene/StaticMeshComponent.h"
 
 namespace cec {
@@ -33,6 +35,21 @@ std::map<std::string, ClassEntry> makeBuiltinClasses() {
     volume_entry.info = ActorClassInfo{"collision_volume", "CollisionVolume", ActorClassSource::EditorCpp, "actor", ""};
     volume_entry.factory = []() { return std::make_shared<CollisionVolume>(); };
     table[volume_entry.info.type_key] = volume_entry;
+
+    ClassEntry camera_entry;
+    camera_entry.info = ActorClassInfo{"camera_actor", "CameraActor", ActorClassSource::EditorCpp, "actor", ""};
+    camera_entry.factory = []() { return std::make_shared<CameraActor>(); };
+    table[camera_entry.info.type_key] = camera_entry;
+
+    ClassEntry audio_entry;
+    audio_entry.info = ActorClassInfo{"audio_source", "AudioSource", ActorClassSource::EditorCpp, "actor", ""};
+    audio_entry.factory = []() { return std::make_shared<AudioSource>(); };
+    table[audio_entry.info.type_key] = audio_entry;
+
+    ClassEntry player_entry;
+    player_entry.info = ActorClassInfo{"player_actor", "PlayerActor", ActorClassSource::EditorCpp, "actor", ""};
+    player_entry.factory = []() { return std::make_shared<PlayerActor>(); };
+    table[player_entry.info.type_key] = player_entry;
     return table;
 }
 
@@ -85,6 +102,60 @@ CollisionVolume::CollisionVolume(const Vec3& position) {
 
 std::shared_ptr<Actor> CollisionVolume::clone() const {
     auto copy = std::make_shared<CollisionVolume>();
+    copyBaseInto(*copy);
+    return copy;
+}
+
+CameraActor::CameraActor() : CameraActor(Vec3(0.0f)) {}
+
+CameraActor::CameraActor(const Vec3& position) {
+    setPosition(position);
+    setColor(Vec3(0.36f, 0.72f, 0.96f));
+    physics().enabled = false;
+    auto camera = std::make_shared<CameraComponent>();
+    camera->setName("camera");
+    addComponent(camera);
+}
+
+std::shared_ptr<Actor> CameraActor::clone() const {
+    auto copy = std::make_shared<CameraActor>();
+    copyBaseInto(*copy);
+    return copy;
+}
+
+AudioSource::AudioSource() : AudioSource(Vec3(0.0f)) {}
+
+AudioSource::AudioSource(const Vec3& position) {
+    setPosition(position);
+    setColor(Vec3(0.95f, 0.78f, 0.25f));
+    physics().enabled = false;
+    addComponent(std::make_shared<SoundSourceComponent>());
+}
+
+std::shared_ptr<Actor> AudioSource::clone() const {
+    auto copy = std::make_shared<AudioSource>();
+    copyBaseInto(*copy);
+    return copy;
+}
+
+PlayerActor::PlayerActor() : PlayerActor(Vec3(0.0f)) {}
+
+PlayerActor::PlayerActor(const Vec3& position) {
+    setPosition(position);
+    setColor(Vec3(0.30f, 0.68f, 0.95f));
+    physics().enabled = false;
+    auto body = std::make_shared<StaticMeshComponent>(PrimitiveKind::Cube);
+    body->setName("body");
+    body->setLocalScale(Vec3(0.6f, 1.8f, 0.6f));
+    addComponent(body);
+    auto camera = std::make_shared<CameraComponent>();
+    camera->setName("camera");
+    camera->setLocalOffset(Vec3(0.0f, 0.7f, 0.35f));
+    addComponent(camera);
+}
+
+std::shared_ptr<Actor> PlayerActor::clone() const {
+    auto copy = std::make_shared<PlayerActor>();
     copyBaseInto(*copy);
     return copy;
 }

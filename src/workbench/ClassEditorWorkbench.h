@@ -17,6 +17,7 @@
 namespace cec {
 namespace core {
 class Component;
+class StaticMeshComponent;
 }  // namespace core
 namespace editor {
 
@@ -112,8 +113,8 @@ private:
     // 更新类模版包围盒、落地高度与平台尺寸；reset_camera 为 true 时同时重置预览相机视角。
     // ground_actor 为 true 时才按包围盒重新落位 Actor，否则保留 Actor 位置（新根基准不被重置）。
     void updatePreviewBounds(bool reset_camera, bool ground_actor = false);
-    // 在 parent 下添加网格体或碰撞体组件；parent 为空时作为根组件添加。
-    void addComponentOfKind(bool mesh_kind, core::Component* parent);
+    // 在 parent 下添加指定类型组件（0=网格体，1=碰撞体，2=音源）；parent 为空时作为根组件添加。
+    void addComponentOfKind(int kind, core::Component* parent);
     // 判断组件是否仍属于当前类模版。
     bool componentInTemplate(core::Component* component) const;
     // 判断 node 是否为 ancestor 本身或其后代，用于阻止拖拽产生循环父子关系。
@@ -127,6 +128,8 @@ private:
     void collectComponentRows(std::vector<core::Component*>* components, std::vector<int>* depths) const;
     // 计算类模版所有组件的合并局部包围盒（已包含 Actor 缩放）。
     core::Aabb computeTemplateBounds() const;
+    // 取静态网格体组件当前资源的局部包围盒；项目资源缺失时回退到内置图元包围盒。
+    bool componentMeshBounds(const core::StaticMeshComponent& mesh, core::Aabb* out) const;
 
     // 当前选中组件是否允许在视口中变换（只读类/继承锁定组件除外）。
     bool canTransformSelectedComponent() const;
@@ -207,14 +210,26 @@ private:
     float component_rotation_deg_[3] = {0.0f, 0.0f, 0.0f};
     float component_scale_[3] = {1.0f, 1.0f, 1.0f};
     int mesh_dropdown_index_ = 0;
-    std::string mesh_items_storage_[7];
-    const char* mesh_items_ptrs_[7] = {};
+    std::vector<std::string> mesh_items_storage_;
+    std::vector<std::string> mesh_items_search_;
+    std::vector<std::string> mesh_items_details_;
+    std::vector<std::string> mesh_items_asset_paths_;
+    std::string mesh_search_;
+    int mesh_dropdown_synced_kind_ = -1;
+    std::string mesh_dropdown_synced_asset_;
+    unsigned long long mesh_dropdown_synced_revision_ = 0;
+    unsigned long long mesh_items_revision_ = 0;
+    std::string mesh_items_root_;
+    int material_slot_index_ = 0;
     std::vector<std::string> material_items_storage_;
     std::vector<std::string> material_items_ids_;
     std::vector<const char*> material_items_ptrs_;
     int material_dropdown_index_ = 0;
     std::string material_synced_id_;
     unsigned long long material_items_revision_ = 0;
+    int sound_audio_index_ = -1;
+    std::string sound_audio_synced_ref_;
+    std::string sound_audio_search_;
     void refreshMaterialItems(const std::string& current_id);
     float component_scroll_ = 0.0f;
     int component_content_height_ = 0;

@@ -13,6 +13,9 @@ class PlacementState {
 public:
     bool place_enabled_ = false;
     bool place_collision_volume_ = false;
+    bool place_audio_source_ = false;
+    bool place_player_actor_ = false;
+    bool place_camera_actor_ = false;
     core::PrimitiveKind place_kind_ = core::PrimitiveKind::Cube;
     core::LightType place_light_type_ = core::LightType::Point;
     std::string place_custom_class_key_;
@@ -23,6 +26,9 @@ public:
     void cancel() {
         place_enabled_ = false;
         place_collision_volume_ = false;
+        place_audio_source_ = false;
+        place_player_actor_ = false;
+        place_camera_actor_ = false;
         place_custom_class_key_.clear();
     }
 };

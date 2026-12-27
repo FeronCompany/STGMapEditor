@@ -17,6 +17,11 @@ public:
     int pickHoverObject(int canvas_x, int canvas_y) const;
 
 private:
+    // 编辑器视口相机图标的屏幕空间拾取，返回命中的相机 Actor id（无命中返回 0）。
+    int pickCameraIcon(int canvas_x, int canvas_y) const;
+    // 编辑器视口喇叭图标的屏幕空间拾取，返回命中的音源 Actor id（无命中返回 0）。
+    int pickSoundSourceIcon(int canvas_x, int canvas_y) const;
+
     EditorContext* ctx_ = nullptr;
 };
 

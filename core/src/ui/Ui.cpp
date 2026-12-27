@@ -97,6 +97,7 @@ void Ui::beginFrame(unsigned char* pixels, int width, int height, InputState& in
         device_context_ = device_context;
     }
     input_state_ = &input;
+    frame_delta_time_ = std::max(0.0f, input.delta_time);
     clip_active_ = false;
     clip_x_ = clip_y_ = clip_w_ = clip_h_ = 0;
     input.ime_active = false;
@@ -524,6 +525,49 @@ void Ui::text(int x, int y, const char* utf8, Rgba color, int size, bool bold, i
     SetTextColor(dc, RGB(color.r, color.g, color.b));
     TextOutW(dc, x, y, wide.c_str(), static_cast<int>(wide.size()));
     if (saved_dc) RestoreDC(dc, saved_dc);
+}
+
+void Ui::marqueeText(int id, int x, int y, const char* utf8, Rgba color, int size, bool bold, int max_width,
+                     bool hovered) {
+    if (!utf8 || !*utf8) return;
+    const int text_w = textWidth(utf8, size, bold);
+    const bool overflow = max_width > 0 && text_w > max_width;
+    if (!overflow || !hovered) {
+        if (marquee_id_ == id) {
+            marquee_id_ = 0;
+            marquee_time_ = 0.0f;
+        }
+        text(x, y, utf8, color, size, bold, max_width > 0 ? max_width : 4096);
+        return;
+    }
+    if (marquee_id_ != id) {
+        marquee_id_ = id;
+        marquee_time_ = 0.0f;
+    } else {
+        marquee_time_ += frame_delta_time_;
+    }
+    constexpr float kSpeed = 36.0f;
+    constexpr float kStartPause = 0.6f;
+    constexpr float kEndPause = 0.8f;
+    const float scroll_duration = static_cast<float>(text_w - max_width) / kSpeed;
+    const float cycle = kStartPause + scroll_duration + kEndPause;
+    const float t = cycle > 0.0f ? std::fmod(marquee_time_, cycle) : 0.0f;
+    float offset = 0.0f;
+    if (t > kStartPause) {
+        offset = std::min(static_cast<float>(text_w - max_width), (t - kStartPause) * kSpeed);
+    }
+    const bool had_clip = clip_active_;
+    const int old_x = clip_x_;
+    const int old_y = clip_y_;
+    const int old_w = clip_w_;
+    const int old_h = clip_h_;
+    setClipRect(x, y - 2, max_width, size + 8);
+    text(static_cast<int>(std::lround(static_cast<float>(x) - offset)), y, utf8, color, size, bold, 0);
+    if (had_clip) {
+        setClipRect(old_x, old_y, old_w, old_h);
+    } else {
+        clearClipRect();
+    }
 }
 
 void Ui::header(int x, int y, int w, const char* utf8) {

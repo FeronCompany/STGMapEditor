@@ -32,7 +32,10 @@ TopBarPanel::TopBarPanel(EditorContext& ctx) : ctx_(ctx) {
         else if (index == 3) ctx_.dialogs.openProject(ProjectDialogMode::Save);
     });
     file_menu_->setOnSubSelect([this](int index, int sub_index) {
-        if (index == 4 && sub_index == 0) ctx_.dialogs.openTextureImport();
+        if (index != 4) return;
+        if (sub_index == 0) ctx_.dialogs.openTextureImport();
+        else if (sub_index == 1) ctx_.dialogs.openMeshImport();
+        else if (sub_index == 2) ctx_.dialogs.openAudioImport();
     });
     edit_menu_ = static_cast<core::UiMenu*>(addChild(std::make_unique<core::UiMenu>("")));
     edit_menu_->setOnSelect([this](int index) {
@@ -145,8 +148,10 @@ void TopBarPanel::drawSelf(core::Ui& ui) {
     file_menu_items_[3] = tr(Str::MenuSaveAs);
     file_menu_items_[4] = pick("导入", "Import");
     import_menu_items_[0] = pick("导入纹理", "Import Texture");
+    import_menu_items_[1] = pick("导入模型（GLB / FBX）", "Import Model (GLB / FBX)");
+    import_menu_items_[2] = pick("导入音频", "Import Audio");
     for (int i = 0; i < 4; ++i) file_menu_submenus_[i] = core::MenuSubmenu{};
-    file_menu_submenus_[4] = core::MenuSubmenu{import_menu_items_, 1};
+    file_menu_submenus_[4] = core::MenuSubmenu{import_menu_items_, 3};
     file_menu_->setBounds(file_menu_x, 10, file_menu_w, 26);
     file_menu_->setLabel(tr(Str::MenuFile));
     file_menu_->setSubmenus(file_menu_submenus_);
@@ -164,7 +169,7 @@ void TopBarPanel::drawSelf(core::Ui& ui) {
     window_menu_items_[1] = tr(Str::ToolTerrain);
     window_menu_items_[2] = tr(Str::ToolRegion);
     window_menu_items_[3] = tr(Str::ParamPanelTitle);
-    window_menu_items_[4] = pick("材质浏览器", "Material Browser");
+    window_menu_items_[4] = pick("内容浏览器", "Content Browser");
     window_menu_checked_[0] = ctx_.dock.dock_open_[static_cast<int>(ToolMode::Object)];
     window_menu_checked_[1] = ctx_.dock.dock_open_[static_cast<int>(ToolMode::Terrain)];
     window_menu_checked_[2] = ctx_.dock.dock_open_[static_cast<int>(ToolMode::Region)];

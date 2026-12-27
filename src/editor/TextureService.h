@@ -50,6 +50,10 @@ public:
     std::vector<TextureAssetEntry> listTextures() const;
     bool loadAsset(const std::string& relative_path, core::TextureAssetData* out, std::string* error) const;
     bool saveAsset(const std::string& relative_path, const core::TextureAssetData& data, std::string* error) const;
+    // 统计材质库中引用该纹理的材质数量（项目材质与材质实例）。
+    int referenceCountInMaterials(const std::string& relative_path) const;
+    // 删除纹理文件并清除材质库中的贴图引用、关闭对应纹理编辑器。
+    bool deleteAsset(const std::string& relative_path, std::string* error);
 
     // 自动生成法线贴图/粗糙度贴图并写回所属 .pdtexture。
     bool generateNormalMap(const std::string& relative_path, float strength, std::string* error);

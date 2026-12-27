@@ -66,10 +66,7 @@ namespace detail_editorproject {
 void applyProjectViewStateToEditor(EditorContext& ctx) {
     const core::ProjectViewState& view_state = ctx.document.project_.viewState();
     ctx.view.show_regions_ = view_state.show_regions;
-    ctx.view.show_contours_ = view_state.show_contours;
     ctx.view.show_light_gizmos_ = view_state.show_light_gizmos;
-    ctx.view.show_colliders_ = view_state.show_colliders;
-    ctx.view.show_object_outlines_ = view_state.show_object_outlines;
 }
 
 void applyActiveMapCameraToEditor(EditorContext& ctx) {
@@ -100,13 +97,10 @@ void ProjectWorkflow::persistEditorMetadata() {
     for (const core::ProjectMap& map : project.maps()) {
         if (map.resource_path.empty()) return;
     }
-    // 写入前先把当前编辑器视口显示开关和相机视角同步到项目内存模型。
+    // 写入前同步项目的区域与光源辅助显示以及当前相机视角。
     core::ProjectViewState& view_state = project.viewState();
     view_state.show_regions = ctx_->view.show_regions_;
-    view_state.show_contours = ctx_->view.show_contours_;
     view_state.show_light_gizmos = ctx_->view.show_light_gizmos_;
-    view_state.show_colliders = ctx_->view.show_colliders_;
-    view_state.show_object_outlines = ctx_->view.show_object_outlines_;
     int active = project.activeMap();
     if (active < 0) active = 0;
     if (active >= static_cast<int>(project.maps().size())) active = static_cast<int>(project.maps().size()) - 1;
@@ -588,6 +582,11 @@ bool ProjectWorkflow::packageWriteRuntimeConfig(const std::filesystem::path& out
     config << "runtime_module " << std::quoted(runtime_src.filename().u8string()) << "\n";
     config << "map " << std::quoted(default_map.resource_path) << "\n";
     config << "axis_mode " << std::quoted(core::axisModeKey(ctx_->document.project_.axisMode())) << "\n";
+    for (int i = 0; i < static_cast<int>(core::PlayerAction::Count); ++i) {
+        const core::PlayerAction action = static_cast<core::PlayerAction>(i);
+        config << "player_bind " << core::playerActionId(action) << ' '
+               << ctx_->document.project_.playerBindings().get(action).toString() << "\n";
+    }
     if (!config.good()) {
         if (error) *error = "cannot write runtime config";
         return false;
@@ -611,7 +610,9 @@ void ProjectWorkflow::reloadProjectResources() {
     ctx_->document.project_module_.unload();
     clearProjectScriptClasses();
     std::string error;
-    ctx_->document.loadProjectResourcesFor(project_dir, ctx_->document.project_, &error);
+    bool module_registration_failed = false;
+    ctx_->document.loadProjectResourcesFor(project_dir, ctx_->document.project_, &error,
+                                           &module_registration_failed);
     if (ctx_->document.world_.loadSceneFromString(scene_snapshot) != 0) {
         LOG_FILE_ERROR("failed to restore scene after reloading project resources");
     }
@@ -622,6 +623,9 @@ void ProjectWorkflow::reloadProjectResources() {
         ctx_->status.setStatusTransient(tr(Str::StatusReloaded), 4.0f);
     } else {
         ctx_->status.setStatusTransient(trf(Str::StatusReloadFailed, error.c_str()), 6.0f);
+    }
+    if (module_registration_failed) {
+        ctx_->dialogs.showModuleIncompatible(ctx_->document.project_path_);
     }
 }
 
@@ -692,8 +696,10 @@ bool ProjectWorkflow::loadProjectFromFile(const std::string& path) {
     const std::filesystem::path project_dir = std::filesystem::u8path(path).parent_path();
     ctx_->document.world_.asset_root = project_dir.u8string();
     std::string resource_error;
+    bool module_registration_failed = false;
     t_stage = std::chrono::steady_clock::now();
-    ctx_->document.loadProjectResourcesFor(project_dir, ctx_->document.project_, &resource_error);
+    ctx_->document.loadProjectResourcesFor(project_dir, ctx_->document.project_, &resource_error,
+                                           &module_registration_failed);
     LOG_FILE_INFO("project load timing: load_resources {} ms", formatString("%.1f", elapsedMs(t_stage)));
     t_stage = std::chrono::steady_clock::now();
     if (ctx_->document.world_.loadSceneFromString(
@@ -721,13 +727,21 @@ bool ProjectWorkflow::loadProjectFromFile(const std::string& path) {
     ctx_->workbench_runtime.restoreWorkbenchTabs(loaded.openedTabs(), loaded.focusedTab());
     LOG_FILE_INFO("project load timing: restore_tabs {} ms", formatString("%.1f", elapsedMs(t_stage)));
     LOG_FILE_INFO("project load timing: total {} ms", formatString("%.1f", elapsedMs(t_total)));
-    if (!resource_error.empty()) {
+    if (module_registration_failed) {
+        ctx_->status.setStatusTransient(
+            pick("项目已读取，但 C++ 模块不兼容，请重新编译项目后重试",
+                 "Project loaded, but its C++ module is incompatible; rebuild the project and try again"),
+            6.0f);
+    } else if (!resource_error.empty()) {
         ctx_->status.setStatusTransient(trf(Str::StatusProjectLoadedWithWarning, path.c_str(), resource_error.c_str()),
                                         5.0f);
     } else {
         ctx_->status.setStatusTransient(trf(Str::StatusProjectLoaded, path.c_str()), 3.0f);
     }
     persistEditorMetadata();
+    if (module_registration_failed) {
+        ctx_->dialogs.showModuleIncompatible(path);
+    }
     return true;
 }
 }  // namespace editor

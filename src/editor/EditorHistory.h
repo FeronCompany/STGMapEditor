@@ -50,6 +50,11 @@ public:
     void bindContext(EditorContext& ctx) { ctx_ = &ctx; }
     void pushUndo(Str label);
     bool setMeshAsset(core::StaticMeshComponent& mesh, const std::string& relative_path, std::string* error);
+    bool setSkeletalMeshAsset(core::SkeletalMeshComponent& mesh, const std::string& relative_path,
+                              std::string* error);
+    // 将骨骼网格体应用到 Actor：已有骨骼组件直接替换；否则转换其静态网格组件并保留子组件与材质槽。
+    bool assignSkeletalMeshAsset(core::Actor& actor, const std::string& relative_path, std::string* error);
+    bool setAnimationAsset(core::SkeletalMeshComponent& mesh, const std::string& relative_path, std::string* error);
     void pushClassEditorUndo(Str label);
     void pushUndoWithSun(Str label, const core::DirectionalLight& sun);
     void pushUndoWithSky(Str label, const core::SkyEffect& sky);

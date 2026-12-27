@@ -2,8 +2,10 @@
 #include "editor/EditorContext.h"
 #include "editor/EditorDocument.h"
 #include "editor/MaterialService.h"
+#include "editor/MeshService.h"
 #include "editor/EditorPreferences.h"
 #include "editor/EditorHistory.h"
+#include "editor/EditorStatus.h"
 
 #include <algorithm>
 #include <cmath>
@@ -22,14 +24,19 @@
 #include "editor/ViewportGrid.h"
 #include "editor/PdClassStore.h"
 #include "editor/TransformGizmo.h"
+#include "audio/AudioAsset.h"
+#include "editor/AudioService.h"
+#include "render/MeshAsset.h"
 #include "i18n/I18n.h"
 #include "math/AxisMode.h"
 #include "panels/EditorSectionShared.h"
 #include "physics/ColliderShape.h"
 #include "scene/Actor.h"
+#include "scene/CameraComponent.h"
 #include "scene/ColliderComponent.h"
 #include "scene/Component.h"
 #include "scene/MaterialSlot.h"
+#include "scene/SoundSourceComponent.h"
 #include "scene/StaticMeshComponent.h"
 #include "ui/Theme.h"
 #include "ui/UiScroll.h"
@@ -60,6 +67,8 @@ constexpr int kIdBasicMotion = 2030010;
 constexpr int kIdBasicManualMass = 2030014;
 constexpr int kIdBasicMass = 2030015;
 constexpr int kIdMeshDropdown = 2040000;
+constexpr int kIdMeshSlotPrev = 2040040;
+constexpr int kIdMeshSlotNext = 2040041;
 constexpr int kIdMatPbr = 2040002;
 constexpr int kIdMatMetallic = 2040010;
 constexpr int kIdMatRoughness = 2040011;
@@ -87,16 +96,18 @@ constexpr int kContextMenuItemHeight = 26;
 constexpr int kContextSubmenuWidth = 176;
 
 struct SearchCatalogEntry {
-    bool mesh_kind = true;
+    int kind = 0;
     Str label = Str::ClassEditorComponentMesh;
     const char* keywords = "";
 };
 
 const SearchCatalogEntry kSearchCatalog[] = {
-    {true, Str::ClassEditorComponentMesh,
+    {0, Str::ClassEditorComponentMesh,
      "static mesh component|staticmesh|mesh|geometry|model|网格体组件|网格体|网格|几何体|模型"},
-    {false, Str::ClassEditorComponentCollider,
+    {1, Str::ClassEditorComponentCollider,
      "collider component|collision|collider|trigger|碰撞体组件|碰撞体|碰撞|触发器"},
+    {2, Str::ClassEditorComponentSound,
+     "sound source component|sound|audio|speaker|音源组件|音源|音频|声音"},
 };
 constexpr int kSearchCatalogCount = static_cast<int>(sizeof(kSearchCatalog) / sizeof(kSearchCatalog[0]));
 
@@ -178,6 +189,21 @@ void componentLabel(core::Component* component, char* out, int out_size) {
             std::snprintf(out, static_cast<size_t>(out_size), "%s (%s)", tr(Str::ClassEditorComponentCollider),
                           core::colliderShapeName(collider->shapeKind()));
         }
+        return;
+    }
+    if (auto* sound = dynamic_cast<core::SoundSourceComponent*>(component)) {
+        const std::string label = name.empty() ? std::string(tr(Str::ClassEditorComponentSound)) : name;
+        if (!sound->audioAsset().empty()) {
+            std::snprintf(out, static_cast<size_t>(out_size), "%s (%s)", label.c_str(), sound->audioAsset().c_str());
+        } else {
+            std::snprintf(out, static_cast<size_t>(out_size), "%s", label.c_str());
+        }
+        return;
+    }
+    if (dynamic_cast<core::CameraComponent*>(component) != nullptr) {
+        const std::string label =
+            (name.empty() || name == "camera") ? std::string(pick("相机组件", "Camera Component")) : name;
+        std::snprintf(out, static_cast<size_t>(out_size), "%s", label.c_str());
         return;
     }
     if (!name.empty()) {
@@ -851,6 +877,18 @@ void ClassEditorWorkbench::collectComponentRows(std::vector<core::Component*>* c
     }
 }
 
+bool ClassEditorWorkbench::componentMeshBounds(const core::StaticMeshComponent& mesh, core::Aabb* out) const {
+    if (!out) return false;
+    if (const std::shared_ptr<const core::MeshAsset>& asset = mesh.meshAsset()) {
+        *out = asset->bounds;
+        return true;
+    }
+    const int kind = static_cast<int>(mesh.mesh());
+    if (kind < 0 || kind >= kMeshes || !preview_meshes_[kind] || preview_meshes_[kind]->empty()) return false;
+    *out = preview_meshes_[kind]->bounds();
+    return true;
+}
+
 core::Aabb ClassEditorWorkbench::computeTemplateBounds() const {
     core::Aabb bounds;
     bounds.min = core::Vec3(1.0e9f);
@@ -874,9 +912,8 @@ core::Aabb ClassEditorWorkbench::computeTemplateBounds() const {
         for (const std::shared_ptr<core::Component>& component : template_actor_->components()) {
             if (!component) continue;
             if (auto* mesh = dynamic_cast<core::StaticMeshComponent*>(component.get())) {
-                const int kind = static_cast<int>(mesh->mesh());
-                if (kind < 0 || kind >= kMeshes) continue;
-                const core::Aabb mesh_box = preview_meshes_[kind]->bounds();
+                core::Aabb mesh_box;
+                if (!componentMeshBounds(*mesh, &mesh_box)) continue;
                 core::Aabb scaled_box;
                 scaled_box.min =
                     core::Vec3(mesh_box.min.x * scale.x, mesh_box.min.y * scale.y, mesh_box.min.z * scale.z);
@@ -964,9 +1001,8 @@ core::Component* ClassEditorWorkbench::pickComponentAtViewport(int mouse_x, int 
 
     auto collectWorldBounds = [&](core::Component* component, core::Aabb* out_box) -> bool {
         if (auto* mesh = dynamic_cast<core::StaticMeshComponent*>(component)) {
-            const int kind = static_cast<int>(mesh->mesh());
-            if (kind < 0 || kind >= kMeshes || preview_meshes_[kind]->empty()) return false;
-            const core::Aabb local = preview_meshes_[kind]->bounds();
+            core::Aabb local;
+            if (!componentMeshBounds(*mesh, &local)) return false;
             const core::Mat4 matrix = componentWorldMatrix(component);
             core::Aabb box;
             box.min = core::Vec3(1.0e30f);
@@ -1149,9 +1185,11 @@ void ClassEditorWorkbench::syncComponentEditor() {
     if (scroll_component_ != selected_component_) {
         scroll_component_ = selected_component_;
         component_scroll_ = 0.0f;
-    }
-    if (auto* mesh = dynamic_cast<core::StaticMeshComponent*>(selected_component_)) {
-        mesh_dropdown_index_ = static_cast<int>(mesh->mesh());
+        material_slot_index_ = 0;
+        material_synced_id_.clear();
+        mesh_dropdown_synced_kind_ = -1;
+        mesh_dropdown_synced_asset_.clear();
+        mesh_dropdown_synced_revision_ = 0;
     }
 }
 
@@ -1161,12 +1199,32 @@ void ClassEditorWorkbench::selectComponent(core::Component* component) {
 }
 
 void ClassEditorWorkbench::refreshMeshItems() {
-    for (int i = 0; i < kMeshes; ++i) {
+    mesh_items_storage_.clear();
+    mesh_items_search_.clear();
+    mesh_items_details_.clear();
+    mesh_items_asset_paths_.clear();
+    const int primitive_count = core::primitiveKindCount();
+    const std::string builtin_tag = std::string("[") + pick("内置", "Built-in") + "]";
+    const std::string builtin_detail = pick("内置图元", "Built-in primitive");
+    for (int i = 0; i < primitive_count; ++i) {
         const char* text = primitiveLabel(i);
-        if (!text) text = "";
-        if (mesh_items_storage_[i] != text) mesh_items_storage_[i] = text;
-        mesh_items_ptrs_[i] = mesh_items_storage_[i].c_str();
+        const std::string name = text ? text : "";
+        mesh_items_storage_.push_back(name);
+        mesh_items_search_.push_back(name + " " + builtin_tag + " " +
+                                     core::primitiveKindName(static_cast<core::PrimitiveKind>(i)));
+        mesh_items_details_.push_back(builtin_detail);
+        mesh_items_asset_paths_.push_back(std::string());
     }
+    const std::string project_tag = std::string("[") + pick("项目", "Project") + "]";
+    const std::string project_detail = pick("项目网格体", "Project mesh");
+    for (const MeshAssetEntry& entry : ctx_.meshes.listMeshes()) {
+        mesh_items_storage_.push_back(entry.display_name);
+        mesh_items_search_.push_back(entry.display_name + " " + project_tag + " " + entry.relative_path);
+        mesh_items_details_.push_back(project_detail);
+        mesh_items_asset_paths_.push_back(entry.relative_path);
+    }
+    mesh_items_revision_ = ctx_.meshes.revision();
+    mesh_items_root_ = ctx_.meshes.meshResourceDir();
 }
 
 bool ClassEditorWorkbench::componentInTemplate(core::Component* component) const {
@@ -1239,7 +1297,7 @@ void ClassEditorWorkbench::collectInheritedComponents(const core::Actor& base_ac
     }
 }
 
-void ClassEditorWorkbench::addComponentOfKind(bool mesh_kind, core::Component* parent) {
+void ClassEditorWorkbench::addComponentOfKind(int kind, core::Component* parent) {
     if (!template_actor_ || classReadOnly()) return;
     if (parent && !componentInTemplate(parent)) parent = nullptr;
     // 继承锁定的父组件允许添加新的自有子组件（子组件本身可编辑）。
@@ -1249,17 +1307,21 @@ void ClassEditorWorkbench::addComponentOfKind(bool mesh_kind, core::Component* p
     }
     pushUndo(Str::UndoClassAddComponent);
     core::Component* added = nullptr;
-    if (mesh_kind) {
+    if (kind == 0) {
         auto mesh = std::make_shared<core::StaticMeshComponent>(core::PrimitiveKind::Cube);
         mesh->setName(uniqueComponentName("static_mesh_"));
         added = parent ? template_actor_->addChildComponent(parent, mesh) : template_actor_->addComponent(mesh);
-    } else {
+    } else if (kind == 1) {
         auto collider = std::make_shared<core::ColliderComponent>();
         collider->setName(uniqueComponentName("collider_"));
         const core::StaticMeshComponent* mesh = dynamic_cast<core::StaticMeshComponent*>(parent);
         if (!mesh) mesh = template_actor_->getComponent<core::StaticMeshComponent>();
         if (mesh) collider->setSourcePrimitive(mesh->mesh());
         added = parent ? template_actor_->addChildComponent(parent, collider) : template_actor_->addComponent(collider);
+    } else {
+        auto sound = std::make_shared<core::SoundSourceComponent>();
+        sound->setName(uniqueComponentName("sound_source_"));
+        added = parent ? template_actor_->addChildComponent(parent, sound) : template_actor_->addComponent(sound);
     }
     if (!added) return;
     if (context_menu_open_) {
@@ -1416,11 +1478,11 @@ void ClassEditorWorkbench::drawComponentGraph(core::Ui& ui, const WorkbenchRect&
                 const SearchCatalogEntry& entry = kSearchCatalog[matches[i]];
                 if (ui.listRow(kIdSearchResult + static_cast<int>(i), cx, cy, cw, 24, searchEntryLabel(entry),
                                false)) {
-                    const bool mesh_kind = entry.mesh_kind;
+                    const int component_kind = entry.kind;
                     component_search_.clear();
                     core::Component* parent = selected_component_;
                     if (isComponentLocked(parent)) parent = nullptr;
-                    addComponentOfKind(mesh_kind, parent);
+                    addComponentOfKind(component_kind, parent);
                     return;
                 }
                 cy += 27;
@@ -1502,6 +1564,8 @@ void ClassEditorWorkbench::drawComponentGraph(core::Ui& ui, const WorkbenchRect&
             drawPrimitiveIcon(ui, static_cast<int>(mesh->mesh()), rx + 8, cy + 4, icon_color);
         } else if (dynamic_cast<core::ColliderComponent*>(component) != nullptr) {
             drawCollisionVolumeIcon(ui, rx + 8, cy + 4, icon_color);
+        } else if (dynamic_cast<core::CameraComponent*>(component) != nullptr) {
+            drawCameraIcon(ui, rx + 8, cy + 4, icon_color);
         } else {
             ui.fill(rx + 10, cy + 6, 12, 12, icon_color);
         }
@@ -1691,7 +1755,7 @@ void ClassEditorWorkbench::drawContextMenu(core::Ui& ui) {
         const int index = action - 100;
         if (index >= 0 && index < kSearchCatalogCount) {
             component_search_.clear();
-            addComponentOfKind(kSearchCatalog[index].mesh_kind, root_target ? nullptr : target);
+                    addComponentOfKind(kSearchCatalog[index].kind, root_target ? nullptr : target);
         }
     } else if (action == 1 && target) {
         removeComponentSubtree(target);
@@ -1896,9 +1960,36 @@ void ClassEditorWorkbench::drawLockedComponentParams(core::Ui& ui, const Workben
     const char* off_text = tr(Str::GraphicsOff);
     char buf[192];
     if (auto* mesh = dynamic_cast<core::StaticMeshComponent*>(selected_component_)) {
-        read_only_row(tr(Str::ClassEditorMesh), primitiveLabel(static_cast<int>(mesh->mesh())));
-        const core::MaterialSlot slot = core::effectiveMaterialSlot(mesh->material, mesh->surface);
-        read_only_row(tr(Str::MaterialHeader), slot.material_id.empty() ? std::string("builtin:default") : slot.material_id);
+        std::string mesh_label;
+        if (mesh->meshAssetId().empty()) {
+            mesh_label = primitiveLabel(static_cast<int>(mesh->mesh()));
+        } else {
+            mesh_label = mesh->meshAssetId();
+            for (int i = core::primitiveKindCount(); i < static_cast<int>(mesh_items_asset_paths_.size()); ++i) {
+                if (mesh_items_asset_paths_[static_cast<size_t>(i)] == mesh->meshAssetId()) {
+                    mesh_label = mesh_items_storage_[static_cast<size_t>(i)];
+                    break;
+                }
+            }
+            if (mesh_label == mesh->meshAssetId() && !ctx_.meshes.exists(mesh->meshAssetId())) {
+                mesh_label += pick(" [缺失]", " [Missing]");
+            }
+        }
+        read_only_row(tr(Str::ClassEditorMesh), mesh_label);
+        if (!mesh->meshAssetId().empty()) read_only_row(pick("引用", "Asset"), mesh->meshAssetId());
+        const int slot_count = std::max(1, mesh->materialSlotCount());
+        for (int i = 0; i < slot_count; ++i) {
+            const core::MaterialSlot* slot = mesh->materialSlot(i);
+            if (!slot) slot = &mesh->material;
+            const core::MaterialSlot effective =
+                i == 0 ? core::effectiveMaterialSlot(*slot, mesh->surface) : *slot;
+            const std::string material_id =
+                effective.material_id.empty() ? std::string("builtin:default") : effective.material_id;
+            const std::string label =
+                slot_count > 1 ? std::string(pick("材质槽", "Material Slot")) + " " + std::to_string(i + 1)
+                               : std::string(pick("材质", "Material"));
+            read_only_row(label.c_str(), material_id);
+        }
     } else if (auto* collider = dynamic_cast<core::ColliderComponent*>(selected_component_)) {
         const core::ColliderShape& shape = collider->ensureShape(template_actor_->scale());
         std::snprintf(buf, sizeof(buf), "%s  LOD%d  parts %d  verts %d", core::colliderShapeName(collider->shapeKind()),
@@ -1917,6 +2008,26 @@ void ClassEditorWorkbench::drawLockedComponentParams(core::Ui& ui, const Workben
         std::snprintf(buf, sizeof(buf), "%.2f, %.2f, %.2f", static_cast<double>(offset.x),
                       static_cast<double>(offset.y), static_cast<double>(offset.z));
         read_only_row(tr(Str::ClassEditorLocalOffset), buf);
+    } else if (auto* sound = dynamic_cast<core::SoundSourceComponent*>(selected_component_)) {
+        read_only_row(pick("音频", "Audio"),
+                      core::isBuiltinAudioReference(sound->audioAsset())
+                          ? std::string(pick("内置：", "Built-in: ")) +
+                                core::builtinAudioFileName(sound->audioAsset())
+                          : sound->audioAsset());
+        read_only_row(pick("模式", "Mode"),
+                      sound->playbackMode() == core::SoundPlaybackMode::Global ? pick("全局", "Global")
+                                                                               : pick("范围", "Range"));
+        std::snprintf(buf, sizeof(buf), "%.2f", static_cast<double>(sound->volume()));
+        read_only_row(pick("音量", "Volume"), buf);
+        std::snprintf(buf, sizeof(buf), "%.2f", static_cast<double>(sound->pitch()));
+        read_only_row(pick("频率", "Pitch"), buf);
+    } else if (auto* camera = dynamic_cast<core::CameraComponent*>(selected_component_)) {
+        std::snprintf(buf, sizeof(buf), "%.1f°", static_cast<double>(camera->fovDegrees()));
+        read_only_row(pick("视场角", "Field of View"), buf);
+        std::snprintf(buf, sizeof(buf), "%.2f m", static_cast<double>(camera->nearPlane()));
+        read_only_row(pick("近裁剪面", "Near Plane"), buf);
+        std::snprintf(buf, sizeof(buf), "%.1f m", static_cast<double>(camera->farPlane()));
+        read_only_row(pick("远裁剪面", "Far Plane"), buf);
     } else {
         read_only_row(tr(Str::ClassEditorClassType),
                       selected_component_->typeKey() ? selected_component_->typeKey() : "");
@@ -1969,6 +2080,10 @@ void ClassEditorWorkbench::drawComponentParams(core::Ui& ui, const WorkbenchRect
     componentLabel(selected_component_, header_label, sizeof(header_label));
     ui.header(cx, r.y + 10, cw, header_label);
     ui.fill(cx, r.y + 28, cw, 1, theme::palette().panel_border);
+    if (!ctx_.ui.popupOpen() &&
+        (mesh_items_revision_ != ctx_.meshes.revision() || mesh_items_root_ != ctx_.meshes.meshResourceDir())) {
+        refreshMeshItems();
+    }
     if (isComponentLocked(selected_component_)) {
         drawLockedComponentParams(ui, r);
         return;
@@ -2052,47 +2167,121 @@ void ClassEditorWorkbench::drawComponentParams(core::Ui& ui, const WorkbenchRect
     cy += 6;
 
     if (auto* mesh = dynamic_cast<core::StaticMeshComponent*>(selected_component_)) {
-        if (!ctx_.ui.popupOpen()) refreshMeshItems();
-        label(cy + 2, tr(Str::ClassEditorMesh));
-        cy += 16;
-        if (visible(cy, 24)) {
-            ui.dropdown(kIdMeshDropdown, cx, cy, inner_w, 24, mesh_items_ptrs_, kMeshes, &mesh_dropdown_index_);
-            if (mesh_dropdown_index_ >= 0 && mesh_dropdown_index_ < kMeshes &&
-                mesh_dropdown_index_ != static_cast<int>(mesh->mesh())) {
-                pushUndo(Str::UndoClassComponentParam);
-                mesh->setMesh(static_cast<core::PrimitiveKind>(mesh_dropdown_index_));
-                updatePreviewBounds(false);
+        auto currentChoice = [&]() -> int {
+            if (mesh->meshAssetId().empty()) {
+                const int kind = static_cast<int>(mesh->mesh());
+                return kind >= 0 && kind < core::primitiveKindCount() ? kind : 0;
             }
+            for (int i = core::primitiveKindCount(); i < static_cast<int>(mesh_items_asset_paths_.size()); ++i) {
+                if (mesh_items_asset_paths_[static_cast<size_t>(i)] == mesh->meshAssetId()) return i;
+            }
+            return -1;
+        };
+        int current_choice = currentChoice();
+        const int mesh_kind = static_cast<int>(mesh->mesh());
+        if (mesh_dropdown_synced_kind_ != mesh_kind || mesh_dropdown_synced_asset_ != mesh->meshAssetId() ||
+            mesh_dropdown_synced_revision_ != mesh_items_revision_) {
+            mesh_dropdown_synced_kind_ = mesh_kind;
+            mesh_dropdown_synced_asset_ = mesh->meshAssetId();
+            mesh_dropdown_synced_revision_ = mesh_items_revision_;
+            mesh_dropdown_index_ = current_choice;
         }
-        cy += 30;
-
-        ui.header(cx, cy + 2, inner_w, pick("材质槽", "Material Slot"));
-        cy += 20;
-        const core::MaterialSlot slot = core::effectiveMaterialSlot(mesh->material, mesh->surface);
-        refreshMaterialItems(slot.material_id);
-        if (visible(cy, 24)) {
-            ui.dropdown(2035500, cx, cy, inner_w, 24, material_items_ptrs_.data(),
+        if (mesh_dropdown_index_ >= 0 && mesh_dropdown_index_ < static_cast<int>(mesh_items_storage_.size()) &&
+            mesh_dropdown_index_ != current_choice) {
+            if (mesh_dropdown_index_ < core::primitiveKindCount()) {
+                const auto kind = static_cast<core::PrimitiveKind>(mesh_dropdown_index_);
+                if (!(mesh->meshAssetId().empty() && mesh->mesh() == kind)) {
+                    pushUndo(Str::UndoClassComponentParam);
+                    mesh->setMesh(kind);
+                    updatePreviewBounds(false);
+                }
+            } else {
+                const std::string path = mesh_items_asset_paths_[static_cast<size_t>(mesh_dropdown_index_)];
+                std::string error;
+                pushUndo(Str::UndoClassComponentParam);
+                if (!ctx_.document.world_.setMeshAsset(*mesh, path, &error)) {
+                    ctx_.status.setStatusTransient(
+                        std::string(pick("网格加载失败：", "Mesh load failed: ")) + error, 5.0f);
+                } else {
+                    updatePreviewBounds(false);
+                }
+            }
+            current_choice = currentChoice();
+            mesh_dropdown_synced_kind_ = static_cast<int>(mesh->mesh());
+            mesh_dropdown_synced_asset_ = mesh->meshAssetId();
+            mesh_dropdown_synced_revision_ = mesh_items_revision_;
+            mesh_dropdown_index_ = current_choice;
+        }
+        if (mesh_dropdown_index_ < -1 || mesh_dropdown_index_ >= static_cast<int>(mesh_items_storage_.size())) {
+            mesh_dropdown_index_ = current_choice;
+        }
+        std::string current_label;
+        if (mesh_dropdown_index_ >= 0 && mesh_dropdown_index_ < static_cast<int>(mesh_items_storage_.size())) {
+            current_label = mesh_items_storage_[static_cast<size_t>(mesh_dropdown_index_)];
+        } else if (!mesh->meshAssetId().empty()) {
+            current_label = mesh->meshAssetId();
+            if (!ctx_.meshes.exists(mesh->meshAssetId())) current_label += pick(" [缺失]", " [Missing]");
+        } else {
+            current_label = primitiveLabel(static_cast<int>(mesh->mesh()));
+        }
+        const int label_w = 64;
+        const int field_x = cx + label_w;
+        const int fields_w = std::max(40, inner_w - label_w);
+        if (visible(cy, 22)) {
+            ui.text(cx, cy + 4, tr(Str::ClassEditorMesh), theme::palette().text_dim, 11, false, label_w - 4);
+            ui.searchableDropdown(kIdMeshDropdown, field_x, cy, fields_w, 22, current_label.c_str(),
+                                  mesh_items_search_, &mesh_dropdown_index_, &mesh_search_,
+                                  pick("搜索内置图元或项目网格体...", "Search built-in or project meshes..."), {},
+                                  mesh_items_storage_, mesh_items_details_);
+        }
+        cy += 26;
+        if (!mesh->meshAssetId().empty()) {
+            if (visible(cy, 18)) {
+                ui.text(cx, cy + 1, pick("引用", "Asset"), theme::palette().text_dim, 11, false, label_w - 4);
+                ui.text(field_x, cy + 1, mesh->meshAssetId().c_str(), theme::palette().accent, 11, false, fields_w);
+            }
+            cy += 22;
+        }
+        const int slot_count = std::max(1, mesh->materialSlotCount());
+        material_slot_index_ = std::clamp(material_slot_index_, 0, slot_count - 1);
+        if (slot_count > 1) {
+            if (visible(cy, 22)) {
+                ui.text(cx, cy + 4, pick("材质槽", "Slot"), theme::palette().text_dim, 11, false, label_w - 4);
+                if (ui.button(kIdMeshSlotPrev, field_x, cy, 20, 22, "<", false)) {
+                    material_slot_index_ = (material_slot_index_ + slot_count - 1) % slot_count;
+                }
+                if (ui.button(kIdMeshSlotNext, field_x + fields_w - 20, cy, 20, 22, ">", false)) {
+                    material_slot_index_ = (material_slot_index_ + 1) % slot_count;
+                }
+                const std::string slot_label =
+                    std::to_string(material_slot_index_ + 1) + " / " + std::to_string(slot_count);
+                ui.text(field_x + 24, cy + 4, slot_label.c_str(), theme::palette().text_dim, 10, false, fields_w - 44);
+            }
+            cy += 26;
+        }
+        core::MaterialSlot* material_slot = mesh->materialSlot(material_slot_index_);
+        if (!material_slot) material_slot = &mesh->material;
+        const core::MaterialSlot material =
+            material_slot_index_ == 0 ? core::effectiveMaterialSlot(*material_slot, mesh->surface) : *material_slot;
+        refreshMaterialItems(material.material_id);
+        if (visible(cy, 22)) {
+            ui.text(cx, cy + 4, pick("材质", "Material"), theme::palette().text_dim, 11, false, label_w - 4);
+            ui.dropdown(2035500, field_x, cy, fields_w, 22, material_items_ptrs_.data(),
                         static_cast<int>(material_items_ptrs_.size()), &material_dropdown_index_);
             if (material_dropdown_index_ >= 0 &&
                 material_dropdown_index_ < static_cast<int>(material_items_ids_.size())) {
                 const std::string& chosen = material_items_ids_[static_cast<size_t>(material_dropdown_index_)];
-                if (chosen != slot.material_id) {
+                if (chosen != material.material_id) {
                     pushUndo(Str::UndoClassComponentParam);
-                    mesh->material.material_id = chosen;
-                    mesh->material.clearOverrides();
-                    mesh->surface = core::Surface();
+                    material_slot->material_id = chosen;
+                    material_slot->clearOverrides();
+                    if (material_slot_index_ == 0) mesh->surface = core::Surface();
                     material_synced_id_ = chosen;
                     ctx_.materials.materials_.touch();
                 }
             }
         }
-        cy += 30;
-        if (visible(cy, 24)) {
-            if (ui.button(2035501, cx, cy, inner_w, 24, pick("编辑材质", "Edit Material"), false)) {
-                ctx_.workbenches.openMaterialEditor(slot.material_id);
-            }
-        }
-        cy += 30;
+        cy += 26;
     } else if (auto* collider = dynamic_cast<core::ColliderComponent*>(selected_component_)) {
         const core::ColliderShape& shape = collider->ensureShape(template_actor_->scale());
         char info[224];
@@ -2135,6 +2324,110 @@ void ClassEditorWorkbench::drawComponentParams(core::Ui& ui, const WorkbenchRect
                    [&](float value) { collider->setFrictionDynamic(value); });
         slider_row(kIdColRestitution, Str::ColliderRestitution, 0.0f, 1.0f, collider->restitution(),
                    [&](float value) { collider->setRestitution(value); });
+    } else if (auto* sound = dynamic_cast<core::SoundSourceComponent*>(selected_component_)) {
+        label(cy + 2, pick("音频", "Audio"));
+        cy += 16;
+        const std::vector<AudioAssetChoice> choices = ctx_.audios.audioChoices();
+        std::vector<std::string> choice_labels;
+        std::vector<std::string> choice_names;
+        std::vector<std::string> choice_details;
+        choice_labels.reserve(choices.size());
+        choice_names.reserve(choices.size());
+        choice_details.reserve(choices.size());
+        for (const AudioAssetChoice& choice : choices) {
+            choice_labels.push_back(choice.label);
+            choice_names.push_back(choice.name);
+            choice_details.push_back(choice.detail);
+        }
+        if (sound_audio_synced_ref_ != sound->audioAsset()) {
+            sound_audio_synced_ref_ = sound->audioAsset();
+            sound_audio_index_ = -1;
+            for (int i = 0; i < static_cast<int>(choices.size()); ++i) {
+                if (choices[static_cast<size_t>(i)].reference == sound->audioAsset()) {
+                    sound_audio_index_ = i;
+                    break;
+                }
+            }
+        }
+        if (visible(cy, 24)) {
+            const std::string current_label = ctx_.audios.audioAssetLabel(sound->audioAsset());
+            EditorContext* preview_ctx = &ctx_;
+            ui.searchableDropdown(2035600, cx, cy, inner_w, 24, current_label.c_str(), choice_labels,
+                                  &sound_audio_index_, &sound_audio_search_, pick("搜索音频...", "Search audio..."),
+                                  [preview_ctx](int index) {
+                                      if (index < 0) {
+                                          preview_ctx->audios.stopPreview();
+                                          return;
+                                      }
+                                      std::string error;
+                                      if (!preview_ctx->audios.previewChoice(index, &error)) {
+                                          preview_ctx->status.setStatusTransient(
+                                              std::string(pick("试听失败：", "Preview failed: ")) + error, 4.0f);
+                                      }
+                                  },
+                                  choice_names, choice_details);
+        }
+        if (sound_audio_index_ >= 0 && sound_audio_index_ < static_cast<int>(choices.size()) &&
+            choices[static_cast<size_t>(sound_audio_index_)].reference != sound->audioAsset()) {
+            pushUndo(Str::UndoClassComponentParam);
+            sound->setAudioAsset(choices[static_cast<size_t>(sound_audio_index_)].reference);
+            sound_audio_synced_ref_ = sound->audioAsset();
+        }
+        cy += 30;
+        label(cy + 2, pick("播放模式", "Playback Mode"));
+        cy += 16;
+        if (visible(cy, 24)) {
+            const int half = (inner_w - 6) / 2;
+            if (ui.button(2035601, cx, cy, half, 24, pick("全局", "Global"),
+                          sound->playbackMode() == core::SoundPlaybackMode::Global)) {
+                if (sound->playbackMode() != core::SoundPlaybackMode::Global) {
+                    pushUndo(Str::UndoClassComponentParam);
+                    sound->setPlaybackMode(core::SoundPlaybackMode::Global);
+                }
+            }
+            if (ui.button(2035602, cx + half + 6, cy, inner_w - half - 6, 24, pick("范围", "Range"),
+                          sound->playbackMode() == core::SoundPlaybackMode::Range)) {
+                if (sound->playbackMode() != core::SoundPlaybackMode::Range) {
+                    pushUndo(Str::UndoClassComponentParam);
+                    sound->setPlaybackMode(core::SoundPlaybackMode::Range);
+                }
+            }
+        }
+        cy += 30;
+        auto slider_row = [&](int id, const char* text, float lo, float hi, float current, auto apply) {
+            if (!visible(cy, 26)) {
+                cy += 28;
+                return;
+            }
+            float value = current;
+            if (ui.slider(id, cx, cy, inner_w, 26, text, &value, lo, hi) &&
+                std::fabs(value - current) > 1e-6f) {
+                pushUndo(Str::UndoClassComponentParam);
+                apply(value);
+            }
+            cy += 28;
+        };
+        slider_row(2035603, pick("音量", "Volume"), 0.0f, 1.0f, sound->volume(),
+                   [&](float value) { sound->setVolume(value); });
+        slider_row(2035604, pick("起始偏移（秒）", "Start Offset (s)"), 0.0f, 600.0f, sound->startOffset(),
+                   [&](float value) { sound->setStartOffset(value); });
+        slider_row(2035605, pick("启动延迟（秒）", "Start Delay (s)"), 0.0f, 60.0f, sound->startDelay(),
+                   [&](float value) { sound->setStartDelay(value); });
+        slider_row(2035606, pick("频率倍率", "Pitch"), 0.25f, 4.0f, sound->pitch(),
+                   [&](float value) { sound->setPitch(value); });
+        if (sound->playbackMode() == core::SoundPlaybackMode::Range) {
+            slider_row(2035607, pick("衰减起点（米）", "Range Start (m)"), 0.0f, 200.0f, sound->minDistance(),
+                       [&](float value) { sound->setMinDistance(value); });
+            slider_row(2035608, pick("最大距离（米）", "Max Distance (m)"), 1.0f, 1000.0f, sound->maxDistance(),
+                       [&](float value) { sound->setMaxDistance(value); });
+            slider_row(2035609, pick("衰减指数", "Attenuation"), 0.1f, 8.0f, sound->attenuationExponent(),
+                       [&](float value) { sound->setAttenuationExponent(value); });
+        }
+        if (visible(cy, 18)) {
+            ui.text(cx, cy + 1, pick("仅在游玩和调试模式下发声", "Sounds only in Play and Test modes"),
+                    theme::palette().text_faint, 11, false, inner_w);
+        }
+        cy += 24;
     } else {
         if (visible(cy, 18)) {
             ui.text(cx, cy + 1, selected_component_->typeKey() ? selected_component_->typeKey() : "",
@@ -2240,19 +2533,61 @@ void ClassEditorWorkbench::drawViewportFrame(core::Ui& ui, const WorkbenchRect& 
 void ClassEditorWorkbench::drawComponentSolid(core::Component* component) {
     if (!component || !template_actor_) return;
     if (auto* mesh = dynamic_cast<core::StaticMeshComponent*>(component)) {
-        const int kind = static_cast<int>(mesh->mesh());
-        if (kind >= 0 && kind < kMeshes && !preview_meshes_[kind]->empty()) {
-            // 类编辑器视口按组件材质槽渲染（不再使用基础颜色字段）。
-            core::MeshInstance instance;
-            instance.position = template_actor_->position();
-            instance.rotation = template_actor_->rotation();
-            instance.scale = template_actor_->scale();
-            instance.model_matrix = componentWorldMatrix(component);
-            instance.use_model_matrix = true;
-            instance.albedo = core::Vec3(1.0f);
-            instance.surface = mesh->surface;
-            instance.material = core::effectiveMaterialSlot(mesh->material, mesh->surface);
-            preview_rasterizer_.drawInstancedMesh(*preview_meshes_[kind], std::vector<core::MeshInstance>{instance});
+        // 类编辑器视口按组件材质槽渲染：项目网格体按子网格部件分别取材质槽。
+        const std::shared_ptr<const core::MeshAsset>& asset = mesh->meshAsset();
+        const core::Mesh* base_mesh = nullptr;
+        std::vector<core::MeshInstance> instances;
+        core::MeshInstance base_instance;
+        base_instance.position = template_actor_->position();
+        base_instance.rotation = template_actor_->rotation();
+        base_instance.scale = template_actor_->scale();
+        base_instance.model_matrix = componentWorldMatrix(component);
+        base_instance.use_model_matrix = true;
+        base_instance.albedo = core::Vec3(1.0f);
+        base_instance.surface = mesh->surface;
+        base_instance.instance_id = mesh->instanceId();
+        base_instance.actor_id = template_actor_->id();
+        if (asset) {
+            base_mesh = &asset->mesh;
+            base_instance.resource = asset.get();
+            base_instance.mesh_version = asset->version;
+            if (asset->parts.empty()) {
+                core::MeshInstance item = base_instance;
+                const core::MaterialSlot* slot = mesh->materialSlot(0);
+                if (!slot && !asset->materials.empty()) slot = &asset->materials.front();
+                item.material = slot ? core::effectiveMaterialSlot(*slot, mesh->surface) : core::MaterialSlot();
+                instances.push_back(item);
+            } else {
+                instances.reserve(asset->parts.size());
+                for (size_t i = 0; i < asset->parts.size(); ++i) {
+                    const core::SubMesh& part = asset->parts[i];
+                    core::MeshInstance item = base_instance;
+                    item.part_id = static_cast<unsigned>(i);
+                    item.first_index = part.first_index;
+                    item.index_count = part.index_count;
+                    const core::MaterialSlot* slot = mesh->materialSlot(static_cast<int>(part.material_slot));
+                    if (!slot && part.material_slot < asset->materials.size()) {
+                        slot = &asset->materials[part.material_slot];
+                    }
+                    if (!slot) slot = mesh->materialSlot(0);
+                    item.material = slot ? core::effectiveMaterialSlot(*slot, mesh->surface) : core::MaterialSlot();
+                    instances.push_back(item);
+                }
+            }
+        } else {
+            const int kind = static_cast<int>(mesh->mesh());
+            if (kind >= 0 && kind < kMeshes && preview_meshes_[kind] && !preview_meshes_[kind]->empty()) {
+                base_mesh = preview_meshes_[kind];
+                core::MeshInstance item = base_instance;
+                item.material = core::effectiveMaterialSlot(mesh->material, mesh->surface);
+                instances.push_back(item);
+            }
+        }
+        if (base_mesh && !instances.empty()) {
+            // GPU 实例化绘制使用批次首个实例的子网格区间与材质：项目网格体的各子网格必须分别提交。
+            for (const core::MeshInstance& item : instances) {
+                preview_rasterizer_.drawInstancedMesh(*base_mesh, std::vector<core::MeshInstance>{item});
+            }
         }
     }
     for (core::Component* child : component->children()) drawComponentSolid(child);
@@ -2263,9 +2598,8 @@ void ClassEditorWorkbench::drawComponentWire(core::Component* component, const c
     if (!component || !template_actor_) return;
     core::Vec3 corners[8];
     if (auto* mesh = dynamic_cast<core::StaticMeshComponent*>(component)) {
-        const int kind = static_cast<int>(mesh->mesh());
-        if (kind < 0 || kind >= kMeshes) return;
-        const core::Aabb local = preview_meshes_[kind]->bounds();
+        core::Aabb local;
+        if (!componentMeshBounds(*mesh, &local)) return;
         const core::Mat4 matrix = componentWorldMatrix(component);
         for (int i = 0; i < 8; ++i) {
             const core::Vec3 p(((i & 1) ? local.max.x : local.min.x), ((i & 2) ? local.max.y : local.min.y),

@@ -18,6 +18,7 @@ class MainWorkbench;
 class ClassEditorWorkbench;
 class MaterialEditorWorkbench;
 class TextureEditorWorkbench;
+class AudioEditorWorkbench;
 
 // 工作台宿主：维护工作台页签列表、导航、切换、布局与生命周期钩子。
 class WorkbenchHost : public IWorkbenchHost, public IWorkbenchRuntime {
@@ -34,14 +35,18 @@ public:
     void openMaterialEditor(const std::string& material_id) override;
     void openMaterialBrowser() override;
     void openTextureEditor(const std::string& relative_path) override;
+    void openAudioEditor(const std::string& relative_path) override;
     void openPendingTextureEditor(const std::string& relative_path, core::TextureAssetData data) override;
     void notifyTexturePathRenamed(const std::string& old_path, const std::string& new_path) override;
     void resetMaterialEditorForDeletedMaterial(const std::string& material_id) override;
+    void resetAudioEditorForDeletedAudio(const std::string& relative_path) override;
+    void resetTextureEditorForDeletedTexture(const std::string& relative_path) override;
     void returnToMainWorkbench() override;
     void switchToPreviousWorkbench() override;
     WorkbenchKind activeWorkbench() const override;
     std::string editingMaterialId() const override;
     std::string editingTexturePath() const override;
+    std::string editingAudioPath() const override;
     void notifyMaterialEditorIdChanged(const std::string& old_id, const std::string& new_id) override;
     int workbenchTabCount() const override { return static_cast<int>(tabs_.size()); }
     WorkbenchTabInfo workbenchTabAt(int index) const override;
@@ -61,6 +66,7 @@ public:
     void setClassEditorCameraSpeed(float speed) override;
     void layoutWorkbenches(int width, int height) override;
     void handleActiveWorkbenchInput() override;
+    bool handleActiveWorkbenchSave() override;
     bool handleActiveWorkbenchUndo() override;
     bool renderActiveWorkbenchViewport() override;
     bool splitterHot() const override;
@@ -77,6 +83,7 @@ private:
         ClassEditorWorkbench* class_editor = nullptr;
         MaterialEditorWorkbench* material_editor = nullptr;
         TextureEditorWorkbench* texture_editor = nullptr;
+        AudioEditorWorkbench* audio_editor = nullptr;
         std::unique_ptr<Workbench> owned;
     };
 
@@ -84,6 +91,7 @@ private:
     int createClassEditorTab(const core::Actor& actor);
     int createMaterialEditorTab(const std::string& material_id);
     int createTextureEditorTab(const std::string& relative_path, core::TextureAssetData* pending_data = nullptr);
+    int createAudioEditorTab(const std::string& relative_path);
     void prepareTab(int index);
     void activateTabIndex(int index);
     void removeTabAt(int index, bool persist);

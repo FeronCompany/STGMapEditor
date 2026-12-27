@@ -10,7 +10,16 @@ namespace editor {
 struct EditorContext;
 
 // 交互模式：互斥的拖拽/放置阶段，替代并行布尔开关。
-enum class InteractionMode { None, ObjectDrag, GizmoDrag, LightPress, LightMove, LightRadius, LightDirection };
+enum class InteractionMode {
+    None,
+    ObjectDrag,
+    GizmoDrag,
+    LightPress,
+    LightMove,
+    LightRadius,
+    LightDirection,
+    CameraFov
+};
 
 // 画布交互控制器：悬停/拾取、对象与光源拖拽、gizmo 状态及工具操作。
 class InteractionController {
@@ -55,6 +64,7 @@ public:
     }
     bool lightRadiusDragging() const { return mode_ == InteractionMode::LightRadius; }
     bool lightDirectionDragging() const { return mode_ == InteractionMode::LightDirection; }
+    bool cameraFovDragging() const { return mode_ == InteractionMode::CameraFov; }
     void reset();
 
     void applyTerrainStroke();
@@ -68,6 +78,7 @@ private:
     bool updateActiveDrag(int canvas_x, int canvas_y, int light_count);
     void updateLightRadiusDrag(int canvas_x, int canvas_y, int light_count);
     void updateLightDirectionDrag(int light_count);
+    void updateCameraFovDrag(int canvas_x, int canvas_y);
     void handleOutsideCanvas();
     bool handleSunDirectionInput(int canvas_x, int canvas_y);
     bool updateLightMoveDrag(int light_count);
@@ -76,6 +87,7 @@ private:
     bool handleSkyIconClick(int canvas_x, int canvas_y);
     bool handleSunHandleClick(int canvas_x, int canvas_y);
     bool handleLightDirectionHandleClick(int canvas_x, int canvas_y, int light_count);
+    bool handleCameraFovHandleClick(int canvas_x, int canvas_y);
     bool handleGizmoClick(int canvas_x, int canvas_y);
     bool handleLightRangeHandleClick(int canvas_x, int canvas_y, int light_count);
     bool handleShiftAddLight(int light_count);
@@ -85,6 +97,9 @@ private:
     void resetReleaseState();
 
     EditorContext* ctx_ = nullptr;
+    bool camera_fov_undo_ = false;
+    float camera_fov_drag_start_tan_ = 1.0f;
+    float camera_fov_drag_start_pixels_ = 0.0f;
 };
 
 }  // namespace editor

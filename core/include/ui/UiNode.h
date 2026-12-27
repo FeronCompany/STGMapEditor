@@ -548,6 +548,7 @@ public:
     }
     // 设置一级子菜单数组（长度与 items 相同，元素可空），由使用方持有且地址稳定。
     void setSubmenus(const MenuSubmenu* submenus) { submenus_ = submenus; }
+    void setKeepOpenOnSelect(bool keep_open) { keep_open_on_select_ = keep_open; }
     void setOnSelect(std::function<void(int)> callback) { on_select_ = std::move(callback); }
     void setOnSubSelect(std::function<void(int, int)> callback) { on_sub_select_ = std::move(callback); }
 
@@ -561,6 +562,7 @@ private:
     const bool* checked_ = nullptr;
     int count_ = 0;
     const MenuSubmenu* submenus_ = nullptr;
+    bool keep_open_on_select_ = false;
     std::function<void(int)> on_select_;
     std::function<void(int, int)> on_sub_select_;
 };

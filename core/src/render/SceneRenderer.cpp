@@ -2,11 +2,13 @@
 
 #include <algorithm>
 #include <map>
+#include <memory>
 #include <tuple>
 #include <chrono>
 #include <cmath>
 
 #include "scene/World.h"
+#include "scene/SkeletalMeshComponent.h"
 #include "render/MaterialLibrary.h"
 #include "scene/MaterialSlot.h"
 #include "ShadowManager.h"
@@ -23,12 +25,71 @@ struct RenderScene {
     };
     using BatchKey = std::tuple<const Mesh*, unsigned, unsigned, int, MeshShadowMode, std::string>;
     std::vector<Batch> batches;
+    std::vector<std::unique_ptr<Mesh>> owned_meshes;
+
+    void addSkeletal(const Actor& actor, const SkeletalMeshComponent& component, const RenderSettings& settings,
+                     SceneRenderResult& result, std::map<BatchKey, size_t>& lookup) {
+        const auto asset = component.skeletalAsset();
+        if (!asset || !asset->geometry) return;
+        auto deformed = std::make_unique<Mesh>();
+        if (!component.buildDeformedMesh(deformed.get())) return;
+        const Mesh* mesh = deformed.get();
+        const auto base = component.meshAsset();
+        MeshInstance instance;
+        instance.position = actor.position();
+        instance.rotation = actor.rotation();
+        instance.scale = actor.scale();
+        instance.model_matrix = component.worldTransformMatrix(actor);
+        instance.use_model_matrix = true;
+        instance.albedo = decodeColor(actor.color());
+        instance.actor_id = actor.id();
+        instance.instance_id = component.instanceId();
+        instance.mesh_version = nextRenderId();
+        instance.resource = base.get();
+        instance.topology = nullptr;
+        instance.shadow_mode = settings.mesh_shadows;
+        instance.cast_shadow = true;
+        instance.surface = component.surface;
+        const size_t count = asset->geometry->parts.size();
+        for (size_t i = 0; i < count; ++i) {
+            const SubMesh& part = asset->geometry->parts[i];
+            MeshInstance item = instance;
+            item.part_id = static_cast<unsigned>(i);
+            item.first_index = part.first_index;
+            item.index_count = part.index_count;
+            const auto* slot = component.materialSlot(static_cast<int>(part.material_slot));
+            if (!slot) slot = &asset->geometry->materials[part.material_slot];
+            item.material = effectiveMaterialSlot(*slot, item.surface);
+            if (settings.style_instance) settings.style_instance(actor, item);
+            if (item.material.material_id == "builtin:mesh_pbr") {
+                if (const auto* base_color = item.material.findParam("base_color"))
+                    item.albedo = base_color->value.xyz();
+                const auto* sides = item.material.findParam("two_sided");
+                if (sides && sides->value.x < 0.5f) {
+                    Mat4 normal;
+                    item.front_winding = static_cast<int>(Mesh::normalMatrix(item.model_matrix, normal));
+                }
+            }
+            BatchKey key{mesh, part.first_index, part.index_count, item.front_winding, item.shadow_mode,
+                         materialSlotKey(item.material)};
+            const auto found = lookup.emplace(std::move(key), batches.size());
+            if (found.second) batches.push_back({mesh, base, {}});
+            batches[found.first->second].instances.push_back(std::move(item));
+        }
+        owned_meshes.push_back(std::move(deformed));
+        ++result.instances;
+    }
 
     void collect(const World& world, const RenderSettings& settings, SceneRenderResult& result) {
         std::map<BatchKey, size_t> lookup;
         for (const auto& actor : world.actors()) {
             if (!actor) continue;
             for (const auto& ptr : actor->components()) {
+                const auto* skeletal = dynamic_cast<const SkeletalMeshComponent*>(ptr.get());
+                if (skeletal) {
+                    addSkeletal(*actor, *skeletal, settings, result, lookup);
+                    continue;
+                }
                 const auto* component = dynamic_cast<const StaticMeshComponent*>(ptr.get());
                 if (!component) continue;
                 const auto asset = component->meshAsset();

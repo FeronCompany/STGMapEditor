@@ -236,7 +236,22 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
             case WM_MOUSEWHEEL:
                 io.mouse.wheel += GET_WHEEL_DELTA_WPARAM(wparam) / WHEEL_DELTA;
                 return 0;
+            case WM_KILLFOCUS:
+                std::memset(io.key_down, 0, sizeof(io.key_down));
+                std::memset(io.key_pressed, 0, sizeof(io.key_pressed));
+                std::memset(io.key_repeat, 0, sizeof(io.key_repeat));
+                io.mouse.left = false;
+                io.mouse.right = false;
+                io.mouse.middle = false;
+                io.ctrl = false;
+                io.shift = false;
+                io.alt = false;
+                return 0;
+            case WM_SYSKEYDOWN:
             case WM_KEYDOWN: {
+                if (msg == WM_SYSKEYDOWN && static_cast<int>(wparam) == VK_F4) {
+                    return DefWindowProcW(hwnd, msg, wparam, lparam);
+                }
                 int key = static_cast<int>(wparam);
                 if (key >= 0 && key < 256) {
                     if ((lparam & (1 << 30)) == 0) io.key_pressed[key] = true;
@@ -331,6 +346,7 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
                 }
                 break;
             }
+            case WM_SYSKEYUP:
             case WM_KEYUP: {
                 int key = static_cast<int>(wparam);
                 if (key >= 0 && key < 256) io.key_down[key] = false;
@@ -445,6 +461,7 @@ int Win32Window::init(const char* title_utf8, int width, int height, void* share
 
     closed_ = false;
     quit_ = false;
+    mouse_captured_ = false;
     std::wstring wide_title = utf8ToWide(title_utf8);
     HWND hwnd = CreateWindowExW(0, kWindowClass, wide_title.c_str(), WS_OVERLAPPEDWINDOW, CW_USEDEFAULT,
                                 CW_USEDEFAULT, rect.right - rect.left, rect.bottom - rect.top, nullptr, nullptr,
@@ -490,6 +507,7 @@ void Win32Window::show(bool maximized) {
 }
 
 int Win32Window::destroy() {
+    if (mouse_captured_) setMouseCaptured(false);
     destroyPresent();
     destroySurface();
     if (hwnd_) {
@@ -799,7 +817,53 @@ void Win32Window::setCursorKind(CursorKind kind) {
     SetCursor(LoadCursorW(nullptr, cursorResource(kind)));
 }
 
-bool Win32Window::pump(InputState* io) {
+void Win32Window::setMouseCaptured(bool captured) {
+    if (mouse_captured_ == captured) return;
+    if (!hwnd_) {
+        mouse_captured_ = false;
+        return;
+    }
+    mouse_captured_ = captured;
+    if (captured) {
+        ShowCursor(FALSE);
+        RECT client = {};
+        if (GetClientRect(static_cast<HWND>(hwnd_), &client)) {
+            POINT top_left = {client.left, client.top};
+            POINT bottom_right = {client.right, client.bottom};
+            ClientToScreen(static_cast<HWND>(hwnd_), &top_left);
+            ClientToScreen(static_cast<HWND>(hwnd_), &bottom_right);
+            RECT clip = {top_left.x, top_left.y, bottom_right.x, bottom_right.y};
+            ClipCursor(&clip);
+        }
+        centerMouse();
+    } else {
+        ClipCursor(nullptr);
+        ShowCursor(TRUE);
+    }
+}
+
+void Win32Window::centerMouse() {
+    if (!hwnd_) return;
+    RECT client = {};
+    if (!GetClientRect(static_cast<HWND>(hwnd_), &client)) return;
+    POINT center = {(client.left + client.right) / 2, (client.top + client.bottom) / 2};
+    ClientToScreen(static_cast<HWND>(hwnd_), &center);
+    SetCursorPos(center.x, center.y);
+}
+
+bool Win32Window::isForeground() const {
+    return hwnd_ && GetForegroundWindow() == static_cast<HWND>(hwnd_);
+}
+
+void Win32Window::activate() {
+    if (!hwnd_) return;
+    HWND hwnd = static_cast<HWND>(hwnd_);
+    ShowWindow(hwnd, SW_SHOW);
+    SetForegroundWindow(hwnd);
+    SetFocus(hwnd);
+}
+
+bool Win32Window::pump(InputState* io, bool own_messages_only) {
     if (!io) return false;
     if (!hwnd_ || closed_) {
         io->quit = true;
@@ -828,7 +892,8 @@ bool Win32Window::pump(InputState* io) {
 
     MSG msg;
     // 取整个线程消息队列：输入法候选/组合窗口的辅助消息也需要正常派发，只按主窗口过滤会使中文输入法无法工作。
-    while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
+    const HWND message_filter = own_messages_only ? static_cast<HWND>(hwnd_) : nullptr;
+    while (PeekMessageW(&msg, message_filter, 0, 0, PM_REMOVE)) {
         if (msg.message == WM_QUIT) {
             closed_ = true;
             break;

@@ -1009,6 +1009,63 @@ int MaterialLibrary::replaceTextureReferences(const std::string& old_path, const
     return replaced_count;
 }
 
+int MaterialLibrary::clearTextureReferences(const std::string& old_path, const std::string& resource_dir) {
+    if (old_path.empty()) return 0;
+    int cleared_count = 0;
+    std::vector<MaterialAsset> changed_project;
+    for (MaterialAsset& material : project_) {
+        bool changed = false;
+        for (MaterialNode& node : material.graph.nodes) {
+            std::string replaced;
+            if (replaceTextureReference(node.texture, old_path, "", &replaced)) {
+                node.texture.clear();
+                changed = true;
+                ++cleared_count;
+            }
+        }
+        if (changed) changed_project.push_back(material);
+    }
+    std::vector<std::string> changed_instance_names;
+    for (MaterialAsset& instance : instances_) {
+        bool changed = false;
+        for (MaterialNode& node : instance.graph.nodes) {
+            std::string replaced;
+            if (replaceTextureReference(node.texture, old_path, "", &replaced)) {
+                node.texture.clear();
+                changed = true;
+                ++cleared_count;
+            }
+        }
+        const size_t previous_overrides = instance.instance_texture_overrides.size();
+        instance.instance_texture_overrides.erase(
+            std::remove_if(instance.instance_texture_overrides.begin(), instance.instance_texture_overrides.end(),
+                           [&](const MaterialTextureOverride& item) {
+                               std::string replaced;
+                               return replaceTextureReference(item.path, old_path, "", &replaced);
+                           }),
+            instance.instance_texture_overrides.end());
+        if (instance.instance_texture_overrides.size() != previous_overrides) {
+            changed = true;
+            cleared_count += static_cast<int>(previous_overrides - instance.instance_texture_overrides.size());
+        }
+        if (changed) changed_instance_names.push_back(instance.name);
+    }
+    const std::string dir_arg = resource_dir.empty() ? resource_dir_ : resource_dir;
+    for (const MaterialAsset& material : changed_project) {
+        if (saveProjectMaterial(material, dir_arg) != 0) {
+            LOG_FILE_WARN("failed to save material after texture removal: {}", material.name);
+        }
+    }
+    for (const std::string& instance_name : changed_instance_names) {
+        const MaterialAsset* instance = findInstance(instance_name);
+        if (instance && saveProjectMaterial(*instance, dir_arg) != 0) {
+            LOG_FILE_WARN("failed to save material instance after texture removal: {}", instance_name);
+        }
+    }
+    if (cleared_count > 0) ++revision_;
+    return cleared_count;
+}
+
 const MaterialAsset* MaterialLibrary::find(const std::string& id) const {
     if (id.empty()) return findBuiltin("default");
     for (const MaterialAsset& material : builtins_) {

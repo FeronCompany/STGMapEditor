@@ -20,13 +20,20 @@
 #include "editor/InteractionController.h"
 #include "editor/TransformGizmo.h"
 #include "app/EditorFormat.h"
+#include "audio/AudioAsset.h"
+#include "editor/AudioService.h"
+#include "editor/MeshService.h"
 #include "panels/EditorSectionShared.h"
 #include "panels/LightSectionPanel.h"
 #include "scene/Actor.h"
+#include "scene/ActorClasses.h"
+#include "scene/CameraComponent.h"
 #include "scene/ColliderComponent.h"
 #include "scene/Component.h"
+#include "scene/SoundSourceComponent.h"
 #include "scene/MaterialSlot.h"
 #include "scene/StaticMeshComponent.h"
+#include "scene/SkeletalMeshComponent.h"
 #include "ui/Theme.h"
 #include "ui/UiScroll.h"
 
@@ -60,9 +67,29 @@ constexpr int kCompRevertFrictionStatic = 27;
 constexpr int kCompRevertFrictionDynamic = 28;
 constexpr int kCompRevertRestitution = 29;
 constexpr int kCompChooseMesh = 30;
-constexpr int kCompUsePrimitive = 31;
 constexpr int kCompPrevSlot = 32;
 constexpr int kCompNextSlot = 33;
+constexpr int kCompSoundChoose = 34;
+constexpr int kCompSoundModeGlobal = 35;
+constexpr int kCompSoundModeRange = 36;
+constexpr int kCompSoundVolume = 37;
+constexpr int kCompSoundStartOffset = 38;
+constexpr int kCompSoundStartDelay = 39;
+constexpr int kCompSoundPitch = 40;
+constexpr int kCompSoundMinDistance = 41;
+constexpr int kCompSoundMaxDistance = 42;
+constexpr int kCompSoundAttenuation = 43;
+constexpr int kCompSoundAutoPlay = 44;
+constexpr int kCompSoundLoop = 45;
+constexpr int kCompCameraFov = 44;
+constexpr int kCompCameraNear = 45;
+constexpr int kCompCameraFar = 46;
+constexpr int kCompSkeletalChooseAnim = 12;
+constexpr int kCompSkeletalClip = 13;
+constexpr int kCompSkeletalTime = 14;
+constexpr int kCompSkeletalSpeed = 15;
+constexpr int kCompSkeletalLoop = 16;
+constexpr int kCompSkeletalPlaying = 17;
 }  // namespace detail_parampanel
 using namespace detail_parampanel;
 
@@ -405,14 +432,35 @@ void ParamPanel::postDraw() {
 
 void ParamPanel::refreshMeshItems() {
     component_mesh_labels_.clear();
-    component_mesh_ptrs_.clear();
+    component_mesh_search_items_.clear();
+    component_mesh_details_.clear();
+    component_mesh_asset_paths_.clear();
     const int count = core::primitiveKindCount();
+    const std::string builtin_tag = std::string("[") + pick("内置", "Built-in") + "]";
+    const std::string builtin_detail = pick("内置图元", "Built-in primitive");
     component_mesh_labels_.reserve(static_cast<size_t>(count));
+    component_mesh_search_items_.reserve(static_cast<size_t>(count));
+    component_mesh_details_.reserve(static_cast<size_t>(count));
+    component_mesh_asset_paths_.reserve(static_cast<size_t>(count));
     for (int i = 0; i < count; ++i) {
         const char* label = primitiveLabel(i);
-        component_mesh_labels_.push_back(label ? label : "");
+        const std::string name = label ? label : "";
+        component_mesh_labels_.push_back(name);
+        component_mesh_search_items_.push_back(name + " " + builtin_tag + " " +
+                                               core::primitiveKindName(static_cast<core::PrimitiveKind>(i)));
+        component_mesh_details_.push_back(builtin_detail);
+        component_mesh_asset_paths_.push_back(std::string());
     }
-    for (const std::string& label : component_mesh_labels_) component_mesh_ptrs_.push_back(label.c_str());
+    const std::string project_tag = std::string("[") + pick("项目", "Project") + "]";
+    const std::string project_detail = pick("项目网格体", "Project mesh");
+    for (const MeshAssetEntry& entry : ctx_.meshes.listMeshes()) {
+        component_mesh_labels_.push_back(entry.display_name);
+        component_mesh_search_items_.push_back(entry.display_name + " " + project_tag + " " + entry.relative_path);
+        component_mesh_details_.push_back(project_detail);
+        component_mesh_asset_paths_.push_back(entry.relative_path);
+    }
+    mesh_list_revision_ = ctx_.meshes.revision();
+    mesh_list_root_ = ctx_.meshes.meshResourceDir();
 }
 
 void ParamPanel::rebuildMaterialItems() {
@@ -484,6 +532,9 @@ void ParamPanel::drawComponentTree(core::Ui& ui, core::Actor* actor, int cx, int
                                    int panel_bottom) {
     if (!actor) return;
     rebuildMaterialItems();
+    if (mesh_list_revision_ != ctx_.meshes.revision() || mesh_list_root_ != ctx_.meshes.meshResourceDir()) {
+        refreshMeshItems();
+    }
     auto visible = [&](int y, int h) { return y >= scroll_top && y + h <= panel_bottom; };
 
     if (visible(cy, 20)) ui.header(cx, cy, cw, pick("组件参数", "Component Parameters"));
@@ -570,7 +621,13 @@ void ParamPanel::drawComponentTree(core::Ui& ui, core::Actor* actor, int cx, int
         const int hw = std::max(40, cw - indent);
         const char* type_key = comp->typeKey();
         std::string type_text = type_key ? type_key : "Component";
+        const bool camera_component = dynamic_cast<core::CameraComponent*>(comp) != nullptr;
+        const bool skeletal_component = dynamic_cast<core::SkeletalMeshComponent*>(comp) != nullptr;
+        const bool root_camera = camera_component && comp == actor->rootComponent();
+        if (camera_component) type_text = pick("相机组件", "Camera Component");
+        else if (skeletal_component) type_text = pick("骨骼网格体组件", "Skeletal Mesh Component");
         std::string title = comp->name().empty() ? type_text : (comp->name() + " · " + type_text);
+        if (root_camera) title = type_text;
         if (visible(cy, 18)) {
             if (ui.collapseHeader(id_base + kCompCollapse, hx, cy, hw, title.c_str(), !state.collapsed)) {
                 state.collapsed = !state.collapsed;
@@ -608,46 +665,269 @@ void ParamPanel::drawComponentTree(core::Ui& ui, core::Actor* actor, int cx, int
             cy += 22;
         };
 
-        const core::Vec3 default_offset = default_comp ? default_comp->localOffset() : core::Vec3();
-        vec3_row(kCompOffset, kCompRevertOffset, pick("局部位置", "Offset"), comp->localOffset(), default_offset,
-                 default_comp != nullptr, -1000.0f, 1000.0f, nullptr,
-                 [&](const core::Vec3& value) { comp->setLocalOffset(value); },
-                 [&, default_offset]() { comp->setLocalOffset(default_offset); });
-        const core::Vec3d rot_deg = comp->localRotationDegrees();
-        const core::Vec3d default_rot_deg = default_comp ? default_comp->localRotationDegrees() : core::Vec3d();
-        vec3_row(kCompRotation, kCompRevertRotation, pick("局部旋转", "Rotation"),
-                 core::Vec3(static_cast<float>(rot_deg.x), static_cast<float>(rot_deg.y),
-                            static_cast<float>(rot_deg.z)),
-                 core::Vec3(static_cast<float>(default_rot_deg.x), static_cast<float>(default_rot_deg.y),
-                            static_cast<float>(default_rot_deg.z)),
-                 default_comp != nullptr, -360.0f, 360.0f, nullptr,
-                 [&](const core::Vec3& value) {
-                     comp->setLocalRotationDegrees(core::Vec3d(value.x, value.y, value.z));
-                 },
-                 [&, default_rot_deg]() { comp->setLocalRotationDegrees(default_rot_deg); });
-        const core::Vec3 default_scale = default_comp ? default_comp->localScale() : core::Vec3(1.0f);
-        vec3_row(kCompScale, kCompRevertScale, pick("局部缩放", "Scale"), comp->localScale(), default_scale,
-                 default_comp != nullptr, 0.01f, 100.0f, nullptr,
-                 [&](const core::Vec3& value) {
-                     comp->setLocalScale(core::Vec3(std::max(0.01f, value.x), std::max(0.01f, value.y),
-                                                    std::max(0.01f, value.z)));
-                 },
-                 [&, default_scale]() { comp->setLocalScale(default_scale); });
+        if (!root_camera) {
+            const core::Vec3 default_offset = default_comp ? default_comp->localOffset() : core::Vec3();
+            vec3_row(kCompOffset, kCompRevertOffset, pick("局部位置", "Offset"), comp->localOffset(), default_offset,
+                     default_comp != nullptr, -1000.0f, 1000.0f, nullptr,
+                     [&](const core::Vec3& value) { comp->setLocalOffset(value); },
+                     [&, default_offset]() { comp->setLocalOffset(default_offset); });
+            const core::Vec3d rot_deg = comp->localRotationDegrees();
+            const core::Vec3d default_rot_deg = default_comp ? default_comp->localRotationDegrees() : core::Vec3d();
+            vec3_row(kCompRotation, kCompRevertRotation, pick("局部旋转", "Rotation"),
+                     core::Vec3(static_cast<float>(rot_deg.x), static_cast<float>(rot_deg.y),
+                                static_cast<float>(rot_deg.z)),
+                     core::Vec3(static_cast<float>(default_rot_deg.x), static_cast<float>(default_rot_deg.y),
+                                static_cast<float>(default_rot_deg.z)),
+                     default_comp != nullptr, -360.0f, 360.0f, nullptr,
+                     [&](const core::Vec3& value) {
+                         comp->setLocalRotationDegrees(core::Vec3d(value.x, value.y, value.z));
+                     },
+                     [&, default_rot_deg]() { comp->setLocalRotationDegrees(default_rot_deg); });
+            const core::Vec3 default_scale = default_comp ? default_comp->localScale() : core::Vec3(1.0f);
+            vec3_row(kCompScale, kCompRevertScale, pick("局部缩放", "Scale"), comp->localScale(), default_scale,
+                     default_comp != nullptr, 0.01f, 100.0f, nullptr,
+                     [&](const core::Vec3& value) {
+                         comp->setLocalScale(core::Vec3(std::max(0.01f, value.x), std::max(0.01f, value.y),
+                                                        std::max(0.01f, value.z)));
+                     },
+                     [&, default_scale]() { comp->setLocalScale(default_scale); });
+        }
 
-        if (auto* mesh = dynamic_cast<core::StaticMeshComponent*>(comp)) {
-            const auto* default_mesh = dynamic_cast<const core::StaticMeshComponent*>(default_comp);
-            const int mesh_kind = static_cast<int>(mesh->mesh());
-            if (state.mesh_synced != mesh_kind) {
-                state.mesh_synced = mesh_kind;
-                state.mesh_index = mesh_kind;
-            }
+        if (auto* skeletal = dynamic_cast<core::SkeletalMeshComponent*>(comp)) {
             if (visible(cy, 22)) {
-                ui.text(row_x, cy + 4, pick("网格体", "Mesh"), theme::palette().text_dim, 10, false, label_w - 4);
+                ui.text(row_x, cy + 4, pick("骨骼网格体", "Skeletal Mesh"), theme::palette().text_dim, 10, false,
+                        label_w - 4);
                 if (ui.button(id_base + kCompChooseMesh, field_x, cy, fields_w, 22,
-                              pick("选择 GLB...", "Choose GLB..."), false)) {
-                    ctx_.document.chooseMeshAsset(*mesh);
+                              pick("选择骨骼网格体...", "Choose Skeletal Mesh..."), false)) {
+                    ctx_.document.chooseSkeletalMeshAsset(*skeletal);
                 }
             }
+            cy += 26;
+            if (!skeletal->meshAssetId().empty()) {
+                if (visible(cy, 18)) {
+                    ui.text(row_x, cy + 1, pick("资源", "Asset"), theme::palette().text_dim, 10, false, label_w - 4);
+                    ui.text(field_x, cy + 1, skeletal->meshAssetId().c_str(), theme::palette().accent, 10, false,
+                            fields_w);
+                }
+                cy += 22;
+            } else if (visible(cy, 18)) {
+                ui.text(field_x, cy + 1, pick("尚未绑定骨骼网格体", "No skeletal mesh assigned"),
+                        theme::palette().text_faint, 10, false, fields_w);
+                cy += 22;
+            }
+            if (visible(cy, 22)) {
+                ui.text(row_x, cy + 4, pick("骨骼动作", "Animation"), theme::palette().text_dim, 10, false,
+                        label_w - 4);
+                if (ui.button(id_base + kCompSkeletalChooseAnim, field_x, cy, fields_w, 22,
+                              pick("选择骨骼动作...", "Choose Animation..."), false)) {
+                    ctx_.document.chooseAnimationAsset(*skeletal);
+                }
+            }
+            cy += 26;
+            if (skeletal->animationAsset()) {
+                if (visible(cy, 18)) {
+                    ui.text(row_x, cy + 1, pick("动作文件", "Clip File"), theme::palette().text_dim, 10, false,
+                            label_w - 4);
+                    ui.text(field_x, cy + 1, skeletal->animationAssetId().c_str(), theme::palette().accent, 10, false,
+                            fields_w);
+                }
+                cy += 22;
+                const auto& clips = skeletal->animationAsset()->clips;
+                if (!clips.empty() && visible(cy, 22)) {
+                    ui.text(row_x, cy + 4, pick("动作片段", "Clip"), theme::palette().text_dim, 10, false,
+                            label_w - 4);
+                    std::vector<std::string> clip_labels;
+                    std::vector<const char*> clip_ptrs;
+                    clip_labels.reserve(clips.size());
+                    for (const auto& clip : clips) clip_labels.push_back(clip.name);
+                    for (const auto& label : clip_labels) clip_ptrs.push_back(label.c_str());
+                    int clip_index = std::clamp(skeletal->animationClipIndex(), 0,
+                                                static_cast<int>(clips.size()) - 1);
+                    ui.dropdown(id_base + kCompSkeletalClip, field_x, cy, fields_w, 22, clip_ptrs.data(),
+                                static_cast<int>(clip_ptrs.size()), &clip_index);
+                    if (clip_index != skeletal->animationClipIndex()) {
+                        ctx_.history.pushUndo(Str::UndoClassComponentParam);
+                        skeletal->setAnimationClip(clip_index);
+                    }
+                }
+                cy += 26;
+                const float duration = std::max(0.01f, skeletal->animationDuration());
+                if (visible(cy, 26)) {
+                    float time = skeletal->animationTime();
+                    if (ui.slider(id_base + kCompSkeletalTime, row_x, cy, row_w, 26,
+                                  pick("播放时间（秒）", "Time (s)"), &time, 0.0f, duration) &&
+                        std::fabs(time - skeletal->animationTime()) > 1e-5f) {
+                        ctx_.history.pushUndo(Str::UndoClassComponentParam);
+                        skeletal->setAnimationTime(time);
+                    }
+                }
+                cy += 28;
+                if (visible(cy, 26)) {
+                    float speed = skeletal->animationSpeed();
+                    if (ui.slider(id_base + kCompSkeletalSpeed, row_x, cy, row_w, 26,
+                                  pick("播放速度", "Speed"), &speed, -2.0f, 4.0f) &&
+                        std::fabs(speed - skeletal->animationSpeed()) > 1e-5f) {
+                        ctx_.history.pushUndo(Str::UndoClassComponentParam);
+                        skeletal->setAnimationSpeed(speed);
+                    }
+                }
+                cy += 28;
+                if (visible(cy, 18)) {
+                    bool loop = skeletal->animationLoop();
+                    if (ui.checkbox(id_base + kCompSkeletalLoop, row_x, cy, row_w,
+                                    pick("循环播放", "Loop Animation"), &loop)) {
+                        ctx_.history.pushUndo(Str::UndoClassComponentParam);
+                        skeletal->setAnimationLoop(loop);
+                    }
+                }
+                cy += 22;
+                if (visible(cy, 18)) {
+                    bool playing = skeletal->animationPlaying();
+                    if (ui.checkbox(id_base + kCompSkeletalPlaying, row_x, cy, row_w,
+                                    pick("自动播放（Play/Test）", "Auto-play in Play/Test"), &playing)) {
+                        ctx_.history.pushUndo(Str::UndoClassComponentParam);
+                        skeletal->setAnimationPlaying(playing);
+                    }
+                }
+                cy += 22;
+            } else if (visible(cy, 18)) {
+                ui.text(field_x, cy + 1, pick("静止姿态（未绑定骨骼动作）", "Rest pose (no animation assigned)"),
+                        theme::palette().text_faint, 10, false, fields_w);
+                cy += 22;
+            }
+            const int slot_count = std::max(1, skeletal->materialSlotCount());
+            state.material_slot = std::clamp(state.material_slot, 0, slot_count - 1);
+            if (slot_count > 1) {
+                if (visible(cy, 22)) {
+                    ui.text(row_x, cy + 4, pick("材质槽", "Slot"), theme::palette().text_dim, 10, false, label_w - 4);
+                    if (ui.button(id_base + kCompPrevSlot, field_x, cy, 20, 22, "<", false)) {
+                        state.material_slot = (state.material_slot + slot_count - 1) % slot_count;
+                    }
+                    if (ui.button(id_base + kCompNextSlot, field_x + fields_w - 20, cy, 20, 22, ">", false)) {
+                        state.material_slot = (state.material_slot + 1) % slot_count;
+                    }
+                    const std::string label = std::to_string(state.material_slot + 1) + " / " +
+                                              std::to_string(slot_count);
+                    ui.text(field_x + 24, cy + 4, label.c_str(), theme::palette().text_dim, 10, false, fields_w - 44);
+                }
+                cy += 26;
+            }
+            core::MaterialSlot* material = skeletal->materialSlot(state.material_slot);
+            if (!material) material = &skeletal->material;
+            const core::MaterialSlot slot = core::effectiveMaterialSlot(*material, skeletal->surface);
+            if (state.material_synced_id != slot.material_id || state.material_revision != mat_list_revision_) {
+                state.material_revision = mat_list_revision_;
+                state.material_synced_id = slot.material_id;
+                state.material_index = -1;
+                for (int i = 0; i < static_cast<int>(mat_item_ids_.size()); ++i) {
+                    if (mat_item_ids_[static_cast<size_t>(i)] == slot.material_id) {
+                        state.material_index = i;
+                        break;
+                    }
+                }
+            }
+            if (visible(cy, 22)) {
+                ui.text(row_x, cy + 4, pick("材质", "Material"), theme::palette().text_dim, 10, false, label_w - 4);
+                if (!mat_item_ptrs_.empty()) {
+                    ui.dropdown(id_base + kCompMaterial, field_x, cy, fields_w, 22, mat_item_ptrs_.data(),
+                                static_cast<int>(mat_item_ptrs_.size()), &state.material_index);
+                    if (state.material_index >= 0 &&
+                        state.material_index < static_cast<int>(mat_item_ids_.size())) {
+                        const std::string& chosen = mat_item_ids_[static_cast<size_t>(state.material_index)];
+                        if (chosen != slot.material_id) {
+                            ctx_.history.pushUndo(Str::UndoClassComponentParam);
+                            material->material_id = chosen;
+                            material->clearOverrides();
+                            ctx_.materials.materials_.touch();
+                            state.material_synced_id = chosen;
+                        }
+                    }
+                }
+            }
+            cy += 26;
+        } else if (auto* mesh = dynamic_cast<core::StaticMeshComponent*>(comp)) {
+            const auto* default_mesh = dynamic_cast<const core::StaticMeshComponent*>(default_comp);
+            auto currentMeshChoice = [&]() -> int {
+                if (mesh->meshAssetId().empty()) {
+                    const int kind = static_cast<int>(mesh->mesh());
+                    return kind >= 0 && kind < core::primitiveKindCount() ? kind : 0;
+                }
+                for (int i = core::primitiveKindCount(); i < static_cast<int>(component_mesh_asset_paths_.size()); ++i) {
+                    if (component_mesh_asset_paths_[static_cast<size_t>(i)] == mesh->meshAssetId()) return i;
+                }
+                return -1;
+            };
+            int current_choice = currentMeshChoice();
+            const int mesh_kind = static_cast<int>(mesh->mesh());
+            if (state.mesh_synced != mesh_kind || state.mesh_synced_asset != mesh->meshAssetId() ||
+                state.mesh_list_revision != mesh_list_revision_) {
+                state.mesh_synced = mesh_kind;
+                state.mesh_synced_asset = mesh->meshAssetId();
+                state.mesh_list_revision = mesh_list_revision_;
+                state.mesh_index = current_choice;
+            }
+            if (state.mesh_index >= 0 && state.mesh_index < static_cast<int>(component_mesh_labels_.size()) &&
+                state.mesh_index != current_choice) {
+                if (state.mesh_index < core::primitiveKindCount()) {
+                    const auto kind = static_cast<core::PrimitiveKind>(state.mesh_index);
+                    if (!(mesh->meshAssetId().empty() && mesh->mesh() == kind)) {
+                        ctx_.history.pushUndo(Str::UndoClassComponentParam);
+                        mesh->setMesh(kind);
+                    }
+                } else {
+                    const std::string path = component_mesh_asset_paths_[static_cast<size_t>(state.mesh_index)];
+                    std::string error;
+                    if (!ctx_.history.setMeshAsset(*mesh, path, &error)) {
+                        ctx_.status.setStatusTransient(std::string(pick("网格加载失败：", "Mesh load failed: ")) + error,
+                                                       5.0f);
+                    }
+                }
+                current_choice = currentMeshChoice();
+                state.mesh_synced = static_cast<int>(mesh->mesh());
+                state.mesh_synced_asset = mesh->meshAssetId();
+                state.mesh_list_revision = mesh_list_revision_;
+                state.mesh_index = current_choice;
+            }
+            if (state.mesh_index < -1 || state.mesh_index >= static_cast<int>(component_mesh_labels_.size())) {
+                state.mesh_index = current_choice;
+            }
+            std::string current_label;
+            if (state.mesh_index >= 0 && state.mesh_index < static_cast<int>(component_mesh_labels_.size())) {
+                current_label = component_mesh_labels_[static_cast<size_t>(state.mesh_index)];
+            } else if (!mesh->meshAssetId().empty()) {
+                current_label = mesh->meshAssetId();
+                if (!ctx_.meshes.exists(mesh->meshAssetId())) current_label += pick(" [缺失]", " [Missing]");
+            } else {
+                current_label = primitiveLabel(static_cast<int>(mesh->mesh()));
+            }
+            const int mesh_row_y = cy;
+            if (visible(cy, 22)) {
+                ui.text(row_x, cy + 4, pick("网格体", "Mesh"), theme::palette().text_dim, 10, false, label_w - 4);
+                ui.searchableDropdown(id_base + kCompMesh, field_x, cy, fields_w, 22, current_label.c_str(),
+                                      component_mesh_search_items_, &state.mesh_index, &state.mesh_search,
+                                      pick("搜索内置图元或项目网格体...", "Search built-in or project meshes..."), {},
+                                      component_mesh_labels_, component_mesh_details_);
+            }
+            bool mesh_differs = false;
+            if (default_mesh) {
+                mesh_differs = mesh->meshAssetId() != default_mesh->meshAssetId() || mesh->mesh() != default_mesh->mesh();
+            }
+            const int default_kind = default_mesh ? static_cast<int>(default_mesh->mesh()) : 0;
+            const std::string default_asset = default_mesh ? default_mesh->meshAssetId() : std::string();
+            ComponentUiState* state_ptr = &state;
+            drawRevertArrow(id_base + kCompRevertMesh, mesh_row_y + 2, mesh_differs,
+                            [&, mesh, state_ptr, default_kind, default_asset]() {
+                                if (default_asset.empty()) {
+                                    mesh->setMesh(static_cast<core::PrimitiveKind>(default_kind));
+                                } else {
+                                    std::string error;
+                                    ctx_.document.world_.setMeshAsset(*mesh, default_asset, &error);
+                                }
+                                state_ptr->mesh_synced = static_cast<int>(mesh->mesh());
+                                state_ptr->mesh_synced_asset = mesh->meshAssetId();
+                                state_ptr->mesh_list_revision = mesh_list_revision_;
+                                state_ptr->mesh_index = currentMeshChoice();
+                            });
             cy += 26;
             if (!mesh->meshAssetId().empty()) {
                 if (visible(cy, 18)) {
@@ -655,35 +935,7 @@ void ParamPanel::drawComponentTree(core::Ui& ui, core::Actor* actor, int cx, int
                     ui.text(field_x, cy + 1, mesh->meshAssetId().c_str(), theme::palette().accent, 10, false, fields_w);
                 }
                 cy += 22;
-                const std::string restore = std::string(pick("恢复图元：", "Restore: ")) + primitiveLabel(mesh_kind);
-                if (visible(cy, 22) && ui.button(id_base + kCompUsePrimitive, row_x, cy, row_w, 22,
-                                                restore.c_str(), false)) {
-                    ctx_.history.pushUndo(Str::UndoClassComponentParam);
-                    mesh->setMesh(mesh->mesh());
-                }
-            } else if (visible(cy, 22)) {
-                ui.text(row_x, cy + 4, pick("图元", "Primitive"), theme::palette().text_dim, 10, false, label_w - 4);
-                state.mesh_index =
-                    std::clamp(state.mesh_index, 0, std::max(0, static_cast<int>(component_mesh_ptrs_.size()) - 1));
-                ui.dropdown(id_base + kCompMesh, field_x, cy, fields_w, 22, component_mesh_ptrs_.data(),
-                            static_cast<int>(component_mesh_ptrs_.size()), &state.mesh_index);
-                if (state.mesh_index >= 0 && state.mesh_index < core::primitiveKindCount() &&
-                    state.mesh_index != static_cast<int>(mesh->mesh())) {
-                    ctx_.history.pushUndo(Str::UndoClassComponentParam);
-                    mesh->setMesh(static_cast<core::PrimitiveKind>(state.mesh_index));
-                    state.mesh_synced = state.mesh_index;
-                }
-                const bool mesh_differs = default_mesh && mesh->mesh() != default_mesh->mesh();
-                const int default_kind = default_mesh ? static_cast<int>(default_mesh->mesh()) : 0;
-                ComponentUiState* state_ptr = &state;
-                drawRevertArrow(id_base + kCompRevertMesh, cy + 2, mesh_differs,
-                                [&, mesh, state_ptr, default_kind]() {
-                                    mesh->setMesh(static_cast<core::PrimitiveKind>(default_kind));
-                                    state_ptr->mesh_synced = default_kind;
-                                    state_ptr->mesh_index = default_kind;
-                                });
             }
-            cy += 26;
 
             const int slot_count = std::max(1, mesh->materialSlotCount());
             state.material_slot = std::clamp(state.material_slot, 0, slot_count - 1);
@@ -744,6 +996,161 @@ void ParamPanel::drawComponentTree(core::Ui& ui, core::Actor* actor, int cx, int
                 }
             }
             cy += 26;
+        } else if (auto* sound = dynamic_cast<core::SoundSourceComponent*>(comp)) {
+            const std::vector<AudioAssetChoice> choices = ctx_.audios.audioChoices();
+            std::vector<std::string> choice_labels;
+            std::vector<std::string> choice_names;
+            std::vector<std::string> choice_details;
+            choice_labels.reserve(choices.size());
+            choice_names.reserve(choices.size());
+            choice_details.reserve(choices.size());
+            for (const AudioAssetChoice& choice : choices) {
+                choice_labels.push_back(choice.label);
+                choice_names.push_back(choice.name);
+                choice_details.push_back(choice.detail);
+            }
+            if (state.sound_audio_synced_ref != sound->audioAsset()) {
+                state.sound_audio_synced_ref = sound->audioAsset();
+                state.sound_audio_index = -1;
+                for (int i = 0; i < static_cast<int>(choices.size()); ++i) {
+                    if (choices[static_cast<size_t>(i)].reference == sound->audioAsset()) {
+                        state.sound_audio_index = i;
+                        break;
+                    }
+                }
+            }
+            if (visible(cy, 22)) {
+                ui.text(row_x, cy + 4, pick("音频", "Audio"), theme::palette().text_dim, 10, false, label_w - 4);
+                const std::string current_label = ctx_.audios.audioAssetLabel(sound->audioAsset());
+                EditorContext* preview_ctx = &ctx_;
+                ui.searchableDropdown(id_base + kCompSoundChoose, field_x, cy, fields_w, 22, current_label.c_str(),
+                                      choice_labels, &state.sound_audio_index, &state.sound_audio_search,
+                                      pick("搜索音频...", "Search audio..."), [preview_ctx](int index) {
+                                          if (index < 0) {
+                                              preview_ctx->audios.stopPreview();
+                                              return;
+                                          }
+                                          std::string error;
+                                          if (!preview_ctx->audios.previewChoice(index, &error)) {
+                                              preview_ctx->status.setStatusTransient(
+                                                  std::string(pick("试听失败：", "Preview failed: ")) + error, 4.0f);
+                                          }
+                                      },
+                                      choice_names, choice_details);
+            }
+            cy += 26;
+            if (state.sound_audio_index >= 0 && state.sound_audio_index < static_cast<int>(choices.size()) &&
+                choices[static_cast<size_t>(state.sound_audio_index)].reference != sound->audioAsset()) {
+                ctx_.history.pushUndo(Str::UndoClassComponentParam);
+                sound->setAudioAsset(choices[static_cast<size_t>(state.sound_audio_index)].reference);
+                state.sound_audio_synced_ref = sound->audioAsset();
+            }
+            if (visible(cy, 22)) {
+                ui.text(row_x, cy + 4, pick("模式", "Mode"), theme::palette().text_dim, 10, false, label_w - 4);
+                const int half = std::max(32, (fields_w - 4) / 2);
+                if (ui.button(id_base + kCompSoundModeGlobal, field_x, cy, half, 22, pick("全局", "Global"),
+                              sound->playbackMode() == core::SoundPlaybackMode::Global)) {
+                    if (sound->playbackMode() != core::SoundPlaybackMode::Global) {
+                        ctx_.history.pushUndo(Str::UndoClassComponentParam);
+                        sound->setPlaybackMode(core::SoundPlaybackMode::Global);
+                    }
+                }
+                if (ui.button(id_base + kCompSoundModeRange, field_x + half + 4, cy, fields_w - half - 4, 22,
+                              pick("范围", "Range"), sound->playbackMode() == core::SoundPlaybackMode::Range)) {
+                    if (sound->playbackMode() != core::SoundPlaybackMode::Range) {
+                        ctx_.history.pushUndo(Str::UndoClassComponentParam);
+                        sound->setPlaybackMode(core::SoundPlaybackMode::Range);
+                    }
+                }
+            }
+            cy += 26;
+            auto sound_slider = [&](int id_offset, const char* label, float lo, float hi, float current,
+                                    const std::function<void(float)>& apply) {
+                if (visible(cy, 26)) {
+                    float value = current;
+                    if (ui.slider(id_base + id_offset, row_x, cy, row_w, 26, label, &value, lo, hi) &&
+                        std::fabs(value - current) > 1e-6f) {
+                        ctx_.history.pushUndo(Str::UndoClassComponentParam);
+                        apply(value);
+                    }
+                }
+                cy += 28;
+            };
+            sound_slider(kCompSoundVolume, pick("音量", "Volume"), 0.0f, 1.0f, sound->volume(),
+                         [&](float value) { sound->setVolume(value); });
+            sound_slider(kCompSoundStartOffset, pick("起始偏移（秒）", "Start Offset (s)"), 0.0f, 600.0f,
+                         sound->startOffset(), [&](float value) { sound->setStartOffset(value); });
+            sound_slider(kCompSoundStartDelay, pick("启动延迟（秒）", "Start Delay (s)"), 0.0f, 60.0f,
+                         sound->startDelay(), [&](float value) { sound->setStartDelay(value); });
+            sound_slider(kCompSoundPitch, pick("频率倍率", "Pitch"), 0.25f, 4.0f, sound->pitch(),
+                         [&](float value) { sound->setPitch(value); });
+            if (sound->playbackMode() == core::SoundPlaybackMode::Range) {
+                sound_slider(kCompSoundMinDistance, pick("衰减起点（米）", "Range Start (m)"), 0.0f, 200.0f,
+                             sound->minDistance(), [&](float value) { sound->setMinDistance(value); });
+                sound_slider(kCompSoundMaxDistance, pick("最大距离（米）", "Max Distance (m)"), 1.0f, 1000.0f,
+                             sound->maxDistance(), [&](float value) { sound->setMaxDistance(value); });
+                sound_slider(kCompSoundAttenuation, pick("衰减指数", "Attenuation"), 0.1f, 8.0f,
+                             sound->attenuationExponent(),
+                             [&](float value) { sound->setAttenuationExponent(value); });
+            }
+            if (visible(cy, 18)) {
+                bool auto_play = sound->autoPlay();
+                if (ui.checkbox(id_base + kCompSoundAutoPlay, row_x, cy, row_w,
+                                pick("进入游玩/调试时自动播放", "Auto-play on Run"), &auto_play)) {
+                    ctx_.history.pushUndo(Str::UndoClassComponentParam);
+                    sound->setAutoPlay(auto_play);
+                }
+            }
+            cy += 22;
+            if (visible(cy, 18)) {
+                bool loop = sound->loop();
+                if (ui.checkbox(id_base + kCompSoundLoop, row_x, cy, row_w,
+                                pick("自动播放时循环", "Loop when Auto-played"), &loop)) {
+                    ctx_.history.pushUndo(Str::UndoClassComponentParam);
+                    sound->setLoop(loop);
+                }
+            }
+            cy += 22;
+            if (visible(cy, 18)) {
+                ui.text(row_x, cy + 1, pick("仅在游玩和调试模式下发声", "Sounds only in Play and Test modes"),
+                        theme::palette().text_faint, 10, false, row_w);
+            }
+            cy += 20;
+        } else if (auto* camera = dynamic_cast<core::CameraComponent*>(comp)) {
+            auto camera_slider = [&](int id_offset, const char* label, float lo, float hi, float current,
+                                     const std::function<void(float)>& apply) {
+                if (visible(cy, 26)) {
+                    float value = current;
+                    if (ui.slider(id_base + id_offset, row_x, cy, row_w, 26, label, &value, lo, hi) &&
+                        std::fabs(value - current) > 1e-6f) {
+                        ctx_.history.pushUndo(Str::UndoClassComponentParam);
+                        apply(value);
+                    }
+                }
+                cy += 28;
+            };
+            camera_slider(kCompCameraFov, pick("视场角", "Field of View"), 10.0f, 170.0f, camera->fovDegrees(),
+                          [&](float value) { camera->setFovDegrees(value); });
+            camera_slider(kCompCameraNear, pick("近裁剪面（米）", "Near Plane (m)"), 0.01f, 5.0f,
+                          camera->nearPlane(), [&](float value) { camera->setNearPlane(value); });
+            camera_slider(kCompCameraFar, pick("远裁剪面（米）", "Far Plane (m)"), 10.0f, 5000.0f,
+                          camera->farPlane(), [&](float value) { camera->setFarPlane(value); });
+            if (visible(cy, 18)) {
+                ui.text(row_x, cy + 1, pick("观察方向：组件局部 +Z", "View direction: local +Z"),
+                        theme::palette().text_faint, 10, false, row_w);
+            }
+            cy += 20;
+            if (visible(cy, 18)) {
+                ui.text(row_x, cy + 1, pick("拖动图标移动 · 方向移动手柄调朝向",
+                                             "Drag icon to move · move handles to aim"),
+                        theme::palette().text_faint, 10, false, row_w);
+            }
+            cy += 18;
+            if (visible(cy, 18)) {
+                ui.text(row_x, cy + 1, pick("右侧方块调整视场角", "Right square changes FOV"),
+                        theme::palette().text_faint, 10, false, row_w);
+            }
+            cy += 20;
         } else if (auto* collider = dynamic_cast<core::ColliderComponent*>(comp)) {
             const auto* default_collider = dynamic_cast<const core::ColliderComponent*>(default_comp);
             const core::ColliderShape& shape = collider->ensureShape(actor->scale());
@@ -924,9 +1331,18 @@ void ParamPanel::drawSelf(core::Ui& ui) {
     const int mesh_kind = mesh_component ? static_cast<int>(mesh_component->mesh()) : 0;
     const core::Component* root_component = obj->rootComponent();
     const char* selected_kind_label = primitiveLabel(mesh_kind);
-    if (dynamic_cast<const core::ColliderComponent*>(root_component) != nullptr &&
+    if (dynamic_cast<const core::SkeletalMeshComponent*>(root_component) != nullptr) {
+        selected_kind_label = pick("骨骼网格体", "Skeletal Mesh");
+    } else if (dynamic_cast<const core::ColliderComponent*>(root_component) != nullptr &&
         dynamic_cast<const core::StaticMeshComponent*>(root_component) == nullptr) {
         selected_kind_label = tr(Str::PrimitiveCollisionVolume);
+    } else if (dynamic_cast<const core::SoundSourceComponent*>(root_component) != nullptr &&
+               dynamic_cast<const core::StaticMeshComponent*>(root_component) == nullptr) {
+        selected_kind_label = pick("音源", "Sound Source");
+    } else if (dynamic_cast<const core::PlayerActor*>(obj) != nullptr) {
+        selected_kind_label = pick("主角", "Player");
+    } else if (dynamic_cast<const core::CameraActor*>(obj) != nullptr) {
+        selected_kind_label = pick("相机", "Camera");
     }
     header_selected_->visible = true;
     header_selected_->setBounds(cx, cy, cw, 0);

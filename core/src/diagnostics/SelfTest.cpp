@@ -646,10 +646,7 @@ int runCoreSelfTest() {
         project.maps()[0].camera_yaw = 1.25f;
         project.maps()[0].camera_pitch = -0.2f;
         project.viewState().show_regions = false;
-        project.viewState().show_contours = false;
         project.viewState().show_light_gizmos = false;
-        project.viewState().show_colliders = true;
-        project.viewState().show_object_outlines = true;
         const std::string path = "selftest_project.stgproj";
         check(project.saveToFile(path) == 0, "project saved");
         check(std::filesystem::exists(std::filesystem::u8path("data/maps/map_a.stgmap")),
@@ -670,9 +667,7 @@ int runCoreSelfTest() {
                   std::fabs(loaded.maps()[0].camera_yaw - 1.25f) < 1e-4f &&
                   std::fabs(loaded.maps()[0].camera_pitch + 0.2f) < 1e-4f,
               "per-map editor camera restored");
-        check(!loaded.viewState().show_regions && !loaded.viewState().show_contours &&
-                  !loaded.viewState().show_light_gizmos && loaded.viewState().show_colliders &&
-                  loaded.viewState().show_object_outlines,
+        check(!loaded.viewState().show_regions && !loaded.viewState().show_light_gizmos,
               "project view visibility flags restored");
         World reloaded;
         reloaded.init(8, 8, 1.0f);

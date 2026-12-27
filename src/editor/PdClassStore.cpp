@@ -12,7 +12,9 @@
 #include "physics/PhysicsTypes.h"
 #include "scene/ActorClasses.h"
 #include "scene/ColliderComponent.h"
+#include "scene/SoundSourceComponent.h"
 #include "scene/StaticMeshComponent.h"
+#include "scene/World.h"
 #include "script/ScriptInterpreter.h"
 
 namespace cec {
@@ -297,6 +299,27 @@ bool applyComponentField(PdComponentData& comp, const std::string& key, const st
         } else if (key == "material_id" || key == "material") {
             comp.material_id = parseStringValue(value);
             return true;
+        } else if (key == "mesh_asset" || key == "mesh_asset_id") {
+            comp.mesh_asset_id = parseStringValue(value);
+            return true;
+        } else if (key == "material_count") {
+            int count = 0;
+            if (!parseNumberInt(value, &count) || count < 0 || count > 4096) return false;
+            comp.material_ids.resize(static_cast<size_t>(count));
+            return true;
+        } else if (key.rfind("material_", 0) == 0) {
+            const std::string suffix = key.substr(9);
+            if (suffix.empty()) return true;
+            for (char c : suffix) {
+                if (c < '0' || c > '9') return true;
+            }
+            int index = 0;
+            if (!parseNumberInt(suffix, &index) || index < 0 || index > 4096) return false;
+            if (comp.material_ids.size() <= static_cast<size_t>(index)) {
+                comp.material_ids.resize(static_cast<size_t>(index) + 1);
+            }
+            comp.material_ids[static_cast<size_t>(index)] = parseStringValue(value);
+            return true;
         } else if (key == "pbr") {
             int v = 0;
             if (!parseNumberInt(value, &v)) return false;
@@ -377,6 +400,45 @@ bool applyComponentField(PdComponentData& comp, const std::string& key, const st
             if (!(in >> v)) return false;
             comp.mask = v;
             return true;
+        }
+        return true;
+    }
+    if (comp.kind == "sound_source") {
+        if (key == "audio" || key == "audio_asset") {
+            comp.audio_asset = parseStringValue(value);
+            return true;
+        } else if (key == "mode") {
+            return parseNumberInt(value, &comp.playback_mode);
+        } else if (key == "volume") {
+            return parseFloatValue(value, &comp.sound_volume);
+        } else if (key == "start_offset") {
+            return parseFloatValue(value, &comp.start_offset);
+        } else if (key == "start_delay") {
+            return parseFloatValue(value, &comp.start_delay);
+        } else if (key == "pitch") {
+            return parseFloatValue(value, &comp.pitch);
+        } else if (key == "min_distance") {
+            return parseFloatValue(value, &comp.min_distance);
+        } else if (key == "max_distance") {
+            return parseFloatValue(value, &comp.max_distance);
+        } else if (key == "attenuation") {
+            return parseFloatValue(value, &comp.attenuation);
+        } else if (key == "auto_play") {
+            int v = 0;
+            if (!parseNumberInt(value, &v)) return false;
+            comp.auto_play = v != 0;
+            return true;
+        } else if (key == "loop") {
+            int v = 0;
+            if (!parseNumberInt(value, &v)) return false;
+            comp.loop = v != 0;
+            return true;
+        } else if (key == "local_offset") {
+            return parseVec3Value(value, &comp.local_offset);
+        } else if (key == "local_rotation") {
+            return parseVec3Value(value, &comp.local_rotation);
+        } else if (key == "local_scale") {
+            return parseVec3Value(value, &comp.local_scale);
         }
         return true;
     }
@@ -484,7 +546,12 @@ std::string buildPdClassBlock(const PdClassData& data, const std::string& class_
         out << field << "parent = " << comp.parent_index << ";\n";
         if (comp.kind == "static_mesh") {
             out << field << "mesh = " << comp.mesh << ";\n";
+            out << field << "mesh_asset = " << std::quoted(comp.mesh_asset_id) << ";\n";
             out << field << "material_id = " << std::quoted(comp.material_id) << ";\n";
+            out << field << "material_count = " << comp.material_ids.size() << ";\n";
+            for (size_t i = 0; i < comp.material_ids.size(); ++i) {
+                out << field << "material_" << i << " = " << std::quoted(comp.material_ids[i]) << ";\n";
+            }
             out << field << "pbr = " << (comp.pbr ? 1 : 0) << ";\n";
             out << field << "metallic = " << formatFloat(comp.metallic) << ";\n";
             out << field << "roughness = " << formatFloat(comp.roughness) << ";\n";
@@ -513,6 +580,21 @@ std::string buildPdClassBlock(const PdClassData& data, const std::string& class_
             out << field << "restitution = " << formatFloat(comp.restitution) << ";\n";
             out << field << "layer = " << comp.layer << ";\n";
             out << field << "mask = " << comp.mask << ";\n";
+        } else if (comp.kind == "sound_source") {
+            out << field << "audio = " << std::quoted(comp.audio_asset) << ";\n";
+            out << field << "mode = " << comp.playback_mode << ";\n";
+            out << field << "volume = " << formatFloat(comp.sound_volume) << ";\n";
+            out << field << "start_offset = " << formatFloat(comp.start_offset) << ";\n";
+            out << field << "start_delay = " << formatFloat(comp.start_delay) << ";\n";
+            out << field << "pitch = " << formatFloat(comp.pitch) << ";\n";
+            out << field << "min_distance = " << formatFloat(comp.min_distance) << ";\n";
+            out << field << "max_distance = " << formatFloat(comp.max_distance) << ";\n";
+            out << field << "attenuation = " << formatFloat(comp.attenuation) << ";\n";
+            out << field << "auto_play = " << (comp.auto_play ? 1 : 0) << ";\n";
+            out << field << "loop = " << (comp.loop ? 1 : 0) << ";\n";
+            out << field << "local_offset = " << formatVec3(comp.local_offset) << ";\n";
+            out << field << "local_rotation = " << formatVec3(comp.local_rotation) << ";\n";
+            out << field << "local_scale = " << formatVec3(comp.local_scale) << ";\n";
         }
         out << inner << "}\n";
     }
@@ -601,6 +683,18 @@ std::string formatBracedVec3(const core::Vec3& v) {
 std::string formatScriptString(const std::string& text) {
     std::ostringstream out;
     out << std::quoted(text);
+    return out.str();
+}
+
+std::string formatScriptStringArray(const std::vector<std::string>& values) {
+    if (values.empty()) return "{}";
+    std::ostringstream out;
+    out << "{ ";
+    for (size_t i = 0; i < values.size(); ++i) {
+        if (i > 0) out << ", ";
+        out << formatScriptString(values[i]);
+    }
+    out << " }";
     return out.str();
 }
 
@@ -770,7 +864,10 @@ bool scriptBodyHasComponentDeclaration(const std::string& body, const std::strin
             const size_t type_start = i;
             while (i < body.size() && isIdentContinue(body[i])) ++i;
             const std::string type_name = body.substr(type_start, i - type_start);
-            if (type_name != "StaticMeshComponent" && type_name != "ColliderComponent") continue;
+            if (type_name != "StaticMeshComponent" && type_name != "ColliderComponent" &&
+                type_name != "SoundSourceComponent") {
+                continue;
+            }
             size_t j = i;
             while (j < body.size() && (body[j] == ' ' || body[j] == '\t')) ++j;
             if (j >= body.size() || !isIdentStart(body[j])) continue;
@@ -1118,9 +1215,32 @@ bool saveScriptComponentParamsToScript(const std::filesystem::path& script_path,
         if (const auto* mesh = dynamic_cast<const core::StaticMeshComponent*>(component)) {
             fields.push_back({name + ".mesh", std::to_string(static_cast<int>(mesh->mesh()))});
             legacy_to_new[name + "_mesh"] = name + ".mesh";
-            // 保存组件材质槽中的材质名，供重新加载脚本类时恢复。
-            fields.push_back({name + ".material", formatScriptString(mesh->material.material_id)});
+            fields.push_back({name + ".mesh_asset", formatScriptString(mesh->meshAssetId())});
+            std::vector<std::string> material_ids;
+            for (int i = 0; i < mesh->materialSlotCount(); ++i) {
+                const core::MaterialSlot* slot = mesh->materialSlot(i);
+                if (!slot) {
+                    material_ids.push_back(std::string());
+                    continue;
+                }
+                const core::MaterialSlot effective =
+                    i == 0 ? core::effectiveMaterialSlot(*slot, mesh->surface) : *slot;
+                material_ids.push_back(effective.material_id);
+            }
+            const std::string first_material = material_ids.empty() ? std::string() : material_ids.front();
+            fields.push_back({name + ".material", formatScriptString(first_material)});
             legacy_to_new[name + "_material"] = name + ".material";
+            fields.push_back({name + ".materials", formatScriptStringArray(material_ids)});
+        } else if (const auto* sound = dynamic_cast<const core::SoundSourceComponent*>(component)) {
+            fields.push_back({name + ".audio", formatScriptString(sound->audioAsset())});
+            fields.push_back({name + ".mode", std::to_string(static_cast<int>(sound->playbackMode()))});
+            fields.push_back({name + ".volume", formatFloat(sound->volume())});
+            fields.push_back({name + ".start_offset", formatFloat(sound->startOffset())});
+            fields.push_back({name + ".start_delay", formatFloat(sound->startDelay())});
+            fields.push_back({name + ".pitch", formatFloat(sound->pitch())});
+            fields.push_back({name + ".min_distance", formatFloat(sound->minDistance())});
+            fields.push_back({name + ".max_distance", formatFloat(sound->maxDistance())});
+            fields.push_back({name + ".attenuation", formatFloat(sound->attenuationExponent())});
         }
     }
 
@@ -1271,7 +1391,8 @@ bool saveScriptComponentParamsToScript(const std::filesystem::path& script_path,
             continue;
         }
         if (dynamic_cast<const core::StaticMeshComponent*>(component) == nullptr &&
-            dynamic_cast<const core::ColliderComponent*>(component) == nullptr) {
+            dynamic_cast<const core::ColliderComponent*>(component) == nullptr &&
+            dynamic_cast<const core::SoundSourceComponent*>(component) == nullptr) {
             continue;
         }
         managed_components.push_back(component);
@@ -1298,6 +1419,8 @@ bool saveScriptComponentParamsToScript(const std::filesystem::path& script_path,
             type_name = "StaticMeshComponent";
         } else if (dynamic_cast<const core::ColliderComponent*>(component) != nullptr) {
             type_name = "ColliderComponent";
+        } else if (dynamic_cast<const core::SoundSourceComponent*>(component) != nullptr) {
+            type_name = "SoundSourceComponent";
         }
         if (type_name.empty()) continue;
         managed_names[name] = true;
@@ -1308,7 +1431,8 @@ bool saveScriptComponentParamsToScript(const std::filesystem::path& script_path,
         const bool parent_known =
             parent && !parent->name().empty() &&
             (dynamic_cast<const core::StaticMeshComponent*>(parent) != nullptr ||
-             dynamic_cast<const core::ColliderComponent*>(parent) != nullptr);
+             dynamic_cast<const core::ColliderComponent*>(parent) != nullptr ||
+             dynamic_cast<const core::SoundSourceComponent*>(parent) != nullptr);
         if (parent_known) {
             desired_calls.push_back("$::addChildComponent(" + parent->name() + ", " + name + ");");
         } else {
@@ -1501,7 +1625,19 @@ bool savePdClassToScript(const std::filesystem::path& script_path, const std::st
         if (auto* mesh = dynamic_cast<core::StaticMeshComponent*>(component.get())) {
             comp.kind = "static_mesh";
             comp.mesh = static_cast<int>(mesh->mesh());
-            comp.material_id = mesh->material.material_id;
+            comp.mesh_asset_id = mesh->meshAssetId();
+            comp.material_ids.clear();
+            for (int i = 0; i < mesh->materialSlotCount(); ++i) {
+                const core::MaterialSlot* slot = mesh->materialSlot(i);
+                if (!slot) {
+                    comp.material_ids.push_back(std::string());
+                    continue;
+                }
+                const core::MaterialSlot effective =
+                    i == 0 ? core::effectiveMaterialSlot(*slot, mesh->surface) : *slot;
+                comp.material_ids.push_back(effective.material_id);
+            }
+            comp.material_id = comp.material_ids.empty() ? std::string() : comp.material_ids.front();
             const core::Surface& surface = mesh->surface;
             comp.pbr = surface.pbr;
             comp.metallic = surface.metallic;
@@ -1532,6 +1668,22 @@ bool savePdClassToScript(const std::filesystem::path& script_path, const std::st
             comp.restitution = collider->restitution();
             comp.layer = collider->layer();
             comp.mask = collider->mask();
+        } else if (auto* sound = dynamic_cast<core::SoundSourceComponent*>(component.get())) {
+            comp.kind = "sound_source";
+            comp.audio_asset = sound->audioAsset();
+            comp.playback_mode = static_cast<int>(sound->playbackMode());
+            comp.sound_volume = sound->volume();
+            comp.start_offset = sound->startOffset();
+            comp.start_delay = sound->startDelay();
+            comp.pitch = sound->pitch();
+            comp.min_distance = sound->minDistance();
+            comp.max_distance = sound->maxDistance();
+            comp.attenuation = sound->attenuationExponent();
+            comp.auto_play = sound->autoPlay();
+            comp.loop = sound->loop();
+            comp.local_offset = sound->localOffset();
+            comp.local_rotation = sound->localRotation();
+            comp.local_scale = sound->localScale();
         } else {
             continue;
         }
@@ -1546,7 +1698,7 @@ bool savePdClassToScript(const std::filesystem::path& script_path, const std::st
     return writePdScriptClassData(script_path, class_name, data);
 }
 
-void applyPdClassToActor(core::Actor& actor, const PdClassData& data) {
+void applyPdClassToActor(core::Actor& actor, const PdClassData& data, core::World* mesh_world) {
     if (data.has_scale) actor.setScale(data.scale);
     if (data.has_physics) {
         core::ActorPhysics& physics = actor.physics();
@@ -1576,9 +1728,26 @@ void applyPdClassToActor(core::Actor& actor, const PdClassData& data) {
             surface.color_map = comp_data.color_map;
             surface.normal_map = comp_data.normal_map;
             surface.orm_map = comp_data.orm_map;
-            if (!comp_data.material_id.empty()) {
-                mesh->material.material_id = comp_data.material_id;
-                mesh->material.clearOverrides();
+            if (!comp_data.mesh_asset_id.empty()) {
+                if (mesh_world) {
+                    std::string error;
+                    if (!mesh_world->setMeshAsset(*mesh, comp_data.mesh_asset_id, &error)) {
+                        mesh->setMeshResource(nullptr, comp_data.mesh_asset_id);
+                        LOG_FILE_WARN("class mesh asset load failed: {}: {}", comp_data.mesh_asset_id, error);
+                    }
+                } else {
+                    mesh->setMeshResource(nullptr, comp_data.mesh_asset_id);
+                }
+            }
+            std::vector<std::string> material_ids = comp_data.material_ids;
+            if (material_ids.empty() && !comp_data.material_id.empty()) {
+                material_ids.push_back(comp_data.material_id);
+            }
+            for (size_t i = 0; i < material_ids.size(); ++i) {
+                core::MaterialSlot* slot = mesh->materialSlot(static_cast<int>(i));
+                if (!slot) break;
+                slot->material_id = material_ids[i];
+                slot->clearOverrides();
             }
             component = mesh;
         } else if (comp_data.kind == "collider") {
@@ -1602,6 +1771,23 @@ void applyPdClassToActor(core::Actor& actor, const PdClassData& data) {
             collider->setLayer(comp_data.layer);
             collider->setMask(comp_data.mask);
             component = collider;
+        } else if (comp_data.kind == "sound_source") {
+            auto sound = std::make_shared<core::SoundSourceComponent>();
+            sound->setAudioAsset(comp_data.audio_asset);
+            sound->setPlaybackMode(static_cast<core::SoundPlaybackMode>(comp_data.playback_mode));
+            sound->setVolume(comp_data.sound_volume);
+            sound->setStartOffset(comp_data.start_offset);
+            sound->setStartDelay(comp_data.start_delay);
+            sound->setPitch(comp_data.pitch);
+            sound->setMinDistance(comp_data.min_distance);
+            sound->setMaxDistance(comp_data.max_distance);
+            sound->setAttenuationExponent(comp_data.attenuation);
+            sound->setAutoPlay(comp_data.auto_play);
+            sound->setLoop(comp_data.loop);
+            sound->setLocalOffset(comp_data.local_offset);
+            sound->setLocalRotation(comp_data.local_rotation);
+            sound->setLocalScale(comp_data.local_scale);
+            component = sound;
         } else {
             added.push_back(nullptr);
             continue;
