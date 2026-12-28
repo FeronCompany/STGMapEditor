@@ -46,6 +46,7 @@ add_library(cec_core SHARED
     src/render/MaterialNodeClass.cpp
     src/render/Mesh.cpp
     src/render/MeshAsset.cpp
+    src/render/ProceduralObject.cpp
     src/render/StaticMeshAsset.cpp
     src/render/SkeletalMeshAsset.cpp
     src/render/SkeletalAnimationAsset.cpp

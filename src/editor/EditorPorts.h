@@ -60,6 +60,7 @@ public:
     virtual void closeWorkbenchTab(const std::string& tab_id) = 0;
     // 纹理资产被删除后关闭对应的纹理编辑器工作台。
     virtual void resetTextureEditorForDeletedTexture(const std::string& relative_path) = 0;
+    virtual void openEverythingEditor() = 0;
 };
 
 // 工作台运行时端口：仅供壳层与内部服务使用的布局/输入/渲染/持久化能力。

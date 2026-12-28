@@ -77,6 +77,8 @@ public:
     std::string importModel(const std::string& source_path, ModelImportResult* out, std::string* error);
     // 导入 FBX，拆分为 .pdmesh / .pdskel / .pdanim 资产（失败返回空并写 error）。
     std::string importFbxModel(const std::string& source_path, ModelImportResult* out, std::string* error);
+    // 将程序化生成的网格体写入工程网格目录，返回不冲突的项目相对路径（失败返回空并写 error）。
+    std::string createGeneratedMesh(const std::string& base_name, const core::MeshAsset& data, std::string* error);
     // 列出工程网格目录下全部 .pdmesh。
     std::vector<MeshAssetEntry> listMeshes() const;
     std::vector<SkeletalMeshAssetEntry> listSkeletalMeshes() const;

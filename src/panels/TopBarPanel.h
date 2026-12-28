@@ -31,7 +31,7 @@ private:
     const char* edit_menu_items_[2] = {};
     const char* window_menu_items_[5] = {};
     bool window_menu_checked_[5] = {};
-    const char* package_menu_items_[2] = {};
+    const char* package_menu_items_[3] = {};
     core::UiIconButton* gear_btn_ = nullptr;
     core::UiButton* shot_btn_ = nullptr;
     core::UiButton* about_btn_ = nullptr;

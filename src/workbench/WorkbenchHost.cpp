@@ -21,6 +21,7 @@
 #include "scene/ActorClasses.h"
 #include "workbench/ClassEditorWorkbench.h"
 #include "workbench/AudioEditorWorkbench.h"
+#include "workbench/EverythingEditorWorkbench.h"
 #include "workbench/MainWorkbench.h"
 #include "workbench/MaterialEditorWorkbench.h"
 #include "workbench/TextureEditorWorkbench.h"
@@ -35,6 +36,8 @@ constexpr const char* kClassTabPrefix = "class:";
 constexpr const char* kMaterialTabPrefix = "material:";
 constexpr const char* kTextureTabPrefix = "texture:";
 constexpr const char* kAudioTabPrefix = "audio:";
+constexpr const char* kEverythingTabPrefix = "everything:";
+constexpr const char* kEverythingTabKey = "workspace";
 
 std::string classTabId(const std::string& type_key) { return std::string(kClassTabPrefix) + type_key; }
 
@@ -49,6 +52,8 @@ std::string textureTabId(const std::string& relative_path) {
 std::string audioTabId(const std::string& relative_path) {
     return std::string(kAudioTabPrefix) + relative_path;
 }
+
+std::string everythingTabId() { return std::string(kEverythingTabPrefix) + kEverythingTabKey; }
 
 bool parseTabId(const std::string& tab_id, WorkbenchKind* kind, std::string* key) {
     if (tab_id == kMainTabId) {
@@ -78,6 +83,12 @@ bool parseTabId(const std::string& tab_id, WorkbenchKind* kind, std::string* key
     if (tab_id.rfind(audio_prefix, 0) == 0) {
         if (kind) *kind = WorkbenchKind::AudioEditor;
         if (key) *key = tab_id.substr(audio_prefix.size());
+        return true;
+    }
+    const std::string everything_prefix = kEverythingTabPrefix;
+    if (tab_id.rfind(everything_prefix, 0) == 0) {
+        if (kind) *kind = WorkbenchKind::EverythingEditor;
+        if (key) *key = tab_id.substr(everything_prefix.size());
         return true;
     }
     return false;
@@ -156,10 +167,12 @@ void WorkbenchHost::prepareTab(int index) {
     tab.workbench->layoutWorkbench(ctx_->window.width(), ctx_->layout.bottom_bar_.y);
     if (tab.class_editor) tab.class_editor->prepare();
     else if (tab.material_editor) tab.material_editor->prepare();
+    else if (tab.everything_editor) tab.everything_editor->prepare();
     const char* kind_name = "texture";
     if (tab.kind == WorkbenchKind::ClassEditor) kind_name = "class";
     else if (tab.kind == WorkbenchKind::MaterialEditor) kind_name = "material";
     else if (tab.kind == WorkbenchKind::AudioEditor) kind_name = "audio";
+    else if (tab.kind == WorkbenchKind::EverythingEditor) kind_name = "everything";
     LOG_FILE_INFO("workbench prepare timing: {} {} {} ms", kind_name, tab.key,
                   formatString("%.1f", msSince(t_prepare)));
 }
@@ -184,6 +197,9 @@ void WorkbenchHost::activateTabIndex(int index) {
         if (tabs_[static_cast<size_t>(old_index)].audio_editor) {
             tabs_[static_cast<size_t>(old_index)].audio_editor->onDeactivated();
         }
+        if (tabs_[static_cast<size_t>(old_index)].everything_editor) {
+            tabs_[static_cast<size_t>(old_index)].everything_editor->onDeactivated();
+        }
         previous_tab_id_ = tabs_[static_cast<size_t>(old_index)].id;
         has_previous_tab_ = true;
     }
@@ -201,6 +217,8 @@ void WorkbenchHost::activateTabIndex(int index) {
         tabs_[static_cast<size_t>(index)].texture_editor->onActivated();
     } else if (tabs_[static_cast<size_t>(index)].audio_editor) {
         tabs_[static_cast<size_t>(index)].audio_editor->onActivated();
+    } else if (tabs_[static_cast<size_t>(index)].everything_editor) {
+        tabs_[static_cast<size_t>(index)].everything_editor->onActivated();
     }
 }
 
@@ -328,6 +346,27 @@ int WorkbenchHost::createAudioEditorTab(const std::string& relative_path) {
     return static_cast<int>(tabs_.size()) - 1;
 }
 
+int WorkbenchHost::createEverythingEditorTab() {
+    if (!ctx_) return -1;
+    const std::string tab_id = everythingTabId();
+    const int existing = findTabIndex(tab_id);
+    if (existing >= 0) return existing;
+    const auto t_create = std::chrono::steady_clock::now();
+    std::unique_ptr<EverythingEditorWorkbench> workbench = std::make_unique<EverythingEditorWorkbench>(*ctx_);
+    workbench->visible = false;
+    EverythingEditorWorkbench* raw = workbench.get();
+    TabEntry tab;
+    tab.id = tab_id;
+    tab.kind = WorkbenchKind::EverythingEditor;
+    tab.key = kEverythingTabKey;
+    tab.workbench = raw;
+    tab.everything_editor = raw;
+    tab.owned = std::move(workbench);
+    tabs_.push_back(std::move(tab));
+    LOG_FILE_INFO("workbench create timing: everything {} ms", formatString("%.1f", msSince(t_create)));
+    return static_cast<int>(tabs_.size()) - 1;
+}
+
 void WorkbenchHost::removeTabAt(int index, bool persist) {
     if (index <= 0 || index >= static_cast<int>(tabs_.size())) return;
     TabEntry& closing = tabs_[static_cast<size_t>(index)];
@@ -372,6 +411,8 @@ void WorkbenchHost::removeTabAt(int index, bool persist) {
         tabs_[static_cast<size_t>(fallback_index)].texture_editor->onActivated();
     } else if (tabs_[static_cast<size_t>(fallback_index)].audio_editor) {
         tabs_[static_cast<size_t>(fallback_index)].audio_editor->onActivated();
+    } else if (tabs_[static_cast<size_t>(fallback_index)].everything_editor) {
+        tabs_[static_cast<size_t>(fallback_index)].everything_editor->onActivated();
     }
 }
 
@@ -493,6 +534,21 @@ void WorkbenchHost::openAudioEditor(const std::string& relative_path) {
     }
 }
 
+void WorkbenchHost::openEverythingEditor() {
+    if (!ctx_) return;
+    const int existing = findTabIndex(everythingTabId());
+    if (existing >= 0) {
+        prepareTab(existing);
+        activateTabIndex(existing);
+        return;
+    }
+    const int index = createEverythingEditorTab();
+    if (index >= 0) {
+        prepareTab(index);
+        activateTabIndex(index);
+    }
+}
+
 void WorkbenchHost::notifyTexturePathRenamed(const std::string& old_path, const std::string& new_path) {
     if (old_path.empty() || new_path.empty() || old_path == new_path) return;
     const std::string old_tab_id = textureTabId(old_path);
@@ -599,6 +655,8 @@ WorkbenchTabInfo WorkbenchHost::workbenchTabAt(int index) const {
     } else if (tab.kind == WorkbenchKind::AudioEditor && tab.audio_editor) {
         info.title = tab.audio_editor->displayName().empty() ? tab.key : tab.audio_editor->displayName();
         info.dirty = tab.audio_editor->modified();
+    } else if (tab.kind == WorkbenchKind::EverythingEditor) {
+        info.title = pick("万物编辑器", "Everything Editor");
     }
     return info;
 }
@@ -671,6 +729,9 @@ void WorkbenchHost::restoreWorkbenchTabs(const std::vector<std::string>& tab_ids
             if (!ctx_->audios.exists(key)) continue;
             if (findTabIndex(audioTabId(key)) >= 0) continue;
             createAudioEditorTab(key);
+        } else if (kind == WorkbenchKind::EverythingEditor) {
+            if (findTabIndex(everythingTabId()) >= 0) continue;
+            createEverythingEditorTab();
         }
     }
     int focus = findTabIndex(focused_id);
@@ -694,6 +755,8 @@ void WorkbenchHost::restoreWorkbenchTabs(const std::vector<std::string>& tab_ids
         tabs_[static_cast<size_t>(focus)].texture_editor->onActivated();
     } else if (tabs_[static_cast<size_t>(focus)].audio_editor) {
         tabs_[static_cast<size_t>(focus)].audio_editor->onActivated();
+    } else if (tabs_[static_cast<size_t>(focus)].everything_editor) {
+        tabs_[static_cast<size_t>(focus)].everything_editor->onActivated();
     }
 }
 
@@ -740,10 +803,15 @@ void WorkbenchHost::handleActiveWorkbenchInput() {
     else if (tab->material_editor) tab->material_editor->handleInput();
     else if (tab->texture_editor) tab->texture_editor->handleInput();
     else if (tab->audio_editor) tab->audio_editor->handleInput();
+    else if (tab->everything_editor) tab->everything_editor->handleInput();
 }
 
 bool WorkbenchHost::handleActiveWorkbenchSave() {
     TabEntry* tab = activeTab();
+    if (tab && tab->everything_editor) {
+        tab->everything_editor->createObject();
+        return true;
+    }
     if (tab && tab->audio_editor) {
         tab->audio_editor->save();
         return true;
@@ -780,6 +848,10 @@ bool WorkbenchHost::renderActiveWorkbenchViewport() {
         return true;
     }
     if (tab->audio_editor) {
+        return true;
+    }
+    if (tab->everything_editor) {
+        tab->everything_editor->renderViewport();
         return true;
     }
     return false;

@@ -70,6 +70,8 @@ constexpr int kAudioNameMaxWidth = 146;
 constexpr int kIdAudioMenuPlay = 2140610;
 constexpr int kIdAudioMenuDelete = 2140611;
 constexpr int kIdAudioMenuEdit = 2140612;
+constexpr int kIdMeshProjectHeader = 2140702;
+constexpr int kIdMeshBuiltinHeader = 2140703;
 
 std::string trimText(const std::string& text) {
     const size_t first = text.find_first_not_of(" \t\r\n");
@@ -933,23 +935,24 @@ void MaterialBrowserPanel::drawTexturesTab(core::Ui& ui, int cx, int cy, int cw,
 }
 
 void MaterialBrowserPanel::refreshMeshRows() {
-    mesh_rows_.clear();
+    project_mesh_rows_.clear();
+    builtin_mesh_rows_.clear();
     seen_mesh_root_ = ctx_.meshes.meshResourceDir();
-    for (int i = 0; i < core::primitiveKindCount(); ++i) {
-        MeshRow row;
-        row.label = primitiveLabel(i);
-        row.tag = pick("内置 · 只读", "Built-in · Read-only");
-        row.builtin = true;
-        row.primitive = i;
-        mesh_rows_.push_back(std::move(row));
-    }
     for (const MeshAssetEntry& asset : ctx_.meshes.listMeshes()) {
         MeshRow row;
         row.relative_path = asset.relative_path;
         row.label = asset.display_name;
         row.tag = std::to_string(asset.triangle_count) + pick(" 三角形 · ", " tris · ") +
                   std::to_string(asset.material_count) + pick(" 材质", " mats");
-        mesh_rows_.push_back(std::move(row));
+        project_mesh_rows_.push_back(std::move(row));
+    }
+    for (int i = 0; i < core::primitiveKindCount(); ++i) {
+        MeshRow row;
+        row.label = primitiveLabel(i);
+        row.tag = pick("内置 · 只读", "Built-in · Read-only");
+        row.builtin = true;
+        row.primitive = i;
+        builtin_mesh_rows_.push_back(std::move(row));
     }
     seen_mesh_revision_ = ctx_.meshes.revision();
 }
@@ -1015,22 +1018,42 @@ void MaterialBrowserPanel::drawMeshesTab(core::Ui& ui, int cx, int cy, int cw, i
     if (ctx_.meshes.revision() != seen_mesh_revision_ || root != seen_mesh_root_) refreshMeshRows();
     if (!menu_asset_key_.empty() && !ctx_.meshes.exists(menu_asset_key_)) menu_asset_key_.clear();
     const core::MouseState& mouse = ctx_.input.mouse;
+    if (mouse.right_pressed) menu_asset_key_.clear();
     const int list_top = cy;
-    const int view_h = std::max(20, bottom - cy);
     const int row_h = 30;
     const int row_gap = 4;
     const int row_step = row_h + row_gap;
-    const int total = static_cast<int>(mesh_rows_.size());
-    if (total == 0) {
-        ui.text(cx, cy + 4,
-                pick("暂无导入网格体。通过“文件 → 导入 → 导入静态网格体”添加。",
-                     "No imported meshes yet. Use File > Import > Import Static Mesh."),
-                theme::palette().text_faint, 11, false, cw);
-        return;
+    const int header_h = 26;
+    const int section_gap = 6;
+    const int available = std::max(0, bottom - cy);
+    const int list_space = std::max(0, available - header_h * 2 - section_gap);
+    const int project_want = mesh_project_expanded_
+                                 ? std::max(22, static_cast<int>(project_mesh_rows_.size()) * row_step)
+                                 : 0;
+    const int builtin_want = mesh_builtin_expanded_
+                                 ? std::max(22, static_cast<int>(builtin_mesh_rows_.size()) * row_step)
+                                 : 0;
+    int project_height = 0;
+    int builtin_height = 0;
+    if (mesh_project_expanded_ && mesh_builtin_expanded_) {
+        if (project_want + builtin_want <= list_space) {
+            project_height = project_want;
+            builtin_height = builtin_want;
+        } else if (project_want <= list_space / 2) {
+            project_height = project_want;
+            builtin_height = list_space - project_height;
+        } else if (builtin_want <= list_space / 2) {
+            builtin_height = builtin_want;
+            project_height = list_space - builtin_height;
+        } else {
+            project_height = list_space / 2;
+            builtin_height = list_space - project_height;
+        }
+    } else if (mesh_project_expanded_) {
+        project_height = list_space;
+    } else if (mesh_builtin_expanded_) {
+        builtin_height = list_space;
     }
-    mesh_scroll_ = core::UiScroll::update(ctx_.input, cx, cy, cw, view_h, mesh_scroll_,
-                                          static_cast<float>(total * row_step), static_cast<float>(view_h),
-                                          static_cast<float>(row_step));
     core::Actor* actor = ctx_.document.world_.findActor(ctx_.selection.selected_object_id_);
     core::StaticMeshComponent* mesh_component = nullptr;
     if (actor) {
@@ -1042,53 +1065,87 @@ void MaterialBrowserPanel::drawMeshesTab(core::Ui& ui, int cx, int cy, int cw, i
             }
         }
     }
-    for (int i = 0; i < total; ++i) {
-        const MeshRow& row = mesh_rows_[static_cast<size_t>(i)];
-        const int ry = cy + i * row_step - static_cast<int>(mesh_scroll_);
-        if (ry + row_h <= cy || ry >= bottom) continue;
-        const bool active =
-            mesh_component && (row.builtin ? (mesh_component->meshAssetId().empty() &&
-                                              static_cast<int>(mesh_component->mesh()) == row.primitive)
-                                           : mesh_component->meshAssetId() == row.relative_path);
-        if (drawTaggedRow(ui, kMeshRowIdBase + i, cx, ry, cw, row_h, row.label, row.tag, true, active) &&
-            menu_asset_key_.empty()) {
-            if (!mesh_component) {
-                ctx_.status.setStatusTransient(
-                    pick("请先选中带静态网格体组件的对象，再点击网格应用。",
-                         "Select an actor with a static mesh component first, then click a mesh to apply it."),
-                    4.0f);
-                continue;
-            }
-            if (row.builtin) {
-                const auto kind = static_cast<core::PrimitiveKind>(row.primitive);
-                if (mesh_component->meshAssetId().empty() && mesh_component->mesh() == kind) {
+    auto drawSection = [&](const char* title, const std::vector<MeshRow>& rows, bool* expanded, int id_header,
+                           int id_base, float* scroll, int list_height, const char* empty_text,
+                           bool project_section) {
+        const std::string label = std::string(title) + " (" + std::to_string(rows.size()) + ")";
+        if (ui.collapseHeader(id_header, cx, cy, cw, label.c_str(), *expanded)) *expanded = !*expanded;
+        cy += header_h;
+        if (!*expanded) return;
+        const int view_h = std::max(20, list_height);
+        const int total = static_cast<int>(rows.size());
+        if (total == 0) {
+            ui.text(cx, cy + 2, empty_text, theme::palette().text_faint, 11, false, cw);
+            cy += view_h + section_gap;
+            return;
+        }
+        *scroll = core::UiScroll::update(ctx_.input, cx, cy, cw, view_h, *scroll,
+                                         static_cast<float>(total * row_step), static_cast<float>(view_h),
+                                         static_cast<float>(row_step));
+        const bool mesh_menu_open = !menu_asset_key_.empty();
+        for (int i = 0; i < total; ++i) {
+            const MeshRow& row = rows[static_cast<size_t>(i)];
+            const int ry = cy + i * row_step - static_cast<int>(*scroll);
+            if (ry + row_h <= cy || ry >= cy + view_h) continue;
+            const bool active =
+                mesh_component && (row.builtin ? (mesh_component->meshAssetId().empty() &&
+                                                  static_cast<int>(mesh_component->mesh()) == row.primitive)
+                                               : mesh_component->meshAssetId() == row.relative_path);
+            if (drawTaggedRow(ui, id_base + i, cx, ry, cw, row_h, row.label, row.tag, !row.builtin, active) &&
+                !mesh_menu_open && menu_asset_key_.empty()) {
+                if (!mesh_component) {
                     ctx_.status.setStatusTransient(
-                        std::string(pick("当前已使用内置网格体：", "Already using built-in mesh: ")) + row.label, 2.5f);
+                        pick("请先选中带静态网格体组件的对象，再点击网格应用。",
+                             "Select an actor with a static mesh component first, then click a mesh to apply it."),
+                        4.0f);
                     continue;
                 }
-                ctx_.history.pushUndo(Str::UndoClassComponentParam);
-                mesh_component->setMesh(kind);
-                ctx_.status.setStatusTransient(
-                    std::string(pick("已应用内置网格体：", "Built-in mesh applied: ")) + row.label, 3.0f);
-                continue;
+                if (row.builtin) {
+                    const auto kind = static_cast<core::PrimitiveKind>(row.primitive);
+                    if (mesh_component->meshAssetId().empty() && mesh_component->mesh() == kind) {
+                        ctx_.status.setStatusTransient(
+                            std::string(pick("当前已使用内置网格体：", "Already using built-in mesh: ")) + row.label,
+                            2.5f);
+                        continue;
+                    }
+                    ctx_.history.pushUndo(Str::UndoClassComponentParam);
+                    mesh_component->setMesh(kind);
+                    ctx_.status.setStatusTransient(
+                        std::string(pick("已应用内置网格体：", "Built-in mesh applied: ")) + row.label, 3.0f);
+                    continue;
+                }
+                std::string error;
+                if (!ctx_.history.setMeshAsset(*mesh_component, row.relative_path, &error)) {
+                    ctx_.status.setStatusTransient(std::string(pick("网格加载失败：", "Mesh load failed: ")) + error,
+                                                   5.0f);
+                } else {
+                    ctx_.status.setStatusTransient(
+                        std::string(pick("已应用网格：", "Mesh applied: ")) + row.relative_path, 3.0f);
+                }
             }
-            std::string error;
-            if (!ctx_.history.setMeshAsset(*mesh_component, row.relative_path, &error)) {
-                ctx_.status.setStatusTransient(std::string(pick("网格加载失败：", "Mesh load failed: ")) + error, 5.0f);
-            } else {
-                ctx_.status.setStatusTransient(std::string(pick("已应用网格：", "Mesh applied: ")) + row.relative_path,
-                                               3.0f);
+            if (mesh_menu_open && mouse.left_pressed) row_pressed_id_ = 0;
+            if (project_section && mouse.right_pressed && mouse.x >= cx && mouse.y >= ry && mouse.x < cx + cw &&
+                mouse.y < ry + row_h) {
+                menu_asset_key_ = row.relative_path;
+                menu_asset_x_ = mouse.x;
+                menu_asset_y_ = mouse.y;
+            }
+            if (project_section && menu_asset_key_ == row.relative_path) {
+                ui.stroke(cx, ry, cw, row_h, theme::palette().accent);
             }
         }
-        if (!row.builtin && mouse.right_pressed && mouse.x >= cx && mouse.y >= ry && mouse.x < cx + cw &&
-            mouse.y < ry + row_h) {
-            menu_asset_key_ = row.relative_path;
-            menu_asset_x_ = mouse.x;
-            menu_asset_y_ = mouse.y;
-        }
-    }
-    core::UiScroll::drawBar(ui, cx + cw - 4, cy, 4, view_h, mesh_scroll_,
-                            static_cast<float>(total * row_step), static_cast<float>(view_h));
+        core::UiScroll::drawBar(ui, cx + cw - 4, cy, 4, view_h, *scroll,
+                                static_cast<float>(total * row_step), static_cast<float>(view_h));
+        cy += view_h + section_gap;
+    };
+    drawSection(pick("项目网格体", "Project Meshes"), project_mesh_rows_, &mesh_project_expanded_,
+                kIdMeshProjectHeader, kMeshRowIdBase, &project_mesh_scroll_, project_height,
+                pick("暂无项目网格体。通过“文件 → 导入 → 导入静态网格体”添加。",
+                     "No project meshes. Use File > Import > Import Static Mesh."),
+                true);
+    drawSection(pick("内置网格体", "Built-in Meshes"), builtin_mesh_rows_, &mesh_builtin_expanded_,
+                kIdMeshBuiltinHeader, kMeshRowIdBase + 10000, &builtin_mesh_scroll_, builtin_height,
+                pick("暂无内置网格体", "No built-in meshes"), false);
     if (!menu_asset_key_.empty()) {
         std::string target;
         if (drawAssetDeleteMenu(ui, cx, list_top, cw, bottom, pick("删除网格体", "Delete Mesh"), &target)) {

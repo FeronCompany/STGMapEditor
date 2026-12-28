@@ -486,6 +486,7 @@ void EditorApp::initLayoutAndStartupModes() {
         if (!project_materials.empty() && project_materials[0]) material_id = project_materials[0]->id;
         workbench_host_->openMaterialEditor(material_id);
     }
+    if (options_.everything_editor) workbench_host_->openEverythingEditor();
     if (options_.create_class_dialog) dialog_router_->openCreateClass();
     LOG_FILE_INFO("editor ready ({}x{})", options_.width, options_.height);
 }

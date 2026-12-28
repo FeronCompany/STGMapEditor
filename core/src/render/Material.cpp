@@ -614,6 +614,17 @@ MaterialAsset createBuiltinMaterial(const std::string& key) {
         addSimplePbr(material.graph, Vec4(0.55f, 0.36f, 0.20f, 1.0f), 0.0f, 0.70f, 0.0f);
         return material;
     }
+    if (key == "vertex_color") {
+        material.name = "Vertex Color";
+        material.classic = true;
+        material.two_sided = true;
+        MaterialGraph& g = material.graph;
+        const int out = 100;
+        add(g, makeNode(out, "output", 420.0f, 80.0f));
+        add(g, makeNode(1, "vertex_color", 60.0f, 40.0f));
+        bind(g, 1, 0, out, 0);
+        return material;
+    }
     if (key == "emissive") {
         material.name = "Emissive";
         addSimplePbr(material.graph, Vec4(1.0f, 0.55f, 0.20f, 1.0f), 0.0f, 0.5f, 2.0f);
@@ -642,7 +653,8 @@ MaterialLibrary::MaterialLibrary() { ensureBuiltins(); }
 
 void MaterialLibrary::ensureBuiltins() {
     if (!builtins_.empty()) return;
-    static const char* keys[] = {"default", "pbr", "classic", "unlit", "terrain", "terrain_default", "metal", "stone", "wood", "emissive", "mesh_pbr"};
+    static const char* keys[] = {"default", "pbr", "classic", "unlit", "terrain", "terrain_default",
+                                 "metal", "stone", "wood", "vertex_color", "emissive", "mesh_pbr"};
     for (const char* key : keys) builtins_.push_back(createBuiltinMaterial(key));
 }
 

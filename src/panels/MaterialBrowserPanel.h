@@ -25,7 +25,8 @@ struct EditorContext;
 // 材质实例页签：项目材质实例列表；左键进入实例材质编辑器，右键可删除。
 // 自定义材质节点页签：查看已注册的自定义节点类，并通过脚本方式新建或删除项目节点脚本。
 // 纹理浏览器页签：浏览已导入的 .pdtexture，左键进入纹理编辑器，右键可删除。
-// 网格体浏览器页签：列出内置图元与项目 .pdmesh，左键应用到当前选中对象的静态网格体组件；右键可删除项目网格体。
+// 网格体浏览器页签：项目网格体与内置图元分两个独立、可折叠、可独立滚动的列表展示；
+// 左键应用到当前选中对象的静态网格体组件，项目网格体右键可删除。
 // 骨骼网格体页签：浏览 .pdskel，左键应用到当前对象（必要时转换组件类型），右键可删除。
 // 骨骼动作页签：浏览 .pdanim，左键绑定到当前对象的骨骼网格体组件，右键可删除。
 // 音频浏览器页签：项目音频与内置音频分两个独立、可折叠的列表展示；项目音频右键可播放、删除或打开音频编辑器。
@@ -134,10 +135,14 @@ private:
     unsigned long long seen_texture_revision_ = 0;
     std::string seen_texture_root_;
     float texture_scroll_ = 0.0f;
-    std::vector<MeshRow> mesh_rows_;
+    std::vector<MeshRow> project_mesh_rows_;
+    std::vector<MeshRow> builtin_mesh_rows_;
     unsigned long long seen_mesh_revision_ = 0;
     std::string seen_mesh_root_;
-    float mesh_scroll_ = 0.0f;
+    bool mesh_project_expanded_ = true;
+    bool mesh_builtin_expanded_ = true;
+    float project_mesh_scroll_ = 0.0f;
+    float builtin_mesh_scroll_ = 0.0f;
     std::vector<SkeletalMeshRow> skeletal_mesh_rows_;
     unsigned long long seen_skeletal_mesh_revision_ = 0;
     std::string seen_skeletal_mesh_root_;

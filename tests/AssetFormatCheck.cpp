@@ -16,6 +16,7 @@
 #include "render/Material.h"
 #include "render/MaterialLibrary.h"
 #include "render/MeshAsset.h"
+#include "render/ProceduralObject.h"
 #include "render/SkeletalAnimationAsset.h"
 #include "render/SkeletalMeshAsset.h"
 #include "render/StaticMeshAsset.h"
@@ -1032,6 +1033,133 @@ void testMaterialTextureCleanup(const std::filesystem::path& root) {
     expect(!references_remain, "texture cleanup persists after material library reload");
 }
 
+void testNaturalObjectGeneration(const std::filesystem::path& root) {
+    using namespace cec::core;
+    expect(naturalObjectTypeCount() == 8, "eight built-in natural object types are registered");
+    MaterialLibrary library;
+    expect(library.find("builtin:vertex_color") != nullptr, "natural object vertex color material is built in");
+    int category_counts[3] = {0, 0, 0};
+    for (int i = 0; i < naturalObjectTypeCount(); ++i) {
+        const auto type = static_cast<NaturalObjectType>(i);
+        const NaturalObjectCategory category = naturalObjectCategory(type);
+        ++category_counts[static_cast<int>(category)];
+        expect(naturalObjectTypeKey(type) != nullptr && naturalObjectTypeKey(type)[0] != '\0',
+               "natural object type has a stable key");
+        NaturalObjectParams params = defaultNaturalObjectParams(type);
+        MeshAsset first;
+        std::string error;
+        const bool built = buildNaturalObjectMesh(params, &first, &error);
+        expect(built, "default natural object mesh builds");
+        if (!built) continue;
+        expect(!first.mesh.vertices.empty() && first.mesh.indices.size() >= 3 && first.mesh.indices.size() % 3 == 0,
+               "natural object mesh contains triangles");
+        expect(first.materials.size() == 1 && first.materials[0].material_id == "builtin:vertex_color",
+               "natural object uses built-in vertex color material");
+        bool indices_valid = true;
+        for (unsigned int index : first.mesh.indices) {
+            if (index >= first.mesh.vertices.size()) indices_valid = false;
+        }
+        expect(indices_valid, "natural object indices stay inside the vertex buffer");
+        bool vertex_data_valid = true;
+        for (const Vertex& vertex : first.mesh.vertices) {
+            const bool finite = std::isfinite(vertex.position.x) && std::isfinite(vertex.position.y) &&
+                                std::isfinite(vertex.position.z) && std::isfinite(vertex.normal.x) &&
+                                std::isfinite(vertex.normal.y) && std::isfinite(vertex.normal.z) &&
+                                std::isfinite(vertex.color.x) && std::isfinite(vertex.color.y) &&
+                                std::isfinite(vertex.color.z);
+            const bool normal_ok = length(vertex.normal) > 0.5f;
+            const bool color_ok = vertex.color.x >= -1e-4f && vertex.color.x <= 1.0001f && vertex.color.y >= -1e-4f &&
+                                  vertex.color.y <= 1.0001f && vertex.color.z >= -1e-4f && vertex.color.z <= 1.0001f;
+            if (!finite || !normal_ok || !color_ok) vertex_data_valid = false;
+        }
+        expect(vertex_data_valid, "natural object vertices have finite normals and linear colors");
+        const Aabb bounds = first.mesh.bounds();
+        if (!(std::fabs(bounds.min.y) < 0.002f && bounds.max.y - bounds.min.y > 0.05f)) {
+            std::printf("  %s bounds y: min=%.5f max=%.5f\n", naturalObjectTypeKey(type), bounds.min.y, bounds.max.y);
+        }
+        expect(std::fabs(bounds.min.y) < 0.002f && bounds.max.y - bounds.min.y > 0.05f,
+               "natural object sits on the ground plane and has visible height");
+        MeshAsset same;
+        expect(buildNaturalObjectMesh(params, &same, &error) && same.mesh.vertices.size() == first.mesh.vertices.size() &&
+                   same.mesh.indices == first.mesh.indices,
+               "same natural object parameters reproduce the same mesh");
+        bool deterministic = true;
+        for (size_t i = 0; same.mesh.vertices.size() == first.mesh.vertices.size() && i < first.mesh.vertices.size();
+             ++i) {
+            const Vec3 delta = same.mesh.vertices[i].position - first.mesh.vertices[i].position;
+            if (length(delta) > 1e-6f) deterministic = false;
+        }
+        expect(deterministic, "same natural object seed reproduces identical vertex positions");
+        NaturalObjectParams other_params = params;
+        other_params.seed = params.seed + 1u;
+        MeshAsset other;
+        expect(buildNaturalObjectMesh(other_params, &other, &error), "different natural object seed builds");
+        bool differs = other.mesh.vertices.size() != first.mesh.vertices.size();
+        if (!differs) {
+            for (size_t i = 0; i < first.mesh.vertices.size(); ++i) {
+                const Vec3 delta = other.mesh.vertices[i].position - first.mesh.vertices[i].position;
+                if (length(delta) > 1e-4f) {
+                    differs = true;
+                    break;
+                }
+            }
+        }
+        expect(differs, "different natural object seed changes geometry");
+    }
+    expect(category_counts[0] == 3 && category_counts[1] == 2 && category_counts[2] == 3,
+           "natural object category counts cover rocks, grass and trees");
+
+    NaturalObjectParams detail_low = defaultNaturalObjectParams(NaturalObjectType::RockRounded);
+    detail_low.detail = 1;
+    NaturalObjectParams detail_high = detail_low;
+    detail_high.detail = 5;
+    MeshAsset low_mesh;
+    MeshAsset high_mesh;
+    std::string error;
+    expect(buildNaturalObjectMesh(detail_low, &low_mesh, &error) &&
+               buildNaturalObjectMesh(detail_high, &high_mesh, &error),
+           "rock detail variations build");
+    expect(high_mesh.mesh.indices.size() > low_mesh.mesh.indices.size(),
+           "higher rock detail increases triangle count");
+
+    NaturalObjectParams sparse = defaultNaturalObjectParams(NaturalObjectType::GrassTuft);
+    sparse.density = 0.15f;
+    NaturalObjectParams dense = sparse;
+    dense.density = 1.0f;
+    MeshAsset sparse_mesh;
+    MeshAsset dense_mesh;
+    expect(buildNaturalObjectMesh(sparse, &sparse_mesh, &error) && buildNaturalObjectMesh(dense, &dense_mesh, &error),
+           "grass density variations build");
+    expect(dense_mesh.mesh.indices.size() > sparse_mesh.mesh.indices.size(),
+           "higher grass density increases triangle count");
+
+    NaturalObjectParams small = defaultNaturalObjectParams(NaturalObjectType::RockJagged);
+    NaturalObjectParams large = small;
+    large.size = 2.0f;
+    MeshAsset small_mesh;
+    MeshAsset large_mesh;
+    expect(buildNaturalObjectMesh(small, &small_mesh, &error) && buildNaturalObjectMesh(large, &large_mesh, &error),
+           "rock size variations build");
+    const Aabb small_bounds = small_mesh.mesh.bounds();
+    const Aabb large_bounds = large_mesh.mesh.bounds();
+    const float small_width = small_bounds.max.x - small_bounds.min.x;
+    const float large_width = large_bounds.max.x - large_bounds.min.x;
+    expect(small_width > 0.0f && std::fabs(large_width / small_width - 2.0f) < 0.02f,
+           "rock size parameter scales generated bounds");
+
+    NaturalObjectParams tree_params = defaultNaturalObjectParams(NaturalObjectType::TreeBroadleaf);
+    MeshAsset tree;
+    expect(buildNaturalObjectMesh(tree_params, &tree, &error), "tree mesh builds for round-trip");
+    const std::filesystem::path path = root / "natural_broadleaf.pdmesh";
+    expect(saveStaticMeshAsset(path.u8string(), tree, &error), "natural object mesh saves as pdmesh");
+    MeshAsset loaded;
+    expect(loadStaticMeshAsset(path.u8string(), &loaded, &error), "natural object mesh loads from pdmesh");
+    auto published = makeMeshAsset(std::move(loaded), &error);
+    expect(published && published->mesh.vertices.size() == tree.mesh.vertices.size() &&
+               published->mesh.indices.size() == tree.mesh.indices.size(),
+           "natural object mesh survives pdmesh round-trip");
+}
+
 }  // namespace test_asset_format
 
 using namespace test_asset_format;
@@ -1053,6 +1181,7 @@ int main() {
         testFbxImport(root);
         testFbxBinaryImport(root);
         testMaterialTextureCleanup(root);
+        testNaturalObjectGeneration(root);
         testProjectModuleAbiGuard();
     } catch (const std::exception& error) {
         ++g_failures;

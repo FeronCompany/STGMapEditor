@@ -217,6 +217,24 @@ std::string MeshService::importModel(const std::string& source_path, ModelImport
     return relative_path;
 }
 
+std::string MeshService::createGeneratedMesh(const std::string& base_name, const core::MeshAsset& data,
+                                             std::string* error) {
+    auto fail = [&](const std::string& message) {
+        if (error) *error = message;
+        return std::string();
+    };
+    if (!ctx_ || projectRoot().empty()) {
+        return fail(pick("请先保存项目后再创建网格体", "Save the project before creating meshes"));
+    }
+    const std::string relative_path =
+        makeUniquePath(meshRelativeDir(), "meshes", core::meshAssetExtension(), base_name);
+    if (relative_path.empty()) return fail(pick("无法生成网格体文件名", "Cannot generate mesh path"));
+    if (!commitAsset(relative_path, data, error)) return std::string();
+    LOG_FILE_INFO("mesh generated: {} ({} vertices, {} triangles)", relative_path, data.mesh.vertices.size(),
+                  data.mesh.indices.size() / 3);
+    return relative_path;
+}
+
 std::string MeshService::importFbxModel(const std::string& source_path, ModelImportResult* out, std::string* error) {
     auto fail = [&](const std::string& message) {
         if (out) *out = ModelImportResult();

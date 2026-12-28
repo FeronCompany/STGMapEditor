@@ -98,6 +98,7 @@ add_executable(STGMapEditor WIN32
     src/workbench/MaterialEditorWorkbench.cpp
     src/workbench/TextureEditorWorkbench.cpp
     src/workbench/AudioEditorWorkbench.cpp
+    src/workbench/EverythingEditorWorkbench.cpp
     src/workbench/WorkbenchHost.cpp
     src/workbench/DialogRouter.cpp
     src/workbench/ViewportCameraController.cpp

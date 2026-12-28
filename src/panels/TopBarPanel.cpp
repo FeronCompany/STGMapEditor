@@ -54,6 +54,7 @@ TopBarPanel::TopBarPanel(EditorContext& ctx) : ctx_(ctx) {
     package_menu_->setOnSelect([this](int index) {
         if (index == 0) ctx_.project_workflow.packageProject();
         else if (index == 1) ctx_.project_workflow.reloadProjectResources();
+        else if (index == 2) ctx_.workbenches.openEverythingEditor();
     });
 
     gear_btn_ = static_cast<core::UiIconButton*>(addChild(std::make_unique<core::UiIconButton>(
@@ -183,11 +184,12 @@ void TopBarPanel::drawSelf(core::Ui& ui) {
 
     package_menu_items_[0] = tr(Str::MenuPackageProject);
     package_menu_items_[1] = tr(Str::ReloadProjectResources);
+    package_menu_items_[2] = pick("万物编辑器", "Everything Editor");
     const int package_menu_w = std::max(52, ui.textWidth(tr(Str::MenuPackage), 12) + 26);
     const int package_menu_x = menu_x + menu_w + 6;
     package_menu_->setBounds(package_menu_x, 10, package_menu_w, 26);
     package_menu_->setLabel(tr(Str::MenuPackage));
-    package_menu_->setItems(package_menu_items_, nullptr, 2);
+    package_menu_->setItems(package_menu_items_, nullptr, 3);
 
     int bx = w - 16;
     const int gear_w = 32;
