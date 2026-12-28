@@ -1,5 +1,6 @@
 #pragma once
 
+#include <chrono>
 #include <string>
 
 #include "ui/UiNode.h"
@@ -36,6 +37,10 @@ private:
     core::UiButton* shot_btn_ = nullptr;
     core::UiButton* about_btn_ = nullptr;
     core::UiLabel* fps_label_ = nullptr;
+    bool metrics_valid_ = false;
+    std::chrono::steady_clock::time_point metrics_sample_time_;
+    float cached_fps_ = 0.0f;
+    float cached_render_ms_ = 0.0f;
 };
 
 }  // namespace editor

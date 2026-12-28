@@ -447,6 +447,8 @@ void EditorApp::initToolAndDockState() {
         view_->show_contours_ = loaded.viewport_show_map_grid;
         view_->show_audio_ranges_ = loaded.viewport_show_audio_ranges;
         view_->show_camera_angle_guides_ = loaded.viewport_show_camera_angle_guides;
+        view_->show_mesh_wireframe_ = loaded.viewport_show_mesh_wireframe;
+        view_->show_xray_ = loaded.viewport_show_xray;
         tool_->object_category_ = static_cast<ObjectCategory>(std::clamp(loaded.object_category, 0, 2));
         dock_->dock_open_[static_cast<int>(ToolMode::Terrain)] = loaded.dock_terrain;
         dock_->dock_open_[static_cast<int>(ToolMode::Region)] = loaded.dock_region;

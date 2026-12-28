@@ -1,6 +1,7 @@
 #pragma once
 
 #include <string>
+#include <vector>
 
 #include "render/Camera.h"
 #include "render/MeshAsset.h"
@@ -30,8 +31,12 @@ public:
     void layoutWorkbench(int width, int height) override;
     void handleInput();
     void renderViewport();
-    // 将当前参数生成的网格写入项目 data/meshes；成功返回 true。
-    bool createObject();
+    // 点击“导出到项目”时才将当前参数生成的网格写入项目 data/meshes；成功返回 true。
+    bool exportObject();
+    // 快捷保存：仅把当前工作台设置写入 everything_editor.pdscript，不生成网格。
+    bool saveWorkingSettings();
+    // 当前参数或资产名称是否与上次读取/保存的设置不同。
+    bool modified() const;
     // 丢弃当前参数的修改并恢复当前内置物体默认值。
     void resetCurrent();
 
@@ -48,6 +53,10 @@ private:
     void ensureMesh();
     void focusPreview();
     void markChanged();
+    bool loadWorkingSettings();
+    std::string settingsFilePath() const;
+    void refreshMaterialChoices();
+    int findMaterialIndex(const std::string& material_id) const;
     core::ShadeEnv previewEnv(const core::Vec3& background) const;
     void renderPreviewFrame();
 
@@ -59,6 +68,7 @@ private:
     std::string status_;
     bool status_is_error_ = false;
     std::string name_edit_;
+    std::string saved_settings_snapshot_;
 
     core::FrameBuffer preview_frame_;
     core::Rasterizer preview_rasterizer_;
@@ -72,6 +82,13 @@ private:
     float presets_scroll_ = 0.0f;
     float props_scroll_ = 0.0f;
     bool random_dice_pressed_ = false;
+    std::vector<std::string> material_labels_;
+    std::vector<std::string> material_ids_;
+    std::vector<const char*> material_ptrs_;
+    unsigned long long material_choices_revision_ = 0;
+    int material_indices_[2] = {0, 0};
+    std::string material_synced_ids_[2];
+    unsigned long long preview_mesh_version_ = 1;
 };
 
 }  // namespace editor

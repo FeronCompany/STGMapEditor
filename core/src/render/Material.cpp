@@ -614,6 +614,28 @@ MaterialAsset createBuiltinMaterial(const std::string& key) {
         addSimplePbr(material.graph, Vec4(0.55f, 0.36f, 0.20f, 1.0f), 0.0f, 0.70f, 0.0f);
         return material;
     }
+    if (key == "natural_rock") {
+        material.name = "Natural Rock";
+        addSimplePbr(material.graph, Vec4(0.40f, 0.38f, 0.34f, 1.0f), 0.0f, 0.92f, 0.0f);
+        return material;
+    }
+    if (key == "natural_grass") {
+        material.name = "Natural Grass";
+        material.two_sided = true;
+        addSimplePbr(material.graph, Vec4(0.28f, 0.48f, 0.18f, 1.0f), 0.0f, 0.84f, 0.0f);
+        return material;
+    }
+    if (key == "natural_leaves") {
+        material.name = "Natural Leaves";
+        material.two_sided = true;
+        addSimplePbr(material.graph, Vec4(0.20f, 0.42f, 0.15f, 1.0f), 0.0f, 0.78f, 0.0f);
+        return material;
+    }
+    if (key == "natural_bark") {
+        material.name = "Natural Bark";
+        addSimplePbr(material.graph, Vec4(0.33f, 0.23f, 0.14f, 1.0f), 0.0f, 0.95f, 0.0f);
+        return material;
+    }
     if (key == "vertex_color") {
         material.name = "Vertex Color";
         material.classic = true;
@@ -654,7 +676,8 @@ MaterialLibrary::MaterialLibrary() { ensureBuiltins(); }
 void MaterialLibrary::ensureBuiltins() {
     if (!builtins_.empty()) return;
     static const char* keys[] = {"default", "pbr", "classic", "unlit", "terrain", "terrain_default",
-                                 "metal", "stone", "wood", "vertex_color", "emissive", "mesh_pbr"};
+                                 "metal", "stone", "wood", "natural_rock", "natural_grass", "natural_leaves",
+                                 "natural_bark", "vertex_color", "emissive", "mesh_pbr"};
     for (const char* key : keys) builtins_.push_back(createBuiltinMaterial(key));
 }
 

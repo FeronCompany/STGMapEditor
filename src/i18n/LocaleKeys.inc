@@ -321,7 +321,7 @@ const char* const kStrKeys[kStrCount] = {
     "PhysicsLockRotation", "PhysicsInitialVelocity", "PhysicsInitialAngularVelocity",
     "CategoryGeometry", "CategoryPhysics", "PrimitiveCollisionVolume",
     "ViewportShowMenu", "ViewportShowColliders", "ViewportShowOutlines", "ViewportShowMapGrid",
-    "ViewportShowAudioRanges", "ViewportShowCameraAngleGuides",
+    "ViewportShowAudioRanges", "ViewportShowCameraAngleGuides", "ViewportShowMeshWireframe", "ViewportShowXray",
     "ParamPanelTitle", "ParamPanelEmptyHint", "HintLightInParamPanel",
     "SettingsAxisMode", "AxisModeYUp", "AxisModeZUp", "StatusAxisModeChanged", "StatusDefaultSceneChanged",
     "ButtonClassEditor",

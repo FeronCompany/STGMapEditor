@@ -209,8 +209,16 @@ void TopBarPanel::drawSelf(core::Ui& ui) {
         bx -= 8;
     }
 
-    const double render_fps = (ctx_.view.render_ms_ > 0.01f) ? 1000.0 / static_cast<double>(ctx_.view.render_ms_) : 0.0;
-    std::string fps_text = formatString(tr(Str::TopFps), static_cast<double>(ctx_.stats.fps_), render_fps);
+    const auto now = std::chrono::steady_clock::now();
+    if (!metrics_valid_ || now - metrics_sample_time_ >= std::chrono::seconds(5)) {
+        metrics_valid_ = true;
+        metrics_sample_time_ = now;
+        cached_fps_ = ctx_.stats.fps_;
+        cached_render_ms_ = ctx_.view.render_ms_;
+    }
+    const double render_fps =
+        (cached_render_ms_ > 0.01f) ? 1000.0 / static_cast<double>(cached_render_ms_) : 0.0;
+    std::string fps_text = formatString(tr(Str::TopFps), static_cast<double>(cached_fps_), render_fps);
     const int fps_w = ui.textWidth(fps_text.c_str(), 12);
     fps_label_->setBounds(bx - fps_w - 10, 18, fps_w + 10, 0);
     fps_label_->setText(fps_text);

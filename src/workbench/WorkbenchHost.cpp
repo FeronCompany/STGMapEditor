@@ -657,6 +657,7 @@ WorkbenchTabInfo WorkbenchHost::workbenchTabAt(int index) const {
         info.dirty = tab.audio_editor->modified();
     } else if (tab.kind == WorkbenchKind::EverythingEditor) {
         info.title = pick("万物编辑器", "Everything Editor");
+        if (tab.everything_editor) info.dirty = tab.everything_editor->modified();
     }
     return info;
 }
@@ -809,7 +810,7 @@ void WorkbenchHost::handleActiveWorkbenchInput() {
 bool WorkbenchHost::handleActiveWorkbenchSave() {
     TabEntry* tab = activeTab();
     if (tab && tab->everything_editor) {
-        tab->everything_editor->createObject();
+        tab->everything_editor->saveWorkingSettings();
         return true;
     }
     if (tab && tab->audio_editor) {

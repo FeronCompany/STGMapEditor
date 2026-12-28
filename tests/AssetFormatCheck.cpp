@@ -1037,15 +1037,20 @@ void testNaturalObjectGeneration(const std::filesystem::path& root) {
     using namespace cec::core;
     expect(naturalObjectTypeCount() == 8, "eight built-in natural object types are registered");
     MaterialLibrary library;
-    expect(library.find("builtin:vertex_color") != nullptr, "natural object vertex color material is built in");
+    expect(library.find("builtin:natural_rock") != nullptr && library.find("builtin:natural_grass") != nullptr &&
+               library.find("builtin:natural_leaves") != nullptr && library.find("builtin:natural_bark") != nullptr,
+           "built-in natural materials exist");
     int category_counts[3] = {0, 0, 0};
     for (int i = 0; i < naturalObjectTypeCount(); ++i) {
         const auto type = static_cast<NaturalObjectType>(i);
         const NaturalObjectCategory category = naturalObjectCategory(type);
+        const bool tree = category == NaturalObjectCategory::Tree;
         ++category_counts[static_cast<int>(category)];
         expect(naturalObjectTypeKey(type) != nullptr && naturalObjectTypeKey(type)[0] != '\0',
                "natural object type has a stable key");
         NaturalObjectParams params = defaultNaturalObjectParams(type);
+        expect(library.find(params.material_a) != nullptr, "natural object default primary material is built in");
+        if (tree) expect(library.find(params.material_b) != nullptr, "tree default bark material is built in");
         MeshAsset first;
         std::string error;
         const bool built = buildNaturalObjectMesh(params, &first, &error);
@@ -1053,26 +1058,34 @@ void testNaturalObjectGeneration(const std::filesystem::path& root) {
         if (!built) continue;
         expect(!first.mesh.vertices.empty() && first.mesh.indices.size() >= 3 && first.mesh.indices.size() % 3 == 0,
                "natural object mesh contains triangles");
-        expect(first.materials.size() == 1 && first.materials[0].material_id == "builtin:vertex_color",
-               "natural object uses built-in vertex color material");
+        expect(first.has_uv, "natural object mesh contains UVs");
+        expect(first.materials.size() == (tree ? 2u : 1u), "natural object material slots match its category");
+        if (tree) {
+            expect(first.materials[0].material_id == params.material_b &&
+                       first.materials[1].material_id == params.material_a && first.parts.size() == 2,
+                   "tree uses separate bark and foliage material parts");
+        } else {
+            expect(first.materials[0].material_id == params.material_a && first.parts.size() == 1,
+                   "rock and grass use the selected primary material");
+        }
         bool indices_valid = true;
         for (unsigned int index : first.mesh.indices) {
             if (index >= first.mesh.vertices.size()) indices_valid = false;
         }
         expect(indices_valid, "natural object indices stay inside the vertex buffer");
         bool vertex_data_valid = true;
+        bool has_uv = false;
         for (const Vertex& vertex : first.mesh.vertices) {
             const bool finite = std::isfinite(vertex.position.x) && std::isfinite(vertex.position.y) &&
                                 std::isfinite(vertex.position.z) && std::isfinite(vertex.normal.x) &&
                                 std::isfinite(vertex.normal.y) && std::isfinite(vertex.normal.z) &&
-                                std::isfinite(vertex.color.x) && std::isfinite(vertex.color.y) &&
-                                std::isfinite(vertex.color.z);
+                                std::isfinite(vertex.uv.x) && std::isfinite(vertex.uv.y);
             const bool normal_ok = length(vertex.normal) > 0.5f;
-            const bool color_ok = vertex.color.x >= -1e-4f && vertex.color.x <= 1.0001f && vertex.color.y >= -1e-4f &&
-                                  vertex.color.y <= 1.0001f && vertex.color.z >= -1e-4f && vertex.color.z <= 1.0001f;
-            if (!finite || !normal_ok || !color_ok) vertex_data_valid = false;
+            const bool uv_ok = vertex.uv.x >= -1e-4f && vertex.uv.y >= -1e-4f;
+            if (vertex.uv.x > 1e-5f || vertex.uv.y > 1e-5f) has_uv = true;
+            if (!finite || !normal_ok || !uv_ok) vertex_data_valid = false;
         }
-        expect(vertex_data_valid, "natural object vertices have finite normals and linear colors");
+        expect(vertex_data_valid && has_uv, "natural object vertices have finite normals and non-trivial UVs");
         const Aabb bounds = first.mesh.bounds();
         if (!(std::fabs(bounds.min.y) < 0.002f && bounds.max.y - bounds.min.y > 0.05f)) {
             std::printf("  %s bounds y: min=%.5f max=%.5f\n", naturalObjectTypeKey(type), bounds.min.y, bounds.max.y);
@@ -1112,7 +1125,7 @@ void testNaturalObjectGeneration(const std::filesystem::path& root) {
     NaturalObjectParams detail_low = defaultNaturalObjectParams(NaturalObjectType::RockRounded);
     detail_low.detail = 1;
     NaturalObjectParams detail_high = detail_low;
-    detail_high.detail = 5;
+    detail_high.detail = 20;
     MeshAsset low_mesh;
     MeshAsset high_mesh;
     std::string error;
@@ -1120,7 +1133,49 @@ void testNaturalObjectGeneration(const std::filesystem::path& root) {
                buildNaturalObjectMesh(detail_high, &high_mesh, &error),
            "rock detail variations build");
     expect(high_mesh.mesh.indices.size() > low_mesh.mesh.indices.size(),
-           "higher rock detail increases triangle count");
+           "rounded rock detail supports values up to 20");
+    expect(high_mesh.mesh.indices.size() / 3 <= 9000, "rounded rock detail 20 remains within a sane triangle budget");
+
+    NaturalObjectParams section_single = defaultNaturalObjectParams(NaturalObjectType::RockSectioned);
+    NaturalObjectParams section_double = section_single;
+    section_double.cut_count = 2;
+    MeshAsset single_mesh;
+    MeshAsset double_mesh;
+    expect(buildNaturalObjectMesh(section_single, &single_mesh, &error) &&
+               buildNaturalObjectMesh(section_double, &double_mesh, &error),
+           "sectioned rock single and double cut modes build");
+    expect(single_mesh.mesh.indices.size() == double_mesh.mesh.indices.size(),
+           "single and double cut modes keep the same quad-grid topology");
+    expect(double_mesh.mesh.bounds().min.x > single_mesh.mesh.bounds().min.x + 0.02f,
+           "double cut mode adds a second planar cut on the opposite side");
+    NaturalObjectParams section_shallow = section_single;
+    section_shallow.cut_ratio = 0.20f;
+    NaturalObjectParams section_deep = section_single;
+    section_deep.cut_ratio = 0.90f;
+    MeshAsset shallow_mesh;
+    MeshAsset deep_mesh;
+    expect(buildNaturalObjectMesh(section_shallow, &shallow_mesh, &error) &&
+               buildNaturalObjectMesh(section_deep, &deep_mesh, &error),
+           "sectioned rock cut ratio variations build");
+    expect(deep_mesh.mesh.bounds().max.x < shallow_mesh.mesh.bounds().max.x - 0.02f,
+           "larger flat area ratio cuts deeper into the rock");
+    NaturalObjectParams section_rough = section_single;
+    section_rough.cut_flatness = 0.0f;
+    NaturalObjectParams section_flat = section_single;
+    section_flat.cut_flatness = 1.0f;
+    MeshAsset rough_cut_mesh;
+    MeshAsset flat_cut_mesh;
+    expect(buildNaturalObjectMesh(section_rough, &rough_cut_mesh, &error) &&
+               buildNaturalObjectMesh(section_flat, &flat_cut_mesh, &error),
+           "sectioned rock flatness variations build");
+    bool cut_surface_differs = false;
+    for (size_t i = 0; i < rough_cut_mesh.mesh.vertices.size() && i < flat_cut_mesh.mesh.vertices.size(); ++i) {
+        if (length(rough_cut_mesh.mesh.vertices[i].position - flat_cut_mesh.mesh.vertices[i].position) > 1e-4f) {
+            cut_surface_differs = true;
+            break;
+        }
+    }
+    expect(cut_surface_differs, "section flatness parameter deforms the cut surface");
 
     NaturalObjectParams sparse = defaultNaturalObjectParams(NaturalObjectType::GrassTuft);
     sparse.density = 0.15f;
@@ -1133,7 +1188,7 @@ void testNaturalObjectGeneration(const std::filesystem::path& root) {
     expect(dense_mesh.mesh.indices.size() > sparse_mesh.mesh.indices.size(),
            "higher grass density increases triangle count");
 
-    NaturalObjectParams small = defaultNaturalObjectParams(NaturalObjectType::RockJagged);
+    NaturalObjectParams small = defaultNaturalObjectParams(NaturalObjectType::RockSectioned);
     NaturalObjectParams large = small;
     large.size = 2.0f;
     MeshAsset small_mesh;
@@ -1148,16 +1203,52 @@ void testNaturalObjectGeneration(const std::filesystem::path& root) {
            "rock size parameter scales generated bounds");
 
     NaturalObjectParams tree_params = defaultNaturalObjectParams(NaturalObjectType::TreeBroadleaf);
+    tree_params.material_a = "builtin:natural_grass";
+    tree_params.material_b = "builtin:stone";
     MeshAsset tree;
     expect(buildNaturalObjectMesh(tree_params, &tree, &error), "tree mesh builds for round-trip");
+    expect(tree.materials.size() == 2 && tree.materials[1].material_id == tree_params.material_a &&
+               tree.materials[0].material_id == tree_params.material_b,
+           "generated tree stores the selected material or material instance ids");
     const std::filesystem::path path = root / "natural_broadleaf.pdmesh";
     expect(saveStaticMeshAsset(path.u8string(), tree, &error), "natural object mesh saves as pdmesh");
     MeshAsset loaded;
     expect(loadStaticMeshAsset(path.u8string(), &loaded, &error), "natural object mesh loads from pdmesh");
     auto published = makeMeshAsset(std::move(loaded), &error);
     expect(published && published->mesh.vertices.size() == tree.mesh.vertices.size() &&
-               published->mesh.indices.size() == tree.mesh.indices.size(),
-           "natural object mesh survives pdmesh round-trip");
+               published->mesh.indices.size() == tree.mesh.indices.size() && published->has_uv &&
+               published->parts.size() == 2 && published->materials.size() == 2 &&
+               published->materials[1].material_id == tree_params.material_a,
+           "natural object mesh, UVs and material slots survive pdmesh round-trip");
+
+    NaturalObjectParams settings = defaultNaturalObjectParams(NaturalObjectType::RockSectioned);
+    settings.seed = 4242;
+    settings.size = 1.35f;
+    settings.detail = 17;
+    settings.cut_count = 2;
+    settings.cut_flatness = 0.72f;
+    settings.cut_ratio = 0.63f;
+    settings.material_a = "builtin:natural_grass";
+    const std::string settings_name = "测试\"截面\"岩";
+    const std::string settings_text = serializeNaturalObjectSettings(settings, settings_name);
+    expect(settings_text.find("package everything_editor;") != std::string::npos &&
+               settings_text.find("var type = \"rock_sectioned\";") != std::string::npos,
+           "working settings serialize as an everything_editor pdscript");
+    NaturalObjectParams parsed_settings;
+    std::string parsed_name;
+    expect(parseNaturalObjectSettings(settings_text, &parsed_settings, &parsed_name, &error),
+           "working settings parse back from everything_editor pdscript");
+    expect(parsed_name == settings_name && parsed_settings.type == settings.type &&
+               parsed_settings.seed == settings.seed && std::fabs(parsed_settings.size - settings.size) < 1e-4f &&
+               parsed_settings.detail == settings.detail && parsed_settings.cut_count == settings.cut_count &&
+               std::fabs(parsed_settings.cut_flatness - settings.cut_flatness) < 1e-4f &&
+               std::fabs(parsed_settings.cut_ratio - settings.cut_ratio) < 1e-4f &&
+               parsed_settings.material_a == settings.material_a,
+           "working settings round-trip parameters, materials and escaped name");
+    NaturalObjectParams rejected;
+    expect(!parseNaturalObjectSettings("package everything_editor;\nvar type = \"removed_type\";\n", &rejected,
+                                       nullptr, &error),
+           "working settings reject unknown object types");
 }
 
 }  // namespace test_asset_format

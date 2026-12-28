@@ -30,6 +30,8 @@ public:
         bool viewport_show_map_grid = true;
         bool viewport_show_audio_ranges = true;
         bool viewport_show_camera_angle_guides = true;
+        bool viewport_show_mesh_wireframe = false;
+        bool viewport_show_xray = false;
         bool has_lang = false;
         std::string lang = "zh";
         bool param_panel_open = true;
@@ -70,6 +72,8 @@ public:
     void setViewportShowMapGrid(bool visible);
     void setViewportShowAudioRanges(bool visible);
     void setViewportShowCameraAngleGuides(bool visible);
+    void setViewportShowMeshWireframe(bool visible);
+    void setViewportShowXray(bool enabled);
     void loadSettings();
     void saveSettings() const;
     void applyLanguage();

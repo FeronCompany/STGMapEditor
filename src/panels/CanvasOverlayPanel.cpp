@@ -129,7 +129,7 @@ CanvasOverlayPanel::CanvasOverlayPanel(EditorContext& ctx) : ctx_(ctx) {
             log_y += 24;
         }
     })));
-    // 视口显示内容多选下拉菜单：碰撞体 / 物体轮廓线 / 地图网格线 / 音频范围线 / 角度辅助线。
+    // 视口显示内容多选下拉菜单：碰撞体 / 轮廓线 / 地图网格 / 音频范围 / 角度辅助线 / 网格体网格线 / 透视模式。
     viewport_menu_ = static_cast<core::UiMenu*>(addChild(std::make_unique<core::UiMenu>("")));
     viewport_menu_->setKeepOpenOnSelect(true);
     viewport_menu_->setOnSelect([this](int index) {
@@ -139,6 +139,10 @@ CanvasOverlayPanel::CanvasOverlayPanel(EditorContext& ctx) : ctx_(ctx) {
         else if (index == 3) ctx_.preferences.setViewportShowAudioRanges(!ctx_.view.show_audio_ranges_);
         else if (index == 4) {
             ctx_.preferences.setViewportShowCameraAngleGuides(!ctx_.view.show_camera_angle_guides_);
+        } else if (index == 5) {
+            ctx_.preferences.setViewportShowMeshWireframe(!ctx_.view.show_mesh_wireframe_);
+        } else if (index == 6) {
+            ctx_.preferences.setViewportShowXray(!ctx_.view.show_xray_);
         }
     });
     // 太阳图标：纯 2D UI 图标（圆盘 + 放射光线），不再使用 3D 球体网格；
@@ -481,17 +485,23 @@ void CanvasOverlayPanel::drawSelf(core::Ui& ui) {
     viewport_menu_items_[2] = tr(Str::ViewportShowMapGrid);
     viewport_menu_items_[3] = tr(Str::ViewportShowAudioRanges);
     viewport_menu_items_[4] = tr(Str::ViewportShowCameraAngleGuides);
+    viewport_menu_items_[5] = tr(Str::ViewportShowMeshWireframe);
+    viewport_menu_items_[6] = tr(Str::ViewportShowXray);
     viewport_menu_ptrs_[0] = viewport_menu_items_[0].c_str();
     viewport_menu_ptrs_[1] = viewport_menu_items_[1].c_str();
     viewport_menu_ptrs_[2] = viewport_menu_items_[2].c_str();
     viewport_menu_ptrs_[3] = viewport_menu_items_[3].c_str();
     viewport_menu_ptrs_[4] = viewport_menu_items_[4].c_str();
+    viewport_menu_ptrs_[5] = viewport_menu_items_[5].c_str();
+    viewport_menu_ptrs_[6] = viewport_menu_items_[6].c_str();
     viewport_menu_checked_[0] = ctx_.view.show_colliders_;
     viewport_menu_checked_[1] = ctx_.view.show_object_outlines_;
     viewport_menu_checked_[2] = ctx_.view.show_contours_;
     viewport_menu_checked_[3] = ctx_.view.show_audio_ranges_;
     viewport_menu_checked_[4] = ctx_.view.show_camera_angle_guides_;
-    viewport_menu_->setItems(viewport_menu_ptrs_, viewport_menu_checked_, 5);
+    viewport_menu_checked_[5] = ctx_.view.show_mesh_wireframe_;
+    viewport_menu_checked_[6] = ctx_.view.show_xray_;
+    viewport_menu_->setItems(viewport_menu_ptrs_, viewport_menu_checked_, 7);
     viewport_menu_->setLabel(tr(Str::ViewportShowMenu));
     viewport_menu_->setBounds(menu_rect.x, menu_rect.y + 4, menu_rect.w, 26);
 

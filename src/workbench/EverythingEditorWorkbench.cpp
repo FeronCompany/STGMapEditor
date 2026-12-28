@@ -3,14 +3,20 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <sstream>
 #include <string>
 
 #include "editor/EditorContext.h"
 #include "editor/EditorDocument.h"
 #include "editor/EditorPreferences.h"
 #include "editor/EditorStatus.h"
+#include "editor/EditorViewState.h"
+#include "editor/MaterialService.h"
 #include "editor/MeshService.h"
 #include "editor/ViewportGrid.h"
+#include "editor/ViewportOverlayRenderer.h"
 #include "i18n/I18n.h"
 #include "ui/Theme.h"
 #include "ui/UiScroll.h"
@@ -25,9 +31,14 @@ constexpr int kIdPresetBase = 2150010;
 constexpr int kIdNameField = 2150030;
 constexpr int kIdSeedField = 2150031;
 constexpr int kIdSliderBase = 2150040;
-constexpr int kIdColorBase = 2150050;
 constexpr int kIdReset = 2150060;
 constexpr int kIdCreate = 2150061;
+constexpr int kIdMaterialDropdownBase = 2150070;
+constexpr int kIdSectionCountBase = 2150080;
+constexpr int kIdSaveSettings = 2150090;
+constexpr int kIdPreviewMeshWireframe = 2150100;
+constexpr int kIdPreviewXray = 2150101;
+constexpr const char* kEverythingSettingsFile = "everything_editor.pdscript";
 
 constexpr int kPresetHeaderH = 24;
 constexpr int kPresetRowH = 30;
@@ -46,7 +57,7 @@ struct PresetGroup {
 
 const PresetGroup kPresetGroups[] = {
     {core::NaturalObjectCategory::Rock,
-     {core::NaturalObjectType::RockRounded, core::NaturalObjectType::RockJagged, core::NaturalObjectType::RockLayered},
+     {core::NaturalObjectType::RockRounded, core::NaturalObjectType::RockSectioned, core::NaturalObjectType::RockLayered},
      3},
     {core::NaturalObjectCategory::Grass, {core::NaturalObjectType::GrassTuft, core::NaturalObjectType::GrassTall}, 2},
     {core::NaturalObjectCategory::Tree,
@@ -75,7 +86,7 @@ core::Rgba categoryColor(core::NaturalObjectCategory category) {
 const char* typeLabel(core::NaturalObjectType type) {
     switch (type) {
         case core::NaturalObjectType::RockRounded: return pick("圆石", "Rounded Stone");
-        case core::NaturalObjectType::RockJagged: return pick("棱角岩块", "Jagged Rock");
+        case core::NaturalObjectType::RockSectioned: return pick("带截面岩块", "Sectioned Rock");
         case core::NaturalObjectType::RockLayered: return pick("层叠岩", "Layered Rock");
         case core::NaturalObjectType::GrassTuft: return pick("草丛", "Grass Tuft");
         case core::NaturalObjectType::GrassTall: return pick("高草", "Tall Grass");
@@ -105,10 +116,12 @@ using namespace detail_everything_editor;
 
 EverythingEditorWorkbench::EverythingEditorWorkbench(EditorContext& ctx) : Workbench(ctx) {
     preview_rasterizer_.setSharedDevice(ctx.window.d3dDevice(), ctx.window.d3dContext());
+    preview_rasterizer_.setMaterialAutoQuality(true);
     preview_camera_.fov_y_deg = 38.0f;
     preview_camera_.near_plane = 0.02f;
     preview_camera_.far_plane = 500.0f;
-    selectPreset(core::NaturalObjectType::RockRounded);
+    if (!loadWorkingSettings()) selectPreset(core::NaturalObjectType::RockRounded);
+    saved_settings_snapshot_ = core::serializeNaturalObjectSettings(params_, name_edit_);
 }
 
 void EverythingEditorWorkbench::selectPreset(core::NaturalObjectType type) {
@@ -146,6 +159,128 @@ void EverythingEditorWorkbench::markChanged() {
     status_is_error_ = false;
 }
 
+void EverythingEditorWorkbench::refreshMaterialChoices() {
+    const auto& library = ctx_.materials.materials_;
+    if (material_choices_revision_ == library.revision() && !material_ids_.empty()) return;
+    material_choices_revision_ = library.revision();
+    material_labels_.clear();
+    material_ids_.clear();
+    material_ptrs_.clear();
+    const std::string builtin_tag = std::string(" [") + pick("内置", "Built-in") + "]";
+    const std::string project_tag = std::string(" [") + pick("项目", "Project") + "]";
+    const std::string instance_tag = std::string(" [") + pick("实例", "Instance") + "]";
+    auto append_material = [&](const core::MaterialAsset* material, const std::string& tag) {
+        if (!material) return;
+        material_labels_.push_back(material->name + tag);
+        material_ids_.push_back(material->id);
+    };
+    for (const core::MaterialAsset* material : library.builtinMaterials()) append_material(material, builtin_tag);
+    for (const core::MaterialAsset* material : library.projectMaterials()) append_material(material, project_tag);
+    for (const core::MaterialAsset* material : library.instanceMaterials()) append_material(material, instance_tag);
+    material_ptrs_.reserve(material_labels_.size());
+    for (const std::string& label : material_labels_) material_ptrs_.push_back(label.c_str());
+    material_synced_ids_[0].clear();
+    material_synced_ids_[1].clear();
+    material_indices_[0] = 0;
+    material_indices_[1] = 0;
+}
+
+int EverythingEditorWorkbench::findMaterialIndex(const std::string& material_id) const {
+    for (int i = 0; i < static_cast<int>(material_ids_.size()); ++i) {
+        if (material_ids_[static_cast<size_t>(i)] == material_id) return i;
+    }
+    return -1;
+}
+
+std::string EverythingEditorWorkbench::settingsFilePath() const {
+    if (ctx_.document.projectPath().empty()) return std::string();
+    const std::filesystem::path project_root = std::filesystem::u8path(ctx_.document.projectPath()).parent_path();
+    const std::string script_dir =
+        ctx_.document.project_.scriptDirectory().empty() ? std::string("script") : ctx_.document.project_.scriptDirectory();
+    return (project_root / std::filesystem::u8path(script_dir) / std::filesystem::u8path(kEverythingSettingsFile))
+        .u8string();
+}
+
+bool EverythingEditorWorkbench::modified() const {
+    return core::serializeNaturalObjectSettings(params_, name_edit_) != saved_settings_snapshot_;
+}
+
+bool EverythingEditorWorkbench::loadWorkingSettings() {
+    const std::string path = settingsFilePath();
+    if (path.empty()) return false;
+    std::error_code ec;
+    if (!std::filesystem::is_regular_file(std::filesystem::u8path(path), ec)) return false;
+    std::ifstream in(std::filesystem::u8path(path), std::ios::binary);
+    if (!in.is_open()) return false;
+    std::ostringstream buffer;
+    buffer << in.rdbuf();
+    core::NaturalObjectParams loaded;
+    std::string loaded_name;
+    std::string error;
+    if (!core::parseNaturalObjectSettings(buffer.str(), &loaded, &loaded_name, &error)) {
+        status_ = std::string(pick("读取万物编辑器设置失败：", "Failed to read Everything Editor settings: ")) +
+                  (error.empty() ? path : error);
+        status_is_error_ = true;
+        preview_dirty_ = true;
+        return false;
+    }
+    params_ = loaded;
+    name_edit_ = trimText(loaded_name);
+    if (name_edit_.empty()) name_edit_ = typeLabel(params_.type);
+    preview_dirty_ = true;
+    status_.clear();
+    status_is_error_ = false;
+    ensureMesh();
+    focusPreview();
+    props_scroll_ = 0.0f;
+    saved_settings_snapshot_ = core::serializeNaturalObjectSettings(params_, name_edit_);
+    return true;
+}
+
+bool EverythingEditorWorkbench::saveWorkingSettings() {
+    const std::string path = settingsFilePath();
+    if (path.empty()) {
+        status_ = pick("请先保存项目后再保存万物编辑器设置", "Save the project before saving Everything Editor settings");
+        status_is_error_ = true;
+        ctx_.status.setStatusTransient(status_, 4.0f);
+        return false;
+    }
+    const std::filesystem::path target = std::filesystem::u8path(path);
+    std::error_code ec;
+    std::filesystem::create_directories(target.parent_path(), ec);
+    if (ec) {
+        status_ = pick("无法创建脚本目录：", "Cannot create script directory: ") + target.parent_path().u8string();
+        status_is_error_ = true;
+        ctx_.status.setStatusTransient(status_, 4.0f);
+        return false;
+    }
+    std::ofstream out(target, std::ios::binary | std::ios::trunc);
+    if (!out.is_open()) {
+        status_ = pick("无法写入万物编辑器设置文件", "Cannot write Everything Editor settings file");
+        status_is_error_ = true;
+        ctx_.status.setStatusTransient(status_, 4.0f);
+        return false;
+    }
+    const std::string serialized = core::serializeNaturalObjectSettings(params_, name_edit_);
+    out << serialized;
+    out.flush();
+    if (!out.good()) {
+        status_ = pick("保存万物编辑器设置失败", "Failed to save Everything Editor settings");
+        status_is_error_ = true;
+        ctx_.status.setStatusTransient(status_, 4.0f);
+        return false;
+    }
+    saved_settings_snapshot_ = serialized;
+    const std::string script_dir =
+        ctx_.document.project_.scriptDirectory().empty() ? std::string("script") : ctx_.document.project_.scriptDirectory();
+    const std::string relative = (std::filesystem::u8path(script_dir) / std::filesystem::u8path(kEverythingSettingsFile))
+                                     .generic_u8string();
+    status_ = std::string(pick("已保存设置：", "Settings saved: ")) + relative;
+    status_is_error_ = false;
+    ctx_.status.setStatusTransient(status_, 3.5f);
+    return true;
+}
+
 void EverythingEditorWorkbench::ensureMesh() {
     if (!preview_dirty_) return;
     preview_dirty_ = false;
@@ -153,9 +288,10 @@ void EverythingEditorWorkbench::ensureMesh() {
     std::string error;
     if (core::buildNaturalObjectMesh(params_, &generated, &error)) {
         mesh_ = std::move(generated);
-        // 预览网格每次参数变化都会在相同地址重建；保持修订号为 0 以走 GPU 动态顶点上传，
-        // 避免同拓扑换种子/调尺寸时按静态网格缓存命中旧几何。
+        // 预览网格每次参数变化都会在相同地址重建；保持修订号为 0 并递增预览版本号，
+        // 避免同拓扑换种子/调尺寸时命中旧的索引网格缓存。
         mesh_.mesh.revision = 0;
+        ++preview_mesh_version_;
         mesh_valid_ = true;
         error_.clear();
     } else {
@@ -176,7 +312,7 @@ void EverythingEditorWorkbench::focusPreview() {
     preview_camera_.near_plane = std::max(0.01f, distance * 0.01f);
     preview_camera_.far_plane = std::max(100.0f, distance * 80.0f);
     preview_camera_.focus(center, distance);
-    preview_camera_.yaw = -2.28f;
+    preview_camera_.yaw = params_.type == core::NaturalObjectType::RockSectioned ? 2.30f : -2.28f;
     preview_camera_.pitch = 0.30f;
 }
 
@@ -240,7 +376,7 @@ void EverythingEditorWorkbench::handleInput() {
     viewport_camera_.update(preview_camera_, input, control);
 }
 
-bool EverythingEditorWorkbench::createObject() {
+bool EverythingEditorWorkbench::exportObject() {
     ensureMesh();
     if (!mesh_valid_) {
         status_ = error_.empty() ? std::string(pick("当前参数无法生成网格体", "Cannot generate a mesh with these parameters"))
@@ -260,7 +396,7 @@ bool EverythingEditorWorkbench::createObject() {
         ctx_.status.setStatusTransient(status_, 4.0f);
         return false;
     }
-    status_ = std::string(pick("已创建到项目：", "Created in project: ")) + relative_path;
+    status_ = std::string(pick("已导出到项目：", "Exported to project: ")) + relative_path;
     status_is_error_ = false;
     ctx_.status.setStatusTransient(status_, 4.0f);
     return true;
@@ -283,6 +419,7 @@ core::ShadeEnv EverythingEditorWorkbench::previewEnv(const core::Vec3& backgroun
     env.graphics = gfx;
     env.mode = core::RenderMode::Lit;
     env.eye = preview_camera_.position();
+    env.material_library = &ctx_.materials.materials_;
     env.asset_root = ctx_.document.world_.asset_root;
     env.sun.enabled = true;
     env.sun.direction = core::normalize(core::Vec3(-0.52f, -0.82f, -0.36f));
@@ -317,13 +454,30 @@ void EverythingEditorWorkbench::renderPreviewFrame() {
     preview_rasterizer_.begin(preview_frame_, env, preview_camera_.view(), preview_camera_.projection());
     drawInfiniteViewportGrid(preview_rasterizer_, preview_camera_);
     if (mesh_valid_ && !mesh_.mesh.empty()) {
-        core::Material material;
-        material.use_vertex_color = true;
-        material.double_sided = true;
-        material.specular = 0.22f;
-        material.shininess = 20.0f;
-        material.albedo = core::Vec3(1.0f);
-        preview_rasterizer_.drawMesh(mesh_.mesh, material);
+        for (size_t i = 0; i < mesh_.parts.size(); ++i) {
+            const core::SubMesh& part = mesh_.parts[i];
+            core::MeshInstance instance;
+            instance.position = core::Vec3(0.0f);
+            instance.scale = core::Vec3(1.0f);
+            instance.instance_id = static_cast<unsigned long long>(i + 1);
+            instance.mesh_version = preview_mesh_version_;
+            instance.first_index = part.first_index;
+            instance.index_count = part.index_count;
+            instance.part_id = static_cast<unsigned int>(i);
+            instance.resource = &mesh_;
+            if (part.material_slot < mesh_.materials.size()) instance.material = mesh_.materials[part.material_slot];
+            // drawInstancedMesh 以首个实例的索引范围作为整批绘制区间；多材质槽需要逐个子网格提交。
+            preview_rasterizer_.drawInstancedMesh(mesh_.mesh, std::vector<core::MeshInstance>{instance});
+        }
+        const bool show_wireframe = ctx_.view.show_mesh_wireframe_;
+        const bool xray = ctx_.view.show_xray_;
+        if (show_wireframe || xray) {
+            const core::Vec3 color = xray ? core::Vec3(0.35f, 0.86f, 1.0f) : core::Vec3(0.15f, 0.19f, 0.25f);
+            const float front_alpha = xray ? (show_wireframe ? 0.82f : 0.60f) : 0.88f;
+            const float back_alpha = show_wireframe ? 0.26f : 0.18f;
+            drawMeshWireframeEdges(preview_rasterizer_, mesh_.mesh, core::Mat4(), preview_camera_.position(), color,
+                                   front_alpha, back_alpha, !xray, xray ? 0.0f : 0.5f);
+        }
     }
     preview_rasterizer_.end();
 }
@@ -347,8 +501,18 @@ void EverythingEditorWorkbench::drawHeader(core::Ui& ui) {
     ui.fill(r.x, r.y, r.w, r.h, theme::palette().bar_bg);
     ui.fill(r.x, r.y + r.h - 1, r.w, 1, theme::palette().panel_border);
     ui.blockRect(r.x, r.y, r.w, r.h);
+    const std::string back_label =
+        std::string(tr(Str::WorkbenchClassEditorBack)) + "  [" +
+        ctx_.preferences.shortcuts_.get(ShortcutAction::BackToMainWorkbench).toString() + "]";
+    const std::string save_label = std::string(pick("保存设置", "Save Settings")) + "  [" +
+                                   ctx_.preferences.shortcuts_.get(ShortcutAction::Save).toString() + "]";
+    const int bw = std::max(150, ui.textWidth(back_label.c_str(), 13) + 28);
+    const int sw = std::max(126, ui.textWidth(save_label.c_str(), 13) + 28);
+    const int text_max_w = std::max(100, r.w - bw - sw - 56);
+    const int back_x = r.x + r.w - bw - 12;
+    const int save_x = back_x - sw - 8;
     const std::string title = std::string(pick("万物编辑器", "Everything Editor")) + " · " + typeLabel(params_.type);
-    ui.text(r.x + 16, r.y + 4, title.c_str(), theme::palette().text, 15, true, std::max(120, r.w - 230));
+    ui.text(r.x + 16, r.y + 4, title.c_str(), theme::palette().text, 15, true, text_max_w);
     const bool has_error = status_is_error_ || (!error_.empty() && status_.empty());
     const std::string sub = !status_.empty()
                                 ? status_
@@ -356,12 +520,11 @@ void EverythingEditorWorkbench::drawHeader(core::Ui& ui) {
                                                    : std::string(pick("程序化自然物体 · 石头 / 小草 / 树木 · 实时三维预览",
                                                                       "Procedural nature objects · Rocks / Grass / Trees · Live 3D preview")));
     ui.text(r.x + 17, r.y + 25, sub.c_str(), has_error ? theme::palette().warning : theme::palette().text_faint, 11,
-            false, std::max(100, r.w - 230));
-    const std::string back_label =
-        std::string(tr(Str::WorkbenchClassEditorBack)) + "  [" +
-        ctx_.preferences.shortcuts_.get(ShortcutAction::BackToMainWorkbench).toString() + "]";
-    const int bw = std::max(150, ui.textWidth(back_label.c_str(), 13) + 28);
-    if (ui.button(kIdBack, r.x + r.w - bw - 12, r.y + (r.h - 28) / 2, bw, 28, back_label.c_str(), false)) {
+            false, text_max_w);
+    if (ui.button(kIdSaveSettings, save_x, r.y + (r.h - 28) / 2, sw, 28, save_label.c_str(), false)) {
+        saveWorkingSettings();
+    }
+    if (ui.button(kIdBack, back_x, r.y + (r.h - 28) / 2, bw, 28, back_label.c_str(), false)) {
         viewport_camera_.reset();
         ctx_.workbenches.returnToMainWorkbench();
     }
@@ -447,6 +610,20 @@ void EverythingEditorWorkbench::drawPreviewOverlay(core::Ui& ui) {
         ui.text(ex + 12, ey + 32, error_.empty() ? pick("请调整参数后重试", "Adjust the parameters and retry") : error_.c_str(),
                 theme::palette().text_dim, 10, false, ew - 24);
     }
+    const char* wireframe_label = tr(Str::ViewportShowMeshWireframe);
+    const char* xray_label = tr(Str::ViewportShowXray);
+    const int xray_w = std::max(86, ui.textWidth(xray_label, 11) + 24);
+    const int wireframe_w = std::max(108, ui.textWidth(wireframe_label, 11) + 24);
+    const int xray_x = r.x + r.w - 12 - xray_w;
+    const int wireframe_x = xray_x - 8 - wireframe_w;
+    const int toggle_y = r.y + 12;
+    if (ui.button(kIdPreviewMeshWireframe, wireframe_x, toggle_y, wireframe_w, 26, wireframe_label,
+                  ctx_.view.show_mesh_wireframe_)) {
+        ctx_.preferences.setViewportShowMeshWireframe(!ctx_.view.show_mesh_wireframe_);
+    }
+    if (ui.button(kIdPreviewXray, xray_x, toggle_y, xray_w, 26, xray_label, ctx_.view.show_xray_)) {
+        ctx_.preferences.setViewportShowXray(!ctx_.view.show_xray_);
+    }
     const std::string hint = pick("右键拖动旋转 · 滚轮缩放 · 中键拖动平移",
                                   "Right-drag orbit · Wheel zoom · Middle-drag pan");
     const int hint_w = std::min(std::max(120, ui.textWidth(hint.c_str(), 10) + 20), std::max(60, r.w - 24));
@@ -464,16 +641,17 @@ void EverythingEditorWorkbench::drawProperties(core::Ui& ui) {
     const bool rock = core::naturalObjectCategory(params_.type) == core::NaturalObjectCategory::Rock;
     const bool grass = core::naturalObjectCategory(params_.type) == core::NaturalObjectCategory::Grass;
     const bool tree = core::naturalObjectCategory(params_.type) == core::NaturalObjectCategory::Tree;
-    const int color_count = rock ? 2 : 3;
+    const bool sectioned = params_.type == core::NaturalObjectType::RockSectioned;
+    const core::NaturalObjectParams defaults = core::defaultNaturalObjectParams(params_.type);
+    refreshMaterialChoices();
     int top = r.y + 10;
     ui.header(cx, top, cw, pick("物体参数", "Object Parameters"));
     top += kPropsHeaderH + 4;
     const int action_y = r.y + r.h - 40;
     const int scroll_top = top;
     const int scroll_h = std::max(0, action_y - 8 - scroll_top);
-    const int content_h = 414 + (color_count == 3 ? 32 : 0);
+    const int content_h = 382 + (tree ? 32 : 0) + (sectioned ? 118 : 0);
     bool changed = false;
-    bool colors_changed = false;
     bool dice_hovered = false;
     int dice_tip_x = 0;
     int dice_tip_y = 0;
@@ -564,8 +742,8 @@ void EverythingEditorWorkbench::drawProperties(core::Ui& ui) {
         float detail_value = static_cast<float>(params_.detail);
         if (rowVisible(y, kPropsRowH)) {
             if (ui.slider(kIdSliderBase + 3, cx, y, row_w, kPropsRowH, pick("几何细节", "Geometry Detail"), &detail_value,
-                          1.0f, 5.0f, "")) {
-                const int detail = std::clamp(static_cast<int>(std::lround(detail_value)), 1, 5);
+                          1.0f, 20.0f, "")) {
+                const int detail = std::clamp(static_cast<int>(std::lround(detail_value)), 1, 20);
                 if (detail != params_.detail) {
                     params_.detail = detail;
                     changed = true;
@@ -578,33 +756,79 @@ void EverythingEditorWorkbench::drawProperties(core::Ui& ui) {
                         : (grass ? pick("弯曲程度", "Bend") : pick("不规则度", "Irregularity")),
                    &params_.roughness, 0.0f, 1.0f, "");
         drawSlider(5,
-                   rock ? pick("苔藓覆盖", "Moss Coverage")
+                   rock ? pick("表面细碎度", "Surface Grit")
                         : (grass ? pick("草叶密度", "Blade Density") : pick("枝叶密度", "Foliage Density")),
                    &params_.density, 0.0f, 1.0f, "");
-        if (rowVisible(y, 20)) {
-            ui.text(cx, y, pick("颜色", "Colors"), theme::palette().text, 12, true, row_w);
-        }
-        y += 22;
-        const char* color_labels[3] = {
-            rock ? pick("石材颜色", "Stone Color") : (grass ? pick("根部颜色", "Root Color") : pick("主叶颜色", "Main Leaf Color")),
-            rock ? pick("苔藓颜色", "Moss Color") : (grass ? pick("叶尖颜色", "Tip Color") : pick("副叶颜色", "Accent Leaf Color")),
-            pick("树皮颜色", "Bark Color"),
-        };
-        if (grass) color_labels[2] = pick("花穗颜色", "Accent Color");
-        core::Vec3* colors[3] = {&params_.color_a, &params_.color_b, &params_.color_c};
-        for (int i = 0; i < color_count; ++i) {
-            if (rowVisible(y, 26)) {
-                ui.text(cx, y + 5, color_labels[i], theme::palette().text_dim, 10, false, row_w - 100);
-                if (ui.colorPicker(kIdColorBase + i, cx + row_w - 88, y, 88, 24, colors[i])) {
-                    colors_changed = true;
+        if (sectioned) {
+            if (rowVisible(y, 20)) {
+                ui.text(cx, y, pick("截面", "Section"), theme::palette().text, 12, true, row_w);
+            }
+            y += 22;
+            if (rowVisible(y, 28)) {
+                ui.text(cx, y + 6, pick("截面数量", "Section Count"), theme::palette().text_dim, 10, false, row_w - 148);
+                const int button_w = 68;
+                const int button_x = cx + row_w - button_w * 2 - 4;
+                if (ui.button(kIdSectionCountBase, button_x, y, button_w, 24, pick("单截面", "Single"),
+                              params_.cut_count == 1)) {
+                    if (params_.cut_count != 1) {
+                        params_.cut_count = 1;
+                        changed = true;
+                    }
+                }
+                if (ui.button(kIdSectionCountBase + 1, button_x + button_w + 4, y, button_w, 24, pick("双截面", "Double"),
+                              params_.cut_count == 2)) {
+                    if (params_.cut_count != 2) {
+                        params_.cut_count = 2;
+                        changed = true;
+                    }
                 }
             }
             y += 32;
+            drawSlider(6, pick("截面平整度", "Cut Flatness"), &params_.cut_flatness, 0.0f, 1.0f, "");
+            drawSlider(7, pick("平整区域占比", "Flat Area Ratio"), &params_.cut_ratio, 0.0f, 1.0f, "");
         }
         if (rowVisible(y, 20)) {
-            ui.text(cx, y, pick("参数实时预览 · 创建后可在网格体浏览器应用",
-                                "Live preview · Create, then apply from the Mesh tab"),
-                    theme::palette().text_faint, 10, false, row_w);
+            ui.text(cx, y, pick("材质", "Materials"), theme::palette().text, 12, true, row_w);
+        }
+        y += 22;
+        auto drawMaterialRow = [&](int slot, const char* label, std::string* current, const std::string& fallback) {
+            if (rowVisible(y, 28)) {
+                ui.text(cx, y + 5, label, theme::palette().text_dim, 10, false, 112);
+                if (material_synced_ids_[slot] != *current) {
+                    material_synced_ids_[slot] = *current;
+                    material_indices_[slot] = findMaterialIndex(*current);
+                    if (material_indices_[slot] < 0 && !material_ids_.empty()) {
+                        *current = fallback;
+                        material_synced_ids_[slot] = fallback;
+                        material_indices_[slot] = findMaterialIndex(fallback);
+                        changed = true;
+                    }
+                    if (material_indices_[slot] < 0) material_indices_[slot] = 0;
+                }
+                ui.dropdown(kIdMaterialDropdownBase + slot, cx + 116, y, row_w - 116, 24, material_ptrs_.data(),
+                            static_cast<int>(material_ptrs_.size()), &material_indices_[slot]);
+                const int selected = material_indices_[slot];
+                if (selected >= 0 && selected < static_cast<int>(material_ids_.size())) {
+                    const std::string& chosen = material_ids_[static_cast<size_t>(selected)];
+                    if (chosen != *current) {
+                        *current = chosen;
+                        material_synced_ids_[slot] = chosen;
+                        changed = true;
+                    }
+                }
+            }
+            y += 32;
+        };
+        const char* primary_label = tree ? pick("树叶材质", "Leaf Material")
+                                         : (grass ? pick("叶片材质", "Blade Material")
+                                                  : pick("岩石材质", "Rock Material"));
+        drawMaterialRow(0, primary_label, &params_.material_a, defaults.material_a);
+        if (tree) drawMaterialRow(1, pick("树皮材质", "Bark Material"), &params_.material_b, defaults.material_b);
+        if (rowVisible(y, 20)) {
+            const std::string hint_text =
+                ctx_.preferences.shortcuts_.get(ShortcutAction::Save).toString() +
+                pick(" 保存设置 · 导出到项目后生成网格", " Save settings · Export to generate mesh");
+            ui.text(cx, y, hint_text.c_str(), theme::palette().text_faint, 10, false, row_w);
         }
         ui.clearClipRect();
     }
@@ -618,13 +842,13 @@ void EverythingEditorWorkbench::drawProperties(core::Ui& ui) {
         ui.stroke(tip_x, tip_y, tip_w, 22, theme::palette().panel_border);
         ui.text(tip_x + 8, tip_y + 3, tip, theme::palette().text, 11, false, tip_w - 16);
     }
-    if (changed || colors_changed) markChanged();
+    if (changed) markChanged();
     ui.fill(cx, action_y - 8, cw, 1, theme::palette().panel_border);
     const int reset_w = 96;
     if (ui.button(kIdReset, cx, action_y, reset_w, 28, pick("恢复默认", "Reset Defaults"), false)) resetCurrent();
-    if (ui.buttonEnabled(kIdCreate, cx + reset_w + 8, action_y, cw - reset_w - 8, 28, pick("创建到项目", "Create in Project"),
+    if (ui.buttonEnabled(kIdCreate, cx + reset_w + 8, action_y, cw - reset_w - 8, 28, pick("导出到项目", "Export to Project"),
                          true, nullptr, mesh_valid_)) {
-        createObject();
+        exportObject();
     }
 }
 
