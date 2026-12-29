@@ -840,7 +840,22 @@ void replaceComponentsFromTemplate(core::Actor& target, const core::Actor& class
         if (!copy) continue;
         if (preserve_values) {
             if (const core::Component* old = findOld(source_components[i].get(), i)) {
-                copyComponentParams(*old, *copy);
+                bool mesh_type_changed = false;
+                if (const auto* new_mesh = dynamic_cast<const core::StaticMeshComponent*>(source_components[i].get())) {
+                    if (const auto* old_mesh = dynamic_cast<const core::StaticMeshComponent*>(old)) {
+                        mesh_type_changed = new_mesh->mesh() != old_mesh->mesh() ||
+                                            new_mesh->meshAssetId() != old_mesh->meshAssetId();
+                    }
+                }
+                if (mesh_type_changed) {
+                    // 类编辑器中修改了组件网格体类型：所有实例都改用新网格体及其默认材质，
+                    // 仅保留实例自身的局部变换。
+                    copy->setLocalOffset(old->localOffset());
+                    copy->setLocalRotation(old->localRotation());
+                    copy->setLocalScale(old->localScale());
+                } else {
+                    copyComponentParams(*old, *copy);
+                }
             }
         }
         added[i] = target.addComponent(copy);

@@ -13,6 +13,7 @@
 - 新增源文件必须登记到对应 `CMakeLists.txt` 的 `add_library` / `add_executable` 列表。
 - 一键脚本：`STGMapEditor/build.bat`（Ninja，第二参数 `package` 同时打 zip 包）、`STGMapEditor/build-vs.bat`（VS 生成器）、`run.bat`（构建并启动）。
 - 坑位记录：`.bat` 必须是 **纯 ASCII + CRLF**（cmd 按 OEM 代码页读取）；`if (...)` 块内的 `echo` 文案不能出现裸括号；MSVC 必须带 `/utf-8`（中文源码）与 `/EHsc`（C4530）。详见 `STGMapEditor/Readme.md` 的「依赖与工具链问题记录」。
+- **Agent 构建注意**：在受限 Windows 沙箱中不要直接跑 `ninja` / `cmake --build` / `build.bat`，沙箱会拦截 Ninja 子进程的输出管道导致 ninja 假死（CPU 接近 0、无输出，常停在 `Exporting core SDK...`）。请申请 `danger-full-access` 提权后执行 `build.bat Release`，或让用户在普通终端执行；详情见工作区根 `AGENTS.md`。
 
 # 代码约束
 ## C++ 示例代码格式

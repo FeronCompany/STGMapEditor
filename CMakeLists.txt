@@ -99,6 +99,7 @@ add_executable(STGMapEditor WIN32
     src/workbench/TextureEditorWorkbench.cpp
     src/workbench/AudioEditorWorkbench.cpp
     src/workbench/EverythingEditorWorkbench.cpp
+    src/workbench/StaticMeshEditorWorkbench.cpp
     src/workbench/WorkbenchHost.cpp
     src/workbench/DialogRouter.cpp
     src/workbench/ViewportCameraController.cpp
@@ -146,6 +147,23 @@ endif()
 set_target_properties(StgRuntime PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}"
 )
+
+# Local dev signing: after tools\sign-dev.ps1 -Setup has installed the current-user
+# self-signed certificate, sign linked executables so Windows shows a publisher.
+# Without the certificate the script prints a notice and exits without changing the build.
+find_program(STG_DEV_SIGN_POWERSHELL NAMES powershell HINTS "$ENV{SystemRoot}/System32/WindowsPowerShell/v1.0")
+if(STG_DEV_SIGN_POWERSHELL)
+    foreach(stg_sign_target STGMapEditor StgRuntime)
+        add_custom_command(TARGET ${stg_sign_target} POST_BUILD
+            COMMAND "${STG_DEV_SIGN_POWERSHELL}" -NoProfile -ExecutionPolicy Bypass
+                    -File "${CMAKE_CURRENT_SOURCE_DIR}/tools/sign-dev.ps1"
+                    -Path "$<TARGET_FILE_DIR:${stg_sign_target}>"
+                    -Only "$<TARGET_FILE_NAME:${stg_sign_target}>"
+            COMMENT "Applying local dev signature to ${stg_sign_target}"
+            VERBATIM
+        )
+    endforeach()
+endif()
 
 # GPU 回归使用编辑器相机与共用渲染入口，不随编辑器发布。
 include(CTest)

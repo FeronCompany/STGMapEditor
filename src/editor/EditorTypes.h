@@ -17,7 +17,15 @@ struct EditorRect {
 
 enum class ToolMode { Terrain = 0, Region, Object };
 enum class ObjectCategory { Basic = 0, Light, Custom };
-enum class WorkbenchKind { Main = 0, ClassEditor, MaterialEditor, TextureEditor, AudioEditor, EverythingEditor };
+enum class WorkbenchKind {
+    Main = 0,
+    ClassEditor,
+    MaterialEditor,
+    TextureEditor,
+    AudioEditor,
+    EverythingEditor,
+    StaticMeshEditor
+};
 enum class ModalKind { None, Confirm, Error, Project, Settings, About, CreateClass, TextureImport, AssetImport, AudioPlayer };
 enum class ProjectDialogMode { None, Save, Load };
 

@@ -17,6 +17,10 @@ struct SubMesh {
     Aabb bounds = {};
 };
 
+// 静态网格体的默认碰撞体：None 不生成内置碰撞体，Box 使用包围盒，ComplexPolyhedron 按网格形状生成可凹可凸的复杂多面体；
+// 组件上的手动覆写（Override）仍然优先。
+enum class MeshDefaultCollision { None = 0, Box, ComplexPolyhedron, Count };
+
 struct MeshAsset {
     Mesh mesh;
     std::vector<SubMesh> parts;
@@ -28,6 +32,7 @@ struct MeshAsset {
     Aabb bounds;
     unsigned long long version = 0;
     unsigned long long content_id = 0;
+    MeshDefaultCollision default_collision = MeshDefaultCollision::None;
 };
 
 // 校验并发布只读静态网格，失败时返回空指针。

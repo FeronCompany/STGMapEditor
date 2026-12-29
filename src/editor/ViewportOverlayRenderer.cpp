@@ -27,6 +27,7 @@
 #include "scene/ActorClasses.h"
 #include "scene/CameraComponent.h"
 #include "scene/ColliderComponent.h"
+#include "scene/SkeletalMeshComponent.h"
 #include "scene/SoundSourceComponent.h"
 #include "scene/StaticMeshComponent.h"
 #include "ui/Theme.h"
@@ -191,7 +192,7 @@ void drawObjectWireBox(core::Rasterizer& rasterizer, const core::World& world, c
     }
 }
 
-// 绘制 Actor 上所有碰撞体组件的局部包围盒线框（世界坐标）。
+// 绘制 Actor 上所有碰撞体组件的线框（凸包绘制实际棱边，其余形状绘制局部包围盒）。
 void drawColliderWireBox(core::Rasterizer& rasterizer, const core::Actor& obj, const core::Vec3& color,
                          float alpha, int width_px) {
     const core::Mat4 rot = core::Mat4::rotationEulerDegrees(obj.rotationDegrees());
@@ -204,6 +205,16 @@ void drawColliderWireBox(core::Rasterizer& rasterizer, const core::Actor& obj, c
             component ? dynamic_cast<const core::ColliderComponent*>(component.get()) : nullptr;
         if (!collider) continue;
         const core::ColliderShape& shape = const_cast<core::ColliderComponent*>(collider)->ensureShape(obj.scale());
+        if (shape.empty()) continue;
+        const std::vector<core::Vec3>& hull_segments = collider->convexHullWireSegments();
+        if (!hull_segments.empty()) {
+            for (size_t i = 0; i + 1 < hull_segments.size(); i += 2) {
+                const core::Vec3 a = rot.transformVector(hull_segments[i]) + position;
+                const core::Vec3 b = rot.transformVector(hull_segments[i + 1]) + position;
+                rasterizer.drawLine(a, b, color, alpha, true, 0.0f, 0.0f, 0.0f, width_px);
+            }
+            continue;
+        }
         const core::Aabb& local = shape.local_bounds;
         core::Vec3 c[8];
         for (int i = 0; i < 8; ++i) {
@@ -213,6 +224,43 @@ void drawColliderWireBox(core::Rasterizer& rasterizer, const core::Actor& obj, c
         }
         for (int i = 0; i < 12; ++i) {
             rasterizer.drawLine(c[edges[i][0]], c[edges[i][1]], color, alpha, true, 0.0f, 0.0f, 0.0f, width_px);
+        }
+    }
+}
+
+// 绘制未创建碰撞体组件的静态网格体内置碰撞体线框。
+void drawBuiltinMeshColliderWireBox(core::Rasterizer& rasterizer, const core::Actor& obj, const core::Vec3& color,
+                                    float alpha, int width_px) {
+    const core::Mat4 rot = core::Mat4::rotationEulerDegrees(obj.rotationDegrees());
+    const core::Vec3 position = obj.position();
+    static const int edges[12][2] = {{0, 1}, {2, 3}, {4, 5}, {6, 7},
+                                     {0, 2}, {1, 3}, {4, 6}, {5, 7},
+                                     {0, 4}, {1, 5}, {2, 6}, {3, 7}};
+    for (const std::shared_ptr<core::Component>& component : obj.components()) {
+        auto* mesh = component ? dynamic_cast<core::StaticMeshComponent*>(component.get()) : nullptr;
+        if (!mesh || dynamic_cast<core::SkeletalMeshComponent*>(mesh) != nullptr) continue;
+        if (!mesh->hasBuiltinCollider() || core::hasColliderCoveringMesh(obj, *mesh)) continue;
+        const core::ColliderShape& shape = mesh->builtinColliderShape(obj.scale());
+        if (shape.empty()) continue;
+        const std::vector<core::Vec3>& segments = mesh->builtinColliderWireSegments();
+        if (!segments.empty()) {
+            for (size_t i = 0; i + 1 < segments.size(); i += 2) {
+                const core::Vec3 a = rot.transformVector(segments[i]) + position;
+                const core::Vec3 b = rot.transformVector(segments[i + 1]) + position;
+                rasterizer.drawLine(a, b, color, alpha, true, 0.0f, 0.0f, 0.0f, width_px);
+            }
+            continue;
+        }
+        const core::Aabb& local = shape.local_bounds;
+        core::Vec3 corners[8];
+        for (int i = 0; i < 8; ++i) {
+            const core::Vec3 p(((i & 1) ? local.max.x : local.min.x), ((i & 2) ? local.max.y : local.min.y),
+                               ((i & 4) ? local.max.z : local.min.z));
+            corners[i] = rot.transformVector(p) + position;
+        }
+        for (int i = 0; i < 12; ++i) {
+            rasterizer.drawLine(corners[edges[i][0]], corners[edges[i][1]], color, alpha, true, 0.0f, 0.0f, 0.0f,
+                                width_px);
         }
     }
 }
@@ -422,8 +470,11 @@ void ViewportOverlayRenderer::drawSceneOverlay() {
                                       dynamic_cast<const core::StaticMeshComponent*>(root) == nullptr;
         if (root_is_collider) {
             drawObjectWireBox(ctx_->rasterizer, ctx_->document.world_, *actor, core::Vec3(0.25f, 0.85f, 0.95f), 0.72f, 2);
-        } else if (ctx_->view.show_colliders_ && actor->getComponent<core::ColliderComponent>() != nullptr) {
-            drawColliderWireBox(ctx_->rasterizer, *actor, core::Vec3(0.35f, 0.95f, 0.55f), 0.65f, 2);
+        } else if (ctx_->view.show_colliders_) {
+            if (actor->getComponent<core::ColliderComponent>() != nullptr) {
+                drawColliderWireBox(ctx_->rasterizer, *actor, core::Vec3(0.35f, 0.95f, 0.55f), 0.65f, 2);
+            }
+            drawBuiltinMeshColliderWireBox(ctx_->rasterizer, *actor, core::Vec3(0.35f, 0.95f, 0.55f), 0.65f, 2);
         }
     }
     // 物体轮廓线：显示所有网格体 Actor 的包围框。

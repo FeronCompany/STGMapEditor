@@ -20,6 +20,7 @@ class MaterialEditorWorkbench;
 class TextureEditorWorkbench;
 class AudioEditorWorkbench;
 class EverythingEditorWorkbench;
+class StaticMeshEditorWorkbench;
 
 // 工作台宿主：维护工作台页签列表、导航、切换、布局与生命周期钩子。
 class WorkbenchHost : public IWorkbenchHost, public IWorkbenchRuntime {
@@ -38,11 +39,13 @@ public:
     void openTextureEditor(const std::string& relative_path) override;
     void openAudioEditor(const std::string& relative_path) override;
     void openEverythingEditor() override;
+    void openStaticMeshEditor(const std::string& relative_path) override;
     void openPendingTextureEditor(const std::string& relative_path, core::TextureAssetData data) override;
     void notifyTexturePathRenamed(const std::string& old_path, const std::string& new_path) override;
     void resetMaterialEditorForDeletedMaterial(const std::string& material_id) override;
     void resetAudioEditorForDeletedAudio(const std::string& relative_path) override;
     void resetTextureEditorForDeletedTexture(const std::string& relative_path) override;
+    void resetStaticMeshEditorForDeletedMesh(const std::string& relative_path) override;
     void returnToMainWorkbench() override;
     void switchToPreviousWorkbench() override;
     WorkbenchKind activeWorkbench() const override;
@@ -87,6 +90,7 @@ private:
         TextureEditorWorkbench* texture_editor = nullptr;
         AudioEditorWorkbench* audio_editor = nullptr;
         EverythingEditorWorkbench* everything_editor = nullptr;
+        StaticMeshEditorWorkbench* static_mesh_editor = nullptr;
         std::unique_ptr<Workbench> owned;
     };
 
@@ -96,6 +100,7 @@ private:
     int createTextureEditorTab(const std::string& relative_path, core::TextureAssetData* pending_data = nullptr);
     int createAudioEditorTab(const std::string& relative_path);
     int createEverythingEditorTab();
+    int createStaticMeshEditorTab(const std::string& relative_path);
     void prepareTab(int index);
     void activateTabIndex(int index);
     void removeTabAt(int index, bool persist);

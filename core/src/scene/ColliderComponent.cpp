@@ -4,7 +4,9 @@
 #include <string>
 
 #include "diagnostics/Log.h"
+#include "render/MeshAsset.h"
 #include "scene/Actor.h"
+#include "scene/SkeletalMeshComponent.h"
 
 namespace cec {
 namespace core {
@@ -190,6 +192,44 @@ bool ColliderComponent::resolveSourcePrimitive(PrimitiveKind* out_kind) const {
     return false;
 }
 
+const StaticMeshComponent* ColliderComponent::resolveSourceMesh() const {
+    if (parent()) {
+        if (const auto* parent_mesh = dynamic_cast<const StaticMeshComponent*>(parent())) return parent_mesh;
+    }
+    const Actor* actor = owner();
+    if (!actor) return nullptr;
+    const StaticMeshComponent* only_mesh = nullptr;
+    int mesh_count = 0;
+    for (const std::shared_ptr<Component>& component : actor->components()) {
+        if (!component) continue;
+        const auto* mesh = dynamic_cast<const StaticMeshComponent*>(component.get());
+        if (!mesh || dynamic_cast<const SkeletalMeshComponent*>(mesh) != nullptr) continue;
+        if (!only_mesh) only_mesh = mesh;
+        ++mesh_count;
+    }
+    return mesh_count == 1 ? only_mesh : nullptr;
+}
+
+bool hasColliderCoveringMesh(const Actor& actor, const StaticMeshComponent& mesh_component) {
+    int mesh_count = 0;
+    for (const std::shared_ptr<Component>& component : actor.components()) {
+        if (!component) continue;
+        const StaticMeshComponent* mesh = dynamic_cast<const StaticMeshComponent*>(component.get());
+        if (mesh && dynamic_cast<const SkeletalMeshComponent*>(mesh) == nullptr) ++mesh_count;
+    }
+    for (const std::shared_ptr<Component>& component : actor.components()) {
+        if (!component) continue;
+        const ColliderComponent* collider = dynamic_cast<const ColliderComponent*>(component.get());
+        if (!collider) continue;
+        if (collider->parent() == &mesh_component || collider->parent() == nullptr) return true;
+        const StaticMeshComponent* parent_mesh = dynamic_cast<const StaticMeshComponent*>(collider->parent());
+        if (!parent_mesh) {
+            if (collider->generationMode() != ColliderGenerationMode::Auto || mesh_count == 1) return true;
+        }
+    }
+    return false;
+}
+
 const ColliderShape& ColliderComponent::ensureShape(const Vec3& actor_scale) {
     const bool scale_same = std::fabs(built_scale_.x - actor_scale.x) < 1e-5f &&
                             std::fabs(built_scale_.y - actor_scale.y) < 1e-5f &&
@@ -208,15 +248,42 @@ const ColliderShape& ColliderComponent::ensureShape(const Vec3& actor_scale) {
         for (const Vec3& p : override_vertices_) mesh.vertices.push_back(Vertex(p, Vec3(0.0f, 1.0f, 0.0f)));
         built = buildMeshColliderShape(mesh, settings, actor_scale, localOffset(), localRotation(), localScale());
     } else {
-        PrimitiveKind kind = PrimitiveKind::Cube;
-        if (!resolveSourcePrimitive(&kind)) {
-            LOG_FILE_WARN("collider on actor {} has no mesh source; using default box", owner() ? owner()->name() : std::string("<none>"));
-            kind = PrimitiveKind::Cube;
+        bool built_from_asset = false;
+        const StaticMeshComponent* source_mesh = resolveSourceMesh();
+        const std::shared_ptr<const MeshAsset> source_asset =
+            source_mesh ? source_mesh->meshAsset() : std::shared_ptr<const MeshAsset>();
+        if (source_asset) {
+            const MeshDefaultCollision collision = source_asset->default_collision;
+            if (collision == MeshDefaultCollision::None) {
+                built = ColliderShape();
+                built.recomputeBounds();
+                built_from_asset = true;
+            } else if (collision == MeshDefaultCollision::Box ||
+                       !source_asset->mesh.vertices.empty()) {
+                built = buildDefaultMeshColliderShape(*source_asset, settings, actor_scale, localOffset(), localRotation(),
+                                                      localScale());
+                built_from_asset = true;
+            }
         }
-        built = buildPrimitiveColliderShape(kind, settings, actor_scale, localOffset(), localRotation(), localScale());
+        if (!built_from_asset) {
+            PrimitiveKind kind = PrimitiveKind::Cube;
+            if (!resolveSourcePrimitive(&kind)) {
+                LOG_FILE_WARN("collider on actor {} has no mesh source; using default box",
+                              owner() ? owner()->name() : std::string("<none>"));
+                kind = PrimitiveKind::Cube;
+            }
+            built = buildPrimitiveColliderShape(kind, settings, actor_scale, localOffset(), localRotation(), localScale());
+        }
     }
     shape_ = std::move(built);
     shape_kind_ = shape_.kind;
+    convex_hull_segments_.clear();
+    for (const ConvexPart& part : shape_.parts) {
+        if (part.kind != ColliderShapeKind::ConvexHull) continue;
+        std::vector<Vec3> part_segments;
+        buildConvexHullWireSegments(part.verts, &part_segments);
+        convex_hull_segments_.insert(convex_hull_segments_.end(), part_segments.begin(), part_segments.end());
+    }
     if (lod_level_ >= 0) {
         generated_lod_ = lod_level_;
     } else if (shape_.kind == ColliderShapeKind::Compound) {
@@ -229,6 +296,15 @@ const ColliderShape& ColliderComponent::ensureShape(const Vec3& actor_scale) {
     built_scale_ = actor_scale;
     shape_dirty_ = false;
     return shape_;
+}
+
+void ColliderComponent::notifyMeshAssetChanged(const std::string& mesh_asset_id) {
+    if (generation_mode_ != ColliderGenerationMode::Auto || mesh_asset_id.empty()) return;
+    const StaticMeshComponent* source = resolveSourceMesh();
+    if (source && source->meshAssetId() == mesh_asset_id) {
+        markDirty();
+        ++revision_;
+    }
 }
 
 }  // namespace core

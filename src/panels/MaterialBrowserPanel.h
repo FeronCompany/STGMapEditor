@@ -26,7 +26,7 @@ struct EditorContext;
 // 自定义材质节点页签：查看已注册的自定义节点类，并通过脚本方式新建或删除项目节点脚本。
 // 纹理浏览器页签：浏览已导入的 .pdtexture，左键进入纹理编辑器，右键可删除。
 // 网格体浏览器页签：项目网格体与内置图元分两个独立、可折叠、可独立滚动的列表展示；
-// 左键应用到当前选中对象的静态网格体组件，项目网格体右键可删除。
+// 左键应用到当前选中对象的静态网格体组件，项目网格体右键可编辑或删除。
 // 骨骼网格体页签：浏览 .pdskel，左键应用到当前对象（必要时转换组件类型），右键可删除。
 // 骨骼动作页签：浏览 .pdanim，左键绑定到当前对象的骨骼网格体组件，右键可删除。
 // 音频浏览器页签：项目音频与内置音频分两个独立、可折叠的列表展示；项目音频右键可播放、删除或打开音频编辑器。
@@ -107,6 +107,7 @@ private:
     void drawSkeletalMeshesTab(core::Ui& ui, int cx, int cy, int cw, int bottom);
     void drawAnimationsTab(core::Ui& ui, int cx, int cy, int cw, int bottom);
     void drawAudioMenu(core::Ui& ui, int cx, int top, int cw, int bottom);
+    void drawMeshMenu(core::Ui& ui, int cx, int top, int cw, int bottom);
     void clearMenus();
     // 绘制单条目资产删除右键菜单；点击删除时返回 true 并通过 out_key 输出目标。
     bool drawAssetDeleteMenu(core::Ui& ui, int cx, int top, int cw, int bottom, const char* label,

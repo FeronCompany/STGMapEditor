@@ -201,7 +201,7 @@ bool saveSkeletalMeshAsset(const std::string& path, const SkeletalMeshAsset& dat
     bool ok = writeHeader(file, data, path, error);
     if (ok) {
         const MeshAsset& geometry = *data.geometry;
-        ok = writeMeshAssetPayload(file, geometry, error);
+        ok = writeMeshAssetPayload(file, geometry, error, 1);
     }
     for (size_t i = 0; ok && i < data.joints.size(); ++i) {
         const SkeletonJoint& joint = data.joints[i];
@@ -246,6 +246,7 @@ bool loadSkeletalMeshAsset(const std::string& path, SkeletalMeshData* out, std::
         return false;
     }
     StaticMeshAssetHeader geometry_header;
+    geometry_header.file_version = 1;
     geometry_header.has_uv = header.has_uv;
     geometry_header.vertex_count = header.vertex_count;
     geometry_header.index_count = header.index_count;

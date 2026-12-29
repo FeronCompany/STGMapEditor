@@ -36,6 +36,7 @@
 #include "scene/ColliderComponent.h"
 #include "scene/Component.h"
 #include "scene/MaterialSlot.h"
+#include "scene/SkeletalMeshComponent.h"
 #include "scene/SoundSourceComponent.h"
 #include "scene/StaticMeshComponent.h"
 #include "ui/Theme.h"
@@ -67,8 +68,7 @@ constexpr int kIdBasicMotion = 2030010;
 constexpr int kIdBasicManualMass = 2030014;
 constexpr int kIdBasicMass = 2030015;
 constexpr int kIdMeshDropdown = 2040000;
-constexpr int kIdMeshSlotPrev = 2040040;
-constexpr int kIdMeshSlotNext = 2040041;
+constexpr int kIdMeshMaterialBase = 2035500;
 constexpr int kIdMatPbr = 2040002;
 constexpr int kIdMatMetallic = 2040010;
 constexpr int kIdMatRoughness = 2040011;
@@ -1185,8 +1185,8 @@ void ClassEditorWorkbench::syncComponentEditor() {
     if (scroll_component_ != selected_component_) {
         scroll_component_ = selected_component_;
         component_scroll_ = 0.0f;
-        material_slot_index_ = 0;
-        material_synced_id_.clear();
+        material_dropdown_indices_.clear();
+        material_synced_ids_.clear();
         mesh_dropdown_synced_kind_ = -1;
         mesh_dropdown_synced_asset_.clear();
         mesh_dropdown_synced_revision_ = 0;
@@ -2034,7 +2034,7 @@ void ClassEditorWorkbench::drawLockedComponentParams(core::Ui& ui, const Workben
     }
 }
 
-void ClassEditorWorkbench::refreshMaterialItems(const std::string& current_id) {
+void ClassEditorWorkbench::refreshMaterialItems() {
     if (material_items_revision_ != ctx_.materials.materials_.revision() || material_items_ids_.empty()) {
         material_items_revision_ = ctx_.materials.materials_.revision();
         material_items_storage_.clear();
@@ -2058,16 +2058,6 @@ void ClassEditorWorkbench::refreshMaterialItems(const std::string& current_id) {
         }
         material_items_ptrs_.clear();
         for (const std::string& label : material_items_storage_) material_items_ptrs_.push_back(label.c_str());
-    }
-    if (material_synced_id_ != current_id) {
-        material_synced_id_ = current_id;
-        material_dropdown_index_ = 0;
-        for (int i = 0; i < static_cast<int>(material_items_ids_.size()); ++i) {
-            if (material_items_ids_[static_cast<size_t>(i)] == current_id) {
-                material_dropdown_index_ = i;
-                break;
-            }
-        }
     }
 }
 
@@ -2243,45 +2233,51 @@ void ClassEditorWorkbench::drawComponentParams(core::Ui& ui, const WorkbenchRect
             cy += 22;
         }
         const int slot_count = std::max(1, mesh->materialSlotCount());
-        material_slot_index_ = std::clamp(material_slot_index_, 0, slot_count - 1);
-        if (slot_count > 1) {
+        refreshMaterialItems();
+        if (material_dropdown_indices_.size() != static_cast<size_t>(slot_count)) {
+            material_dropdown_indices_.resize(static_cast<size_t>(slot_count), 0);
+            material_synced_ids_.resize(static_cast<size_t>(slot_count));
+        }
+        for (int slot = 0; slot < slot_count; ++slot) {
+            core::MaterialSlot* material_slot = mesh->materialSlot(slot);
+            if (!material_slot) material_slot = &mesh->material;
+            const core::MaterialSlot material =
+                slot == 0 ? core::effectiveMaterialSlot(*material_slot, mesh->surface) : *material_slot;
+            const size_t slot_array_index = static_cast<size_t>(slot);
+            if (material_synced_ids_[slot_array_index] != material.material_id) {
+                material_synced_ids_[slot_array_index] = material.material_id;
+                material_dropdown_indices_[slot_array_index] = 0;
+                for (int i = 0; i < static_cast<int>(material_items_ids_.size()); ++i) {
+                    if (material_items_ids_[static_cast<size_t>(i)] == material.material_id) {
+                        material_dropdown_indices_[slot_array_index] = i;
+                        break;
+                    }
+                }
+            }
             if (visible(cy, 22)) {
-                ui.text(cx, cy + 4, pick("材质槽", "Slot"), theme::palette().text_dim, 11, false, label_w - 4);
-                if (ui.button(kIdMeshSlotPrev, field_x, cy, 20, 22, "<", false)) {
-                    material_slot_index_ = (material_slot_index_ + slot_count - 1) % slot_count;
-                }
-                if (ui.button(kIdMeshSlotNext, field_x + fields_w - 20, cy, 20, 22, ">", false)) {
-                    material_slot_index_ = (material_slot_index_ + 1) % slot_count;
-                }
                 const std::string slot_label =
-                    std::to_string(material_slot_index_ + 1) + " / " + std::to_string(slot_count);
-                ui.text(field_x + 24, cy + 4, slot_label.c_str(), theme::palette().text_dim, 10, false, fields_w - 44);
+                    slot_count == 1 ? std::string(pick("材质", "Material"))
+                                    : (std::string(pick("材质槽 ", "Slot ")) + std::to_string(slot + 1));
+                ui.text(cx, cy + 4, slot_label.c_str(), theme::palette().text_dim, 11, false, label_w - 4);
+                ui.dropdown(kIdMeshMaterialBase + slot, field_x, cy, fields_w, 22, material_items_ptrs_.data(),
+                            static_cast<int>(material_items_ptrs_.size()),
+                            &material_dropdown_indices_[slot_array_index]);
+                if (material_dropdown_indices_[slot_array_index] >= 0 &&
+                    material_dropdown_indices_[slot_array_index] < static_cast<int>(material_items_ids_.size())) {
+                    const std::string& chosen =
+                        material_items_ids_[static_cast<size_t>(material_dropdown_indices_[slot_array_index])];
+                    if (chosen != material.material_id) {
+                        pushUndo(Str::UndoClassComponentParam);
+                        material_slot->material_id = chosen;
+                        material_slot->clearOverrides();
+                        if (slot == 0) mesh->surface = core::Surface();
+                        material_synced_ids_[slot_array_index] = chosen;
+                        ctx_.materials.materials_.touch();
+                    }
+                }
             }
             cy += 26;
         }
-        core::MaterialSlot* material_slot = mesh->materialSlot(material_slot_index_);
-        if (!material_slot) material_slot = &mesh->material;
-        const core::MaterialSlot material =
-            material_slot_index_ == 0 ? core::effectiveMaterialSlot(*material_slot, mesh->surface) : *material_slot;
-        refreshMaterialItems(material.material_id);
-        if (visible(cy, 22)) {
-            ui.text(cx, cy + 4, pick("材质", "Material"), theme::palette().text_dim, 11, false, label_w - 4);
-            ui.dropdown(2035500, field_x, cy, fields_w, 22, material_items_ptrs_.data(),
-                        static_cast<int>(material_items_ptrs_.size()), &material_dropdown_index_);
-            if (material_dropdown_index_ >= 0 &&
-                material_dropdown_index_ < static_cast<int>(material_items_ids_.size())) {
-                const std::string& chosen = material_items_ids_[static_cast<size_t>(material_dropdown_index_)];
-                if (chosen != material.material_id) {
-                    pushUndo(Str::UndoClassComponentParam);
-                    material_slot->material_id = chosen;
-                    material_slot->clearOverrides();
-                    if (material_slot_index_ == 0) mesh->surface = core::Surface();
-                    material_synced_id_ = chosen;
-                    ctx_.materials.materials_.touch();
-                }
-            }
-        }
-        cy += 26;
     } else if (auto* collider = dynamic_cast<core::ColliderComponent*>(selected_component_)) {
         const core::ColliderShape& shape = collider->ensureShape(template_actor_->scale());
         char info[224];
@@ -2608,9 +2604,19 @@ void ClassEditorWorkbench::drawComponentWire(core::Component* component, const c
         }
     } else if (auto* collider = dynamic_cast<core::ColliderComponent*>(component)) {
         const core::ColliderShape& shape = collider->ensureShape(template_actor_->scale());
-        const core::Aabb local = shape.local_bounds;
+        if (shape.empty()) return;
         const core::Vec3 position = template_actor_->position();
         const core::Mat4 rot = core::Mat4::rotationEulerDegrees(template_actor_->rotationDegrees());
+        const std::vector<core::Vec3>& hull_segments = collider->convexHullWireSegments();
+        if (!hull_segments.empty()) {
+            for (size_t i = 0; i + 1 < hull_segments.size(); i += 2) {
+                const core::Vec3 a = rot.transformVector(hull_segments[i]) + position;
+                const core::Vec3 b = rot.transformVector(hull_segments[i + 1]) + position;
+                preview_rasterizer_.drawLine(a, b, color, alpha, true, 0.0f, 0.0f, 0.0f, width_px);
+            }
+            return;
+        }
+        const core::Aabb local = shape.local_bounds;
         for (int i = 0; i < 8; ++i) {
             const core::Vec3 p(((i & 1) ? local.max.x : local.min.x), ((i & 2) ? local.max.y : local.min.y),
                                ((i & 4) ? local.max.z : local.min.z));
@@ -2650,6 +2656,21 @@ void ClassEditorWorkbench::drawComponentWires(core::Component* component) {
 
 void ClassEditorWorkbench::drawPreviewOverlay() {
     if (!template_actor_) return;
+    const core::Vec3 actor_position = template_actor_->position();
+    const core::Mat4 actor_rotation = core::Mat4::rotationEulerDegrees(template_actor_->rotationDegrees());
+    for (const std::shared_ptr<core::Component>& component : template_actor_->components()) {
+        auto* mesh = component ? dynamic_cast<core::StaticMeshComponent*>(component.get()) : nullptr;
+        if (!mesh || dynamic_cast<core::SkeletalMeshComponent*>(mesh) != nullptr) continue;
+        if (!mesh->hasBuiltinCollider() || core::hasColliderCoveringMesh(*template_actor_, *mesh)) continue;
+        const core::ColliderShape& shape = mesh->builtinColliderShape(template_actor_->scale());
+        if (shape.empty()) continue;
+        const std::vector<core::Vec3>& segments = mesh->builtinColliderWireSegments();
+        for (size_t i = 0; i + 1 < segments.size(); i += 2) {
+            const core::Vec3 a = actor_rotation.transformVector(segments[i]) + actor_position;
+            const core::Vec3 b = actor_rotation.transformVector(segments[i + 1]) + actor_position;
+            preview_rasterizer_.drawLine(a, b, core::Vec3(0.25f, 0.85f, 0.95f), 0.85f, true, 0.0f, 0.0f, 0.0f, 2);
+        }
+    }
     for (const std::shared_ptr<core::Component>& component : template_actor_->components()) {
         if (!component || component->parent() != nullptr) continue;
         drawComponentWires(component.get());

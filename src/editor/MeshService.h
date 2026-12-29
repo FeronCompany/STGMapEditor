@@ -79,6 +79,8 @@ public:
     std::string importFbxModel(const std::string& source_path, ModelImportResult* out, std::string* error);
     // 将程序化生成的网格体写入工程网格目录，返回不冲突的项目相对路径（失败返回空并写 error）。
     std::string createGeneratedMesh(const std::string& base_name, const core::MeshAsset& data, std::string* error);
+    // 保存静态网格体编辑器对默认碰撞体/默认材质等资产设置的修改，并刷新已加载的引用组件。
+    bool saveEditedMesh(const std::string& relative_path, const core::MeshAsset& data, std::string* error);
     // 列出工程网格目录下全部 .pdmesh。
     std::vector<MeshAssetEntry> listMeshes() const;
     std::vector<SkeletalMeshAssetEntry> listSkeletalMeshes() const;

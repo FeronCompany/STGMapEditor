@@ -24,6 +24,7 @@
 #include "scene/Actor.h"
 #include "scene/ActorClasses.h"
 #include "scene/CameraComponent.h"
+#include "scene/ColliderComponent.h"
 #include "scene/Project.h"
 #include "scene/SoundSourceComponent.h"
 #include "scene/StaticMeshComponent.h"
@@ -127,6 +128,25 @@ void writeTriangleGlb(const std::filesystem::path& path) {
 
 void testMeshAssetRoundTrip(const std::filesystem::path& dir) {
     namespace fs = std::filesystem;
+    auto patch_legacy_format = [](const std::string& path, std::uint32_t version, std::uint32_t old_collision) {
+        std::fstream file(path, std::ios::in | std::ios::out | std::ios::binary);
+        if (!file) return false;
+        auto write_u32 = [&](std::streamoff offset, std::uint32_t value) {
+            file.seekp(offset);
+            const char bytes[4] = {static_cast<char>(value & 0xFFu), static_cast<char>((value >> 8) & 0xFFu),
+                                   static_cast<char>((value >> 16) & 0xFFu),
+                                   static_cast<char>((value >> 24) & 0xFFu)};
+            file.write(bytes, 4);
+        };
+        write_u32(4, version);
+        file.seekp(0, std::ios::end);
+        write_u32(static_cast<std::streamoff>(file.tellp()) - 4, old_collision);
+        file.flush();
+        return file.good();
+    };
+    cec::core::MeshAsset default_asset;
+    expect(default_asset.default_collision == cec::core::MeshDefaultCollision::None,
+           "new mesh assets default to no collision");
     cec::core::MeshAsset input;
     input.mesh = cec::core::MeshBuilder::cube();
     input.has_uv = true;
@@ -137,6 +157,7 @@ void testMeshAssetRoundTrip(const std::filesystem::path& dir) {
     input.materials.push_back(slot);
     input.slot_ids.push_back("mat0");
     input.images.push_back({1, 2, 3, 4, 5});
+    input.default_collision = cec::core::MeshDefaultCollision::ComplexPolyhedron;
     const auto path = (dir / "roundtrip.pdmesh").u8string();
     std::string error;
     expect(cec::core::saveStaticMeshAsset(path, input, &error), "save pdmesh");
@@ -157,6 +178,54 @@ void testMeshAssetRoundTrip(const std::filesystem::path& dir) {
                loaded.materials[0].textures[0].path == "glb:image/0",
            "pdmesh material round trip");
     expect(loaded.images.size() == 1 && loaded.images[0] == input.images[0], "pdmesh embedded image round trip");
+    expect(header.file_version >= 2 && loaded.default_collision == cec::core::MeshDefaultCollision::ComplexPolyhedron,
+           "pdmesh default collider round trip");
+    {
+        cec::core::MeshAsset legacy_source = loaded;
+        const auto legacy_path = (dir / "legacy_v2.pdmesh").u8string();
+        expect(cec::core::saveStaticMeshAsset(legacy_path, legacy_source, &error) &&
+                   patch_legacy_format(legacy_path, 2u, 1u),
+               "write legacy v2 convex hull fixture");
+        cec::core::MeshAsset legacy_loaded;
+        expect(cec::core::loadStaticMeshAsset(legacy_path, &legacy_loaded, &error) &&
+                   legacy_loaded.default_collision == cec::core::MeshDefaultCollision::ComplexPolyhedron,
+               "legacy v2 convex hull default migrates to convex hull");
+        legacy_source.default_collision = cec::core::MeshDefaultCollision::Box;
+        expect(cec::core::saveStaticMeshAsset(legacy_path, legacy_source, &error) &&
+                   patch_legacy_format(legacy_path, 2u, 0u),
+               "write legacy v2 default box fixture");
+        expect(cec::core::loadStaticMeshAsset(legacy_path, &legacy_loaded, &error) &&
+                   legacy_loaded.default_collision == cec::core::MeshDefaultCollision::None,
+               "legacy v2 box default migrates to none");
+        legacy_source.default_collision = cec::core::MeshDefaultCollision::None;
+        expect(cec::core::saveStaticMeshAsset(legacy_path, legacy_source, &error) &&
+                   patch_legacy_format(legacy_path, 2u, 2u),
+               "write legacy v2 no-collider fixture");
+        expect(cec::core::loadStaticMeshAsset(legacy_path, &legacy_loaded, &error) &&
+                   legacy_loaded.default_collision == cec::core::MeshDefaultCollision::None,
+               "legacy v2 none default stays none");
+        legacy_source.default_collision = cec::core::MeshDefaultCollision::None;
+        expect(cec::core::saveStaticMeshAsset(legacy_path, legacy_source, &error) &&
+                   patch_legacy_format(legacy_path, 3u, 0u),
+               "write legacy v3 unset fixture");
+        expect(cec::core::loadStaticMeshAsset(legacy_path, &legacy_loaded, &error) &&
+                   legacy_loaded.default_collision == cec::core::MeshDefaultCollision::None,
+               "legacy v3 unset merges into none");
+        legacy_source.default_collision = cec::core::MeshDefaultCollision::Box;
+        expect(cec::core::saveStaticMeshAsset(legacy_path, legacy_source, &error) &&
+                   patch_legacy_format(legacy_path, 3u, 1u),
+               "write legacy v3 box fixture");
+        expect(cec::core::loadStaticMeshAsset(legacy_path, &legacy_loaded, &error) &&
+                   legacy_loaded.default_collision == cec::core::MeshDefaultCollision::Box,
+               "legacy v3 box default stays box");
+        legacy_source.default_collision = cec::core::MeshDefaultCollision::ComplexPolyhedron;
+        expect(cec::core::saveStaticMeshAsset(legacy_path, legacy_source, &error) &&
+                   patch_legacy_format(legacy_path, 3u, 2u),
+               "write legacy v3 convex hull fixture");
+        expect(cec::core::loadStaticMeshAsset(legacy_path, &legacy_loaded, &error) &&
+                   legacy_loaded.default_collision == cec::core::MeshDefaultCollision::ComplexPolyhedron,
+               "legacy v3 convex hull default stays convex hull");
+    }
     const auto prepared = cec::core::makeMeshAsset(loaded, &error);
     expect(prepared != nullptr && !prepared->parts.empty() && prepared->bounds.valid(),
            "pdmesh data passes mesh validation");
@@ -174,6 +243,174 @@ void testMeshAssetRoundTrip(const std::filesystem::path& dir) {
         expect(component->meshAsset() && component->meshAsset()->mesh.vertices.size() == input.mesh.vertices.size(),
                "world pdmesh vertex count");
     }
+    auto* collider = actor.getComponent<cec::core::ColliderComponent>();
+    expect(collider != nullptr, "spawned actor has automatic collider");
+    if (collider) {
+        const auto& shape = collider->ensureShape(actor.scale());
+        expect((shape.kind == cec::core::ColliderShapeKind::Compound ||
+                shape.kind == cec::core::ColliderShapeKind::ConvexHull) &&
+                   !shape.empty(),
+               "mesh default complex polyhedron drives automatic collider shape");
+    }
+    loaded.default_collision = cec::core::MeshDefaultCollision::Box;
+    loaded.materials[0].material_id = "builtin:default";
+    loaded.materials[0].clearOverrides();
+    expect(cec::core::saveStaticMeshAsset(path, loaded, &error), "save pdmesh edited defaults");
+    expect(world.reloadMeshAsset("roundtrip.pdmesh", &error), "reload pdmesh edited defaults");
+    if (component) {
+        const cec::core::MaterialSlot* first_slot = component->materialSlot(0);
+        expect(first_slot && first_slot->material_id == "builtin:default",
+               "mesh default material updates unchanged component slot");
+    }
+    if (collider) {
+        const auto& box = collider->ensureShape(actor.scale());
+        expect(box.kind == cec::core::ColliderShapeKind::Box && box.local_bounds.valid(),
+               "mesh default box collider updates automatic collider shape");
+    }
+    loaded.default_collision = cec::core::MeshDefaultCollision::None;
+    expect(cec::core::saveStaticMeshAsset(path, loaded, &error), "save pdmesh without default collider");
+    expect(world.reloadMeshAsset("roundtrip.pdmesh", &error), "reload pdmesh without default collider");
+    if (collider) {
+        expect(collider->ensureShape(actor.scale()).empty(), "mesh default none collider disables automatic collider shape");
+    }
+    auto& referenced_actor = world.addActor(std::make_shared<cec::core::Actor>());
+    auto referenced_mesh = std::make_shared<cec::core::StaticMeshComponent>(cec::core::PrimitiveKind::Cube);
+    referenced_actor.addComponent(referenced_mesh);
+    expect(world.setMeshAsset(*referenced_mesh, "roundtrip.pdmesh", &error),
+           "existing map reference selects the mesh without a collider asset default");
+    expect(referenced_actor.getComponent<cec::core::ColliderComponent>() == nullptr &&
+               !referenced_mesh->hasBuiltinCollider() &&
+               referenced_mesh->builtinColliderShape(referenced_actor.scale()).empty(),
+           "mesh default none leaves an existing reference without a builtin collider");
+    loaded.default_collision = cec::core::MeshDefaultCollision::Box;
+    expect(cec::core::saveStaticMeshAsset(path, loaded, &error), "save pdmesh box default for existing references");
+    expect(world.reloadMeshAsset("roundtrip.pdmesh", &error), "reload pdmesh box default for existing references");
+    expect(referenced_actor.getComponent<cec::core::ColliderComponent>() == nullptr &&
+               referenced_mesh->hasBuiltinCollider(),
+           "enabling the mesh default collider uses the mesh component builtin collider without adding a component");
+    {
+        const auto& referenced_box = referenced_mesh->builtinColliderShape(referenced_actor.scale());
+        expect(referenced_box.kind == cec::core::ColliderShapeKind::Box && referenced_box.local_bounds.valid(),
+               "builtin reference collider builds the mesh default shape");
+    }
+    loaded.default_collision = cec::core::MeshDefaultCollision::ComplexPolyhedron;
+    expect(cec::core::saveStaticMeshAsset(path, loaded, &error),
+           "save pdmesh complex default for existing references");
+    expect(world.reloadMeshAsset("roundtrip.pdmesh", &error),
+           "reload pdmesh complex default for existing references");
+    {
+        const auto& referenced_complex = referenced_mesh->builtinColliderShape(referenced_actor.scale());
+        expect((referenced_complex.kind == cec::core::ColliderShapeKind::Compound ||
+                referenced_complex.kind == cec::core::ColliderShapeKind::ConvexHull) &&
+                   !referenced_complex.empty(),
+               "existing reference builtin collider refreshes to the complex polyhedron shape");
+    }
+    int referenced_collider_count = 0;
+    for (const std::shared_ptr<cec::core::Component>& item : referenced_actor.components()) {
+        if (item && dynamic_cast<const cec::core::ColliderComponent*>(item.get()) != nullptr) {
+            ++referenced_collider_count;
+        }
+    }
+    expect(referenced_collider_count == 0,
+           "refreshing an existing map reference never adds a collider component");
+    referenced_actor.physics().enabled = true;
+    referenced_actor.physics().motion = cec::core::ActorMotionType::Static;
+    world.update(1.0f / 60.0f);
+    const cec::core::RigidBody* builtin_body = world.physics().findBody(referenced_actor.id());
+    expect(builtin_body != nullptr && !builtin_body->parts.empty(),
+           "mesh component builtin collider participates in physics without a collider component");
+    cec::core::Actor fresh_actor;
+    auto fresh_mesh = std::make_shared<cec::core::StaticMeshComponent>(cec::core::PrimitiveKind::Cube);
+    fresh_actor.addComponent(fresh_mesh);
+    expect(world.setMeshAsset(*fresh_mesh, "roundtrip.pdmesh", &error),
+           "new mesh component on another actor selects the saved pdmesh");
+    expect(fresh_mesh->materialSlotCount() == 1 && fresh_mesh->materialSlot(0) &&
+               fresh_mesh->materialSlot(0)->material_id == "builtin:default",
+           "new mesh component adopts the saved default material group");
+
+    cec::core::NaturalObjectParams hull_params = cec::core::defaultNaturalObjectParams(cec::core::NaturalObjectType::RockRounded);
+    hull_params.detail = 10;
+    hull_params.seed = 4242;
+    cec::core::MeshAsset hull_asset;
+    expect(cec::core::buildNaturalObjectMesh(hull_params, &hull_asset, &error), "complex polyhedron test rock builds");
+    hull_asset.default_collision = cec::core::MeshDefaultCollision::ComplexPolyhedron;
+    const auto hull_path = (dir / "hull_rock.pdmesh").u8string();
+    expect(cec::core::saveStaticMeshAsset(hull_path, hull_asset, &error), "complex polyhedron test rock saves");
+    auto& hull_actor = world.spawnPrimitive(cec::core::PrimitiveKind::Cube, cec::core::Vec3(2.0f, 0.0f, 0.0f));
+    auto* hull_mesh = hull_actor.getComponent<cec::core::StaticMeshComponent>();
+    auto* hull_collider = hull_actor.getComponent<cec::core::ColliderComponent>();
+    expect(hull_mesh && hull_collider && world.setMeshAsset(*hull_mesh, "hull_rock.pdmesh", &error),
+           "mesh default hull can be applied to an actor");
+    if (hull_collider) {
+        const auto& hull_shape = hull_collider->ensureShape(hull_actor.scale());
+        expect(hull_shape.kind == cec::core::ColliderShapeKind::Compound && hull_shape.parts.size() >= 2 &&
+                   hull_shape.totalVertexCount() > 24,
+               "complex polyhedron collider follows the rounded mesh shape with multiple convex parts");
+        expect(hull_collider->convexHullWireSegments().size() >= 24,
+               "complex polyhedron exposes real wireframe edges for editor display");
+    }
+    const cec::core::Mesh torus_mesh = cec::core::MeshBuilder::torus();
+    cec::core::ColliderBuildSettings complex_settings;
+    const cec::core::ColliderShape torus_shape = cec::core::buildComplexPolyhedronColliderShape(
+        torus_mesh, complex_settings, cec::core::Vec3(1.0f), cec::core::Vec3(0.0f), cec::core::Vec3(0.0f),
+        cec::core::Vec3(1.0f));
+    expect(torus_shape.kind == cec::core::ColliderShapeKind::Compound && torus_shape.parts.size() >= 2,
+           "complex polyhedron supports a concave torus through multiple convex parts");
+
+    std::vector<cec::core::Vec3> dense_cube_points;
+    for (int ix = 0; ix <= 4; ++ix) {
+        for (int iy = 0; iy <= 4; ++iy) {
+            for (int iz = 0; iz <= 4; ++iz) {
+                dense_cube_points.emplace_back(-1.0f + static_cast<float>(ix) * 0.5f,
+                                               -1.0f + static_cast<float>(iy) * 0.5f,
+                                               -1.0f + static_cast<float>(iz) * 0.5f);
+            }
+        }
+    }
+    std::vector<cec::core::Vec3> reduced_cube_hull;
+    cec::core::extractHullVertices(dense_cube_points, 32, &reduced_cube_hull);
+    expect(reduced_cube_hull.size() == 8,
+           "convex hull extraction removes dense face and interior points from a cube");
+
+    std::vector<cec::core::Vec3> dense_plane_points;
+    for (int ix = 0; ix < 10; ++ix) {
+        for (int iy = 0; iy < 10; ++iy) {
+            dense_plane_points.emplace_back(static_cast<float>(ix) * 0.1f, 0.0f, static_cast<float>(iy) * 0.1f);
+        }
+    }
+    std::vector<cec::core::Vec3> reduced_plane_hull;
+    cec::core::extractHullVertices(dense_plane_points, 32, &reduced_plane_hull);
+    expect(reduced_plane_hull.size() == 4,
+           "flat dense regions reduce to the four outer corners of their planar hull");
+
+    cec::core::Mesh flat_mesh;
+    const int flat_segments = 20;
+    for (int iz = 0; iz <= flat_segments; ++iz) {
+        for (int ix = 0; ix <= flat_segments; ++ix) {
+            flat_mesh.vertices.emplace_back(
+                cec::core::Vec3(static_cast<float>(ix) * 0.1f, 0.0f, static_cast<float>(iz) * 0.1f),
+                cec::core::Vec3(0.0f, 1.0f, 0.0f));
+        }
+    }
+    for (int iz = 0; iz < flat_segments; ++iz) {
+        for (int ix = 0; ix < flat_segments; ++ix) {
+            const unsigned int i0 = static_cast<unsigned int>(iz * (flat_segments + 1) + ix);
+            const unsigned int i1 = i0 + 1;
+            const unsigned int i2 = i0 + static_cast<unsigned int>(flat_segments + 1);
+            const unsigned int i3 = i2 + 1;
+            flat_mesh.indices.push_back(i0);
+            flat_mesh.indices.push_back(i2);
+            flat_mesh.indices.push_back(i1);
+            flat_mesh.indices.push_back(i1);
+            flat_mesh.indices.push_back(i2);
+            flat_mesh.indices.push_back(i3);
+        }
+    }
+    const cec::core::ColliderShape flat_shape = cec::core::buildComplexPolyhedronColliderShape(
+        flat_mesh, complex_settings, cec::core::Vec3(1.0f), cec::core::Vec3(0.0f), cec::core::Vec3(0.0f),
+        cec::core::Vec3(1.0f));
+    expect(flat_shape.parts.size() <= 48 && flat_shape.totalVertexCount() <= 4 * static_cast<int>(flat_shape.parts.size()),
+           "dense flat surfaces keep only their simplified outer hull corners per part");
 }
 
 void testGlbImportConversion(const std::filesystem::path& dir) {
@@ -1220,6 +1457,35 @@ void testNaturalObjectGeneration(const std::filesystem::path& root) {
                published->parts.size() == 2 && published->materials.size() == 2 &&
                published->materials[1].material_id == tree_params.material_a,
            "natural object mesh, UVs and material slots survive pdmesh round-trip");
+
+    NaturalObjectParams card_params = defaultNaturalObjectParams(NaturalObjectType::TreeBroadleaf);
+    card_params.leaf_style = NaturalLeafStyle::Cards;
+    MeshAsset card_tree;
+    expect(buildNaturalObjectMesh(card_params, &card_tree, &error), "card foliage broadleaf builds");
+    expect(card_tree.parts.size() == 2 && card_tree.parts[1].index_count > 0 && card_tree.materials.size() == 2,
+           "card foliage builds as a separate foliage part with its material");
+    expect(card_tree.mesh.indices.size() != tree.mesh.indices.size(),
+           "card foliage differs from the convex canopy mesh");
+    const std::string card_text = serializeNaturalObjectSettings(card_params, "card_tree");
+    expect(card_text.find("var leaf_style = \"cards\";") != std::string::npos,
+           "working settings serialize the card foliage style");
+    NaturalObjectParams parsed_card;
+    std::string parsed_card_name;
+    expect(parseNaturalObjectSettings(card_text, &parsed_card, &parsed_card_name, &error) &&
+               parsed_card.leaf_style == NaturalLeafStyle::Cards,
+           "working settings restore the card foliage style");
+    NaturalObjectParams rejected_card;
+    expect(!parseNaturalObjectSettings("package everything_editor;\nvar type = \"tree_broadleaf\";\nvar leaf_style = \"billboard\";\n",
+                                       &rejected_card, nullptr, &error),
+           "working settings reject unknown foliage styles");
+    for (const NaturalObjectType type : {NaturalObjectType::TreeConifer, NaturalObjectType::TreeShrub}) {
+        NaturalObjectParams card_variant = defaultNaturalObjectParams(type);
+        card_variant.leaf_style = NaturalLeafStyle::Cards;
+        MeshAsset generated;
+        expect(buildNaturalObjectMesh(card_variant, &generated, &error) && generated.parts.size() == 2 &&
+                   generated.parts[1].index_count > 0,
+               "card foliage conifer and shrub variants build");
+    }
 
     NaturalObjectParams settings = defaultNaturalObjectParams(NaturalObjectType::RockSectioned);
     settings.seed = 4242;

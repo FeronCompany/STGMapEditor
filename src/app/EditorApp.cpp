@@ -334,7 +334,7 @@ void EditorApp::prewarmMaterialShaders() {
 
     const auto t_total = std::chrono::steady_clock::now();
     const size_t count = unique.size() + terrain_recipes.size();
-    showLoadingScreen(pick("正在预编译材质着色器...", "Compiling material shaders..."), 0.55f);
+    showLoadingScreen(pick("正在准备材质着色器...", "Preparing material shaders..."), 0.55f);
     const unsigned hw = std::thread::hardware_concurrency();
     const size_t worker_count = std::min(count, static_cast<size_t>(std::clamp<unsigned>(hw == 0 ? 4 : hw, 1, 8)));
     std::atomic<size_t> next_index{0};
@@ -365,7 +365,7 @@ void EditorApp::prewarmMaterialShaders() {
         if (window_created_ && !options_.hidden) window_.pump(&input_);
         const size_t done = finished.load();
         const std::string message =
-            formatString(pick("正在预编译材质着色器 (%d/%d)...", "Compiling material shaders (%d/%d)..."),
+            formatString(pick("正在准备材质着色器 (%d/%d)...", "Preparing material shaders (%d/%d)..."),
                          static_cast<int>(done), static_cast<int>(count));
         const float progress = 0.55f + 0.24f * (static_cast<float>(done) / static_cast<float>(count));
         showLoadingScreen(message, progress);

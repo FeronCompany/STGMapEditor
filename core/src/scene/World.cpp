@@ -12,8 +12,10 @@
 #include "audio/SoundSystem.h"
 #include "diagnostics/Log.h"
 #include "physics/ColliderShape.h"
+#include "render/MeshAsset.h"
 #include "render/Sun.h"
 #include "scene/ColliderComponent.h"
+#include "scene/SkeletalMeshComponent.h"
 #include "scene/SoundSourceComponent.h"
 #include "scene/CameraComponent.h"
 
@@ -1513,7 +1515,20 @@ std::string World::computePhysicsSignature() const {
             if (!component) continue;
             out << component->typeKey() << ',';
             const StaticMeshComponent* mesh_component = dynamic_cast<const StaticMeshComponent*>(component.get());
-            if (mesh_component) out << primitiveKindKey(mesh_component->mesh()) << ',';
+            if (mesh_component) {
+                const std::shared_ptr<const MeshAsset> asset = mesh_component->meshAsset();
+                out << primitiveKindKey(mesh_component->mesh()) << ',' << mesh_component->meshAssetId() << ','
+                    << mesh_component->localOffset().x << ',' << mesh_component->localOffset().y << ','
+                    << mesh_component->localOffset().z << ',' << mesh_component->localRotation().x << ','
+                    << mesh_component->localRotation().y << ',' << mesh_component->localRotation().z << ','
+                    << mesh_component->localScale().x << ',' << mesh_component->localScale().y << ','
+                    << mesh_component->localScale().z << ',';
+                if (asset) {
+                    out << static_cast<int>(asset->default_collision) << ',' << asset->content_id << ',';
+                } else {
+                    out << "-1,0,";
+                }
+            }
             const ColliderComponent* collider = dynamic_cast<const ColliderComponent*>(component.get());
             if (collider) {
                 out << collider->revision() << ',' << colliderGenerationModeKey(collider->generationMode()) << ','
@@ -1542,12 +1557,21 @@ int World::rebuildPhysicsFromScene() {
         Actor& actor = *actor_ptr;
         if (!actor.physics().enabled) continue;
         std::vector<ColliderComponent*> colliders;
+        std::vector<StaticMeshComponent*> builtin_meshes;
         for (const std::shared_ptr<Component>& component : actor.components()) {
             if (!component) continue;
             ColliderComponent* collider = dynamic_cast<ColliderComponent*>(component.get());
-            if (collider) colliders.push_back(collider);
+            if (collider) {
+                colliders.push_back(collider);
+                continue;
+            }
+            StaticMeshComponent* mesh_component = dynamic_cast<StaticMeshComponent*>(component.get());
+            if (mesh_component && dynamic_cast<SkeletalMeshComponent*>(mesh_component) == nullptr &&
+                mesh_component->hasBuiltinCollider() && !hasColliderCoveringMesh(actor, *mesh_component)) {
+                builtin_meshes.push_back(mesh_component);
+            }
         }
-        if (colliders.empty()) continue;
+        if (colliders.empty() && builtin_meshes.empty()) continue;
         RigidBody body;
         const ActorPhysics& actor_physics = actor.physics();
         body.actor_id = actor.id();
@@ -1574,6 +1598,10 @@ int World::rebuildPhysicsFromScene() {
                 part.mask = collider->mask();
                 body.parts.push_back(part);
             }
+        }
+        for (StaticMeshComponent* mesh_component : builtin_meshes) {
+            const ColliderShape& shape = mesh_component->builtinColliderShape(actor.scale());
+            for (const ConvexPart& part : shape.parts) body.parts.push_back(part);
         }
         if (body.parts.empty()) continue;
 

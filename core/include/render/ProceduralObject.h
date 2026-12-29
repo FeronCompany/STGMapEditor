@@ -24,6 +24,9 @@ enum class NaturalObjectType {
 
 enum class NaturalObjectCategory { Rock = 0, Grass, Tree };
 
+// 树木的树叶样式：凸面网格体树冠或面片叶簇。
+enum class NaturalLeafStyle { ConvexCanopy = 0, Cards, Count };
+
 // 统一的程序化物体参数；字段含义随类别变化：
 // 石头：roughness 为表面粗糙度，density 为表面细碎起伏；RockSectioned 额外使用截面参数；
 // 小草：roughness 为弯曲度，density 为草叶密度；
@@ -42,6 +45,7 @@ struct NaturalObjectParams {
     float cut_flatness = 0.9f;
     float cut_ratio = 0.5f;
     int cut_count = 1;
+    NaturalLeafStyle leaf_style = NaturalLeafStyle::ConvexCanopy;
     std::string material_a = "builtin:natural_rock";
     std::string material_b;
 };

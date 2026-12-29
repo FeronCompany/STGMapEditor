@@ -235,6 +235,35 @@ std::string MeshService::createGeneratedMesh(const std::string& base_name, const
     return relative_path;
 }
 
+bool MeshService::saveEditedMesh(const std::string& relative_path, const core::MeshAsset& data,
+                                 std::string* error) {
+    if (error) error->clear();
+    if (!ctx_ || projectRoot().empty()) {
+        if (error) *error = pick("请先保存项目后再保存网格体设置", "Save the project before saving mesh settings");
+        return false;
+    }
+    const std::filesystem::path relative = std::filesystem::u8path(relative_path).lexically_normal();
+    const std::string key = relative.generic_u8string();
+    if (!matchesDirectAsset(key, meshRelativeDir(), core::meshAssetExtension()) || !exists(key)) {
+        if (error) *error = pick("网格体不存在或无法保存", "Mesh does not exist or cannot be saved");
+        return false;
+    }
+    const auto prepared = core::makeMeshAsset(data, error);
+    if (!prepared) return false;
+    if (!commitAsset(key, *prepared, error)) return false;
+    std::string reload_error;
+    if (!ctx_->document.world_.reloadMeshAsset(key, &reload_error)) {
+        if (error) {
+            *error = reload_error.empty()
+                         ? std::string(pick("网格体设置已写入，但重新加载失败", "Mesh settings written but reload failed"))
+                         : reload_error;
+        }
+        return false;
+    }
+    LOG_FILE_INFO("mesh settings saved: {}", key);
+    return true;
+}
+
 std::string MeshService::importFbxModel(const std::string& source_path, ModelImportResult* out, std::string* error) {
     auto fail = [&](const std::string& message) {
         if (out) *out = ModelImportResult();

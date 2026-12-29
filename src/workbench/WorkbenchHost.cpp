@@ -14,6 +14,7 @@
 #include "editor/EditorStatus.h"
 #include "editor/EditorTypes.h"
 #include "editor/MaterialService.h"
+#include "editor/MeshService.h"
 #include "editor/SelectionState.h"
 #include "editor/TextureService.h"
 #include "i18n/I18n.h"
@@ -24,6 +25,7 @@
 #include "workbench/EverythingEditorWorkbench.h"
 #include "workbench/MainWorkbench.h"
 #include "workbench/MaterialEditorWorkbench.h"
+#include "workbench/StaticMeshEditorWorkbench.h"
 #include "workbench/TextureEditorWorkbench.h"
 
 namespace cec {
@@ -38,6 +40,7 @@ constexpr const char* kTextureTabPrefix = "texture:";
 constexpr const char* kAudioTabPrefix = "audio:";
 constexpr const char* kEverythingTabPrefix = "everything:";
 constexpr const char* kEverythingTabKey = "workspace";
+constexpr const char* kStaticMeshTabPrefix = "static_mesh:";
 
 std::string classTabId(const std::string& type_key) { return std::string(kClassTabPrefix) + type_key; }
 
@@ -54,6 +57,10 @@ std::string audioTabId(const std::string& relative_path) {
 }
 
 std::string everythingTabId() { return std::string(kEverythingTabPrefix) + kEverythingTabKey; }
+
+std::string staticMeshTabId(const std::string& relative_path) {
+    return std::string(kStaticMeshTabPrefix) + relative_path;
+}
 
 bool parseTabId(const std::string& tab_id, WorkbenchKind* kind, std::string* key) {
     if (tab_id == kMainTabId) {
@@ -89,6 +96,12 @@ bool parseTabId(const std::string& tab_id, WorkbenchKind* kind, std::string* key
     if (tab_id.rfind(everything_prefix, 0) == 0) {
         if (kind) *kind = WorkbenchKind::EverythingEditor;
         if (key) *key = tab_id.substr(everything_prefix.size());
+        return true;
+    }
+    const std::string static_mesh_prefix = kStaticMeshTabPrefix;
+    if (tab_id.rfind(static_mesh_prefix, 0) == 0) {
+        if (kind) *kind = WorkbenchKind::StaticMeshEditor;
+        if (key) *key = tab_id.substr(static_mesh_prefix.size());
         return true;
     }
     return false;
@@ -168,11 +181,13 @@ void WorkbenchHost::prepareTab(int index) {
     if (tab.class_editor) tab.class_editor->prepare();
     else if (tab.material_editor) tab.material_editor->prepare();
     else if (tab.everything_editor) tab.everything_editor->prepare();
+    else if (tab.static_mesh_editor) tab.static_mesh_editor->prepare();
     const char* kind_name = "texture";
     if (tab.kind == WorkbenchKind::ClassEditor) kind_name = "class";
     else if (tab.kind == WorkbenchKind::MaterialEditor) kind_name = "material";
     else if (tab.kind == WorkbenchKind::AudioEditor) kind_name = "audio";
     else if (tab.kind == WorkbenchKind::EverythingEditor) kind_name = "everything";
+    else if (tab.kind == WorkbenchKind::StaticMeshEditor) kind_name = "static_mesh";
     LOG_FILE_INFO("workbench prepare timing: {} {} {} ms", kind_name, tab.key,
                   formatString("%.1f", msSince(t_prepare)));
 }
@@ -200,6 +215,9 @@ void WorkbenchHost::activateTabIndex(int index) {
         if (tabs_[static_cast<size_t>(old_index)].everything_editor) {
             tabs_[static_cast<size_t>(old_index)].everything_editor->onDeactivated();
         }
+        if (tabs_[static_cast<size_t>(old_index)].static_mesh_editor) {
+            tabs_[static_cast<size_t>(old_index)].static_mesh_editor->onDeactivated();
+        }
         previous_tab_id_ = tabs_[static_cast<size_t>(old_index)].id;
         has_previous_tab_ = true;
     }
@@ -219,6 +237,8 @@ void WorkbenchHost::activateTabIndex(int index) {
         tabs_[static_cast<size_t>(index)].audio_editor->onActivated();
     } else if (tabs_[static_cast<size_t>(index)].everything_editor) {
         tabs_[static_cast<size_t>(index)].everything_editor->onActivated();
+    } else if (tabs_[static_cast<size_t>(index)].static_mesh_editor) {
+        tabs_[static_cast<size_t>(index)].static_mesh_editor->onActivated();
     }
 }
 
@@ -367,6 +387,33 @@ int WorkbenchHost::createEverythingEditorTab() {
     return static_cast<int>(tabs_.size()) - 1;
 }
 
+int WorkbenchHost::createStaticMeshEditorTab(const std::string& relative_path) {
+    if (!ctx_ || relative_path.empty()) return -1;
+    const std::string tab_id = staticMeshTabId(relative_path);
+    const int existing = findTabIndex(tab_id);
+    if (existing >= 0) return existing;
+    const auto t_create = std::chrono::steady_clock::now();
+    std::unique_ptr<StaticMeshEditorWorkbench> workbench = std::make_unique<StaticMeshEditorWorkbench>(*ctx_);
+    if (workbench->openForMesh(relative_path) != 0) {
+        LOG_FILE_WARN("static mesh editor open failed: {}", relative_path);
+        ctx_->status.setStatusTransient(pick("网格体不存在或无法打开", "Mesh not found or unreadable"), 3.0f);
+        return -1;
+    }
+    workbench->visible = false;
+    StaticMeshEditorWorkbench* raw = workbench.get();
+    TabEntry tab;
+    tab.id = tab_id;
+    tab.kind = WorkbenchKind::StaticMeshEditor;
+    tab.key = relative_path;
+    tab.workbench = raw;
+    tab.static_mesh_editor = raw;
+    tab.owned = std::move(workbench);
+    tabs_.push_back(std::move(tab));
+    LOG_FILE_INFO("workbench create timing: static_mesh {} {} ms", relative_path,
+                  formatString("%.1f", msSince(t_create)));
+    return static_cast<int>(tabs_.size()) - 1;
+}
+
 void WorkbenchHost::removeTabAt(int index, bool persist) {
     if (index <= 0 || index >= static_cast<int>(tabs_.size())) return;
     TabEntry& closing = tabs_[static_cast<size_t>(index)];
@@ -413,6 +460,8 @@ void WorkbenchHost::removeTabAt(int index, bool persist) {
         tabs_[static_cast<size_t>(fallback_index)].audio_editor->onActivated();
     } else if (tabs_[static_cast<size_t>(fallback_index)].everything_editor) {
         tabs_[static_cast<size_t>(fallback_index)].everything_editor->onActivated();
+    } else if (tabs_[static_cast<size_t>(fallback_index)].static_mesh_editor) {
+        tabs_[static_cast<size_t>(fallback_index)].static_mesh_editor->onActivated();
     }
 }
 
@@ -549,6 +598,21 @@ void WorkbenchHost::openEverythingEditor() {
     }
 }
 
+void WorkbenchHost::openStaticMeshEditor(const std::string& relative_path) {
+    if (!ctx_ || relative_path.empty()) return;
+    const int existing = findTabIndex(staticMeshTabId(relative_path));
+    if (existing >= 0) {
+        prepareTab(existing);
+        activateTabIndex(existing);
+        return;
+    }
+    const int index = createStaticMeshEditorTab(relative_path);
+    if (index >= 0) {
+        prepareTab(index);
+        activateTabIndex(index);
+    }
+}
+
 void WorkbenchHost::notifyTexturePathRenamed(const std::string& old_path, const std::string& new_path) {
     if (old_path.empty() || new_path.empty() || old_path == new_path) return;
     const std::string old_tab_id = textureTabId(old_path);
@@ -576,6 +640,11 @@ void WorkbenchHost::resetAudioEditorForDeletedAudio(const std::string& relative_
 
 void WorkbenchHost::resetTextureEditorForDeletedTexture(const std::string& relative_path) {
     const int index = findTabIndex(textureTabId(relative_path));
+    if (index >= 0) removeTabAt(index, false);
+}
+
+void WorkbenchHost::resetStaticMeshEditorForDeletedMesh(const std::string& relative_path) {
+    const int index = findTabIndex(staticMeshTabId(relative_path));
     if (index >= 0) removeTabAt(index, false);
 }
 
@@ -658,6 +727,9 @@ WorkbenchTabInfo WorkbenchHost::workbenchTabAt(int index) const {
     } else if (tab.kind == WorkbenchKind::EverythingEditor) {
         info.title = pick("万物编辑器", "Everything Editor");
         if (tab.everything_editor) info.dirty = tab.everything_editor->modified();
+    } else if (tab.kind == WorkbenchKind::StaticMeshEditor && tab.static_mesh_editor) {
+        info.title = tab.static_mesh_editor->displayName().empty() ? tab.key : tab.static_mesh_editor->displayName();
+        info.dirty = tab.static_mesh_editor->modified();
     }
     return info;
 }
@@ -733,6 +805,10 @@ void WorkbenchHost::restoreWorkbenchTabs(const std::vector<std::string>& tab_ids
         } else if (kind == WorkbenchKind::EverythingEditor) {
             if (findTabIndex(everythingTabId()) >= 0) continue;
             createEverythingEditorTab();
+        } else if (kind == WorkbenchKind::StaticMeshEditor) {
+            if (!ctx_->meshes.exists(key)) continue;
+            if (findTabIndex(staticMeshTabId(key)) >= 0) continue;
+            createStaticMeshEditorTab(key);
         }
     }
     int focus = findTabIndex(focused_id);
@@ -758,6 +834,8 @@ void WorkbenchHost::restoreWorkbenchTabs(const std::vector<std::string>& tab_ids
         tabs_[static_cast<size_t>(focus)].audio_editor->onActivated();
     } else if (tabs_[static_cast<size_t>(focus)].everything_editor) {
         tabs_[static_cast<size_t>(focus)].everything_editor->onActivated();
+    } else if (tabs_[static_cast<size_t>(focus)].static_mesh_editor) {
+        tabs_[static_cast<size_t>(focus)].static_mesh_editor->onActivated();
     }
 }
 
@@ -805,10 +883,15 @@ void WorkbenchHost::handleActiveWorkbenchInput() {
     else if (tab->texture_editor) tab->texture_editor->handleInput();
     else if (tab->audio_editor) tab->audio_editor->handleInput();
     else if (tab->everything_editor) tab->everything_editor->handleInput();
+    else if (tab->static_mesh_editor) tab->static_mesh_editor->handleInput();
 }
 
 bool WorkbenchHost::handleActiveWorkbenchSave() {
     TabEntry* tab = activeTab();
+    if (tab && tab->static_mesh_editor) {
+        tab->static_mesh_editor->saveMesh();
+        return true;
+    }
     if (tab && tab->everything_editor) {
         tab->everything_editor->saveWorkingSettings();
         return true;
@@ -823,6 +906,7 @@ bool WorkbenchHost::handleActiveWorkbenchSave() {
 bool WorkbenchHost::handleActiveWorkbenchUndo() {
     TabEntry* tab = activeTab();
     if (!tab) return false;
+    if (tab->static_mesh_editor) return true;
     if (tab->texture_editor) {
         tab->texture_editor->undo();
         return true;
@@ -853,6 +937,10 @@ bool WorkbenchHost::renderActiveWorkbenchViewport() {
     }
     if (tab->everything_editor) {
         tab->everything_editor->renderViewport();
+        return true;
+    }
+    if (tab->static_mesh_editor) {
+        tab->static_mesh_editor->renderViewport();
         return true;
     }
     return false;

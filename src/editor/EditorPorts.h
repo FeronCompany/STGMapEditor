@@ -61,6 +61,9 @@ public:
     // 纹理资产被删除后关闭对应的纹理编辑器工作台。
     virtual void resetTextureEditorForDeletedTexture(const std::string& relative_path) = 0;
     virtual void openEverythingEditor() = 0;
+    virtual void openStaticMeshEditor(const std::string& relative_path) = 0;
+    // 网格体资产被删除后关闭对应的静态网格体编辑器工作台。
+    virtual void resetStaticMeshEditorForDeletedMesh(const std::string& relative_path) = 0;
 };
 
 // 工作台运行时端口：仅供壳层与内部服务使用的布局/输入/渲染/持久化能力。

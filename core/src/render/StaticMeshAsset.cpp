@@ -182,7 +182,7 @@ bool readHeaderFromFile(FILE* file, const std::string& path, StaticMeshAssetHead
         setError(error, "invalid mesh asset magic: " + path);
         return false;
     }
-    if (!readU32(file, &version) || version != kVersion) {
+    if (!readU32(file, &version) || (version != 1u && version != 2u && version != 3u && version != kVersion)) {
         setError(error, "unsupported mesh asset version: " + path);
         return false;
     }
@@ -197,6 +197,7 @@ bool readHeaderFromFile(FILE* file, const std::string& path, StaticMeshAssetHead
         return false;
     }
     StaticMeshAssetHeader header;
+    header.file_version = version;
     header.has_uv = (flags & kFlagHasUv) != 0;
     header.vertex_count = counts[0];
     header.index_count = counts[1];
@@ -247,7 +248,7 @@ bool replaceMeshAssetReference(const std::string& reference, const std::string& 
 
 namespace detail_mesh_file {
 
-bool writeMeshAssetPayload(FILE* file, const MeshAsset& data, std::string* error) {
+bool writeMeshAssetPayload(FILE* file, const MeshAsset& data, std::string* error, unsigned int format_version) {
     if (!file) {
         setError(error, "invalid mesh asset stream");
         return false;
@@ -265,6 +266,9 @@ bool writeMeshAssetPayload(FILE* file, const MeshAsset& data, std::string* error
     for (size_t i = 0; ok && i < data.images.size(); ++i) {
         ok = writeU32(file, static_cast<std::uint32_t>(data.images[i].size())) &&
              writeBytes(file, data.images[i].empty() ? nullptr : data.images[i].data(), data.images[i].size());
+    }
+    if (ok && format_version >= 2) {
+        ok = writeU32(file, static_cast<std::uint32_t>(data.default_collision));
     }
     if (!ok) {
         setError(error, "failed to write mesh asset payload");
@@ -316,6 +320,27 @@ bool readMeshAssetPayload(FILE* file, const StaticMeshAssetHeader& header, MeshA
         std::vector<unsigned char> image(size);
         ok = readBytes(file, image.empty() ? nullptr : image.data(), size);
         if (ok) result.images.push_back(std::move(image));
+    }
+    if (ok && header.file_version >= 2) {
+        std::uint32_t collision = 0;
+        ok = readU32(file, &collision);
+        if (ok && header.file_version == 2) {
+            // 旧 v2 的 0/1/2 分别表示 Box/ConvexHull/None；0 也是旧版未配置时的默认值，
+            // 无法与显式盒体区分，统一迁移为合并后的 None。
+            if (collision == 0u) result.default_collision = MeshDefaultCollision::None;
+            else if (collision == 1u) result.default_collision = MeshDefaultCollision::ComplexPolyhedron;
+            else if (collision == 2u) result.default_collision = MeshDefaultCollision::None;
+            else ok = false;
+        } else if (ok && header.file_version == 3) {
+            // v3 中 0/1/2/3 分别表示 Unset/Box/ConvexHull/None；Unset 与 None 合并为 None。
+            if (collision == 0u || collision == 3u) result.default_collision = MeshDefaultCollision::None;
+            else if (collision == 1u) result.default_collision = MeshDefaultCollision::Box;
+            else if (collision == 2u) result.default_collision = MeshDefaultCollision::ComplexPolyhedron;
+            else ok = false;
+        } else if (ok) {
+            ok = collision < static_cast<std::uint32_t>(MeshDefaultCollision::Count);
+            if (ok) result.default_collision = static_cast<MeshDefaultCollision>(collision);
+        }
     }
     if (!ok) {
         setError(error, "truncated or corrupt mesh asset payload");

@@ -10,7 +10,7 @@ namespace core {
 namespace detail_mesh_file {
 
 inline constexpr unsigned char kMagic[4] = {'P', 'D', 'M', 'S'};
-inline constexpr unsigned int kVersion = 1;
+inline constexpr unsigned int kVersion = 4;
 inline constexpr size_t kMaxImageBytes = 128ull * 1024ull * 1024ull;
 
 void setError(std::string* error, const std::string& message);
@@ -25,8 +25,9 @@ bool readString(FILE* file, std::string* out);
 bool validCounts(const StaticMeshAssetHeader& header);
 bool readHeaderFromFile(FILE* file, const std::string& path, StaticMeshAssetHeader* out, std::string* error);
 
-// 写入/读取 .pdmesh 头部之后的几何体、子网格、材质槽与内嵌图片负载。
-bool writeMeshAssetPayload(FILE* file, const MeshAsset& data, std::string* error);
+// 按指定格式版本写入/读取 .pdmesh 头部之后的几何体、子网格、材质槽、内嵌图片与默认碰撞体负载。
+bool writeMeshAssetPayload(FILE* file, const MeshAsset& data, std::string* error,
+                           unsigned int format_version = kVersion);
 bool readMeshAssetPayload(FILE* file, const StaticMeshAssetHeader& header, MeshAsset* out, std::string* error);
 
 }  // namespace detail_mesh_file

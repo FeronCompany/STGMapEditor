@@ -10,6 +10,8 @@
 #include "render/SkeletalAnimationAsset.h"
 #include "render/SkeletalMeshAsset.h"
 #include "render/StaticMeshAsset.h"
+#include "scene/ColliderComponent.h"
+#include "scene/SkeletalMeshComponent.h"
 #include "scene/World.h"
 
 namespace cec {
@@ -166,6 +168,12 @@ bool World::reloadMeshAsset(const std::string& relative_path, std::string* error
             auto* item = dynamic_cast<StaticMeshComponent*>(ptr.get());
             if (item && dynamic_cast<SkeletalMeshComponent*>(item) == nullptr && item->meshAssetId() == id)
                 item->setMeshResource(resource, id);
+        }
+    }
+    for (const auto& actor : actors_) if (actor) {
+        for (const auto& ptr : actor->components()) {
+            auto* collider = ptr ? dynamic_cast<ColliderComponent*>(ptr.get()) : nullptr;
+            if (collider) collider->notifyMeshAssetChanged(id);
         }
     }
     return true;

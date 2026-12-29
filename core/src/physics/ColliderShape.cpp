@@ -265,5 +265,90 @@ int ColliderShape::totalVertexCount() const {
     return total;
 }
 
+void buildConvexHullWireSegments(const std::vector<Vec3>& points, std::vector<Vec3>* out_segments) {
+    if (!out_segments) return;
+    out_segments->clear();
+    const int count = static_cast<int>(points.size());
+    if (count < 2) return;
+    Vec3 min_point = points[0];
+    Vec3 max_point = points[0];
+    for (const Vec3& point : points) {
+        min_point.x = std::min(min_point.x, point.x);
+        min_point.y = std::min(min_point.y, point.y);
+        min_point.z = std::min(min_point.z, point.z);
+        max_point.x = std::max(max_point.x, point.x);
+        max_point.y = std::max(max_point.y, point.y);
+        max_point.z = std::max(max_point.z, point.z);
+    }
+    const float diagonal = length(max_point - min_point);
+    const float tolerance = std::max(1e-5f, diagonal * 1e-4f);
+    auto add_edge = [&](int a, int b) {
+        out_segments->push_back(points[static_cast<size_t>(a)]);
+        out_segments->push_back(points[static_cast<size_t>(b)]);
+    };
+    if (count <= 3) {
+        for (int i = 0; i < count; ++i) {
+            for (int j = i + 1; j < count; ++j) add_edge(i, j);
+        }
+        return;
+    }
+    for (int i = 0; i < count; ++i) {
+        for (int j = i + 1; j < count; ++j) {
+            bool is_edge = false;
+            for (int k = 0; k < count && !is_edge; ++k) {
+                if (k == i || k == j) continue;
+                const Vec3 normal = cross(points[static_cast<size_t>(j)] - points[static_cast<size_t>(i)],
+                                          points[static_cast<size_t>(k)] - points[static_cast<size_t>(i)]);
+                const float normal_length = length(normal);
+                if (normal_length <= tolerance * tolerance) continue;
+                bool has_positive = false;
+                bool has_negative = false;
+                for (int l = 0; l < count; ++l) {
+                    if (l == i || l == j || l == k) continue;
+                    const float distance = dot(normal, points[static_cast<size_t>(l)] - points[static_cast<size_t>(i)]);
+                    if (distance > tolerance * normal_length) has_positive = true;
+                    else if (distance < -tolerance * normal_length) has_negative = true;
+                    if (has_positive && has_negative) break;
+                }
+                if (!has_positive || !has_negative) is_edge = true;
+            }
+            if (is_edge) add_edge(i, j);
+        }
+    }
+}
+
+void buildColliderShapeWireSegments(const ColliderShape& shape, std::vector<Vec3>* out_segments) {
+    if (!out_segments) return;
+    out_segments->clear();
+    static const int edges[12][2] = {{0, 1}, {2, 3}, {4, 5}, {6, 7}, {0, 2}, {1, 3},
+                                     {4, 6}, {5, 7}, {0, 4}, {1, 5}, {2, 6}, {3, 7}};
+    for (const ConvexPart& part : shape.parts) {
+        if (part.kind == ColliderShapeKind::ConvexHull) {
+            std::vector<Vec3> hull_segments;
+            buildConvexHullWireSegments(part.verts, &hull_segments);
+            out_segments->insert(out_segments->end(), hull_segments.begin(), hull_segments.end());
+            continue;
+        }
+        Vec3 corners[8];
+        for (int i = 0; i < 8; ++i) {
+            Vec3 local;
+            if (part.kind == ColliderShapeKind::Box) {
+                local = Vec3((i & 1) ? part.half.x : -part.half.x, (i & 2) ? part.half.y : -part.half.y,
+                             (i & 4) ? part.half.z : -part.half.z);
+                corners[i] = part.rotation.rotate(local) + part.offset;
+            } else {
+                const Aabb box = part.localBounds();
+                local = Vec3((i & 1) ? box.max.x : box.min.x, (i & 2) ? box.max.y : box.min.y,
+                             (i & 4) ? box.max.z : box.min.z);
+                corners[i] = local;
+            }
+        }
+        for (int i = 0; i < 12; ++i) {
+            out_segments->push_back(corners[edges[i][0]]);
+            out_segments->push_back(corners[edges[i][1]]);
+        }
+    }
+}
+
 }  // namespace core
 }  // namespace cec

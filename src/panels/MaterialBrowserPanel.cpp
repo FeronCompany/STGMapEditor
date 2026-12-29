@@ -72,6 +72,7 @@ constexpr int kIdAudioMenuDelete = 2140611;
 constexpr int kIdAudioMenuEdit = 2140612;
 constexpr int kIdMeshProjectHeader = 2140702;
 constexpr int kIdMeshBuiltinHeader = 2140703;
+constexpr int kIdMeshMenuEdit = 2140710;
 
 std::string trimText(const std::string& text) {
     const size_t first = text.find_first_not_of(" \t\r\n");
@@ -1147,10 +1148,7 @@ void MaterialBrowserPanel::drawMeshesTab(core::Ui& ui, int cx, int cy, int cw, i
                 kIdMeshBuiltinHeader, kMeshRowIdBase + 10000, &builtin_mesh_scroll_, builtin_height,
                 pick("暂无内置网格体", "No built-in meshes"), false);
     if (!menu_asset_key_.empty()) {
-        std::string target;
-        if (drawAssetDeleteMenu(ui, cx, list_top, cw, bottom, pick("删除网格体", "Delete Mesh"), &target)) {
-            requestDeleteMesh(target);
-        }
+        drawMeshMenu(ui, cx, list_top, cw, bottom);
     }
 }
 
@@ -1449,6 +1447,33 @@ void MaterialBrowserPanel::clearMenus() {
     row_pressed_id_ = 0;
 }
 
+void MaterialBrowserPanel::drawMeshMenu(core::Ui& ui, int cx, int top, int cw, int bottom) {
+    if (menu_asset_key_.empty()) return;
+    const core::MouseState& mouse = ctx_.input.mouse;
+    const int menu_w = 190;
+    const int item_h = 28;
+    const int menu_h = item_h * 2 + 8;
+    const int mx = std::clamp(menu_asset_x_, cx, std::max(cx, cx + cw - menu_w));
+    const int my = std::clamp(menu_asset_y_, top, std::max(top, bottom - menu_h));
+    ui.fill(mx, my, menu_w, menu_h, theme::palette().panel_bg_soft);
+    ui.stroke(mx, my, menu_w, menu_h, theme::palette().panel_border);
+    ui.blockRect(mx, my, menu_w, menu_h);
+    int item_y = my + 4;
+    if (ui.button(kIdMeshMenuEdit, mx + 4, item_y, menu_w - 8, 24, pick("编辑", "Edit"), false)) {
+        const std::string target = menu_asset_key_;
+        menu_asset_key_.clear();
+        ctx_.workbenches.openStaticMeshEditor(target);
+    }
+    item_y += item_h;
+    if (ui.button(kIdAssetDelete, mx + 4, item_y, menu_w - 8, 24, pick("删除网格体", "Delete Mesh"), false)) {
+        const std::string target = menu_asset_key_;
+        menu_asset_key_.clear();
+        requestDeleteMesh(target);
+    }
+    const bool inside_menu = mouse.x >= mx && mouse.x < mx + menu_w && mouse.y >= my && mouse.y < my + menu_h;
+    if (mouse.left_pressed && !inside_menu) menu_asset_key_.clear();
+}
+
 bool MaterialBrowserPanel::drawAssetDeleteMenu(core::Ui& ui, int cx, int top, int cw, int bottom, const char* label,
                                                std::string* out_key) {
     if (menu_asset_key_.empty()) return false;
@@ -1548,6 +1573,7 @@ void MaterialBrowserPanel::requestDeleteMesh(const std::string& relative_path) {
                                            4.0f);
             return;
         }
+        ctx_.workbenches.resetStaticMeshEditorForDeletedMesh(relative_path);
         ctx_.status.setStatusTransient(std::string(pick("已删除网格体：", "Mesh deleted: ")) + relative_path, 3.0f);
     };
     ctx_.dialogs.requestConfirm(std::move(request));

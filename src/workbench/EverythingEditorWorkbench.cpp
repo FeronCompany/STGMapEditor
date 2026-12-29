@@ -38,6 +38,7 @@ constexpr int kIdSectionCountBase = 2150080;
 constexpr int kIdSaveSettings = 2150090;
 constexpr int kIdPreviewMeshWireframe = 2150100;
 constexpr int kIdPreviewXray = 2150101;
+constexpr int kIdLeafStyleBase = 2150102;
 constexpr const char* kEverythingSettingsFile = "everything_editor.pdscript";
 
 constexpr int kPresetHeaderH = 24;
@@ -650,7 +651,7 @@ void EverythingEditorWorkbench::drawProperties(core::Ui& ui) {
     const int action_y = r.y + r.h - 40;
     const int scroll_top = top;
     const int scroll_h = std::max(0, action_y - 8 - scroll_top);
-    const int content_h = 382 + (tree ? 32 : 0) + (sectioned ? 118 : 0);
+    const int content_h = 382 + (tree ? 90 : 0) + (sectioned ? 118 : 0);
     bool changed = false;
     bool dice_hovered = false;
     int dice_tip_x = 0;
@@ -759,6 +760,31 @@ void EverythingEditorWorkbench::drawProperties(core::Ui& ui) {
                    rock ? pick("表面细碎度", "Surface Grit")
                         : (grass ? pick("草叶密度", "Blade Density") : pick("枝叶密度", "Foliage Density")),
                    &params_.density, 0.0f, 1.0f, "");
+        if (tree) {
+            if (rowVisible(y, 20)) {
+                ui.text(cx, y, pick("树叶样式", "Foliage Style"), theme::palette().text_dim, 10, false, row_w);
+            }
+            y += 20;
+            const int style_gap = 6;
+            const int style_w = (row_w - style_gap) / 2;
+            if (rowVisible(y, 28)) {
+                if (ui.button(kIdLeafStyleBase, cx, y, style_w, 28, pick("凸面网格体", "Convex Mesh"),
+                              params_.leaf_style == core::NaturalLeafStyle::ConvexCanopy)) {
+                    if (params_.leaf_style != core::NaturalLeafStyle::ConvexCanopy) {
+                        params_.leaf_style = core::NaturalLeafStyle::ConvexCanopy;
+                        changed = true;
+                    }
+                }
+                if (ui.button(kIdLeafStyleBase + 1, cx + style_w + style_gap, y, style_w, 28, pick("面片", "Cards"),
+                              params_.leaf_style == core::NaturalLeafStyle::Cards)) {
+                    if (params_.leaf_style != core::NaturalLeafStyle::Cards) {
+                        params_.leaf_style = core::NaturalLeafStyle::Cards;
+                        changed = true;
+                    }
+                }
+            }
+            y += 38;
+        }
         if (sectioned) {
             if (rowVisible(y, 20)) {
                 ui.text(cx, y, pick("截面", "Section"), theme::palette().text, 12, true, row_w);

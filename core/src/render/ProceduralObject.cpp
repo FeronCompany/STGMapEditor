@@ -490,6 +490,85 @@ void appendFoliageBlob(Mesh& mesh, const Vec3& center, const Vec3& radii, int su
     appendCubeSphereBody(mesh, spec);
 }
 
+Vec3 randomUnitDirection(Random& rng) {
+    const float y = rng.range(-1.0f, 1.0f);
+    const float angle = rng.range(0.0f, 2.0f * kPi);
+    const float radius = std::sqrt(std::max(0.0f, 1.0f - y * y));
+    return Vec3(std::cos(angle) * radius, y, std::sin(angle) * radius);
+}
+
+// 追加一张菱形叶片面片：以顶点法线保持叶簇向外朝向，UV 铺满整张面片。
+void appendLeafCard(Mesh& mesh, const Vec3& center, const Vec3& normal_hint, const Vec3& direction_hint,
+                    float card_length, float card_width) {
+    Vec3 normal = length(normal_hint) > 1e-6f ? normalize(normal_hint) : Vec3(0.0f, 1.0f, 0.0f);
+    Vec3 leaf_dir = direction_hint - normal * dot(direction_hint, normal);
+    if (length(leaf_dir) < 1e-5f) {
+        const Vec3 reference = std::fabs(normal.y) < 0.9f ? Vec3(0.0f, 1.0f, 0.0f) : Vec3(1.0f, 0.0f, 0.0f);
+        leaf_dir = cross(normal, reference);
+    }
+    leaf_dir = normalize(leaf_dir);
+    const Vec3 side = normalize(cross(normal, leaf_dir));
+    const Vec3 base = center - leaf_dir * (card_length * 0.5f);
+    const Vec3 tip = center + leaf_dir * (card_length * 0.5f);
+    const Vec3 left = center - side * (card_width * 0.5f);
+    const Vec3 right = center + side * (card_width * 0.5f);
+    const unsigned int first = static_cast<unsigned int>(mesh.vertices.size());
+    auto add_vertex = [&](const Vec3& position, const Vec2& uv) {
+        mesh.vertices.emplace_back(position, normal, Vec3(1.0f));
+        mesh.vertices.back().uv = uv;
+        mesh.vertices.back().tangent = Vec4(side.x, side.y, side.z, 1.0f);
+    };
+    add_vertex(base, Vec2(0.5f, 0.0f));
+    add_vertex(left, Vec2(0.0f, 0.5f));
+    add_vertex(tip, Vec2(0.5f, 1.0f));
+    add_vertex(right, Vec2(1.0f, 0.5f));
+    mesh.indices.insert(mesh.indices.end(), {first, first + 1, first + 2, first, first + 2, first + 3});
+}
+
+// 在一个椭球叶簇内分布面片叶片：数量随细节与密度增长，大小与朝向带随机变化。
+void appendLeafCluster(Mesh& mesh, const Vec3& center, const Vec3& radii, float leaf_length,
+                       const NaturalObjectParams& params, Random& rng) {
+    const int leaf_count = std::clamp(
+        static_cast<int>(std::lround(14.0f + static_cast<float>(params.detail) * 2.5f + params.density * 45.0f)), 24,
+        130);
+    const Vec3 safe_radii(std::max(radii.x, 1e-3f), std::max(radii.y, 1e-3f), std::max(radii.z, 1e-3f));
+    for (int i = 0; i < leaf_count; ++i) {
+        const Vec3 direction = randomUnitDirection(rng);
+        const float shell = rng.range(0.62f, 1.0f);
+        const Vec3 offset(direction.x * safe_radii.x, direction.y * safe_radii.y, direction.z * safe_radii.z);
+        const Vec3 position = center + offset * shell;
+        Vec3 normal = normalize(Vec3(direction.x / safe_radii.x, direction.y / safe_radii.y,
+                                     direction.z / safe_radii.z));
+        normal = normalize(normal + randomUnitDirection(rng) * (0.18f + params.roughness * 0.22f));
+        Vec3 tangent = cross(normal, randomUnitDirection(rng));
+        if (length(tangent) < 1e-5f) tangent = Vec3(1.0f, 0.0f, 0.0f);
+        const float leaf_size = leaf_length * rng.range(0.75f, 1.20f);
+        const float leaf_width = leaf_size * rng.range(0.36f, 0.55f);
+        appendLeafCard(mesh, position, normal, tangent, leaf_size, leaf_width);
+    }
+}
+
+const char* leafStyleKey(NaturalLeafStyle style) {
+    switch (style) {
+        case NaturalLeafStyle::ConvexCanopy: return "convex";
+        case NaturalLeafStyle::Cards: return "cards";
+        case NaturalLeafStyle::Count: break;
+    }
+    return "convex";
+}
+
+bool leafStyleFromKey(const std::string& key, NaturalLeafStyle* out) {
+    if (key == "convex") {
+        if (out) *out = NaturalLeafStyle::ConvexCanopy;
+        return true;
+    }
+    if (key == "cards") {
+        if (out) *out = NaturalLeafStyle::Cards;
+        return true;
+    }
+    return false;
+}
+
 void buildBroadleafTree(Mesh& mesh, const NaturalObjectParams& params, unsigned int seed, Random& rng,
                         unsigned int* bark_index_end) {
     const float total_height = 3.35f * params.size * params.height;
@@ -540,14 +619,19 @@ void buildBroadleafTree(Mesh& mesh, const NaturalObjectParams& params, unsigned 
     }
     if (bark_index_end) *bark_index_end = static_cast<unsigned int>(mesh.indices.size());
     const int leaf_subdivisions = std::clamp(2 + params.detail / 3, 3, 6);
-    appendFoliageBlob(mesh, Vec3(0.0f, trunk_height + crown_radius * 0.72f, 0.0f),
-                      Vec3(crown_radius * 0.64f, crown_radius * 0.48f, crown_radius * 0.62f), leaf_subdivisions, params,
-                      seed + 1001u);
+    const bool card_leaves = params.leaf_style == NaturalLeafStyle::Cards;
+    const float leaf_length = crown_radius * 0.22f;
+    auto add_foliage = [&](const Vec3& center, const Vec3& radii, unsigned int blob_seed) {
+        if (card_leaves) appendLeafCluster(mesh, center, radii, leaf_length, params, rng);
+        else appendFoliageBlob(mesh, center, radii, leaf_subdivisions, params, blob_seed);
+    };
+    add_foliage(Vec3(0.0f, trunk_height + crown_radius * 0.72f, 0.0f),
+                Vec3(crown_radius * 0.64f, crown_radius * 0.48f, crown_radius * 0.62f), seed + 1001u);
     for (size_t i = 0; i < tips.size(); ++i) {
         const float radius = crown_radius * rng.range(0.37f, 0.52f);
         const Vec3 center = tips[i] + Vec3(0.0f, crown_radius * 0.10f, 0.0f);
-        appendFoliageBlob(mesh, center, Vec3(radius, radius * rng.range(0.66f, 0.84f), radius * rng.range(0.85f, 1.06f)),
-                          leaf_subdivisions, params, seed + 1100u + static_cast<unsigned int>(i * 41u));
+        add_foliage(center, Vec3(radius, radius * rng.range(0.66f, 0.84f), radius * rng.range(0.85f, 1.06f)),
+                    seed + 1100u + static_cast<unsigned int>(i * 41u));
     }
     const int extra_count = std::clamp(1 + params.detail / 3, 1, 4);
     for (int i = 0; i < extra_count; ++i) {
@@ -557,8 +641,8 @@ void buildBroadleafTree(Mesh& mesh, const NaturalObjectParams& params, unsigned 
         const Vec3 center(std::cos(angle) * radial, trunk_height + crown_radius * rng.range(0.66f, 0.98f),
                           std::sin(angle) * radial);
         const float radius = crown_radius * rng.range(0.34f, 0.46f);
-        appendFoliageBlob(mesh, center, Vec3(radius, radius * rng.range(0.68f, 0.86f), radius * rng.range(0.86f, 1.05f)),
-                          leaf_subdivisions, params, seed + 1500u + static_cast<unsigned int>(i * 59u));
+        add_foliage(center, Vec3(radius, radius * rng.range(0.68f, 0.86f), radius * rng.range(0.86f, 1.05f)),
+                    seed + 1500u + static_cast<unsigned int>(i * 59u));
     }
 }
 
@@ -599,9 +683,14 @@ void buildShrub(Mesh& mesh, const NaturalObjectParams& params, unsigned int seed
     }
     if (bark_index_end) *bark_index_end = static_cast<unsigned int>(mesh.indices.size());
     const int leaf_subdivisions = std::clamp(2 + params.detail / 3, 3, 6);
-    appendFoliageBlob(mesh, Vec3(0.0f, total_height * 0.55f, 0.0f),
-                      Vec3(crown_radius * 0.55f, total_height * 0.34f, crown_radius * 0.52f), leaf_subdivisions, params,
-                      seed + 2001u);
+    const bool card_leaves = params.leaf_style == NaturalLeafStyle::Cards;
+    const float leaf_length = crown_radius * 0.20f;
+    auto add_foliage = [&](const Vec3& center, const Vec3& radii, unsigned int blob_seed) {
+        if (card_leaves) appendLeafCluster(mesh, center, radii, leaf_length, params, rng);
+        else appendFoliageBlob(mesh, center, radii, leaf_subdivisions, params, blob_seed);
+    };
+    add_foliage(Vec3(0.0f, total_height * 0.55f, 0.0f),
+                Vec3(crown_radius * 0.55f, total_height * 0.34f, crown_radius * 0.52f), seed + 2001u);
     const int clusters =
         std::clamp(static_cast<int>(std::lround(4.0f + params.density * 4.0f + params.detail * 0.15f)), 4, 9);
     for (int i = 0; i < clusters; ++i) {
@@ -610,8 +699,8 @@ void buildShrub(Mesh& mesh, const NaturalObjectParams& params, unsigned int seed
         const float height = total_height * rng.range(0.30f, 0.68f);
         const float radius = crown_radius * rng.range(0.34f, 0.46f);
         const Vec3 center(std::cos(angle) * radial, height, std::sin(angle) * radial);
-        appendFoliageBlob(mesh, center, Vec3(radius, radius * rng.range(0.68f, 0.88f), radius * rng.range(0.86f, 1.04f)),
-                          leaf_subdivisions, params, seed + 2100u + static_cast<unsigned int>(i * 43u));
+        add_foliage(center, Vec3(radius, radius * rng.range(0.68f, 0.88f), radius * rng.range(0.86f, 1.04f)),
+                    seed + 2100u + static_cast<unsigned int>(i * 43u));
     }
 }
 
@@ -649,6 +738,49 @@ void buildConiferTree(Mesh& mesh, const NaturalObjectParams& params, unsigned in
                                  rng.range(-1.0f, 1.0f) * crown_radius * 0.035f * t);
         const float phase_a = rng.range(0.0f, 2.0f * kPi);
         const float phase_b = rng.range(0.0f, 2.0f * kPi);
+        if (params.leaf_style == NaturalLeafStyle::Cards) {
+            const int branches = std::clamp(
+                static_cast<int>(std::lround(10.0f + static_cast<float>(params.detail) * 0.8f + params.density * 8.0f)), 10,
+                30);
+            const int segments = std::clamp(3 + params.detail / 3, 3, 6);
+            for (int branch = 0; branch < branches; ++branch) {
+                const float theta = 2.0f * kPi * (static_cast<float>(branch) + 0.5f) / static_cast<float>(branches) +
+                                    rng.range(-0.22f, 0.22f);
+                const float irregular =
+                    1.0f + 0.11f * std::sin(3.0f * theta + phase_a) + 0.07f * std::sin(5.0f * theta + phase_b) +
+                    0.11f * params.roughness *
+                        signedFbm(Vec3(std::cos(theta) * 2.1f, static_cast<float>(tier) * 1.7f, std::sin(theta) * 2.1f),
+                                  seed + static_cast<unsigned int>(tier * 29 + 7));
+                const float r = radius * irregular;
+                const float droop =
+                    radius * (0.05f + 0.11f * params.roughness * (0.5f + 0.5f * std::sin(4.0f * theta + phase_a)));
+                const Vec3 radial(std::cos(theta), 0.0f, std::sin(theta));
+                const Vec3 tangent(-std::sin(theta), 0.0f, std::cos(theta));
+                for (int segment = 0; segment < segments; ++segment) {
+                    const float u = clampf((static_cast<float>(segment) + rng.range(0.35f, 0.95f)) /
+                                               static_cast<float>(segments),
+                                           0.12f, 1.0f);
+                    const Vec3 base = center_offset + radial * (r * u) +
+                                      Vec3(0.0f, lerpf(apex_y, base_y - droop * 0.35f, u), 0.0f);
+                    const int leaf_count = params.density > 0.45f ? 3 : 2;
+                    for (int leaf = 0; leaf < leaf_count; ++leaf) {
+                        const float side_angle =
+                            (leaf == 0 ? 1.0f : (leaf == 1 ? -1.0f : 0.0f)) * rng.range(0.25f, 0.75f);
+                        const Vec3 leaf_dir =
+                            normalize(radial * std::cos(side_angle) + tangent * std::sin(side_angle) +
+                                      Vec3(0.0f, -0.12f - 0.10f * params.roughness, 0.0f));
+                        Vec3 normal = Vec3(radial.x * 0.30f, 1.0f, radial.z * 0.30f);
+                        normal = normalize(normal + randomUnitDirection(rng) * 0.16f);
+                        const float card_length = r * rng.range(0.36f, 0.56f);
+                        const float card_width = card_length * rng.range(0.40f, 0.62f);
+                        const Vec3 leaf_center = base + tangent * (rng.range(-0.10f, 0.10f) * r) +
+                                                 radial * (rng.range(-0.04f, 0.06f) * r);
+                        appendLeafCard(mesh, leaf_center, normal, leaf_dir, card_length, card_width);
+                    }
+                }
+            }
+            continue;
+        }
         std::vector<Vec3> base_ring(static_cast<size_t>(sides));
         std::vector<Vec3> mid_ring(static_cast<size_t>(sides));
         std::vector<Vec3> top_ring(static_cast<size_t>(sides));
@@ -852,6 +984,7 @@ std::string serializeNaturalObjectSettings(const NaturalObjectParams& params, co
     out << "var detail = " << params.detail << ";\n";
     out << "var roughness = " << params.roughness << ";\n";
     out << "var density = " << params.density << ";\n";
+    out << "var leaf_style = \"" << escapeSettingString(leafStyleKey(params.leaf_style)) << "\";\n";
     out << "var cut_flatness = " << params.cut_flatness << ";\n";
     out << "var cut_ratio = " << params.cut_ratio << ";\n";
     out << "var cut_count = " << params.cut_count << ";\n";
@@ -958,6 +1091,17 @@ bool parseNaturalObjectSettings(const std::string& text, NaturalObjectParams* ou
         if (error) *error = "invalid secondary material setting";
         return false;
     }
+    const auto leaf_style_it = values.find("leaf_style");
+    if (leaf_style_it != values.end()) {
+        std::string leaf_style_key;
+        NaturalLeafStyle parsed_leaf_style = NaturalLeafStyle::ConvexCanopy;
+        if (!parseSettingString(leaf_style_it->second, &leaf_style_key) ||
+            !leafStyleFromKey(leaf_style_key, &parsed_leaf_style)) {
+            if (error) *error = "invalid leaf style setting";
+            return false;
+        }
+        params.leaf_style = parsed_leaf_style;
+    }
     params.size = clampf(params.size, 0.15f, 6.0f);
     params.height = clampf(params.height, 0.25f, 3.0f);
     params.width = clampf(params.width, 0.25f, 3.0f);
@@ -996,6 +1140,10 @@ bool buildNaturalObjectMesh(const NaturalObjectParams& raw_params, MeshAsset* ou
     params.cut_flatness = clampf(params.cut_flatness, 0.0f, 1.0f);
     params.cut_ratio = clampf(params.cut_ratio, 0.0f, 1.0f);
     params.cut_count = std::clamp(params.cut_count, 1, 2);
+    if (params.leaf_style < NaturalLeafStyle::ConvexCanopy || params.leaf_style >= NaturalLeafStyle::Count) {
+        if (error) *error = "invalid leaf style";
+        return false;
+    }
     if (params.material_a.empty()) params.material_a = defaults.material_a;
     if (tree && params.material_b.empty()) params.material_b = defaults.material_b;
     Mesh mesh;
