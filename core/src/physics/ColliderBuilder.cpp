@@ -6,6 +6,7 @@
 #include <tuple>
 #include <utility>
 
+#include "physics/ColliderDecomposition.h"
 #include "render/MeshAsset.h"
 
 namespace cec {
@@ -206,6 +207,9 @@ std::vector<Vec3> hullVerticesFromFaces(const std::vector<Vec3>& points, const s
     return dedupePoints(result);
 }
 
+bool buildHullFaces(const std::vector<Vec3>& unique, int i0, int i1, int i2, int i3, float tick,
+                    std::vector<HullFace>* out_faces);
+
 // 计算真实凸包外缘顶点；共面/共线冗余点和内部点不会进入结果，退化时返回平面凸包或线段端点。
 bool computeHullVertices(const std::vector<Vec3>& points, std::vector<Vec3>* out) {
     if (!out) return false;
@@ -299,6 +303,17 @@ bool computeHullVertices(const std::vector<Vec3>& points, std::vector<Vec3>* out
         *out = planarHullVertices(unique, plane_normal, tick * tick);
         return true;
     }
+    std::vector<HullFace> faces;
+    if (!buildHullFaces(unique, i0, i1, i2, i3, tick, &faces) || faces.empty()) return false;
+    *out = hullVerticesFromFaces(unique, faces, tick, diagonal);
+    return !out->empty();
+}
+
+// 在已通过退化检查的点集上执行增量凸包面维护。
+bool buildHullFaces(const std::vector<Vec3>& unique, int i0, int i1, int i2, int i3, float tick,
+                    std::vector<HullFace>* out_faces) {
+    if (!out_faces) return false;
+    out_faces->clear();
     const Vec3 interior =
         (unique[static_cast<size_t>(i0)] + unique[static_cast<size_t>(i1)] +
          unique[static_cast<size_t>(i2)] + unique[static_cast<size_t>(i3)]) * 0.25f;
@@ -347,10 +362,10 @@ bool computeHullVertices(const std::vector<Vec3>& points, std::vector<Vec3>* out
         }
         if (next_faces.size() <= kept.size()) continue;
         faces = std::move(next_faces);
-        if (faces.size() > 1024) return false;
+        if (faces.size() > 65536) return false;
     }
-    *out = hullVerticesFromFaces(unique, faces, tick, diagonal);
-    return !out->empty();
+    *out_faces = std::move(faces);
+    return true;
 }
 
 void sampleExtremeHullVertices(const std::vector<Vec3>& points, int budget, std::vector<Vec3>* out) {
@@ -565,6 +580,98 @@ void extractHullVertices(const std::vector<Vec3>& points, int budget, std::vecto
     sampleExtremeHullVertices(unique, budget, out);
 }
 
+bool buildConvexHullMesh(const std::vector<Vec3>& points, std::vector<Vec3>* out_vertices,
+                         std::vector<unsigned>* out_triangles) {
+    if (!out_vertices || !out_triangles) return false;
+    out_vertices->clear();
+    out_triangles->clear();
+    if (points.size() < 4) return false;
+    Vec3 bounds_min = points[0];
+    Vec3 bounds_max = points[0];
+    for (const Vec3& point : points) {
+        bounds_min.x = std::min(bounds_min.x, point.x);
+        bounds_min.y = std::min(bounds_min.y, point.y);
+        bounds_min.z = std::min(bounds_min.z, point.z);
+        bounds_max.x = std::max(bounds_max.x, point.x);
+        bounds_max.y = std::max(bounds_max.y, point.y);
+        bounds_max.z = std::max(bounds_max.z, point.z);
+    }
+    const float diagonal = length(bounds_max - bounds_min);
+    if (diagonal <= 1e-7f) return false;
+    const float tick = std::max(1e-7f, diagonal * 1e-6f);
+    const std::vector<Vec3> unique = dedupePointsSpatial(points, tick);
+    if (unique.size() < 4) return false;
+    const size_t axes_count = 6;
+    int extreme_indices[6] = {0, 0, 0, 0, 0, 0};
+    Vec3 extreme_points[6] = {unique[0], unique[0], unique[0], unique[0], unique[0], unique[0]};
+    for (int axis = 0; axis < 3; ++axis) {
+        for (size_t i = 1; i < unique.size(); ++i) {
+            const float value = pointAxis(unique[i], axis);
+            if (value < pointAxis(extreme_points[axis * 2], axis)) {
+                extreme_points[axis * 2] = unique[i];
+                extreme_indices[axis * 2] = static_cast<int>(i);
+            }
+            if (value > pointAxis(extreme_points[axis * 2 + 1], axis)) {
+                extreme_points[axis * 2 + 1] = unique[i];
+                extreme_indices[axis * 2 + 1] = static_cast<int>(i);
+            }
+        }
+    }
+    int i0 = 0;
+    int i1 = 1;
+    float best_distance = -1.0f;
+    for (size_t a = 0; a < axes_count; ++a) {
+        for (size_t b = a + 1; b < axes_count; ++b) {
+            const float distance = length(extreme_points[b] - extreme_points[a]);
+            if (distance > best_distance) {
+                best_distance = distance;
+                i0 = extreme_indices[a];
+                i1 = extreme_indices[b];
+            }
+        }
+    }
+    if (best_distance <= tick) return false;
+    const Vec3 line_direction = unique[static_cast<size_t>(i1)] - unique[static_cast<size_t>(i0)];
+    const float line_length = length(line_direction);
+    int i2 = i0;
+    float max_line_distance = -1.0f;
+    for (size_t i = 0; i < unique.size(); ++i) {
+        const Vec3 offset = unique[i] - unique[static_cast<size_t>(i0)];
+        const float distance = length(cross(line_direction, offset)) / line_length;
+        if (distance > max_line_distance) {
+            max_line_distance = distance;
+            i2 = static_cast<int>(i);
+        }
+    }
+    if (max_line_distance <= tick) return false;
+    const Vec3 plane_normal = normalize(cross(unique[static_cast<size_t>(i1)] - unique[static_cast<size_t>(i0)],
+                                             unique[static_cast<size_t>(i2)] - unique[static_cast<size_t>(i0)]));
+    int i3 = i0;
+    float max_plane_distance = -1.0f;
+    for (size_t i = 0; i < unique.size(); ++i) {
+        const float distance = std::fabs(dot(plane_normal, unique[i] - unique[static_cast<size_t>(i0)]));
+        if (distance > max_plane_distance) {
+            max_plane_distance = distance;
+            i3 = static_cast<int>(i);
+        }
+    }
+    if (max_plane_distance <= tick) return false;
+    std::vector<HullFace> faces;
+    if (!buildHullFaces(unique, i0, i1, i2, i3, tick, &faces) || faces.size() < 4) return false;
+    std::vector<int> remap(unique.size(), -1);
+    for (const HullFace& face : faces) {
+        const int corners[3] = {face.a, face.b, face.c};
+        for (int corner : corners) {
+            if (remap[static_cast<size_t>(corner)] < 0) {
+                remap[static_cast<size_t>(corner)] = static_cast<int>(out_vertices->size());
+                out_vertices->push_back(unique[static_cast<size_t>(corner)]);
+            }
+            out_triangles->push_back(static_cast<unsigned>(remap[static_cast<size_t>(corner)]));
+        }
+    }
+    return !out_triangles->empty();
+}
+
 ColliderShape buildPrimitiveColliderShape(PrimitiveKind kind, const ColliderBuildSettings& settings,
                                           const Vec3& actor_scale, const Vec3& local_offset,
                                           const Vec3& local_rotation_euler, const Vec3& local_scale) {
@@ -746,107 +853,25 @@ ColliderShape buildComplexPolyhedronColliderShape(const Mesh& mesh, const Collid
     const Vec3 scale = combinedScale(actor_scale, local_scale);
     const Quat rot = quatFromEuler(local_rotation_euler);
     if (mesh.vertices.empty() || mesh.indices.size() < 3) return shape;
-    Aabb bounds;
-    bounds.min = Vec3(1e30f);
-    bounds.max = Vec3(-1e30f);
-    for (const Vertex& vertex : mesh.vertices) bounds.grow(vertex.position);
-    const Vec3 extents = bounds.max - bounds.min;
-    const float extent_axes[3] = {extents.x, extents.y, extents.z};
-    const int max_parts = 48;
-    int counts[3] = {1, 1, 1};
-    auto part_product = [&]() { return counts[0] * counts[1] * counts[2]; };
-    while (part_product() < max_parts) {
-        int axis = -1;
-        float best_cell = -1.0f;
-        for (int candidate = 0; candidate < 3; ++candidate) {
-            const int others = part_product() / counts[candidate];
-            if ((counts[candidate] + 1) * others > max_parts) continue;
-            const float cell_extent = extent_axes[candidate] / static_cast<float>(counts[candidate]);
-            if (cell_extent > best_cell) {
-                best_cell = cell_extent;
-                axis = candidate;
-            }
-        }
-        if (axis < 0 || best_cell <= 1e-6f) break;
-        ++counts[axis];
+    ColliderDecompositionSettings decomposition;
+    decomposition.max_parts = settings.max_parts > 0 ? std::min(settings.max_parts, 64) : 16;
+    decomposition.hull_vertex_budget = std::max(8, settings.hull_vertex_budget);
+    ColliderDecompositionResult result;
+    std::string decomposition_error;
+    if (!decomposeMeshToConvexHulls(mesh, decomposition, &result, &decomposition_error)) {
+        return buildMeshColliderShape(mesh, settings, actor_scale, local_offset, local_rotation_euler, local_scale);
     }
-    const int nx = counts[0];
-    const int ny = counts[1];
-    const int nz = counts[2];
-    const Vec3 cell_size(extents.x / static_cast<float>(nx), extents.y / static_cast<float>(ny),
-                         extents.z / static_cast<float>(nz));
-    std::vector<std::vector<Vec3>> cells(static_cast<size_t>(nx * ny * nz));
-    const size_t triangle_count = mesh.indices.size() / 3;
-    const size_t max_triangles = 60000;
-    const size_t triangle_stride =
-        triangle_count > max_triangles ? (triangle_count + max_triangles - 1) / max_triangles : 1;
-    auto cell_index = [](float value, float minimum, float size, int count) {
-        if (count <= 1 || size <= 1e-6f) return 0;
-        return std::clamp(static_cast<int>(std::floor((value - minimum) / size)), 0, count - 1);
-    };
-    std::vector<Vec3> clipped;
-    for (size_t triangle = 0; triangle < triangle_count; triangle += triangle_stride) {
-        const size_t base = triangle * 3;
-        const unsigned int i0 = mesh.indices[base];
-        const unsigned int i1 = mesh.indices[base + 1];
-        const unsigned int i2 = mesh.indices[base + 2];
-        if (i0 >= mesh.vertices.size() || i1 >= mesh.vertices.size() || i2 >= mesh.vertices.size()) continue;
-        const Vec3& p0 = mesh.vertices[i0].position;
-        const Vec3& p1 = mesh.vertices[i1].position;
-        const Vec3& p2 = mesh.vertices[i2].position;
-        const Vec3 triangle_min(std::min(p0.x, std::min(p1.x, p2.x)), std::min(p0.y, std::min(p1.y, p2.y)),
-                                std::min(p0.z, std::min(p1.z, p2.z)));
-        const Vec3 triangle_max(std::max(p0.x, std::max(p1.x, p2.x)), std::max(p0.y, std::max(p1.y, p2.y)),
-                                std::max(p0.z, std::max(p1.z, p2.z)));
-        const int ix_begin = cell_index(triangle_min.x, bounds.min.x, cell_size.x, nx);
-        const int ix_end = cell_index(triangle_max.x, bounds.min.x, cell_size.x, nx);
-        const int iy_begin = cell_index(triangle_min.y, bounds.min.y, cell_size.y, ny);
-        const int iy_end = cell_index(triangle_max.y, bounds.min.y, cell_size.y, ny);
-        const int iz_begin = cell_index(triangle_min.z, bounds.min.z, cell_size.z, nz);
-        const int iz_end = cell_index(triangle_max.z, bounds.min.z, cell_size.z, nz);
-        for (int iz = iz_begin; iz <= iz_end; ++iz) {
-            for (int iy = iy_begin; iy <= iy_end; ++iy) {
-                for (int ix = ix_begin; ix <= ix_end; ++ix) {
-                    const Vec3 cell_min(bounds.min.x + static_cast<float>(ix) * cell_size.x,
-                                        bounds.min.y + static_cast<float>(iy) * cell_size.y,
-                                        bounds.min.z + static_cast<float>(iz) * cell_size.z);
-                    const Vec3 cell_max(std::min(bounds.max.x, cell_min.x + cell_size.x),
-                                        std::min(bounds.max.y, cell_min.y + cell_size.y),
-                                        std::min(bounds.max.z, cell_min.z + cell_size.z));
-                    clipTriangleToBox(p0, p1, p2, cell_min, cell_max, &clipped);
-                    if (clipped.size() < 3) continue;
-                    std::vector<Vec3>& points = cells[static_cast<size_t>((iz * ny + iy) * nx + ix)];
-                    points.insert(points.end(), clipped.begin(), clipped.end());
-                }
-            }
-        }
-    }
-    const int per_part_budget = std::clamp(settings.hull_vertex_budget / 3, 12, 24);
-    std::vector<Vec3> transformed;
-    for (size_t cell = 0; cell < cells.size(); ++cell) {
-        const std::vector<Vec3>& points = cells[cell];
-        if (points.empty()) continue;
-        transformed.clear();
-        transformed.reserve(points.size());
-        for (const Vec3& point : points) {
+    for (const std::vector<Vec3>& hull_source : result.hulls) {
+        std::vector<Vec3> transformed;
+        transformed.reserve(hull_source.size());
+        for (const Vec3& point : hull_source) {
             Vec3 local_position;
             transformPoint(point, scale, rot, local_offset, &local_position);
             transformed.push_back(local_position);
         }
         std::vector<Vec3> hull;
-        extractHullVertices(transformed, per_part_budget, &hull);
-        if (hull.size() < 3) {
-            hull.clear();
-            Aabb cell_bounds;
-            cell_bounds.min = Vec3(1e30f);
-            cell_bounds.max = Vec3(-1e30f);
-            for (const Vec3& point : transformed) cell_bounds.grow(point);
-            for (int corner = 0; corner < 8; ++corner) {
-                hull.push_back(Vec3((corner & 1) ? cell_bounds.max.x : cell_bounds.min.x,
-                                    (corner & 2) ? cell_bounds.max.y : cell_bounds.min.y,
-                                    (corner & 4) ? cell_bounds.max.z : cell_bounds.min.z));
-            }
-        }
+        extractHullVertices(transformed, std::max(4, settings.hull_vertex_budget), &hull);
+        if (hull.size() < 4) continue;
         ConvexPart part;
         part.kind = ColliderShapeKind::ConvexHull;
         part.verts = std::move(hull);

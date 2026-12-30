@@ -103,6 +103,11 @@ std::shared_ptr<const MeshAsset> makeMeshAsset(MeshAsset input, std::string* err
         detail_mesh_asset::fail(error, "Submeshes do not cover the index buffer");
         return {};
     }
+    std::vector<MeshLod> lods = std::move(input.lods);
+    if (lods.size() > 5) {
+        detail_mesh_asset::fail(error, "Mesh LOD count exceeds budget");
+        return {};
+    }
     if (!prepareMesh(mesh, &input.topology, error, input.has_uv)) return {};
     if (!input.has_uv) {
         for (Vertex& v : mesh.vertices) v.tangent = Vec4(0, 0, 0, 1);
@@ -114,9 +119,51 @@ std::shared_ptr<const MeshAsset> makeMeshAsset(MeshAsset input, std::string* err
         part.bounds = {p, p};
         for (unsigned k = 0; k < part.index_count; ++k)
             part.bounds.grow(mesh.vertices[mesh.indices[part.first_index + k]].position);
-        input.bounds.grow(part.bounds.min);
-        input.bounds.grow(part.bounds.max);
+    input.bounds.grow(part.bounds.min);
+    input.bounds.grow(part.bounds.max);
     }
+    float previous_screen = 1.0f;
+    for (MeshLod& lod : lods) {
+        if (lod.mesh.indices.empty() || lod.mesh.vertices.empty() || lod.mesh.indices.size() > 12000000 ||
+            lod.mesh.vertices.size() > 4000000 || lod.parts.size() > 65536) {
+            detail_mesh_asset::fail(error, "Empty or oversized mesh LOD");
+            return {};
+        }
+        if (lod.parts.empty()) lod.parts.push_back({0, static_cast<unsigned>(lod.mesh.indices.size()), 0});
+        size_t lod_offset = 0;
+        for (const SubMesh& part : lod.parts) {
+            if (part.first_index != lod_offset || !part.index_count || part.index_count % 3 ||
+                part.index_count > lod.mesh.indices.size() - lod_offset || part.material_slot >= input.materials.size()) {
+                detail_mesh_asset::fail(error, "Invalid LOD submesh range or material slot");
+                return {};
+            }
+            lod_offset += part.index_count;
+        }
+        if (lod_offset != lod.mesh.indices.size()) {
+            detail_mesh_asset::fail(error, "LOD submeshes do not cover the index buffer");
+            return {};
+        }
+        if (!prepareMesh(lod.mesh, &lod.topology, error, input.has_uv)) return {};
+        if (!input.has_uv) {
+            for (Vertex& v : lod.mesh.vertices) v.tangent = Vec4(0, 0, 0, 1);
+        }
+        const Vec3 first = lod.mesh.vertices[lod.mesh.indices.front()].position;
+        lod.bounds = {first, first};
+        for (SubMesh& part : lod.parts) {
+            const Vec3 p = lod.mesh.vertices[lod.mesh.indices[part.first_index]].position;
+            part.bounds = {p, p};
+            for (unsigned k = 0; k < part.index_count; ++k)
+                part.bounds.grow(lod.mesh.vertices[lod.mesh.indices[part.first_index + k]].position);
+            lod.bounds.grow(part.bounds.min);
+            lod.bounds.grow(part.bounds.max);
+        }
+        if (!(lod.screen_size > 0.0f && lod.screen_size < previous_screen)) {
+            detail_mesh_asset::fail(error, "LOD screen sizes must decrease from LOD0");
+            return {};
+        }
+        previous_screen = lod.screen_size;
+    }
+    input.lods = std::move(lods);
     input.version = nextRenderId();
     input.content_id = 1469598103934665603ull;
     auto add = [&](const void* src, size_t bytes) {
@@ -126,12 +173,26 @@ std::shared_ptr<const MeshAsset> makeMeshAsset(MeshAsset input, std::string* err
     add(mesh.vertices.data(), mesh.vertices.size() * sizeof(Vertex));
     add(mesh.indices.data(), mesh.indices.size() * sizeof(unsigned));
     add(input.parts.data(), input.parts.size() * sizeof(SubMesh));
+    for (const MeshLod& lod : input.lods) {
+        add(lod.mesh.vertices.data(), lod.mesh.vertices.size() * sizeof(Vertex));
+        add(lod.mesh.indices.data(), lod.mesh.indices.size() * sizeof(unsigned));
+        add(lod.parts.data(), lod.parts.size() * sizeof(SubMesh));
+        add(&lod.screen_size, sizeof(lod.screen_size));
+    }
     for (const auto& image : input.images) {
         const size_t bytes = image.size();
         add(&bytes, sizeof(bytes));
         add(image.data(), bytes);
     }
     return std::make_shared<const MeshAsset>(std::move(input));
+}
+
+int selectMeshLod(const MeshAsset& asset, float screen_radius) {
+    int selected = 0;
+    for (size_t i = 0; i < asset.lods.size(); ++i) {
+        if (screen_radius < asset.lods[i].screen_size) selected = static_cast<int>(i) + 1;
+    }
+    return selected;
 }
 
 const Mesh& World::resolveMesh(const StaticMeshComponent& component) const {

@@ -30,7 +30,7 @@ CEC_CORE_API ColliderShape buildMeshColliderShape(const Mesh& mesh, const Collid
                                                   const Vec3& actor_scale, const Vec3& local_offset,
                                                   const Vec3& local_rotation_euler, const Vec3& local_scale);
 
-// 由网格生成复杂多面体碰撞体：把表面裁切到互不重叠的空间块并提取真实凸包外轮廓，共面冗余点自动简化。
+// 由网格生成复杂多面体碰撞体：体素化后按连通壳和自适应凹度分割为多个凸部件，再简化外轮廓。
 CEC_CORE_API ColliderShape buildComplexPolyhedronColliderShape(const Mesh& mesh, const ColliderBuildSettings& settings,
                                                                const Vec3& actor_scale, const Vec3& local_offset,
                                                                const Vec3& local_rotation_euler,
@@ -43,6 +43,10 @@ CEC_CORE_API ColliderShape buildDefaultMeshColliderShape(const MeshAsset& asset,
 
 // 由一组点提取凸包顶点（去重 + 超预算时按方向极值点裁剪，保证支持函数近似）。
 CEC_CORE_API void extractHullVertices(const std::vector<Vec3>& points, int budget, std::vector<Vec3>* out);
+
+// 由一组点构建凸包三角网格（去重后的顶点与三角形索引）；退化或非三维点集返回 false。
+CEC_CORE_API bool buildConvexHullMesh(const std::vector<Vec3>& points, std::vector<Vec3>* out_vertices,
+                                      std::vector<unsigned>* out_triangles);
 
 }  // namespace core
 }  // namespace cec

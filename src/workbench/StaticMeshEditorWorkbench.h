@@ -5,6 +5,7 @@
 
 #include "render/Camera.h"
 #include "render/MeshAsset.h"
+#include "render/MeshLod.h"
 #include "render/Rasterizer.h"
 #include "physics/ColliderShape.h"
 #include "workbench/ViewportCameraController.h"
@@ -50,6 +51,9 @@ private:
     int findMaterialIndex(const std::string& material_id) const;
     void focusPreview();
     void rebuildColliderPreview();
+    void regenerateLods();
+    const core::Mesh* previewMesh() const;
+    const std::vector<core::SubMesh>* previewParts() const;
     core::ShadeEnv previewEnv(const core::Vec3& background) const;
 
     std::string relative_path_;
@@ -60,6 +64,10 @@ private:
     std::string error_;
     std::string status_;
     bool status_is_error_ = false;
+    int lod_preview_ = 0;
+    int lod_count_setting_ = 4;
+    bool auto_regenerate_lods_ = true;
+    std::string lod_message_;
 
     core::FrameBuffer preview_frame_;
     core::Rasterizer preview_rasterizer_;

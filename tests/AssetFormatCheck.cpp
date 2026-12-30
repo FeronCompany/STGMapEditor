@@ -16,6 +16,8 @@
 #include "render/Material.h"
 #include "render/MaterialLibrary.h"
 #include "render/MeshAsset.h"
+#include "render/MeshLod.h"
+#include "physics/ColliderDecomposition.h"
 #include "render/ProceduralObject.h"
 #include "render/SkeletalAnimationAsset.h"
 #include "render/SkeletalMeshAsset.h"
@@ -411,6 +413,65 @@ void testMeshAssetRoundTrip(const std::filesystem::path& dir) {
         cec::core::Vec3(1.0f));
     expect(flat_shape.parts.size() <= 48 && flat_shape.totalVertexCount() <= 4 * static_cast<int>(flat_shape.parts.size()),
            "dense flat surfaces keep only their simplified outer hull corners per part");
+
+    {
+        cec::core::MeshLodGenerationSettings lod_settings;
+        lod_settings.lod_count = 4;
+        cec::core::MeshAsset lod_source;
+        lod_source.mesh = cec::core::MeshBuilder::sphere(24, 16);
+        lod_source.parts.push_back({0, static_cast<unsigned>(lod_source.mesh.indices.size()), 0});
+        std::vector<cec::core::MeshLod> generated;
+        expect(cec::core::generateMeshLods(lod_source, lod_settings, &generated, &error) && !generated.empty(),
+               "automatic LOD generation builds a chain from the sphere");
+        expect(static_cast<unsigned long long>(generated.front().mesh.indices.size()) <
+                   lod_source.mesh.indices.size(),
+               "automatic LOD reduces triangle count");
+        for (size_t i = 1; i < generated.size(); ++i) {
+            expect(generated[i].mesh.indices.size() <= generated[i - 1].mesh.indices.size() &&
+                       generated[i].screen_size < generated[i - 1].screen_size,
+                   "automatic LOD keeps decreasing detail and screen size");
+        }
+        const auto published_lod_source = cec::core::makeMeshAsset(lod_source, &error);
+        expect(published_lod_source != nullptr, "LOD source mesh publishes for selection checks");
+        const auto selected_near = published_lod_source ? cec::core::selectMeshLod(*published_lod_source, 1.0f) : -1;
+        expect(selected_near == 0, "LOD selector keeps LOD0 at close range");
+        cec::core::MeshAsset with_lods;
+        with_lods.mesh = lod_source.mesh;
+        with_lods.parts = lod_source.parts;
+        with_lods.lods = generated;
+        with_lods.default_collision = cec::core::MeshDefaultCollision::Box;
+        const auto lods_path = (dir / "lods.pdmesh").u8string();
+        expect(cec::core::saveStaticMeshAsset(lods_path, with_lods, &error), "save pdmesh v5 with LODs");
+        cec::core::MeshAsset lods_loaded;
+        expect(cec::core::loadStaticMeshAsset(lods_path, &lods_loaded, &error) &&
+                   lods_loaded.lods.size() == generated.size() &&
+                   lods_loaded.lods.front().mesh.indices.size() == generated.front().mesh.indices.size() &&
+                   lods_loaded.lods.front().screen_size == generated.front().screen_size,
+               "pdmesh v5 LODs round trip");
+        const auto lods_prepared = cec::core::makeMeshAsset(lods_loaded, &error);
+        expect(lods_prepared && lods_prepared->lods.size() == generated.size() &&
+                   cec::core::selectMeshLod(*lods_prepared, 0.01f) == static_cast<int>(generated.size()),
+               "published mesh LODs validate and select the farthest LOD");
+
+        std::vector<cec::core::Vec3> hull_vertices;
+        std::vector<unsigned> hull_triangles;
+        expect(cec::core::buildConvexHullMesh(
+                   {cec::core::Vec3(0, 0, 0), cec::core::Vec3(1, 0, 0), cec::core::Vec3(0, 1, 0),
+                    cec::core::Vec3(0, 0, 1), cec::core::Vec3(0.1f, 0.1f, 0.1f)},
+                   &hull_vertices, &hull_triangles) && hull_vertices.size() == 4 && hull_triangles.size() == 12,
+               "convex hull mesh builder drops interior points and emits a closed tetrahedron");
+
+        cec::core::Mesh concave_mesh = cec::core::MeshBuilder::torus(16, 8);
+        cec::core::ColliderDecompositionSettings decomposition;
+        decomposition.max_parts = 8;
+        cec::core::ColliderDecompositionResult decomposed;
+        expect(cec::core::decomposeMeshToConvexHulls(concave_mesh, decomposition, &decomposed, &error) &&
+                   decomposed.shell_count == 1 && decomposed.hulls.size() >= 2 &&
+                   decomposed.hulls.size() <= 8,
+               "voxel convex decomposition separates a concave torus into adaptive convex parts");
+        expect(!decomposed.hulls.empty() && decomposed.hulls.front().size() <= 64,
+               "adaptive convex decomposition respects the per-part vertex budget");
+    }
 }
 
 void testGlbImportConversion(const std::filesystem::path& dir) {

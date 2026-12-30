@@ -1,6 +1,7 @@
 #include "physics/PhysicsWorld.h"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 
@@ -50,7 +51,7 @@ constexpr float kTerrainFrictionStatic = 0.6f;
 constexpr float kTerrainFrictionDynamic = 0.5f;
 constexpr float kTerrainRestitution = 0.1f;
 
-// 窄相代理：解析球/盒保持解析，其余凸形状以局部 AABB 盒近似参与窄相（地形接触仍使用真实特征顶点）。
+// 窄相代理：解析球/盒保持解析，凸包按主轴拟合定向包围盒参与窄相（地形接触仍使用真实特征顶点）。
 struct ProxyPart {
     ColliderShapeKind kind = ColliderShapeKind::Box;
     Vec3 half = Vec3(0.5f);
@@ -58,6 +59,96 @@ struct ProxyPart {
     Vec3 offset = Vec3(0.0f);
     Quat rotation;
 };
+
+void extractPrincipalAxes(const std::vector<Vec3>& points, Vec3* center, std::array<Vec3, 3>* axes,
+                          std::array<float, 3>* half_extents) {
+    Aabb bounds{points.front(), points.front()};
+    for (const Vec3& point : points) bounds.grow(point);
+    *center = (bounds.min + bounds.max) * 0.5f;
+    axes->at(0) = Vec3(1.0f, 0.0f, 0.0f);
+    axes->at(1) = Vec3(0.0f, 1.0f, 0.0f);
+    axes->at(2) = Vec3(0.0f, 0.0f, 1.0f);
+    half_extents->at(0) = (bounds.max.x - bounds.min.x) * 0.5f;
+    half_extents->at(1) = (bounds.max.y - bounds.min.y) * 0.5f;
+    half_extents->at(2) = (bounds.max.z - bounds.min.z) * 0.5f;
+    if (points.size() < 4) return;
+    float covariance[6] = {0, 0, 0, 0, 0, 0};
+    for (const Vec3& point : points) {
+        const Vec3 d = point - *center;
+        covariance[0] += d.x * d.x;
+        covariance[1] += d.x * d.y;
+        covariance[2] += d.x * d.z;
+        covariance[3] += d.y * d.y;
+        covariance[4] += d.y * d.z;
+        covariance[5] += d.z * d.z;
+    }
+    float matrix[3][3] = {{covariance[0], covariance[1], covariance[2]},
+                          {covariance[1], covariance[3], covariance[4]},
+                          {covariance[2], covariance[4], covariance[5]}};
+    Vec3 eigenvectors[3];
+    for (int i = 0; i < 3; ++i) eigenvectors[i] = Vec3(i == 0 ? 1.0f : 0.0f, i == 1 ? 1.0f : 0.0f, i == 2 ? 1.0f : 0.0f);
+    for (int iteration = 0; iteration < 24; ++iteration) {
+        int p = 0, q = 1;
+        float largest = std::fabs(matrix[0][1]);
+        if (std::fabs(matrix[0][2]) > largest) {
+            largest = std::fabs(matrix[0][2]);
+            p = 0;
+            q = 2;
+        }
+        if (std::fabs(matrix[1][2]) > largest) {
+            largest = std::fabs(matrix[1][2]);
+            p = 1;
+            q = 2;
+        }
+        if (largest < 1e-9f) break;
+        const float app = matrix[p][p];
+        const float aqq = matrix[q][q];
+        const float apq = matrix[p][q];
+        const float angle = 0.5f * std::atan2(2.0f * apq, aqq - app);
+        const float c = std::cos(angle);
+        const float s = std::sin(angle);
+        for (int k = 0; k < 3; ++k) {
+            const float pk = matrix[p][k];
+            const float qk = matrix[q][k];
+            matrix[p][k] = c * pk - s * qk;
+            matrix[q][k] = s * pk + c * qk;
+        }
+        for (int k = 0; k < 3; ++k) {
+            const float kp = matrix[k][p];
+            const float kq = matrix[k][q];
+            matrix[k][p] = c * kp - s * kq;
+            matrix[k][q] = s * kp + c * kq;
+        }
+        for (int k = 0; k < 3; ++k) {
+            const Vec3 vp = eigenvectors[p];
+            const Vec3 vq = eigenvectors[q];
+            eigenvectors[p] = vp * c - vq * s;
+            eigenvectors[q] = vp * s + vq * c;
+        }
+    }
+    Vec3 axis_u = normalize(eigenvectors[0]);
+    Vec3 axis_v = eigenvectors[1] - axis_u * dot(eigenvectors[1], axis_u);
+    if (length(axis_v) < 1e-6f) return;
+    axis_v = normalize(axis_v);
+    const Vec3 axis_w = cross(axis_u, axis_v);
+    Vec3 new_center(0.0f);
+    for (const Vec3& point : points) new_center += point;
+    new_center = new_center / static_cast<float>(points.size());
+    float extent_u = 0.0f, extent_v = 0.0f, extent_w = 0.0f;
+    for (const Vec3& point : points) {
+        const Vec3 d = point - new_center;
+        extent_u = std::max(extent_u, std::fabs(dot(d, axis_u)));
+        extent_v = std::max(extent_v, std::fabs(dot(d, axis_v)));
+        extent_w = std::max(extent_w, std::fabs(dot(d, axis_w)));
+    }
+    *center = new_center;
+    axes->at(0) = axis_u;
+    axes->at(1) = axis_v;
+    axes->at(2) = axis_w;
+    half_extents->at(0) = std::max(extent_u, 1e-4f);
+    half_extents->at(1) = std::max(extent_v, 1e-4f);
+    half_extents->at(2) = std::max(extent_w, 1e-4f);
+}
 
 ProxyPart makeProxy(const ConvexPart& part) {
     ProxyPart proxy;
@@ -70,6 +161,40 @@ ProxyPart makeProxy(const ConvexPart& part) {
     }
     if (part.kind == ColliderShapeKind::Box) {
         proxy.half = part.half;
+        return proxy;
+    }
+    if (part.kind == ColliderShapeKind::ConvexHull && part.verts.size() >= 4) {
+        Vec3 center;
+        std::array<Vec3, 3> axes;
+        std::array<float, 3> half_extents;
+        extractPrincipalAxes(part.verts, &center, &axes, &half_extents);
+        proxy.kind = ColliderShapeKind::Box;
+        proxy.offset = center;
+        const float trace = axes.at(0).x + axes.at(1).y + axes.at(2).z;
+        proxy.rotation = Quat(0.0f, 0.0f, 0.0f, 1.0f);
+        if (trace > 0.0f) {
+            const float s = std::sqrt(trace + 1.0f) * 2.0f;
+            proxy.rotation = normalizeQuat(
+                Quat(0.25f * s, (axes.at(1).z - axes.at(2).y) / s, (axes.at(2).x - axes.at(0).z) / s,
+                     (axes.at(0).y - axes.at(1).x) / s));
+        } else if (axes.at(0).x > axes.at(1).y && axes.at(0).x > axes.at(2).z) {
+            const float s = std::sqrt(1.0f + axes.at(0).x - axes.at(1).y - axes.at(2).z) * 2.0f;
+            proxy.rotation = normalizeQuat(
+                Quat((axes.at(1).z - axes.at(2).y) / s, 0.25f * s, (axes.at(0).y + axes.at(1).x) / s,
+                     (axes.at(0).z + axes.at(2).x) / s));
+        } else if (axes.at(1).y > axes.at(2).z) {
+            const float s = std::sqrt(1.0f + axes.at(1).y - axes.at(0).x - axes.at(2).z) * 2.0f;
+            proxy.rotation = normalizeQuat(
+                Quat((axes.at(2).x - axes.at(0).z) / s, (axes.at(0).y + axes.at(1).x) / s, 0.25f * s,
+                     (axes.at(1).z + axes.at(2).y) / s));
+        } else {
+            const float s = std::sqrt(1.0f + axes.at(2).z - axes.at(0).x - axes.at(1).y) * 2.0f;
+            proxy.rotation = normalizeQuat(
+                Quat((axes.at(0).y - axes.at(1).x) / s, (axes.at(2).x + axes.at(0).z) / s,
+                     (axes.at(2).y + axes.at(1).z) / s, 0.25f * s));
+        }
+        proxy.half = Vec3(std::max(1e-3f, half_extents.at(0)), std::max(1e-3f, half_extents.at(1)),
+                          std::max(1e-3f, half_extents.at(2)));
         return proxy;
     }
     const Aabb box = part.localBounds();

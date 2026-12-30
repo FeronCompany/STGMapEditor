@@ -21,6 +21,7 @@
 #include "physics/ColliderBuilder.h"
 #include "render/MaterialLibrary.h"
 #include "render/Mesh.h"
+#include "render/MeshLod.h"
 #include "ui/Theme.h"
 #include "ui/UiScroll.h"
 
@@ -36,6 +37,10 @@ constexpr int kIdMaterialBase = 2160020;
 constexpr int kIdPreviewMeshWireframe = 2160100;
 constexpr int kIdPreviewXray = 2160101;
 constexpr int kIdPreviewColliders = 2160102;
+constexpr int kIdGenerateLods = 2160110;
+constexpr int kIdLodPreviewBase = 2160120;
+constexpr int kIdLodCountSlider = 2160130;
+constexpr int kIdRemoveLods = 2160131;
 constexpr int kRowStep = 52;
 
 const char* collisionLabel(core::MeshDefaultCollision collision) {
@@ -88,6 +93,8 @@ int StaticMeshEditorWorkbench::openForMesh(const std::string& relative_path) {
     status_.clear();
     status_is_error_ = false;
     props_scroll_ = 0.0f;
+    lod_preview_ = 0;
+    lod_message_.clear();
     viewport_camera_.reset();
     preview_camera_.fov_y_deg = 38.0f;
     focusPreview();
@@ -169,6 +176,40 @@ void StaticMeshEditorWorkbench::rebuildColliderPreview() {
     collider_preview_valid_ = !collider_preview_segments_.empty();
 }
 
+void StaticMeshEditorWorkbench::regenerateLods() {
+    lod_message_.clear();
+    if (!loaded_) return;
+    core::MeshLodGenerationSettings settings;
+    settings.lod_count = std::clamp(lod_count_setting_, 1, 6);
+    std::vector<core::MeshLod> lods;
+    std::string error;
+    if (!core::generateMeshLods(mesh_, settings, &lods, &error)) {
+        lod_message_ = error.empty() ? std::string(pick("自动 LOD 生成失败", "Automatic LOD generation failed")) : error;
+        status_is_error_ = true;
+        return;
+    }
+    mesh_.lods = std::move(lods);
+    lod_preview_ = 0;
+    dirty_ = true;
+    status_.clear();
+    status_is_error_ = false;
+    ++preview_mesh_version_;
+}
+
+const core::Mesh* StaticMeshEditorWorkbench::previewMesh() const {
+    if (lod_preview_ > 0 && lod_preview_ <= static_cast<int>(mesh_.lods.size())) {
+        return &mesh_.lods[static_cast<size_t>(lod_preview_ - 1)].mesh;
+    }
+    return &mesh_.mesh;
+}
+
+const std::vector<core::SubMesh>* StaticMeshEditorWorkbench::previewParts() const {
+    if (lod_preview_ > 0 && lod_preview_ <= static_cast<int>(mesh_.lods.size())) {
+        return &mesh_.lods[static_cast<size_t>(lod_preview_ - 1)].parts;
+    }
+    return &mesh_.parts;
+}
+
 int StaticMeshEditorWorkbench::findMaterialIndex(const std::string& material_id) const {
     for (int i = 0; i < static_cast<int>(material_ids_.size()); ++i) {
         if (material_ids_[static_cast<size_t>(i)] == material_id) return i;
@@ -221,7 +262,8 @@ bool StaticMeshEditorWorkbench::saveMesh() {
         return false;
     }
     dirty_ = false;
-    status_ = std::string(pick("已保存网格体设置：", "Mesh settings saved: ")) + relative_path_;
+    status_ = std::string(pick("已保存网格体设置（含 LOD 与默认碰撞体）：", "Mesh settings (LODs and default collider) saved: ")) +
+              relative_path_;
     status_is_error_ = false;
     ctx_.status.setStatusTransient(status_, 3.5f);
     return true;
@@ -277,9 +319,11 @@ void StaticMeshEditorWorkbench::renderPreviewFrame() {
     env.eye = preview_camera_.position();
     preview_rasterizer_.begin(preview_frame_, env, preview_camera_.view(), preview_camera_.projection());
     drawInfiniteViewportGrid(preview_rasterizer_, preview_camera_);
-    if (loaded_ && !mesh_.mesh.empty()) {
-        for (size_t i = 0; i < mesh_.parts.size(); ++i) {
-            const core::SubMesh& part = mesh_.parts[i];
+    const core::Mesh* displayed_mesh = previewMesh();
+    const std::vector<core::SubMesh>* displayed_parts = previewParts();
+    if (loaded_ && displayed_mesh && !displayed_mesh->empty() && displayed_parts) {
+        for (size_t i = 0; i < displayed_parts->size(); ++i) {
+            const core::SubMesh& part = (*displayed_parts)[i];
             core::MeshInstance instance;
             instance.position = core::Vec3(0.0f);
             instance.scale = core::Vec3(1.0f);
@@ -290,7 +334,7 @@ void StaticMeshEditorWorkbench::renderPreviewFrame() {
             instance.part_id = static_cast<unsigned int>(i);
             instance.resource = &mesh_;
             if (part.material_slot < mesh_.materials.size()) instance.material = mesh_.materials[part.material_slot];
-            preview_rasterizer_.drawInstancedMesh(mesh_.mesh, std::vector<core::MeshInstance>{instance});
+            preview_rasterizer_.drawInstancedMesh(*displayed_mesh, std::vector<core::MeshInstance>{instance});
         }
         const bool show_wireframe = ctx_.view.show_mesh_wireframe_;
         const bool xray = ctx_.view.show_xray_;
@@ -298,7 +342,7 @@ void StaticMeshEditorWorkbench::renderPreviewFrame() {
             const core::Vec3 color = xray ? core::Vec3(0.35f, 0.86f, 1.0f) : core::Vec3(0.15f, 0.19f, 0.25f);
             const float front_alpha = xray ? (show_wireframe ? 0.82f : 0.60f) : 0.88f;
             const float back_alpha = show_wireframe ? 0.26f : 0.18f;
-            drawMeshWireframeEdges(preview_rasterizer_, mesh_.mesh, core::Mat4(), preview_camera_.position(), color,
+            drawMeshWireframeEdges(preview_rasterizer_, *displayed_mesh, core::Mat4(), preview_camera_.position(), color,
                                    front_alpha, back_alpha, !xray, xray ? 0.0f : 0.5f);
         }
         if (ctx_.view.show_colliders_ && collider_preview_valid_) {
@@ -403,7 +447,7 @@ void StaticMeshEditorWorkbench::drawProperties(core::Ui& ui) {
     if (scroll_h < 32) return;
     const int row_w = cw - 10;
     const int slot_count = static_cast<int>(mesh_.materials.size());
-    const int content_h = 70 + 26 + 34 + 52 + 26 + slot_count * kRowStep + 50;
+    const int content_h = 70 + 26 + 34 + 74 + 26 + 160 + slot_count * kRowStep + 50;
     props_scroll_ = core::UiScroll::update(ctx_.input, r.x + 1, scroll_top, r.w - 2, scroll_h, props_scroll_,
                                            static_cast<float>(content_h), static_cast<float>(scroll_h), 32.0f);
     ui.setClipRect(r.x + 1, scroll_top, r.w - 2, scroll_h);
@@ -444,15 +488,74 @@ void StaticMeshEditorWorkbench::drawProperties(core::Ui& ui) {
         }
     }
     y += 34;
-    if (rowVisible(y, 42)) {
+    if (rowVisible(y, 56)) {
         ui.text(cx, y, pick("无：不生成内置碰撞体；盒体：包围盒；",
                             "None: no builtin collider; Box: bounds;"),
                 theme::palette().text_faint, 10, false, row_w);
         ui.text(cx, y + 14, pick("复杂多面体：按空间块裁切外表面并提取真实凸包外轮廓；手动覆写不受影响。",
-                                 "Complex Poly: clip the outer surface by spatial blocks and keep true hull corners; overrides stay."),
+                                 "Complex Poly: voxel solid decomposition into adaptive convex hulls; overrides stay."),
                 theme::palette().text_faint, 10, false, row_w);
     }
-    y += 52;
+    y += 74;
+
+    if (rowVisible(y, 24)) ui.header(cx, y, row_w, pick("自动 LOD", "Automatic LOD"));
+    y += 26;
+    const int action_gap = 6;
+    const int action_w = std::max(72, (row_w - action_gap) / 2);
+    if (rowVisible(y, 32)) {
+        if (ui.button(kIdGenerateLods, cx, y, action_w, 28,
+                      pick("生成 LOD", "Generate LODs"))) {
+            regenerateLods();
+        }
+        if (ui.buttonEnabled(kIdRemoveLods, cx + action_w + action_gap, y, row_w - action_w - action_gap, 28,
+                             pick("清除 LOD", "Clear LODs"), false, nullptr, !mesh_.lods.empty())) {
+            mesh_.lods.clear();
+            lod_preview_ = 0;
+            dirty_ = true;
+            ++preview_mesh_version_;
+            lod_message_.clear();
+        }
+    }
+    y += 34;
+    if (rowVisible(y, 28)) {
+        float count_value = static_cast<float>(lod_count_setting_);
+        if (ui.slider(kIdLodCountSlider, cx, y, row_w - 24, 24, pick("LOD 总级数（含 LOD0）", "LOD count (incl. LOD0)"),
+                      &count_value, 2.0f, 6.0f)) {
+            const int count = std::clamp(static_cast<int>(std::lround(count_value)), 2, 6);
+            if (count != lod_count_setting_) {
+                lod_count_setting_ = count;
+                if (auto_regenerate_lods_) regenerateLods();
+            }
+        }
+    }
+    y += 30;
+    const int preview_count = 1 + static_cast<int>(mesh_.lods.size());
+    const int preview_button_w = std::max(40, (row_w - 4 * 5) / 5);
+    if (rowVisible(y, 28)) {
+        for (int i = 0; i < preview_count && i < 6; ++i) {
+            char label[16] = {};
+            std::snprintf(label, sizeof(label), "LOD%d", i);
+            if (ui.button(kIdLodPreviewBase + i, cx + i * (preview_button_w + 4), y, preview_button_w, 26,
+                          label, lod_preview_ == i)) {
+                lod_preview_ = i;
+                ++preview_mesh_version_;
+            }
+        }
+    }
+    y += 30;
+    {
+        const core::Mesh* shown = previewMesh();
+        const size_t shown_tris = shown ? shown->indices.size() / 3 : 0;
+        char info[180] = {};
+        std::snprintf(info, sizeof(info), "%s LOD%d  |  %s%zu", pick("当前预览", "Preview"), lod_preview_,
+                      pick("三角形 ", "Tris "), shown_tris);
+        if (rowVisible(y, 20)) ui.text(cx, y, info, theme::palette().text_dim, 10, false, row_w);
+    }
+    y += 18;
+    if (!lod_message_.empty() && rowVisible(y, 20)) {
+        ui.text(cx, y, lod_message_.c_str(), theme::palette().warning, 10, false, row_w);
+    }
+    y += 22;
 
     if (rowVisible(y, 24)) ui.header(cx, y, row_w, pick("默认材质", "Default Materials"));
     y += 26;
@@ -511,19 +614,23 @@ void StaticMeshEditorWorkbench::drawPreviewOverlay(core::Ui& ui) {
     if (r.w <= 0 || r.h <= 0) return;
     if (loaded_ && !mesh_.mesh.empty()) {
         const std::string title = display_name_;
+        const core::Mesh* shown_mesh = previewMesh();
         char stats[180] = {};
-        std::snprintf(stats, sizeof(stats), "%s%zu  |  %s%zu  |  %s%zu", pick("顶点 ", "Vertices "),
-                      mesh_.mesh.vertices.size(), pick("三角形 ", "Triangles "), mesh_.mesh.indices.size() / 3,
-                      pick("材质槽 ", "Slots "), mesh_.materials.size());
+        std::snprintf(stats, sizeof(stats), "LOD%d  |  %s%zu  |  %s%zu", lod_preview_, pick("顶点 ", "Vertices "),
+                      shown_mesh ? shown_mesh->vertices.size() : 0, pick("三角形 ", "Triangles "),
+                      shown_mesh ? shown_mesh->indices.size() / 3 : 0);
+        const std::string slot_info = std::string("  |  ") + pick("材质槽 ", "Slots ") + std::to_string(mesh_.materials.size());
+        const std::string stats_with_slots = std::string(stats) + slot_info;
         const std::string collision =
             std::string(pick("默认碰撞体：", "Default collider: ")) + collisionLabel(mesh_.default_collision);
         int info_w = std::max({ui.textWidth(title.c_str(), 12, true), ui.textWidth(stats, 10, false),
+                               ui.textWidth(stats_with_slots.c_str(), 10, false),
                                ui.textWidth(collision.c_str(), 10, false)}) + 24;
         info_w = std::clamp(info_w, 210, std::max(120, r.w - 24));
         ui.fill(r.x + 12, r.y + 12, info_w, 62, core::rgba(10, 14, 20, 195));
         ui.stroke(r.x + 12, r.y + 12, info_w, 62, core::rgba(255, 255, 255, 24));
         ui.text(r.x + 24, r.y + 18, title.c_str(), theme::palette().text, 12, true, info_w - 24);
-        ui.text(r.x + 24, r.y + 36, stats, theme::palette().text_dim, 10, false, info_w - 24);
+        ui.text(r.x + 24, r.y + 36, stats_with_slots.c_str(), theme::palette().text_dim, 10, false, info_w - 24);
         ui.text(r.x + 24, r.y + 52, collision.c_str(), theme::palette().text_dim, 10, false, info_w - 24);
     } else {
         const int ew = std::min(std::max(180, r.w - 48), 420);

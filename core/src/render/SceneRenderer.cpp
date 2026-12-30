@@ -7,6 +7,7 @@
 #include <chrono>
 #include <cmath>
 
+#include "render/MeshAsset.h"
 #include "scene/World.h"
 #include "scene/SkeletalMeshComponent.h"
 #include "render/MaterialLibrary.h"
@@ -80,7 +81,8 @@ struct RenderScene {
         ++result.instances;
     }
 
-    void collect(const World& world, const RenderSettings& settings, SceneRenderResult& result) {
+    void collect(const World& world, const RenderSettings& settings, SceneRenderResult& result,
+                 const Vec3& eye, float tan_half) {
         std::map<BatchKey, size_t> lookup;
         for (const auto& actor : world.actors()) {
             if (!actor) continue;
@@ -93,7 +95,25 @@ struct RenderScene {
                 const auto* component = dynamic_cast<const StaticMeshComponent*>(ptr.get());
                 if (!component) continue;
                 const auto asset = component->meshAsset();
-                const Mesh& mesh = world.resolveMesh(*component);
+                int lod_index = 0;
+                const Mesh* lod_mesh = &world.resolveMesh(*component);
+                if (asset && !asset->lods.empty()) {
+                    const Aabb local_bounds = asset->bounds;
+                    const Vec3 center = (local_bounds.min + local_bounds.max) * 0.5f;
+                    const Vec3 world_center = component->worldTransformMatrix(*actor).transformPoint(center);
+                    const float distance = length(world_center - eye);
+                    const Mat4 model = component->worldTransformMatrix(*actor);
+                    const float model_scale =
+                        std::max({length(Vec3(model.m[0][0], model.m[1][0], model.m[2][0])),
+                                  length(Vec3(model.m[0][1], model.m[1][1], model.m[2][1])),
+                                  length(Vec3(model.m[0][2], model.m[1][2], model.m[2][2]))});
+                    const float radius = 0.5f * length(local_bounds.max - local_bounds.min) * model_scale;
+                    const float screen_radius =
+                        distance > 1e-4f ? radius / (distance * tan_half) : 1.0f;
+                    lod_index = selectMeshLod(*asset, screen_radius);
+                    if (lod_index > 0) lod_mesh = &asset->lods[static_cast<size_t>(lod_index - 1)].mesh;
+                }
+                const Mesh& mesh = *lod_mesh;
                 if (mesh.empty()) continue;
                 MeshInstance instance;
                 instance.position = actor->position();
@@ -106,13 +126,17 @@ struct RenderScene {
                 instance.instance_id = component->instanceId();
                 instance.mesh_version = asset ? asset->version : 0;
                 instance.resource = asset.get();
-                instance.topology = world.resolveTopology(*component);
+                instance.topology = lod_index > 0 ? &asset->lods[static_cast<size_t>(lod_index - 1)].topology
+                                                  : world.resolveTopology(*component);
                 instance.shadow_mode = settings.mesh_shadows;
                 instance.cast_shadow = asset || component->meshAssetId().empty();
                 instance.surface = component->surface;
-                const size_t count = asset ? asset->parts.size() : 1;
+                const std::vector<SubMesh>* parts =
+                    lod_index > 0 ? &asset->lods[static_cast<size_t>(lod_index - 1)].parts
+                                  : (asset ? &asset->parts : nullptr);
+                const size_t count = parts ? parts->size() : 1;
                 for (size_t i = 0; i < count; ++i) {
-                    const SubMesh part = asset ? asset->parts[i] : SubMesh{};
+                    const SubMesh part = parts ? (*parts)[i] : SubMesh{};
                     MeshInstance item = instance;
                     item.part_id = static_cast<unsigned>(i);
                     item.first_index = part.first_index;
@@ -234,7 +258,7 @@ SceneRenderResult SceneRenderer::render(World& world, const RenderView& view, co
     }
 
     detail_scene_renderer::RenderScene scene;
-    scene.collect(world, settings, result);
+    scene.collect(world, settings, result, eye, tan_half);
     auto& shadows = rasterizer.shadowManager();
     shadows.begin(world, camera, env, settings.force_shadow_redraw);
     for (const auto& batch : scene.batches) shadows.track(*batch.mesh, batch.instances);
