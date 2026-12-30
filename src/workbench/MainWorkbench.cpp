@@ -3,6 +3,7 @@
 #include <memory>
 
 #include "editor/EditorContext.h"
+#include "i18n/I18n.h"
 #include "panels/CanvasOverlayPanel.h"
 #include "panels/LeftDockPanel.h"
 #include "panels/MaterialBrowserPanel.h"
@@ -29,6 +30,8 @@ MainWorkbench::MainWorkbench(EditorContext& ctx) : Workbench(ctx) {
 }
 
 MainWorkbench::~MainWorkbench() = default;
+
+std::string MainWorkbench::tabTitle() const { return tr(Str::WorkbenchMain); }
 
 void MainWorkbench::layoutWorkbench(int width, int height) {
     (void)width;

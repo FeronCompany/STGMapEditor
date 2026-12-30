@@ -113,16 +113,20 @@ add_executable(STGMapEditor WIN32
     src/workbench/MainWorkbench.cpp
     src/workbench/ClassEditorWorkbench.cpp
     src/workbench/ClassEditorViews.cpp
-    src/workbench/MaterialEditorWorkbench.cpp
-    src/workbench/MaterialEditorViews.cpp
-    src/workbench/TextureEditorWorkbench.cpp
-    src/workbench/TextureEditorViews.cpp
-    src/workbench/AudioEditorWorkbench.cpp
-    src/workbench/AudioEditorViews.cpp
-    src/workbench/EverythingEditorWorkbench.cpp
-    src/workbench/EverythingEditorViews.cpp
-    src/workbench/StaticMeshEditorWorkbench.cpp
-    src/workbench/StaticMeshEditorViews.cpp
+src/workbench/MaterialEditorWorkbench.cpp
+src/workbench/MaterialEditorViews.cpp
+src/workbench/TextureEditorSession.cpp
+src/workbench/TextureEditorWorkbench.cpp
+src/workbench/TextureEditorViews.cpp
+src/workbench/AudioEditorSession.cpp
+src/workbench/AudioEditorWorkbench.cpp
+src/workbench/AudioEditorViews.cpp
+src/workbench/EverythingEditorSession.cpp
+src/workbench/EverythingEditorWorkbench.cpp
+src/workbench/EverythingEditorViews.cpp
+src/workbench/StaticMeshEditorSession.cpp
+src/workbench/StaticMeshEditorWorkbench.cpp
+src/workbench/StaticMeshEditorViews.cpp
     src/workbench/WorkbenchHost.cpp
     src/workbench/DialogRouter.cpp
     src/workbench/ViewportCameraController.cpp

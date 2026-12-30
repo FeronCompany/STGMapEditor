@@ -1,6 +1,7 @@
 #pragma once
 
 #include <memory>
+#include <string>
 
 #include "workbench/Workbench.h"
 
@@ -28,6 +29,7 @@ public:
 
     WorkbenchKind kind() const override { return WorkbenchKind::Main; }
     const char* id() const override { return "main"; }
+    std::string tabTitle() const override;
     void layoutWorkbench(int width, int height) override;
 
 private:

@@ -16,11 +16,6 @@ namespace editor {
 struct EditorContext;
 class MainWorkbench;
 class ClassEditorWorkbench;
-class MaterialEditorWorkbench;
-class TextureEditorWorkbench;
-class AudioEditorWorkbench;
-class EverythingEditorWorkbench;
-class StaticMeshEditorWorkbench;
 
 // 工作台宿主：维护工作台页签列表、导航、切换、布局与生命周期钩子。
 class WorkbenchHost : public IWorkbenchHost, public IWorkbenchRuntime {
@@ -84,12 +79,6 @@ private:
         WorkbenchKind kind = WorkbenchKind::Main;
         std::string key;
         Workbench* workbench = nullptr;
-        ClassEditorWorkbench* class_editor = nullptr;
-        MaterialEditorWorkbench* material_editor = nullptr;
-        TextureEditorWorkbench* texture_editor = nullptr;
-        AudioEditorWorkbench* audio_editor = nullptr;
-        EverythingEditorWorkbench* everything_editor = nullptr;
-        StaticMeshEditorWorkbench* static_mesh_editor = nullptr;
     };
 
     int findTabIndex(const std::string& tab_id) const;

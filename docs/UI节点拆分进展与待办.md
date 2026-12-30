@@ -1,7 +1,7 @@
 # STGMapEditor UI 节点职责拆分：进展与待办
 
 > 文档用途：记录 UI 节点职责拆分的已完成成果、验证证据与剩余事项，供后续会话直接接着推进。
-> 当前仓库状态：分支 `everything-creator`，HEAD `ecbb1b4`（UI重构-3，前序 25 个输入/绘制与裁剪改动已提交）；本轮继续完成的 `UiNode::inputSelf` 与材质节点图输入/绘制函数拆分改动共 7 个状态条目（含本文档），尚未提交。
+> 当前仓库状态：分支 `everything-creator`，HEAD `ca1bd0a`（UI重构-4，前序 `inputSelf` 与材质节点图 input/draw 拆分已提交）；本轮完成 P0「`WorkbenchHost` 面向抽象工作台」与 P1 全部六个工作台的会话/视图迁移（全部工作台视图 `friend` 为 0），下一步进入 P2，改动尚未提交。
 > 最近完整验证：`build.bat Release` 成功，CTest 5/5 通过，`stg_ui_node_check` 与 `cec_selftest` 均 0 失败，`git diff --check` 通过。
 
 ---
@@ -182,3 +182,108 @@
 - 新增资产视图：`AnimationBrowserView`、`CustomNodeBrowserView`、`MaterialBrowserView`、`MaterialInstanceBrowserView`、`MeshBrowserView`、`SkeletalMeshBrowserView` 的 `.h/.cpp`。
 - 新增共享部件：`src/panels/AssetBrowserWidgets.h/.cpp`。
 - 新增工作台视图：`StaticMeshEditorViews`、`AudioEditorViews`、`TextureEditorViews`、`EverythingEditorViews`、`ClassEditorViews`、`MaterialEditorViews` 的 `.h/.cpp`。
+
+---
+
+## 六、整体架构评估与后续收口计划（2026-12-30）
+
+### 6.1 总体评估
+
+从 `c2d676c` 到当前 `ca1bd0a`，UI 重构共改动 80 个文件（约 +5182 / -3077 行）。结论是**部分达到“高内聚、低耦合”**：
+
+- 资产浏览器、参数面板、滚动/裁剪节点：职责边界较清楚，基本达到目标。
+- 工作台内部拆分：目前主要是“区域节点外壳”，视图节点普遍只有对 `workbench_.drawXxx()` 的单行转发，状态、输入、业务仍在工作台父类。六个工作台视图 cpp 合计仅约 128 行，同时存在 25 个 `friend class ...View`；工作台父类 cpp 相比重构前反而增大（例如 `MaterialEditorWorkbench.cpp` 约 3068 → 3284 行）。
+- `WorkbenchHost`：`TabEntry` 仍保存六个具体工作台指针，宿主内仍有大量 `WorkbenchKind::...`/具体成员分支（grep 约 159 处），只完成了 `handleInput` 这一条基类分发，尚未面向抽象工作台。
+- `EditorContext`：面板/工作台头文件中仍有约 89 处 `EditorContext&` 成员，所有视图都能访问完整编辑器服务，属于服务定位器式耦合。
+- 输入/绘制解耦：`Ui::beginInputFrame` / `beginDrawPass`、`UiNode::inputSelf` 方向正确，但目前只有材质节点图画布真正拆出 `handleNodeGraphInput`；大量立即模式节点仍每帧执行两遍 `drawSelf`，且 `InputState::ui_draw_phase` 泄漏到少量业务类。
+- 验证：内核节点、滚动/裁剪/输入阶段有较好的自动化测试；高层节点职责是否自治缺少直接测试。
+
+### 6.2 P0：`WorkbenchHost` 面向抽象工作台（最高优先级）
+
+目标：让宿主只依赖 `Workbench` 基类，不再在导航、标签、生命周期、保存、撤销、渲染中判断具体类型。
+
+实施步骤：
+
+1. 在 `src/workbench/Workbench.h` 增加通用虚接口：
+   - `virtual std::string tabTitle() const { return {}; }`
+   - `virtual bool modified() const { return false; }`
+   - `virtual void prepare() {}`
+   - `virtual bool renderViewport() { return false; }`
+   - `virtual bool handleSave() { return false; }`（返回 true 表示快捷保存已被当前工作台消费）
+   - `virtual bool handleUndo() { return false; }`（返回 true 表示快捷撤销已被当前工作台消费）
+   - `virtual void persist() {}`
+   - `virtual void persistClassData() {}`
+   - `virtual bool splitterHot() const { return false; }`
+2. 六个具体工作台覆写上述接口：
+   - Class：tabTitle=className、modified、prepare、renderViewport、persist、persistClassData。
+   - Material：tabTitle=displayName、modified、prepare、renderViewport、persist、splitterHot。
+   - Texture：tabTitle=displayName、modified、renderViewport（返回 true）、handleUndo。
+   - Audio：tabTitle=displayName、modified、renderViewport（返回 true）、handleSave、handleUndo。
+   - Everything：tabTitle=本地化名称、modified、prepare、renderViewport、handleSave。
+   - StaticMesh：tabTitle=displayName、modified、prepare、renderViewport、handleSave、handleUndo（返回 true）。
+   - Main：tabTitle=主工作台名称、modified=false。
+3. `TabEntry` 只保留 `id/kind/key/Workbench* workbench`，删除六个具体工作台指针。
+4. `WorkbenchHost.cpp` 中以下路径改为基类调用：`prepareTab`、`activateTabIndex`、`syncTabVisibility`、标签标题/dirty、`removeTabAt`、`persistClassEditorData`、`persistWorkbenchDataBeforeSave`、`handleActiveWorkbenchSave/Undo`、`renderActiveWorkbenchViewport`、`splitterHot`、`classEditorCameraSpeed` 传播。
+5. 仅保留无法抽象的最小具体边界：具体工作台对象创建、类编辑器专属查询/打开（`classEditorWorkbench*`）、纹理 pending data 恢复。此类位置使用 `dynamic_cast` 并集中封装。
+6. 验收：`WorkbenchHost.h` 删除六个具体指针；`WorkbenchHost.cpp` 的 `WorkbenchKind::`/具体工作台成员引用显著下降，只剩创建工厂和少量专属桥接；构建、CTest、六个工作台截图与交互回归通过。
+
+实施结果（✅ 已完成）：
+
+- `Workbench` 基类新增 `tabTitle/modified/prepare/renderViewport/handleSave/handleUndo/persist/persistClassData/splitterHot`；`renderViewport` 统一返回 bool，表示当前工作台是否接管视口渲染。
+- `TabEntry` 只剩 `id/kind/key/workbench`，六种具体工作台的成员引用为 0；具体类型只保留在创建工厂和类编辑器/纹理改名等专属桥接中，共 8 处 `dynamic_cast`。
+- `WorkbenchHost.cpp` 约 962 → 849 行；`WorkbenchKind::` 引用约 159 → 35，剩余用于页签 ID 解析、页签类型信息与内部导航策略，不再用于工作台能力分发。
+- 标签标题/dirty、`prepare`、`onActivated/onDeactivated`、持久化、保存、撤销、视口渲染与 splitter 判断均已改为经 `Workbench` 基类分发。
+- 验证：`build.bat Release` 成功；CTest 5/5；`stg_ui_node_check` 0 failure；`cec_selftest` 0 failure；`git diff --check` 通过。临时项目桌面回归：七个页签标题正确；材质/类/万物/静态网格体视口渲染正常；纹理/音频分支正常；音频切换归一化后页签出现未保存标记，Ctrl+S 保存后标记消失，Ctrl+Z 撤销恢复；静态网格体与万物编辑器 Ctrl+S 保存正常。
+
+### 6.3 P1：工作台视图真正持有状态（下一优先级）
+
+目标：把工作台父类的业务状态和输入/绘制职责迁入子节点或共享会话模型，消除 `friend class ...View`。
+
+实施步骤：
+
+1. 以最小的 `StaticMeshEditorWorkbench` 为试点：
+   - 属性区状态、材质选择缓存、LOD/碰撞体编辑状态迁入 `StaticMeshEditorPropertiesView` 或其持有的编辑会话。
+   - 预览浮层状态迁入 `StaticMeshEditorPreviewOverlayView`。
+   - 父工作台只保留文档对象/保存协调/布局组合。
+   - 删除对应 `friend` 声明。
+2. 按 `Everything → Texture → Audio → Material → Class` 顺序推广；Material/Class 可先引入共享编辑会话对象，避免多个视图互相持有。
+3. 视图通过回调或会话接口与父/文档交互，不再通过 `workbench_.xxx_private` 访问私有字段。
+4. 验收：父工作台 cpp 明显缩小；无 `friend class ...View`；视图可单独测试/复用；构建与交互回归通过。
+
+实施结果（`StaticMesh`、`Everything`、`Texture`、`Audio` ✅ 已完成；`Material` 第一阶段完成；`Class` 待推广）：
+
+- 新增 `StaticMeshEditorSession`（`.h/.cpp`，已登记 `CMakeLists.txt`），持有相对路径、显示名、网格体文档、loaded/dirty、错误/状态、LOD 设置与预览级别、碰撞体预览线等共享编辑状态。
+- `StaticMeshEditorPropertiesView` 自己创建并持有 `UiScrollView`、材质下拉候选缓存与选择同步状态，属性区绘制/交互（碰撞体、LOD、材质槽）整体迁入视图；`reset()` / `invalidateMaterialChoices()` 供工作台在切换资产或激活时调用。
+- `StaticMeshEditorHeaderView` 与 `StaticMeshEditorPreviewOverlayView` 改为读取 `StaticMeshEditorSession`，页签栏通过回调触发保存/返回；预览浮层仍负责自身覆盖层绘制与显示开关。
+- 父 `StaticMeshEditorWorkbench` 只保留资产加载/保存协调、预览渲染与相机、布局组合；cpp 约 720 → 303 行，3 个 `friend class ...View` 全部删除。
+- 验证：构建成功；CTest 5/5；`stg_ui_node_check` 0 failure；`cec_selftest` 0 failure；`git diff --check` 通过。桌面回归（临时项目副本）：静态网格体编辑器正常渲染；切换默认碰撞体为“盒体”后预览碰撞线更新且页签出现未保存标记；属性区滚轮滚动正常；材质下拉可展开并切换材质；预览浮层的线框开关与渲染联动正常。
+- `EverythingEditorWorkbench` 同一模式：新增 `EverythingEditorSession`，参数/预览网格/错误状态/保存快照归会话；预设视图与属性视图各自持有 `UiScrollView`，属性视图还持有材质下拉缓存、随机按钮与提示浮层状态；页签栏、预览浮层按会话读取，导出/保存/重置/返回通过回调通知工作台。父 cpp 约 950 → 400 行，4 个 `friend` 全部删除；CTest 5/5、`stg_ui_node_check` 0 failure、`cec_selftest` 0 failure；桌面回归验证预设切换、随机种子、材质下拉、恢复默认、导出到项目、页签未保存标记与预览渲染均正常。
+- `TextureEditorWorkbench` 同一模式：新增 `TextureEditorSession`，纹理文档、快照/撤销重做栈、裁剪选区与拖动状态、预览缓存、贴图生成参数全部迁入会话；侧栏视图接管属性交互（重命名/裁剪/缩放/清晰化/法线/粗糙度），预览视图接管基础/法线/粗糙度卡片、裁剪框绘制与裁剪输入状态机，页签栏通过回调触发撤回/重做/重新导入/返回。父 cpp 约 911 → 81 行，3 个 `friend` 全部删除，同时删除父类重复的 `EditorContext&` 成员。CTest 5/5、`stg_ui_node_check` 0 failure、`cec_selftest` 0 failure；桌面回归验证纹理预览、重新生成法线贴图、Ctrl+Z 撤回均正常；裁剪框拖动逻辑原样迁移，但自动化合成鼠标未能稳定命中手柄，未作为通过项。
+- `AudioEditorWorkbench` 同一模式：新增 `AudioEditorSession`，音频文档、播放器、波形缓存、选区拖拽状态、应用/撤销/重做状态、试听状态全部迁入会话；侧栏视图接管音频属性和编辑参数，主视图接管波形绘制与波形输入状态机，页签栏通过回调触发取消/撤回/重做。父 cpp 约 827 → 93 行，3 个 `friend` 全部删除，同时删除父类重复的 `EditorContext&` 成员。CTest 5/5、`stg_ui_node_check` 0 failure、`cec_selftest` 0 failure；桌面回归验证波形渲染、归一化勾选后 Ctrl+S 保存、Ctrl+Z 撤销均正常。
+- `MaterialEditorWorkbench` 第一阶段：新增 `MaterialEditorSession`，把材质文档（`material_`/`material_id_`）、read-only/instance/dirty、编译错误、状态文本、预览形状与分隔条拖拽状态迁入会话；页签栏视图、预览浮层视图、分隔条视图迁出父类，浮层自己按自身 bounds 计算形状按钮布局，页签栏通过回调返回主工作台。`MaterialEditorWorkbench.cpp` 约 3285 → 3230 行，`friend` 从 6 个降为 3 个；桌面回归验证材质预览、切换预览形状（立方体）、修改材质属性后页签未保存标记均正常。
+- `MaterialEditorWorkbench` 第二阶段：`MaterialEditorPropertiesView` 自己创建并持有 `UiScrollView`，接管属性面板/滚动内容、材质名称编辑、纹理下拉缓存与纹理槽状态；新增 `MaterialEditorNodeHelpers.h` 共享节点类型标签与向量参数标签；`selected_node_/selected_nodes_` 迁入会话。父 cpp 约 3230 → 2648 行，`friend` 从 3 个降为 2 个；桌面回归验证属性编辑（双面切换）与属性区滚动正常。
+- `MaterialEditorWorkbench` 第三阶段：节点图选择/拖动/框选/连线/菜单/内联编辑/缩放平移/辅助线/纹理预览缓存等状态全部迁入 `MaterialEditorSession`；节点图画布与节点图视图的绘制、布局收集、输入状态机整体移入 `MaterialEditorNodeGraphCanvasView` / `MaterialEditorNodeGraphView`；节点图相关纯函数与 UI ID 抽到 `MaterialEditorNodeGraphHelpers.h`。`MaterialEditorWorkbench.cpp` 约 2648 → 654 行，`MaterialEditorViews.cpp` 约 2393 行，`MaterialEditorWorkbench.h` 中 6 个 `friend` 全部删除。CTest 5/5、`stg_ui_node_check` 0 failure、`cec_selftest` 0 failure；桌面回归验证节点拖动、选中节点后属性面板联动、添加节点菜单展开并创建新节点均正常。
+- `ClassEditorWorkbench` 第一阶段：新增 `ClassEditorSession`，把类模板 `template_actor_`、类名/类型标识/来源/只读/dirty、继承组件列表、选中与滚动组件、组件变换模式与拖动/gizmo 状态、右键菜单状态、基础参数与组件参数控件轴值、网格体/材质/音频下拉缓存等状态迁入会话；`ClassEditorHeaderView` 迁出父类，页签栏按会话数据渲染，并通过 `persistClassData()`/`classReadOnly()`/`classSourceLabel()` 公开操作与工作台交互。父 cpp 约 2809 → 2781 行，`friend` 从 6 个降为 5 个；CTest 5/5、`stg_ui_node_check` 0 failure、`cec_selftest` 0 failure；桌面回归验证类编辑器渲染与组件变换模式切换（旋转）正常。
+- `ClassEditorWorkbench` 第二阶段：类编辑器共享辅助函数与 UI ID 抽到 `ClassEditorHelpers.h`（搜索匹配、组件标签、矩阵/射线工具、右键菜单布局等）；`ClassEditorGraphView` 接管组件树绘制、搜索、右键菜单触发与组件拖拽/重排交互，`ClassEditorContextMenuView` 接管右键菜单/添加组件子菜单绘制；父工作台公开组件树所需编辑操作。父 cpp 约 2781 → 2125 行，`friend` 从 5 个降为 3 个（基础参数、组件参数、视口边框）；CTest 5/5、`stg_ui_node_check` 0 failure、`cec_selftest` 0 failure；桌面回归验证组件树渲染、右键菜单展开与“添加组件”子菜单展开正常。
+- `ClassEditorWorkbench` 第三阶段：`ClassEditorBasicParamsView` 自己持有基础参数滚动节点并接管基础参数面板/滚动内容；`ClassEditorComponentParamsView` 自己持有组件参数滚动节点并接管组件参数、只读组件参数与滚动内容；`ClassEditorViewportFrameView` 接管视口边框、变换模式按钮、相机速度控件、轴向指示器和空根占位绘制，通过 `previewCamera()`/`viewportSpeedRect()`/`updatePreviewBounds()` 公开接口与工作台交互。父 cpp 约 2125 → 1346 行，最后 3 个 `friend` 删除；CTest 5/5、`stg_ui_node_check` 0 failure、`cec_selftest` 0 failure；桌面回归验证类编辑器渲染、基础参数“启用物理”切换与组件动作模式切换正常。
+- **P1 收尾**：六个工作台（`StaticMesh`、`Everything`、`Texture`、`Audio`、`Material`、`Class`）的 `friend class ...View` 全部清零，编辑/交互状态已迁入各自会话或视图，父工作台保留加载/保存协调、渲染资源与布局组合。
+
+### 6.4 P2：复合节点输入阶段收口（再下一优先级）
+
+目标：继续按 `inputSelf` 模式拆分仍混合输入判断与绘制的复合节点，减少双遍遍历中的状态计算。
+
+实施步骤：
+
+1. 类编辑器组件图/上下文菜单、CanvasOverlay、其他仍有直接输入判断的复合节点拆出 `handleXxxInput` 与 `drawXxx`。
+2. 立即模式菜单/内联字段优先节点化；无法节点化时，把输入路径集中在 `inputSelf`。
+3. 减少 `ctx_.input.ui_draw_phase` 在业务类中的散落判断；阶段判断收敛到 UI 内核或节点输入入口。
+4. 做一次 UI 帧耗时测量，确认双遍 `drawSelf` 的成本；必要时保留输入帧只处理交互控件、绘制帧只负责渲染的拆分。
+5. 验收：复合节点绘制函数不再修改交互状态；输入/绘制帧单元测试和实际交互回归通过。
+
+### 6.5 P3：依赖收窄、稳定身份与遗留清理
+
+1. **EditorContext 收窄**：按领域为视图提供窄接口/服务集合，减少 89 处全量 `EditorContext&` 依赖；先处理新拆出的资产视图和工作台视图。
+2. **稳定交互身份**：统一行/控件 ID 分配器，逐步替换硬编码区间（如 `2140xxx`、`2150xxx`、`2160xxx`）。
+3. **遗留滚动与布局**：`LeftDockPanel` 标签条迁到 `UiScrollView`；继续减少父节点手工计算滚动内容高度/子控件 bounds。
+4. **依赖与代码清理**：清理 `MaterialBrowserPanel.cpp` 等遗留的未使用领域 include；补充节点级测试，覆盖视图独立行为和 `WorkbenchHost` 的抽象接口调用。
+5. 验收：关键依赖计数下降，无功能回退，自动化与截图/交互验证通过。
