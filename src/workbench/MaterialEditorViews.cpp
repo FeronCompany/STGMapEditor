@@ -20,6 +20,11 @@ void MaterialEditorNodeGraphView::drawSelf(core::Ui& ui) { workbench_.drawNodeGr
 
 void MaterialEditorNodeGraphCanvasView::drawSelf(core::Ui& ui) { workbench_.drawNodeGraphCanvas(ui); }
 
+void MaterialEditorNodeGraphCanvasView::inputSelf(core::Ui& ui) {
+    workbench_.handleNodeGraphInput(ui);
+    drawSelf(ui);
+}
+
 void MaterialEditorViewportOverlayView::drawSelf(core::Ui& ui) { workbench_.drawViewportOverlay(ui); }
 
 void MaterialEditorSplitterView::drawSelf(core::Ui& ui) { workbench_.drawSplitter(ui); }

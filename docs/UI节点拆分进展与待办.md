@@ -1,7 +1,7 @@
 # STGMapEditor UI 节点职责拆分：进展与待办
 
 > 文档用途：记录 UI 节点职责拆分的已完成成果、验证证据与剩余事项，供后续会话直接接着推进。
-> 当前仓库状态：分支 `everything-creator`，HEAD `eefb901`（UI重构-2，前序 71 个 UI 改动已提交）；本轮继续完成的输入/绘制双阶段、节点图裁剪与自定义拖拽输入前移改动共 25 个状态条目，尚未提交。
+> 当前仓库状态：分支 `everything-creator`，HEAD `ecbb1b4`（UI重构-3，前序 25 个输入/绘制与裁剪改动已提交）；本轮继续完成的 `UiNode::inputSelf` 与材质节点图输入/绘制函数拆分改动共 7 个状态条目（含本文档），尚未提交。
 > 最近完整验证：`build.bat Release` 成功，CTest 5/5 通过，`stg_ui_node_check` 与 `cec_selftest` 均 0 失败，`git diff --check` 通过。
 
 ---
@@ -28,7 +28,7 @@
 | 裁剪/节点单元测试 | ✅ 已做 | `tests/UiNodeCheck.cpp`，目标 `stg_ui_node_check`；覆盖裁剪、纵向/横向滚动、视口外滚轮、内容缩小夹取、滚轮消费标记，以及输入帧不写像素、绘制帧不重复上报点击 |
 | 稳定交互身份 | ⚠️ 部分 | `ComponentParamView` 组件控件 ID 使用稳定槽位并回收失效项；其余部分页面仍用遍历序号或固定 ID |
 | 通用布局能力增强 | ⚠️ 部分 | 侧栏/右侧栏改为容器分配区域；滚动区域已由 `UiScrollView` 统一布局与裁剪，其他普通面板仍多由父节点在 draw 中设置 bounds |
-| 输入帧与绘制帧分离 | ✅ 完成 | `Ui::beginInputFrame` / `beginDrawPass` / `endFrame` 与 `UiNode::input`；输入帧遍历节点树时控件处理命中与键盘但不写像素，绘制帧屏蔽原始边沿输入、滚轮、键盘和文本输入并只绘制；全部滚轮交互移到更新/输入阶段；音频波形、纹理裁剪框等自定义拖拽输入迁到 `handleInput`，材质节点图等复杂状态机用 `ui_draw_phase` 只在输入帧修改状态 |
+| 输入帧与绘制帧分离 | ✅ 完成 | `Ui::beginInputFrame` / `beginDrawPass` / `endFrame`、`UiNode::input` 与 `inputSelf`；输入帧遍历节点树时控件处理命中与键盘但不写像素，绘制帧屏蔽原始边沿输入、滚轮、键盘和文本输入并只绘制；全部滚轮交互移到更新/输入阶段；音频波形、纹理裁剪框等自定义拖拽输入迁到 `handleInput`，材质节点图拆为 `handleNodeGraphInput`（输入帧）与 `drawNodeGraphCanvas`（绘制帧） |
 
 ### 阶段 2：左侧内容 / 右侧栏结构迁移（✅ 完成）
 
@@ -100,6 +100,7 @@
 - 迁移后列表滚动、裁剪和滚动条统一由节点承担；各对话框只保留自己业务数据和子控件标签/可见性同步。
 - 模态窗口打开时背景节点树不执行更新，避免背景滚动区抢走模态窗口的滚轮。
 - 材质节点图画布拆为 `MaterialEditorNodeGraphCanvasView : UiClipNode` 子节点，工具栏留在父节点；节点、连线与画布内浮层不再自行调用 `Ui::setClipRect`。业务代码中手工 `setClipRect` 调用已降为 0。
+- 新增 `UiNode::inputSelf` 输入帧钩子（默认复用 `drawSelf` 兼容立即模式控件）；`MaterialEditorNodeGraphCanvasView` 覆写 `inputSelf`，先调用 `handleNodeGraphInput` 处理节点/连线/选择/菜单状态，再在绘制帧调用 `drawNodeGraphCanvas` 只计算绘制几何并渲染。
 - `LeftDockPanel` 保留自绘标签条外观，但滚轮与滚动条拖动逻辑已移入 `updateSelf`，命中后标记 `wheel_consumed`，绘制阶段不再消费新的滚轮/按压输入。
 
 ### 阶段 7：验证证据与收尾
@@ -118,6 +119,7 @@
   - `.tmp_verify/ui_round20_staticmesh.png`、`.tmp_verify/ui_round20_audio.png`、`.tmp_verify/ui_round20_texture.png`：StaticMesh、Audio、Texture 三个工作台
 - 实际桌面交互回归（临时项目副本）：主工作台页签切换、基础/自定义对象类别切换、万物预设行点击、滑条拖动、文本输入、设置弹窗导航/快捷键列表滚动/按键捕获按钮、面板菜单弹出与条目选择、材质编辑器添加节点菜单、节点图滚轮缩放、项目文件对话框列表行选中与取消，均正常。
 - 自定义绘制输入整治后再次桌面验证：材质节点图中的节点可正常拖动（节点位置图空间变化、材质标记为未保存），证明输入帧门控未影响节点图状态机。
+- 节点图输入/绘制拆分后再次桌面验证：节点拖动、添加节点菜单、菜单项选择均正常，节点图渲染与修改状态一致。
 - 截图基线：旧基线 `build/ui_refactor_baseline.png` 原 SHA-256 为 `1C19524C…D39C5F`；本轮 UI 结构调整后，用固定临时路径重新生成并覆盖为当前基线：
   - 文件：`build/ui_refactor_baseline.png`
   - 分辨率：1440×860
@@ -139,11 +141,11 @@
 
 ### 仍需后续的事项
 
-1. **双阶段遍历的性能优化（可选）**
-   本轮已把音频波形、纹理裁剪框的拖拽状态逻辑迁到 `handleInput`，并把材质节点图、类编辑器菜单悬停、音频播放器进度条/音量拖动、地形材质滑块改为只在输入帧修改状态；绘制帧中的鼠标读取只用于纯悬停/拖拽视觉。`drawSelf` 仍在输入帧与绘制帧各执行一次以支持立即模式控件，后续如需进一步降低 UI 开销，可逐步把大型复合绘制函数拆成 input/draw 两段（优先材质节点图）；当前不影响正确性。
+1. **继续按 `inputSelf` 模式拆分其他复合节点（可选，性能优化）**
+   材质节点图已完成 `handleNodeGraphInput`（输入帧）与 `drawNodeGraphCanvas`（绘制帧）拆分；音频波形、纹理裁剪框的拖拽逻辑也已迁到 `handleInput`。类编辑器组件图、上下文菜单、CanvasOverlayPanel 等仍有输入判断与绘制同函数；后续可按同样模式逐步迁移，纯悬停读取保留在绘制阶段。当前不影响正确性。
 
 2. **提交与最终发布说明**
-   前序 71 个改动已由用户提交为 `eefb901`（UI重构-2）；本轮后续的双阶段输入/裁剪改动仍在工作区未提交。提交方式与拆分策略需由用户确认，再整理最终变更说明。
+   前序 71 个改动已提交为 `eefb901`（UI重构-2），随后的 25 个输入/绘制与裁剪改动已提交为 `ecbb1b4`（UI重构-3）；本轮 `inputSelf` 与节点图 input/draw 拆分共 7 个状态条目（含本文档）仍在工作区未提交。提交方式与拆分策略需由用户确认，再整理最终变更说明。
 
 ---
 
@@ -171,8 +173,8 @@
 ## 五、本轮新增/修改文件速查
 
 - 修改：`CMakeLists.txt`、`core/CMakeLists.txt`、`tests/UiNodeCheck.cpp`、`core/include/platform/Window.h`、`core/src/platform/Window.cpp`、`core/include/ui/UiNode.h`、`core/src/ui/UiNode.cpp`、`src/app/EditorApp.*`、`src/editor/EditorContext.*`、`src/editor/EditorInputRouter.cpp`。
-- 修改核心输入/绘制：`core/include/ui/Ui.h`、`core/src/ui/Ui.cpp`、`core/src/ui/UiInput.cpp`、`core/src/ui/UiWidgets.cpp`、`core/src/ui/UiPopups.cpp`；新增输入帧/绘制帧 API、`InputState::ui_draw_phase`、`UiNode::input`，为文本/数值/滑条/调色盘绘制帧增加状态保护。
-- 自定义输入前移/阶段保护：`src/workbench/AudioEditorWorkbench.cpp`（波形选区拖拽迁到 `handleInput`）、`src/workbench/TextureEditorWorkbench.*`（裁剪框拖拽迁到 `handleInput`，绘制只读缓存裁剪框）、`src/workbench/MaterialEditorWorkbench.cpp`（节点图状态机按输入帧门控、保留绘制帧悬停检测）、`src/workbench/ClassEditorWorkbench.cpp`（上下文菜单悬停状态门控）、`src/panels/AudioPlayerPanel.cpp`（进度条/音量拖动门控）、`src/panels/TerrainSectionPanel.cpp`（滑块拖动清理门控）、`src/panels/DialogPanels.cpp`（清理未使用鼠标读取）。
+- 修改核心输入/绘制：`core/include/ui/Ui.h`、`core/src/ui/Ui.cpp`、`core/src/ui/UiInput.cpp`、`core/src/ui/UiWidgets.cpp`、`core/src/ui/UiPopups.cpp`；新增输入帧/绘制帧 API、`InputState::ui_draw_phase`、`UiNode::input` 与 `UiNode::inputSelf`，为文本/数值/滑条/调色盘绘制帧增加状态保护。
+- 自定义输入前移/阶段保护：`src/workbench/AudioEditorWorkbench.cpp`（波形选区拖拽迁到 `handleInput`）、`src/workbench/TextureEditorWorkbench.*`（裁剪框拖拽迁到 `handleInput`，绘制只读缓存裁剪框）、`src/workbench/MaterialEditorWorkbench.*`（节点图拆为 `handleNodeGraphInput` 与 `drawNodeGraphCanvas`，共享 `collectNodeGraphLayout`）、`src/workbench/ClassEditorWorkbench.cpp`（上下文菜单悬停状态门控）、`src/panels/AudioPlayerPanel.cpp`（进度条/音量拖动门控）、`src/panels/TerrainSectionPanel.cpp`（滑块拖动清理门控）、`src/panels/DialogPanels.cpp`（清理未使用鼠标读取）。
 - 修改：`src/panels/MaterialBrowserPanel.*`、`src/panels/TextureBrowserView.*`、`src/panels/AudioBrowserView.*`、`src/panels/ObjectParamView.*`、`src/panels/ObjectSectionPanel.*`、`src/panels/DialogPanels.*`、`src/panels/CreateClassPanel.*`、`src/panels/WorkbenchTabBarPanel.*`、`src/workbench/Workbench.h`、`src/workbench/WorkbenchHost.cpp`。
 - 修改工作台：`StaticMeshEditorWorkbench.*`、`MaterialEditorWorkbench.*`、`MaterialEditorViews.*`（节点图画布 `UiClipNode` 子节点）、`EverythingEditorWorkbench.*`、`ClassEditorWorkbench.*` 等。
 - 修改面板：`LeftDockPanel.*`（标签条滚轮与滚动条拖动移入 `updateSelf`）。

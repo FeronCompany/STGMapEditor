@@ -87,7 +87,7 @@ void UiNode::input(Ui& ui) {
     if (!visible) return;
     ++g_draw_depth;
     beginDraw(ui);
-    drawSelf(ui);
+    inputSelf(ui);
     for (size_t i = 0; i < children_.size(); ++i) {
         children_[i]->input(ui);
     }

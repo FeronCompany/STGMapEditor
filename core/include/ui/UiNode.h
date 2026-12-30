@@ -57,6 +57,8 @@ public:
 
 protected:
     virtual void drawSelf(Ui& ui) {}
+    // 输入帧入口；默认复用 drawSelf，复合节点可拆出独立输入函数。
+    virtual void inputSelf(Ui& ui) { drawSelf(ui); }
     virtual void updateSelf(InputState& input, float dt) {}
     virtual void layoutSelf() {}
     // 整个节点绘制前后的钩子，供裁剪等容器约束自身与整棵子树。

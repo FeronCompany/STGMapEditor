@@ -73,13 +73,35 @@ private:
         int x = 0;
         int y = 0;
     };
+    struct NodeBox {
+        int id = 0;
+        int x = 0, y = 0, w = 0, h = 0;
+    };
+    struct RerouteHit {
+        int link_index = -1;
+        int point_index = -1;
+        int x = 0, y = 0;
+    };
+    struct SpacingGuideLine {
+        bool horizontal = true;
+        float x1 = 0.0f, y1 = 0.0f;
+        float x2 = 0.0f, y2 = 0.0f;
+        float gap = 0.0f;
+    };
+    struct NodeGraphLayout {
+        std::vector<PinHit> pins;
+        std::vector<NodeBox> boxes;
+        std::vector<RerouteHit> reroutes;
+    };
 
     void drawHeader(core::Ui& ui);
     void drawProperties(core::Ui& ui);
     void drawPropertiesContent(core::Ui& ui, int viewport_x, int viewport_y, int viewport_w, int viewport_h,
                                float scroll);
     void drawNodeGraph(core::Ui& ui);
+    void handleNodeGraphInput(core::Ui& ui);
     void drawNodeGraphCanvas(core::Ui& ui);
+    void collectNodeGraphLayout(NodeGraphLayout* out);
     void drawViewportOverlay(core::Ui& ui);
     void drawSplitter(core::Ui& ui);
     void commitMaterial(bool save_file);
@@ -149,6 +171,7 @@ private:
 
     int selected_node_ = -1;
     std::vector<int> selected_nodes_;
+    std::vector<SpacingGuideLine> spacing_guides_;
     int drag_node_ = -1;
     bool drag_group_ = false;
     float drag_last_x_ = 0.0f;
