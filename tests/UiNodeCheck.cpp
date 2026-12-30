@@ -1,0 +1,104 @@
+#include <cstdio>
+#include <memory>
+
+#include "ui/Ui.h"
+#include "ui/UiNode.h"
+
+namespace {
+
+using cec::core::InputState;
+using cec::core::Ui;
+using cec::core::UiClipNode;
+using cec::core::UiGroupNode;
+using cec::core::UiNode;
+
+int failures = 0;
+
+void check(bool condition, const char* name) {
+    if (condition) {
+        std::printf("[ ok ] %s\n", name);
+        return;
+    }
+    ++failures;
+    std::printf("[FAIL] %s\n", name);
+}
+
+class BoundsNode : public UiNode {
+public:
+    BoundsNode(int x, int y, int w, int h) { setBounds(x, y, w, h); }
+};
+
+class LayoutProbe : public BoundsNode {
+public:
+    LayoutProbe(int x, int y, int w, int h) : BoundsNode(x, y, w, h) {}
+    int layouts = 0;
+    int child_x = -1;
+
+protected:
+    void layoutSelf() override {
+        ++layouts;
+        if (!children().empty()) child_x = children()[0]->x();
+    }
+};
+
+void testClipAndHit(Ui& ui, InputState& input) {
+    unsigned char pixels[64 * 64 * 4] = {};
+    input.mouse.x = 40;
+    input.mouse.y = 20;
+    ui.beginFrame(pixels, 64, 64, input, nullptr);
+    check(ui.mouseOver(0, 0, 64, 64), "unclipped mouse inside rect hits");
+    ui.pushClipRect(0, 0, 32, 32);
+    check(!ui.mouseOver(0, 0, 64, 64), "clip rejects mouse inside rect but outside viewport");
+    ui.popClipRect();
+    check(ui.mouseOver(0, 0, 64, 64), "pop restores unclipped state");
+    ui.pushClipRect(0, 0, 50, 50);
+    check(ui.mouseOver(0, 0, 64, 64), "mouse inside clip hits overlapping rect");
+    ui.pushClipRect(30, 30, 20, 20);
+    check(!ui.mouseOver(0, 0, 64, 64), "nested clip intersects and rejects outside");
+    ui.popClipRect();
+    check(ui.mouseOver(0, 0, 64, 64), "pop restores unclipped state");
+    ui.endFrame();
+}
+
+void testEmptyClipStillBlocks(Ui& ui, InputState& input) {
+    unsigned char pixels[32 * 32 * 4] = {};
+    input.mouse.x = 5;
+    input.mouse.y = 5;
+    ui.beginFrame(pixels, 32, 32, input, nullptr);
+    ui.pushClipRect(0, 0, 10, 10);
+    ui.pushClipRect(20, 20, 10, 10);
+    check(!ui.mouseOver(0, 0, 32, 32), "empty intersection blocks hit");
+    ui.popClipRect();
+    check(ui.mouseOver(0, 0, 32, 32), "restore clip after empty intersection");
+    ui.popClipRect();
+    ui.endFrame();
+}
+
+void testLayoutTraversal(Ui& ui) {
+    unsigned char pixels[32 * 32 * 4] = {};
+    InputState input;
+    ui.beginFrame(pixels, 32, 32, input, nullptr);
+    UiGroupNode root;
+    root.setBounds(4, 6, 20, 22);
+    LayoutProbe* child = static_cast<LayoutProbe*>(root.addChild(std::make_unique<LayoutProbe>(0, 5, 8, 9)));
+    root.layout();
+    check(child->layouts == 1, "layout traverses children");
+    UiClipNode clip;
+    clip.setBounds(1, 2, 10, 11);
+    LayoutProbe* clipped = static_cast<LayoutProbe*>(clip.addChild(std::make_unique<LayoutProbe>(0, 5, 8, 9)));
+    clip.layout();
+    check(clipped->layouts == 1, "clip container lays out children");
+    ui.endFrame();
+}
+
+}  // namespace
+
+int main() {
+    Ui ui;
+    InputState input;
+    testClipAndHit(ui, input);
+    testEmptyClipStillBlocks(ui, input);
+    testLayoutTraversal(ui);
+    std::printf("ui node check: %d failure(s)\n", failures);
+    return failures == 0 ? 0 : 1;
+}

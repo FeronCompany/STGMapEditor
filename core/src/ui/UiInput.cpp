@@ -53,7 +53,7 @@ int Ui::caretIndexForX(const char* text, int len, int origin_x, int click_x, int
 
 bool Ui::numberField(int id, int x, int y, int w, float* value, float lo, float hi, const char* suffix,
                      Rgba border) {
-    const bool inside = mouse_.x >= x && mouse_.y >= y && mouse_.x < x + w && mouse_.y < y + 18;
+    const bool inside = mouseOver(x, y, w, 18);
     blockRect(x, y, w, 18);
 
     bool changed = false;
@@ -309,7 +309,7 @@ bool Ui::numberField(int id, int x, int y, int w, float* value, float lo, float 
 }
 
 bool Ui::textField(int id, int x, int y, int w, int h, std::string* out_text) {
-    const bool inside = mouse_.x >= x && mouse_.y >= y && mouse_.x < x + w && mouse_.y < y + h;
+    const bool inside = mouseOver(x, y, w, h);
     blockRect(x, y, w, h);
 
     bool changed = false;

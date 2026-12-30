@@ -26,6 +26,8 @@ class StaticMeshEditorWorkbench;
 class WorkbenchHost : public IWorkbenchHost, public IWorkbenchRuntime {
 public:
     void bindContext(EditorContext& ctx) { ctx_ = &ctx; }
+    // 设置非主工作台的挂载节点，工作台的创建与销毁由节点树管理。
+    void setLayer(core::UiNode* layer) { layer_ = layer; }
     void registerMainWorkbench(MainWorkbench* main_workbench);
     void releaseWorkbenches();
     void switchWorkbench(WorkbenchKind kind);
@@ -76,9 +78,6 @@ public:
     bool renderActiveWorkbenchViewport() override;
     bool splitterHot() const override;
 
-    // 绘制当前活动工作台（主工作台由 UI 树绘制，其余工作台由宿主统一持有与绘制）。
-    void drawActiveWorkbench(core::Ui& ui);
-
 private:
     struct TabEntry {
         std::string id;
@@ -91,7 +90,6 @@ private:
         AudioEditorWorkbench* audio_editor = nullptr;
         EverythingEditorWorkbench* everything_editor = nullptr;
         StaticMeshEditorWorkbench* static_mesh_editor = nullptr;
-        std::unique_ptr<Workbench> owned;
     };
 
     int findTabIndex(const std::string& tab_id) const;
@@ -110,6 +108,7 @@ private:
     TabEntry* activeTab();
 
     EditorContext* ctx_ = nullptr;
+    core::UiNode* layer_ = nullptr;
     MainWorkbench* main_workbench_ = nullptr;
     std::vector<TabEntry> tabs_;
     int active_tab_index_ = 0;

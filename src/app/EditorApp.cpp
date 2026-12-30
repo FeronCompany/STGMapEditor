@@ -801,6 +801,7 @@ void EditorApp::layout() {
     layout_.viewport_menu_rect_ = EditorRect{group_x + speed_w + gap, layout_.canvas_.y + 10, menu_w, speed_h};
     const int workbench_h = layout_.bottom_bar_.y;
     workbench_host_->layoutWorkbenches(w, workbench_h);
+    if (ui_background_) ui_background_->layout();
 }
 
 void EditorApp::buildUiTree() {
@@ -809,8 +810,9 @@ void EditorApp::buildUiTree() {
     ui_background_->addChild(std::make_unique<WorkbenchTabBarPanel>(*context_));
     MainWorkbench* main_workbench =
         static_cast<MainWorkbench*>(ui_background_->addChild(std::make_unique<MainWorkbench>(*context_)));
-    ui_background_->addChild(std::make_unique<core::UiFunctionNode>(
-        [this](core::Ui& ui) { workbench_host_->drawActiveWorkbench(ui); }));
+    core::UiGroupNode* workbench_layer =
+        static_cast<core::UiGroupNode*>(ui_background_->addChild(std::make_unique<core::UiGroupNode>()));
+    workbench_host_->setLayer(workbench_layer);
     ui_background_->addChild(std::make_unique<BottomBarPanel>(*context_));
     workbench_host_->registerMainWorkbench(main_workbench);
     ui_popups_ = std::make_unique<core::UiGroupNode>();

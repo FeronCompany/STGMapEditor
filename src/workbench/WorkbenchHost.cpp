@@ -132,6 +132,11 @@ void WorkbenchHost::registerMainWorkbench(MainWorkbench* main_workbench) {
 }
 
 void WorkbenchHost::releaseWorkbenches() {
+    if (layer_) {
+        for (size_t i = 1; i < tabs_.size(); ++i) {
+            if (tabs_[i].workbench) layer_->removeChild(tabs_[i].workbench);
+        }
+    }
     tabs_.clear();
     main_workbench_ = nullptr;
     active_tab_index_ = 0;
@@ -273,14 +278,14 @@ int WorkbenchHost::createClassEditorTab(const core::Actor& actor) {
     if (workbench->openForActor(actor) != 0) return -1;
     workbench->setClassEditorCameraSpeed(class_editor_camera_speed_);
     workbench->visible = false;
-    ClassEditorWorkbench* raw = workbench.get();
+    if (!layer_) return -1;
+    ClassEditorWorkbench* raw = static_cast<ClassEditorWorkbench*>(layer_->addChild(std::move(workbench)));
     TabEntry tab;
     tab.id = tab_id;
     tab.kind = WorkbenchKind::ClassEditor;
     tab.key = type_key;
     tab.workbench = raw;
     tab.class_editor = raw;
-    tab.owned = std::move(workbench);
     tabs_.push_back(std::move(tab));
     LOG_FILE_INFO("workbench create timing: class {} {} ms", type_key, formatString("%.1f", msSince(t_create)));
     return static_cast<int>(tabs_.size()) - 1;
@@ -299,14 +304,14 @@ int WorkbenchHost::createMaterialEditorTab(const std::string& material_id) {
         return -1;
     }
     workbench->visible = false;
-    MaterialEditorWorkbench* raw = workbench.get();
+    if (!layer_) return -1;
+    MaterialEditorWorkbench* raw = static_cast<MaterialEditorWorkbench*>(layer_->addChild(std::move(workbench)));
     TabEntry tab;
     tab.id = tab_id;
     tab.kind = WorkbenchKind::MaterialEditor;
     tab.key = material_id;
     tab.workbench = raw;
     tab.material_editor = raw;
-    tab.owned = std::move(workbench);
     tabs_.push_back(std::move(tab));
     LOG_FILE_INFO("workbench create timing: material {} {} ms", material_id, formatString("%.1f", msSince(t_create)));
     return static_cast<int>(tabs_.size()) - 1;
@@ -327,14 +332,14 @@ int WorkbenchHost::createTextureEditorTab(const std::string& relative_path, core
         return -1;
     }
     workbench->visible = false;
-    TextureEditorWorkbench* raw = workbench.get();
+    if (!layer_) return -1;
+    TextureEditorWorkbench* raw = static_cast<TextureEditorWorkbench*>(layer_->addChild(std::move(workbench)));
     TabEntry tab;
     tab.id = tab_id;
     tab.kind = WorkbenchKind::TextureEditor;
     tab.key = relative_path;
     tab.workbench = raw;
     tab.texture_editor = raw;
-    tab.owned = std::move(workbench);
     tabs_.push_back(std::move(tab));
     LOG_FILE_INFO("workbench create timing: texture {} {} ms", relative_path, formatString("%.1f", msSince(t_create)));
     return static_cast<int>(tabs_.size()) - 1;
@@ -353,14 +358,14 @@ int WorkbenchHost::createAudioEditorTab(const std::string& relative_path) {
         return -1;
     }
     workbench->visible = false;
-    AudioEditorWorkbench* raw = workbench.get();
+    if (!layer_) return -1;
+    AudioEditorWorkbench* raw = static_cast<AudioEditorWorkbench*>(layer_->addChild(std::move(workbench)));
     TabEntry tab;
     tab.id = tab_id;
     tab.kind = WorkbenchKind::AudioEditor;
     tab.key = relative_path;
     tab.workbench = raw;
     tab.audio_editor = raw;
-    tab.owned = std::move(workbench);
     tabs_.push_back(std::move(tab));
     LOG_FILE_INFO("workbench create timing: audio {} {} ms", relative_path, formatString("%.1f", msSince(t_create)));
     return static_cast<int>(tabs_.size()) - 1;
@@ -374,14 +379,14 @@ int WorkbenchHost::createEverythingEditorTab() {
     const auto t_create = std::chrono::steady_clock::now();
     std::unique_ptr<EverythingEditorWorkbench> workbench = std::make_unique<EverythingEditorWorkbench>(*ctx_);
     workbench->visible = false;
-    EverythingEditorWorkbench* raw = workbench.get();
+    if (!layer_) return -1;
+    EverythingEditorWorkbench* raw = static_cast<EverythingEditorWorkbench*>(layer_->addChild(std::move(workbench)));
     TabEntry tab;
     tab.id = tab_id;
     tab.kind = WorkbenchKind::EverythingEditor;
     tab.key = kEverythingTabKey;
     tab.workbench = raw;
     tab.everything_editor = raw;
-    tab.owned = std::move(workbench);
     tabs_.push_back(std::move(tab));
     LOG_FILE_INFO("workbench create timing: everything {} ms", formatString("%.1f", msSince(t_create)));
     return static_cast<int>(tabs_.size()) - 1;
@@ -400,14 +405,14 @@ int WorkbenchHost::createStaticMeshEditorTab(const std::string& relative_path) {
         return -1;
     }
     workbench->visible = false;
-    StaticMeshEditorWorkbench* raw = workbench.get();
+    if (!layer_) return -1;
+    StaticMeshEditorWorkbench* raw = static_cast<StaticMeshEditorWorkbench*>(layer_->addChild(std::move(workbench)));
     TabEntry tab;
     tab.id = tab_id;
     tab.kind = WorkbenchKind::StaticMeshEditor;
     tab.key = relative_path;
     tab.workbench = raw;
     tab.static_mesh_editor = raw;
-    tab.owned = std::move(workbench);
     tabs_.push_back(std::move(tab));
     LOG_FILE_INFO("workbench create timing: static_mesh {} {} ms", relative_path,
                   formatString("%.1f", msSince(t_create)));
@@ -437,7 +442,9 @@ void WorkbenchHost::removeTabAt(int index, bool persist) {
         previous_tab_id_.clear();
         has_previous_tab_ = false;
     }
+    Workbench* closing_workbench = closing.workbench;
     tabs_.erase(tabs_.begin() + index);
+    if (layer_ && closing_workbench) layer_->removeChild(closing_workbench);
     if (!closing_active) {
         if (index < active_tab_index_) --active_tab_index_;
         syncTabVisibility();
@@ -466,6 +473,11 @@ void WorkbenchHost::removeTabAt(int index, bool persist) {
 }
 
 void WorkbenchHost::clearNonMainTabs() {
+    if (layer_) {
+        for (size_t i = 1; i < tabs_.size(); ++i) {
+            if (tabs_[i].workbench) layer_->removeChild(tabs_[i].workbench);
+        }
+    }
     if (tabs_.size() > 1) tabs_.resize(1);
     active_tab_index_ = 0;
     previous_tab_id_.clear();
@@ -950,12 +962,6 @@ bool WorkbenchHost::splitterHot() const {
     if (active_tab_index_ < 0 || active_tab_index_ >= static_cast<int>(tabs_.size())) return false;
     const TabEntry& tab = tabs_[static_cast<size_t>(active_tab_index_)];
     return tab.material_editor && tab.material_editor->splitterHot();
-}
-
-void WorkbenchHost::drawActiveWorkbench(core::Ui& ui) {
-    TabEntry* tab = activeTab();
-    if (!tab || tab->kind == WorkbenchKind::Main || !tab->workbench) return;
-    tab->workbench->draw(ui);
 }
 
 }  // namespace editor

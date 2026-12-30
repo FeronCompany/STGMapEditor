@@ -28,19 +28,12 @@ public:
 
     WorkbenchKind kind() const override { return WorkbenchKind::Main; }
     const char* id() const override { return "main"; }
-
-    // 绘制左侧停靠面板当前激活的内容子面板；active_dock_panel 为停靠面板下标（0..3）。
-    void drawDockedPanel(core::Ui& ui, int active_dock_panel);
+    void layoutWorkbench(int width, int height) override;
 
 private:
     CanvasOverlayPanel* overlay_panel_ = nullptr;
     LeftDockPanel* left_dock_panel_ = nullptr;
     RightPanelPanel* right_panel_panel_ = nullptr;
-    std::unique_ptr<TerrainSectionPanel> terrain_panel_;
-    std::unique_ptr<RegionSectionPanel> region_panel_;
-    std::unique_ptr<ObjectSectionPanel> object_panel_;
-    std::unique_ptr<ParamPanel> param_panel_;
-    std::unique_ptr<MaterialBrowserPanel> material_browser_panel_;
 };
 
 }  // namespace editor

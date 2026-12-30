@@ -57,6 +57,9 @@ protected:
     virtual void drawSelf(Ui& ui) {}
     virtual void updateSelf(const InputState& input, float dt) {}
     virtual void layoutSelf() {}
+    // 整个节点绘制前后的钩子，供裁剪等容器约束自身与整棵子树。
+    virtual void beginDraw(Ui& ui) { (void)ui; }
+    virtual void endDraw(Ui& ui) { (void)ui; }
     // 子节点绘制完成后的钩子：可用于在回调可能修改数据后做收尾处理。
     virtual void postDraw() {}
 
@@ -154,6 +157,16 @@ private:
 class CEC_CORE_API UiGroupNode : public UiNode {
 public:
     UiGroupNode() = default;
+};
+
+// 裁剪容器：自身不绘制，子节点只能在容器矩形内绘制和响应鼠标。
+class CEC_CORE_API UiClipNode : public UiNode {
+public:
+    UiClipNode() = default;
+
+protected:
+    void beginDraw(Ui& ui) override { ui.pushClipRect(x(), y(), width(), height()); }
+    void endDraw(Ui& ui) override { ui.popClipRect(); }
 };
 
 // 函数节点：把任意绘制函数包装成节点，便于把现有立即模式绘制接入节点树。

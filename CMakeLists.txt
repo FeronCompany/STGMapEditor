@@ -59,6 +59,9 @@ add_executable(STGMapEditor WIN32
     src/editor/EditorSession.cpp
     src/editor/PlayerController.cpp
     src/editor/EditorStatus.cpp
+    src/editor/ObjectEditCommands.cpp
+    src/editor/RegionEditCommands.cpp
+    src/editor/AssetThumbnailService.cpp
     src/editor/InteractionController.cpp
     src/editor/MaterialService.cpp
     src/editor/TextureService.cpp
@@ -79,6 +82,11 @@ add_executable(STGMapEditor WIN32
     src/panels/RegionSectionPanel.cpp
     src/panels/ObjectSectionPanel.cpp
     src/panels/ParamPanel.cpp
+    src/panels/ObjectParamView.cpp
+    src/panels/ObjectBaseParamView.cpp
+    src/panels/ObjectPhysicsParamView.cpp
+    src/panels/ComponentParamView.cpp
+    src/panels/RegionParamView.cpp
     src/panels/LightSectionPanel.cpp
     src/panels/RightPanelPanel.cpp
     src/panels/MapOverviewPanel.cpp
@@ -92,6 +100,8 @@ add_executable(STGMapEditor WIN32
     src/panels/DialogPanels.cpp
     src/panels/AudioPlayerPanel.cpp
     src/panels/CreateClassPanel.cpp
+    src/panels/TextureBrowserView.cpp
+    src/panels/AudioBrowserView.cpp
     src/panels/MaterialBrowserPanel.cpp
     src/workbench/MainWorkbench.cpp
     src/workbench/ClassEditorWorkbench.cpp
@@ -183,6 +193,12 @@ if(BUILD_TESTING)
     target_link_libraries(stg_editor_logic_check PRIVATE cec::core)
     set_target_properties(stg_editor_logic_check PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
     add_test(NAME editor_logic COMMAND stg_editor_logic_check)
+    # 无窗口 UI 节点验证：裁剪命中、裁剪栈与布局遍历。
+    add_executable(stg_ui_node_check tests/UiNodeCheck.cpp)
+    target_include_directories(stg_ui_node_check PRIVATE src)
+    target_link_libraries(stg_ui_node_check PRIVATE cec::core)
+    set_target_properties(stg_ui_node_check PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
+    add_test(NAME ui_node COMMAND stg_ui_node_check)
     # 统一资产格式验证：.pdmesh / .pdaudio 读写、GLB 转换与 WAV 解码。
     add_executable(stg_asset_format_check tests/AssetFormatCheck.cpp)
     target_link_libraries(stg_asset_format_check PRIVATE cec::core)

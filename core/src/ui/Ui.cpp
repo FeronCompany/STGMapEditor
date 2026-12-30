@@ -100,6 +100,7 @@ void Ui::beginFrame(unsigned char* pixels, int width, int height, InputState& in
     frame_delta_time_ = std::max(0.0f, input.delta_time);
     clip_active_ = false;
     clip_x_ = clip_y_ = clip_w_ = clip_h_ = 0;
+    clip_stack_.clear();
     input.ime_active = false;
     input.ime_x = 0;
     input.ime_y = 0;
@@ -242,6 +243,17 @@ void Ui::endFrame() {
 }
 
 void Ui::blockRect(int x, int y, int w, int h) {
+    if (clip_active_) {
+        const int x0 = std::max(x, clip_x_);
+        const int y0 = std::max(y, clip_y_);
+        const int x1 = std::min(x + w, clip_x_ + clip_w_);
+        const int y1 = std::min(y + h, clip_y_ + clip_h_);
+        x = x0;
+        y = y0;
+        w = std::max(0, x1 - x0);
+        h = std::max(0, y1 - y0);
+    }
+    if (w <= 0 || h <= 0) return;
     blocked_.push_back(x);
     blocked_.push_back(y);
     blocked_.push_back(w);
@@ -271,6 +283,48 @@ void Ui::clearClipRect() {
     clip_active_ = false;
     clip_x_ = clip_y_ = clip_w_ = clip_h_ = 0;
     if (gpu_) gpu_->clearClipRect();
+}
+
+void Ui::pushClipRect(int x, int y, int w, int h) {
+    ClipState saved;
+    saved.active = clip_active_;
+    saved.x = clip_x_;
+    saved.y = clip_y_;
+    saved.w = clip_w_;
+    saved.h = clip_h_;
+    clip_stack_.push_back(saved);
+    if (clip_active_) {
+        const int x0 = std::max(clip_x_, x);
+        const int y0 = std::max(clip_y_, y);
+        const int x1 = std::min(clip_x_ + clip_w_, x + w);
+        const int y1 = std::min(clip_y_ + clip_h_, y + h);
+        clip_active_ = true;
+        clip_x_ = x0;
+        clip_y_ = y0;
+        clip_w_ = std::max(0, x1 - x0);
+        clip_h_ = std::max(0, y1 - y0);
+        if (gpu_) gpu_->setClipRect(clip_x_, clip_y_, clip_w_, clip_h_);
+    } else {
+        setClipRect(x, y, w, h);
+    }
+}
+
+void Ui::popClipRect() {
+    if (clip_stack_.empty()) return;
+    const ClipState saved = clip_stack_.back();
+    clip_stack_.pop_back();
+    if (saved.active) {
+        setClipRect(saved.x, saved.y, saved.w, saved.h);
+    } else {
+        clearClipRect();
+    }
+}
+
+bool Ui::mouseOver(int x, int y, int w, int h) const {
+    if (mouse_.x < x || mouse_.y < y || mouse_.x >= x + w || mouse_.y >= y + h) return false;
+    if (!clip_active_) return true;
+    return mouse_.x >= clip_x_ && mouse_.y >= clip_y_ && mouse_.x < clip_x_ + clip_w_ &&
+           mouse_.y < clip_y_ + clip_h_;
 }
 
 void Ui::blendPixel(int x, int y, Rgba color) {

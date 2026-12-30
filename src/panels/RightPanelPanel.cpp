@@ -22,7 +22,7 @@ RightPanelPanel::RightPanelPanel(EditorContext& ctx) : ctx_(ctx) {
 
     content_group_ = addChild(std::make_unique<core::UiGroupNode>());
 
-    // 子面板坐标均为屏幕绝对坐标，由本容器在 drawSelf 中统一排版。
+    // 子面板坐标均为屏幕绝对坐标，由本容器在 layoutSelf 中统一排版。
     map_overview_ = static_cast<MapOverviewPanel*>(content_group_->addChild(std::make_unique<MapOverviewPanel>(ctx_)));
     object_list_ = static_cast<ObjectListPanel*>(content_group_->addChild(std::make_unique<ObjectListPanel>(ctx_)));
     region_list_ = static_cast<RegionListPanel*>(content_group_->addChild(std::make_unique<RegionListPanel>(ctx_)));
@@ -35,12 +35,18 @@ RightPanelPanel::RightPanelPanel(EditorContext& ctx) : ctx_(ctx) {
 }
 
 void RightPanelPanel::drawSelf(core::Ui& ui) {
-    const int rx = ctx_.layout.right_panel_.x;
-    const int ry = ctx_.layout.right_panel_.y;
-    const int rw = ctx_.layout.right_panel_.w;
-    const int rh = ctx_.layout.right_panel_.h;
+    const int rx = x();
+    const int ry = y();
+    const int rw = width();
+    const int rh = height();
     ui.panel(rx, ry, rw, rh);
+}
 
+void RightPanelPanel::layoutSelf() {
+    const int rx = x();
+    const int ry = y();
+    const int rw = width();
+    const int rh = height();
     const bool collapsed = ctx_.dock.right_panel_collapsed_;
     expand_btn_->visible = collapsed;
     collapse_btn_->visible = !collapsed;
@@ -50,6 +56,7 @@ void RightPanelPanel::drawSelf(core::Ui& ui) {
         expand_btn_->setPointLeft(true);
         return;
     }
+    expand_btn_->setBounds(rx + 3, ry + 8, rw - 6, 22);
     collapse_btn_->setBounds(rx + rw - 14 - 26, ry + 8, 26, 22);
     collapse_btn_->setPointLeft(false);
 
@@ -60,7 +67,8 @@ void RightPanelPanel::drawSelf(core::Ui& ui) {
 
     // 地图综合面板：固定显示。
     int cy = ry + 12;
-    cy += map_overview_->layout(ui, cx, cy, cw);
+    map_overview_->setBounds(cx, cy, cw, map_overview_->preferredHeight());
+    cy += map_overview_->preferredHeight();
 
     // 对象浏览列表 / 行政区列表：左侧切到「对象」页签或「参数」页签（查看/编辑选中对象）时显示对象浏览列表，
     // 切到「行政区」页签时显示行政区列表，其它时候为空。
@@ -73,11 +81,8 @@ void RightPanelPanel::drawSelf(core::Ui& ui) {
                               ctx_.dock.dock_open_[static_cast<int>(ToolMode::Region)];
     object_list_->visible = show_objects;
     region_list_->visible = show_regions;
-    if (show_objects) {
-        object_list_->layout(ui, cx, cy, cw, content_bottom);
-    } else if (show_regions) {
-        region_list_->layout(ui, cx, cy, cw, content_bottom);
-    }
+    object_list_->setBounds(cx, cy, cw, content_bottom - cy);
+    region_list_->setBounds(cx, cy, cw, content_bottom - cy);
 
     // 操作提示：固定显示在右下方。
     sep3_->setBounds(cx, help_y - 12, cw, 1);

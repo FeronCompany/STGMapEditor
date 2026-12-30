@@ -15,11 +15,9 @@ class RegionListPanel : public core::UiNode {
 public:
     explicit RegionListPanel(EditorContext& ctx);
 
-    // 按给定位置与宽度排布列表，返回占用的高度像素；max_bottom 为可绘制区域下边界。
-    int layout(core::Ui& ui, int x, int y, int w, int max_bottom);
-
 protected:
     void drawSelf(core::Ui& ui) override;
+    void layoutSelf() override;
 
 private:
     static constexpr int kMaxRegionRows = 32;

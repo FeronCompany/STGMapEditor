@@ -1,6 +1,7 @@
 #pragma once
 
-#include <functional>
+#include <map>
+#include <memory>
 #include <string>
 
 #include "ui/UiNode.h"
@@ -14,22 +15,23 @@ struct EditorContext;
 class LeftDockPanel : public core::UiNode {
 public:
     explicit LeftDockPanel(EditorContext& ctx);
-    // 设置当前激活内容页的绘制回调，由主工作台注入。
-    void setDockContentCallback(std::function<void(core::Ui&, int)> callback) {
-        dock_content_callback_ = std::move(callback);
-    }
+    // 挂接一个页签内容节点，id 与 DockState 的页签下标一致。
+    void addContent(int id, std::unique_ptr<core::UiNode> content);
 
 protected:
     void drawSelf(core::Ui& ui) override;
+    void layoutSelf() override;
     void postDraw() override;
 
 private:
-    EditorContext& ctx_;
-    std::function<void(core::Ui&, int)> dock_content_callback_;
+    int contentTop() const;
+    bool hasOpenTabs() const;
     void drawTabTooltip(core::Ui& ui);
+
+    EditorContext& ctx_;
+    std::map<int, core::UiNode*> content_;
     core::UiSeparator* separator_ = nullptr;
     core::UiLabel* empty_label_ = nullptr;
-    bool has_section_ = false;
     // 左侧页签栏水平卷动偏移（像素）与上次激活页签，用于切换面板时自动把当前页签滚入可视区。
     float tab_scroll_ = 0.0f;
     int last_active_tab_ = -1;

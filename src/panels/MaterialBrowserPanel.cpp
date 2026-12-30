@@ -13,9 +13,7 @@
 #include "editor/EditorContext.h"
 #include "editor/EditorDocument.h"
 #include "editor/MaterialService.h"
-#include "editor/TextureService.h"
 #include "editor/MeshService.h"
-#include "editor/AudioService.h"
 #include "editor/EditorHistory.h"
 #include "editor/EditorStatus.h"
 #include "editor/EditorTypes.h"
@@ -23,6 +21,8 @@
 #include "editor/ProjectModule.h"
 #include "editor/SelectionState.h"
 #include "i18n/I18n.h"
+#include "panels/AudioBrowserView.h"
+#include "panels/TextureBrowserView.h"
 #include "render/Camera.h"
 #include "render/MaterialLibrary.h"
 #include "render/MaterialNodeClass.h"
@@ -61,15 +61,9 @@ constexpr int kIdNodeCancel = 2140025;
 constexpr int kIdAssetDelete = 2140030;
 constexpr int kRowIdBase = 2140100;
 constexpr int kNodeRowIdBase = 2140200;
-constexpr int kTextureRowIdBase = 2140400;
 constexpr int kMeshRowIdBase = 2140500;
-constexpr int kAudioRowIdBase = 2140600;
 constexpr int kSkeletalMeshRowIdBase = 2140800;
 constexpr int kAnimationRowIdBase = 2140900;
-constexpr int kAudioNameMaxWidth = 146;
-constexpr int kIdAudioMenuPlay = 2140610;
-constexpr int kIdAudioMenuDelete = 2140611;
-constexpr int kIdAudioMenuEdit = 2140612;
 constexpr int kIdMeshProjectHeader = 2140702;
 constexpr int kIdMeshBuiltinHeader = 2140703;
 constexpr int kIdMeshMenuEdit = 2140710;
@@ -185,7 +179,15 @@ std::string propertyKindLabel(core::MaterialNodePropertyKind kind) {
 }  // namespace detail_material_browser
 using namespace detail_material_browser;
 
-MaterialBrowserPanel::MaterialBrowserPanel(EditorContext& ctx) : ctx_(ctx) {}
+MaterialBrowserPanel::MaterialBrowserPanel(EditorContext& ctx) : ctx_(ctx) {
+    thumbnails_.bindContext(ctx_);
+    texture_view_ = static_cast<TextureBrowserView*>(addChild(std::make_unique<TextureBrowserView>(ctx_)));
+    auto audio_painter = [this](core::Ui& ui, int id, int x, int y, int w, int h, const std::string& label,
+                                const std::string& tag, bool custom, bool active) {
+        return drawTaggedRow(ui, id, x, y, w, h, label, tag, custom, active, false, nullptr, 146, true);
+    };
+    audio_view_ = static_cast<AudioBrowserView*>(addChild(std::make_unique<AudioBrowserView>(ctx_, audio_painter)));
+}
 
 void MaterialBrowserPanel::refreshRows() {
     rows_.clear();
@@ -210,18 +212,16 @@ void MaterialBrowserPanel::refreshRows() {
         if (!material) continue;
         instance_rows_.push_back(Row{material->id, material->name, instance_tag, false, 0, 0, 0, 0});
     }
-    for (auto it = thumbnails_.begin(); it != thumbnails_.end();) {
-        if (!ctx_.materials.materials_.find(it->first)) {
-            it = thumbnails_.erase(it);
-        } else {
-            ++it;
-        }
-    }
+    std::vector<std::string> live_ids;
+    live_ids.reserve(rows_.size() + instance_rows_.size());
+    for (const Row& row : rows_) live_ids.push_back(row.id);
+    for (const Row& row : instance_rows_) live_ids.push_back(row.id);
+    thumbnails_.pruneMaterials(live_ids);
 }
 
 bool MaterialBrowserPanel::drawTaggedRow(core::Ui& ui, int id, int x, int y, int w, int h, const std::string& label,
                                          const std::string& tag, bool custom, bool active, bool reserve_thumb,
-                                         const ThumbnailCache* thumbnail, int label_max_width, bool marquee) {
+                                         const AssetThumbnailService::Cache* thumbnail, int label_max_width, bool marquee) {
     const core::MouseState& mouse = ctx_.input.mouse;
     const bool inside = mouse.x >= x && mouse.y >= y && mouse.x < x + w && mouse.y < y + h;
     if (inside) {
@@ -372,133 +372,6 @@ bool MaterialBrowserPanel::createCustomNodeScript() {
     return true;
 }
 
-bool MaterialBrowserPanel::renderMaterialThumbnail(const std::string& material_id,
-                                                   std::vector<unsigned char>* out_bgra) {
-    if (!out_bgra) return false;
-    if (!thumbnail_rasterizer_) {
-        thumbnail_rasterizer_ = std::make_unique<core::Rasterizer>();
-        thumbnail_rasterizer_->setSharedDevice(ctx_.window.d3dDevice(), ctx_.window.d3dContext());
-        thumbnail_rasterizer_->setMaterialPreviewMode(true);
-        static const core::Mesh sphere = core::MeshBuilder::sphere(16, 10);
-        thumbnail_mesh_ = &sphere;
-    }
-    if (!thumbnail_mesh_) return false;
-    constexpr int kThumbSize = 24;
-    constexpr int kThumbRender = 48;
-    const core::Vec3 background(0.085f, 0.095f, 0.115f);
-    thumbnail_frame_.resize(kThumbRender, kThumbRender);
-    thumbnail_frame_.clear(background);
-    core::OrbitCamera camera;
-    camera.fov_y_deg = 38.0f;
-    camera.yaw = -2.35f;
-    camera.pitch = 0.35f;
-    camera.focus(core::Vec3(0.0f, 0.85f, 0.0f), 2.6f);
-    camera.setViewport(kThumbRender, kThumbRender);
-    core::GraphicsSettings gfx;
-    gfx.scale_percent = 100;
-    gfx.aa = core::AntiAliasing::Off;
-    gfx.sun = core::SunShadows::Off;
-    gfx.local_shadow_limit = 0;
-    gfx.fog = false;
-    gfx.clouds = false;
-    gfx.hdr = false;
-    gfx.bloom = false;
-    gfx.contact_shadows = false;
-    gfx.indirect = false;
-    gfx.reflections = false;
-    core::ShadeEnv env;
-    env.graphics = gfx;
-    env.mode = core::RenderMode::Lit;
-    env.eye = camera.position();
-    env.material_library = &ctx_.materials.materials_;
-    env.asset_root = ctx_.document.world_.asset_root;
-    env.sun.enabled = true;
-    env.sun.direction = core::normalize(core::Vec3(-0.45f, -0.85f, -0.35f));
-    env.sun.color = core::Vec3(1.0f, 0.98f, 0.95f);
-    env.sun.intensity = 1.8f;
-    env.ambient_sky = core::Vec3(0.52f, 0.55f, 0.60f);
-    env.ambient_ground = core::Vec3(0.32f, 0.33f, 0.36f);
-    env.fog_color = background;
-    env.fog_density = 0.0f;
-    env.sky_zenith = background;
-    env.sky_ground = background;
-    env.sky_visible = false;
-    env.sun_brightness = 0.0f;
-    env.sun_disc_scale = 0.0f;
-    env.sun_halo_scale = 0.0f;
-    env.sun_halo_alpha = 0.0f;
-    env.sun_rays = 0.0f;
-    env.cloud_density = 0.0f;
-    env.debug_light = -1;
-    thumbnail_rasterizer_->begin(thumbnail_frame_, env, camera.view(), camera.projection());
-    core::MeshInstance inst;
-    inst.position = core::Vec3(0.0f, 0.85f, 0.0f);
-    inst.scale = core::Vec3(1.6f);
-    inst.albedo = core::Vec3(0.8f, 0.8f, 0.8f);
-    inst.material.material_id = material_id;
-    thumbnail_rasterizer_->drawInstancedMesh(*thumbnail_mesh_, std::vector<core::MeshInstance>{inst});
-    thumbnail_rasterizer_->end();
-    std::vector<unsigned char> big(static_cast<size_t>(kThumbRender) * kThumbRender * 4u, 255);
-    if (thumbnail_rasterizer_->usingGpu()) {
-        if (!thumbnail_rasterizer_->copyGpuCanvasTo(big.data(), kThumbRender, kThumbRender, 0, 0)) return false;
-    } else {
-        thumbnail_frame_.resolveToBgra(big.data(), kThumbRender, kThumbRender, 0, 0);
-    }
-    // 2x 超采样降采样并裁剪圆角，得到平滑的小材质球图标。
-    out_bgra->assign(static_cast<size_t>(kThumbSize) * kThumbSize * 4u, 0);
-    const float radius = 4.0f;
-    for (int y = 0; y < kThumbSize; ++y) {
-        for (int x = 0; x < kThumbSize; ++x) {
-            unsigned int sum[4] = {0, 0, 0, 0};
-            for (int sy = 0; sy < 2; ++sy) {
-                for (int sx = 0; sx < 2; ++sx) {
-                    const unsigned char* p =
-                        big.data() + (static_cast<size_t>(y * 2 + sy) * kThumbRender + (x * 2 + sx)) * 4u;
-                    for (int c = 0; c < 4; ++c) sum[c] += p[c];
-                }
-            }
-            unsigned char* dst = out_bgra->data() + (static_cast<size_t>(y) * kThumbSize + x) * 4u;
-            for (int c = 0; c < 4; ++c) dst[c] = static_cast<unsigned char>(sum[c] / 4u);
-            const float fx = static_cast<float>(x) + 0.5f;
-            const float fy = static_cast<float>(y) + 0.5f;
-            const float dx = std::max(0.0f, std::max(radius - fx, fx - (static_cast<float>(kThumbSize) - radius)));
-            const float dy = std::max(0.0f, std::max(radius - fy, fy - (static_cast<float>(kThumbSize) - radius)));
-            if (dx * dx + dy * dy > radius * radius) dst[3] = 0;
-        }
-    }
-    return true;
-}
-
-const MaterialBrowserPanel::ThumbnailCache* MaterialBrowserPanel::prepareThumbnail(const std::string& material_id,
-                                                                                   int* budget) {
-    const core::MaterialAsset* asset = ctx_.materials.materials_.find(material_id);
-    if (!asset) return nullptr;
-    const unsigned long long signature = materialSignature(*asset);
-    auto it = thumbnails_.find(material_id);
-    if (it == thumbnails_.end() || it->second.signature != signature || it->second.bgra.empty()) {
-        if (!budget || *budget <= 0) return nullptr;
-        int image_id = 0;
-        auto id_it = thumbnail_image_ids_.find(material_id);
-        if (id_it != thumbnail_image_ids_.end()) {
-            image_id = id_it->second;
-        } else {
-            image_id = next_thumbnail_image_id_++;
-            thumbnail_image_ids_[material_id] = image_id;
-        }
-        const unsigned int old_version = it != thumbnails_.end() ? it->second.version : 0u;
-        std::vector<unsigned char> bgra;
-        if (!renderMaterialThumbnail(asset->id, &bgra)) return nullptr;
-        ThumbnailCache& cache = thumbnails_[material_id];
-        cache.image_id = image_id;
-        cache.signature = signature;
-        cache.version = old_version + 1u;
-        cache.bgra = std::move(bgra);
-        --(*budget);
-        return &cache;
-    }
-    return &it->second;
-}
-
 void MaterialBrowserPanel::drawMaterialsTab(core::Ui& ui, int cx, int cy, int cw, int bottom) {
     if (ui.button(kIdNew, cx, cy, cw, 24, pick("新建材质", "New Material"), false)) {
         ctx_.materials.createProjectMaterial();
@@ -527,7 +400,7 @@ void MaterialBrowserPanel::drawMaterialsTab(core::Ui& ui, int cx, int cy, int cw
         row.h = row_h;
         if (ry + row_h <= cy || ry >= bottom) continue;
         const bool active = ctx_.workbenches.editingMaterialId() == row.id;
-        const ThumbnailCache* thumbnail = prepareThumbnail(row.id, &thumbnail_budget);
+        const AssetThumbnailService::Cache* thumbnail = thumbnails_.materialThumbnail(row.id, &thumbnail_budget);
         if (drawTaggedRow(ui, kRowIdBase + i, cx, ry, cw, row_h, row.label, row.tag, !row.builtin, active, true,
                           thumbnail) &&
             menu_material_id_.empty()) {
@@ -618,7 +491,7 @@ void MaterialBrowserPanel::drawInstancesTab(core::Ui& ui, int cx, int cy, int cw
         row.h = row_h;
         if (ry + row_h <= cy || ry >= bottom) continue;
         const bool active = ctx_.workbenches.editingMaterialId() == row.id;
-        const ThumbnailCache* thumbnail = prepareThumbnail(row.id, &thumbnail_budget);
+        const AssetThumbnailService::Cache* thumbnail = thumbnails_.materialThumbnail(row.id, &thumbnail_budget);
         if (drawTaggedRow(ui, kRowIdBase + 1000 + i, cx, ry, cw, row_h, row.label, row.tag, true, active, true,
                           thumbnail) &&
             menu_material_id_.empty()) {
@@ -807,134 +680,6 @@ void MaterialBrowserPanel::drawCustomNodesTab(core::Ui& ui, int cx, int cy, int 
     }
 }
 
-void MaterialBrowserPanel::refreshTextureRows() {
-    texture_rows_.clear();
-    std::set<std::string> live_paths;
-    const std::string root = ctx_.textures.textureResourceDir();
-    if (root != seen_texture_root_) {
-        texture_thumbnails_.clear();
-        seen_texture_root_ = root;
-    }
-    const std::vector<TextureAssetEntry> assets = ctx_.textures.listTextures();
-    for (const TextureAssetEntry& asset : assets) {
-        TextureRow row;
-        row.relative_path = asset.relative_path;
-        row.label = asset.display_name;
-        std::string tag = std::to_string(asset.width) + "x" + std::to_string(asset.height);
-        if (asset.has_normal || asset.has_roughness) {
-            tag += " · ";
-            if (asset.has_normal) tag += "N";
-            if (asset.has_normal && asset.has_roughness) tag += "+";
-            if (asset.has_roughness) tag += "R";
-        }
-        row.tag = tag;
-        live_paths.insert(row.relative_path);
-        texture_rows_.push_back(std::move(row));
-    }
-    for (auto it = texture_thumbnails_.begin(); it != texture_thumbnails_.end();) {
-        if (live_paths.count(it->first) == 0) it = texture_thumbnails_.erase(it);
-        else ++it;
-    }
-    seen_texture_revision_ = ctx_.textures.revision();
-}
-
-const MaterialBrowserPanel::ThumbnailCache* MaterialBrowserPanel::prepareTextureThumbnail(const TextureRow& row,
-                                                                                          int* budget) {
-    auto it = texture_thumbnails_.find(row.relative_path);
-    if (it != texture_thumbnails_.end()) {
-        if (it->second.bgra.empty()) return nullptr;
-        return &it->second;
-    }
-    if (!budget || *budget <= 0) return nullptr;
-    ThumbnailCache& cache = texture_thumbnails_[row.relative_path];
-    cache.version = 1;
-    int image_id = 0;
-    auto id_it = texture_thumbnail_image_ids_.find(row.relative_path);
-    if (id_it != texture_thumbnail_image_ids_.end()) {
-        image_id = id_it->second;
-    } else {
-        image_id = next_texture_thumbnail_image_id_++;
-        texture_thumbnail_image_ids_[row.relative_path] = image_id;
-    }
-    cache.image_id = image_id;
-    std::vector<unsigned char> rgba;
-    int width = 0;
-    int height = 0;
-    std::string error;
-    const std::string abs = ctx_.textures.absolutePath(row.relative_path).u8string();
-    if (!core::loadTextureLayer(abs, core::kTextureLayerColor, &rgba, &width, &height, &error) || width <= 0 ||
-        height <= 0 || rgba.size() < static_cast<size_t>(width) * static_cast<size_t>(height) * 4u) {
-        --(*budget);
-        return nullptr;
-    }
-    constexpr int kTexThumb = 24;
-    cache.bgra.assign(kTexThumb * kTexThumb * 4, 0);
-    for (int y = 0; y < kTexThumb; ++y) {
-        const int sy = std::min(height - 1, (y * height) / kTexThumb);
-        for (int x = 0; x < kTexThumb; ++x) {
-            const int sx = std::min(width - 1, (x * width) / kTexThumb);
-            const unsigned char* src = rgba.data() + (static_cast<size_t>(sy) * static_cast<size_t>(width) + sx) * 4u;
-            unsigned char* dst = cache.bgra.data() + (static_cast<size_t>(y) * kTexThumb + x) * 4u;
-            dst[0] = src[2];
-            dst[1] = src[1];
-            dst[2] = src[0];
-            dst[3] = src[3];
-        }
-    }
-    --(*budget);
-    return &cache;
-}
-
-void MaterialBrowserPanel::drawTexturesTab(core::Ui& ui, int cx, int cy, int cw, int bottom) {
-    const std::string root = ctx_.textures.textureResourceDir();
-    if (ctx_.textures.revision() != seen_texture_revision_ || root != seen_texture_root_) refreshTextureRows();
-    if (!menu_asset_key_.empty() && !ctx_.textures.exists(menu_asset_key_)) menu_asset_key_.clear();
-    const core::MouseState& mouse = ctx_.input.mouse;
-    const int list_top = cy;
-    const int view_h = std::max(20, bottom - cy);
-    const int row_h = 30;
-    const int row_gap = 4;
-    const int row_step = row_h + row_gap;
-    const int total = static_cast<int>(texture_rows_.size());
-    if (total == 0) {
-        ui.text(cx, cy + 4,
-                pick("暂无导入纹理。通过“文件 → 导入 → 导入纹理”添加。",
-                     "No imported textures yet. Use File > Import > Import Texture."),
-                theme::palette().text_faint, 11, false, cw);
-        return;
-    }
-    texture_scroll_ = core::UiScroll::update(ctx_.input, cx, cy, cw, view_h, texture_scroll_,
-                                             static_cast<float>(total * row_step), static_cast<float>(view_h),
-                                             static_cast<float>(row_step));
-    const std::string editing = ctx_.workbenches.editingTexturePath();
-    int thumbnail_budget = 1;
-    for (int i = 0; i < total; ++i) {
-        const TextureRow& row = texture_rows_[static_cast<size_t>(i)];
-        const int ry = cy + i * row_step - static_cast<int>(texture_scroll_);
-        if (ry + row_h <= cy || ry >= bottom) continue;
-        const bool active = editing == row.relative_path;
-        const ThumbnailCache* thumbnail = prepareTextureThumbnail(row, &thumbnail_budget);
-        if (drawTaggedRow(ui, kTextureRowIdBase + i, cx, ry, cw, row_h, row.label, row.tag, true, active, true,
-                          thumbnail) &&
-            menu_asset_key_.empty()) {
-            ctx_.workbenches.openTextureEditor(row.relative_path);
-        }
-        if (mouse.right_pressed && mouse.x >= cx && mouse.y >= ry && mouse.x < cx + cw && mouse.y < ry + row_h) {
-            menu_asset_key_ = row.relative_path;
-            menu_asset_x_ = mouse.x;
-            menu_asset_y_ = mouse.y;
-        }
-    }
-    core::UiScroll::drawBar(ui, cx + cw - 4, cy, 4, view_h, texture_scroll_,
-                            static_cast<float>(total * row_step), static_cast<float>(view_h));
-    if (!menu_asset_key_.empty()) {
-        std::string target;
-        if (drawAssetDeleteMenu(ui, cx, list_top, cw, bottom, pick("删除纹理", "Delete Texture"), &target)) {
-            requestDeleteTexture(target);
-        }
-    }
-}
-
 void MaterialBrowserPanel::refreshMeshRows() {
     project_mesh_rows_.clear();
     builtin_mesh_rows_.clear();
@@ -956,32 +701,6 @@ void MaterialBrowserPanel::refreshMeshRows() {
         builtin_mesh_rows_.push_back(std::move(row));
     }
     seen_mesh_revision_ = ctx_.meshes.revision();
-}
-
-void MaterialBrowserPanel::refreshAudioRows() {
-    project_audio_rows_.clear();
-    builtin_audio_rows_.clear();
-    seen_audio_root_ = ctx_.audios.audioResourceDir();
-    for (const AudioAssetEntry& asset : ctx_.audios.listAudios()) {
-        AudioRow row;
-        row.relative_path = asset.relative_path;
-        row.label = asset.display_name;
-        const int total_seconds = std::max(0, static_cast<int>(asset.duration_seconds));
-        char duration[16] = {};
-        std::snprintf(duration, sizeof(duration), "%02d:%02d", total_seconds / 60, total_seconds % 60);
-        row.tag = std::string(pick("导入·可编辑 · ", "Imported·Editable · ")) + duration;
-        row.builtin = false;
-        project_audio_rows_.push_back(std::move(row));
-    }
-    for (const std::string& name : ctx_.audios.builtinAudioFiles()) {
-        AudioRow row;
-        row.relative_path = core::makeBuiltinAudioReference(name);
-        row.label = name;
-        row.tag = pick("内置 · 只读", "Built-in · Read-only");
-        row.builtin = true;
-        builtin_audio_rows_.push_back(std::move(row));
-    }
-    seen_audio_revision_ = ctx_.audios.revision();
 }
 
 void MaterialBrowserPanel::refreshSkeletalMeshRows() {
@@ -1152,104 +871,6 @@ void MaterialBrowserPanel::drawMeshesTab(core::Ui& ui, int cx, int cy, int cw, i
     }
 }
 
-void MaterialBrowserPanel::drawAudiosTab(core::Ui& ui, int cx, int cy, int cw, int bottom) {
-    const std::string root = ctx_.audios.audioResourceDir();
-    if (ctx_.audios.revision() != seen_audio_revision_ || root != seen_audio_root_) refreshAudioRows();
-    if (!menu_audio_path_.empty() && !ctx_.audios.exists(menu_audio_path_)) menu_audio_path_.clear();
-    const core::MouseState& mouse = ctx_.input.mouse;
-    if (mouse.right_pressed) menu_audio_path_.clear();
-    const std::string editing = ctx_.workbenches.editingAudioPath();
-    const int list_top = cy;
-    const int row_h = 30;
-    const int row_gap = 4;
-    const int row_step = row_h + row_gap;
-    const int header_h = 26;
-    const int section_gap = 6;
-    const int available = std::max(0, bottom - cy);
-    const int list_space = std::max(0, available - header_h * 2 - section_gap);
-    const int project_want = audio_project_expanded_
-                                 ? std::max(22, static_cast<int>(project_audio_rows_.size()) * row_step)
-                                 : 0;
-    const int builtin_want = audio_builtin_expanded_
-                                 ? std::max(22, static_cast<int>(builtin_audio_rows_.size()) * row_step)
-                                 : 0;
-    int project_height = 0;
-    int builtin_height = 0;
-    if (audio_project_expanded_ && audio_builtin_expanded_) {
-        if (project_want + builtin_want <= list_space) {
-            project_height = project_want;
-            builtin_height = builtin_want;
-        } else if (project_want <= list_space / 2) {
-            project_height = project_want;
-            builtin_height = list_space - project_height;
-        } else if (builtin_want <= list_space / 2) {
-            builtin_height = builtin_want;
-            project_height = list_space - builtin_height;
-        } else {
-            project_height = list_space / 2;
-            builtin_height = list_space - project_height;
-        }
-    } else if (audio_project_expanded_) {
-        project_height = list_space;
-    } else if (audio_builtin_expanded_) {
-        builtin_height = list_space;
-    }
-    auto drawSection = [&](const char* title, const std::vector<AudioRow>& rows, bool* expanded, int id_header,
-                           int id_base, float* scroll, int list_height, const char* empty_text,
-                           bool project_section) {
-        const std::string label = std::string(title) + " (" + std::to_string(rows.size()) + ")";
-        if (ui.collapseHeader(id_header, cx, cy, cw, label.c_str(), *expanded)) *expanded = !*expanded;
-        cy += header_h;
-        if (!*expanded) return;
-        const int view_h = std::max(20, list_height);
-        const int total = static_cast<int>(rows.size());
-        if (total == 0) {
-            ui.text(cx, cy + 2,
-                    empty_text,
-                    theme::palette().text_faint, 11, false, cw);
-            cy += view_h + section_gap;
-            return;
-        }
-        *scroll = core::UiScroll::update(ctx_.input, cx, cy, cw, view_h, *scroll,
-                                         static_cast<float>(total * row_step), static_cast<float>(view_h),
-                                         static_cast<float>(row_step));
-        const bool audio_menu_open = !menu_audio_path_.empty();
-        for (int i = 0; i < total; ++i) {
-            const AudioRow& row = rows[static_cast<size_t>(i)];
-            const int ry = cy + i * row_step - static_cast<int>(*scroll);
-            if (ry + row_h <= cy || ry >= cy + view_h) continue;
-            const bool active = project_section && editing == row.relative_path;
-            if (drawTaggedRow(ui, id_base + i, cx, ry, cw, row_h, row.label, row.tag, !row.builtin, active, false,
-                              nullptr, kAudioNameMaxWidth, true) && !audio_menu_open &&
-                menu_audio_path_.empty()) {
-                ctx_.dialogs.openAudioPlayer(row.relative_path);
-            }
-            if (audio_menu_open && mouse.left_pressed) row_pressed_id_ = 0;
-            if (project_section && mouse.right_pressed && mouse.x >= cx && mouse.y >= ry && mouse.x < cx + cw &&
-                mouse.y < ry + row_h) {
-                menu_audio_path_ = row.relative_path;
-                menu_audio_x_ = mouse.x;
-                menu_audio_y_ = mouse.y;
-            }
-            if (project_section && menu_audio_path_ == row.relative_path) {
-                ui.stroke(cx, ry, cw, row_h, theme::palette().accent);
-            }
-        }
-        core::UiScroll::drawBar(ui, cx + cw - 4, cy, 4, view_h, *scroll,
-                                static_cast<float>(total * row_step), static_cast<float>(view_h));
-        cy += view_h + section_gap;
-    };
-    drawSection(pick("项目音频", "Project Audio"), project_audio_rows_, &audio_project_expanded_, 2140700,
-                kAudioRowIdBase, &project_audio_scroll_, project_height,
-                pick("暂无项目音频。通过“文件 → 导入 → 导入音频”添加。",
-                     "No project audio. Use File > Import > Import Audio."),
-                true);
-    drawSection(pick("内置音频", "Built-in Audio"), builtin_audio_rows_, &audio_builtin_expanded_, 2140701,
-                kAudioRowIdBase + 10000, &builtin_audio_scroll_, builtin_height,
-                pick("暂无系统内置音频", "No built-in system audio"), false);
-    if (!menu_audio_path_.empty()) drawAudioMenu(ui, cx, list_top, cw, bottom);
-}
-
 void MaterialBrowserPanel::drawSkeletalMeshesTab(core::Ui& ui, int cx, int cy, int cw, int bottom) {
     const std::string root = ctx_.meshes.skeletalMeshResourceDir();
     if (ctx_.meshes.revision() != seen_skeletal_mesh_revision_ || root != seen_skeletal_mesh_root_)
@@ -1380,71 +1001,12 @@ void MaterialBrowserPanel::drawAnimationsTab(core::Ui& ui, int cx, int cy, int c
     }
 }
 
-void MaterialBrowserPanel::drawAudioMenu(core::Ui& ui, int cx, int top, int cw, int bottom) {
-    if (menu_audio_path_.empty()) return;
-    const core::MouseState& mouse = ctx_.input.mouse;
-    const int menu_w = 200;
-    const int item_h = 28;
-    const int menu_h = item_h * 3 + 8;
-    const int mx = std::clamp(menu_audio_x_, cx, std::max(cx, cx + cw - menu_w));
-    const int my = std::clamp(menu_audio_y_, top, std::max(top, bottom - menu_h));
-    ui.fill(mx, my, menu_w, menu_h, theme::palette().panel_bg_soft);
-    ui.stroke(mx, my, menu_w, menu_h, theme::palette().panel_border);
-    ui.blockRect(mx, my, menu_w, menu_h);
-    int item_y = my + 4;
-    if (ui.button(kIdAudioMenuPlay, mx + 4, item_y, menu_w - 8, 24, pick("播放（弹出播放）", "Play (Popup)"), false)) {
-        const std::string target = menu_audio_path_;
-        menu_audio_path_.clear();
-        ctx_.dialogs.openAudioPlayer(target);
-    }
-    item_y += item_h;
-    if (ui.button(kIdAudioMenuDelete, mx + 4, item_y, menu_w - 8, 24, pick("删除", "Delete"), false)) {
-        const std::string target = menu_audio_path_;
-        menu_audio_path_.clear();
-        requestDeleteAudio(target);
-    }
-    item_y += item_h;
-    if (ui.button(kIdAudioMenuEdit, mx + 4, item_y, menu_w - 8, 24, pick("音频编辑器", "Audio Editor"), false)) {
-        const std::string target = menu_audio_path_;
-        menu_audio_path_.clear();
-        ctx_.workbenches.openAudioEditor(target);
-    }
-    const bool inside_menu = mouse.x >= mx && mouse.x < mx + menu_w && mouse.y >= my && mouse.y < my + menu_h;
-    if (mouse.left_pressed && !inside_menu) menu_audio_path_.clear();
-}
-
-void MaterialBrowserPanel::requestDeleteAudio(const std::string& relative_path) {
-    if (relative_path.empty() || !ctx_.audios.exists(relative_path)) return;
-    const int references = ctx_.audios.referenceCountInCurrentMap(relative_path);
-    ConfirmRequest request;
-    if (references > 0) {
-        request.message = std::string(pick("该音频正被当前地图的 ", "This audio is used by ")) +
-                          std::to_string(references) +
-                          pick(" 个音源使用，删除后这些音源的音频引用将被清除。仍要删除吗？",
-                               " sound source(s) in this map and their audio references will be cleared. Delete anyway?");
-    } else {
-        request.message = std::string(pick("确定删除音频 ", "Delete audio ")) + relative_path +
-                          pick(" 吗？此操作无法撤销。", "? This cannot be undone.");
-    }
-    request.on_confirm = [this, relative_path](bool) {
-        std::string error;
-        if (!ctx_.audios.deleteAsset(relative_path, &error)) {
-            ctx_.status.setStatusTransient(
-                std::string(pick("删除音频失败：", "Failed to delete audio: ")) + error, 4.0f);
-            return;
-        }
-        ctx_.audios.clearReferencesInCurrentMap(relative_path);
-        ctx_.workbenches.resetAudioEditorForDeletedAudio(relative_path);
-        ctx_.status.setStatusTransient(std::string(pick("已删除音频：", "Audio deleted: ")) + relative_path, 3.0f);
-    };
-    ctx_.dialogs.requestConfirm(std::move(request));
-}
-
 void MaterialBrowserPanel::clearMenus() {
     menu_material_id_.clear();
-    menu_audio_path_.clear();
     menu_asset_key_.clear();
     row_pressed_id_ = 0;
+    if (texture_view_) texture_view_->clearMenu();
+    if (audio_view_) audio_view_->clearMenu();
 }
 
 void MaterialBrowserPanel::drawMeshMenu(core::Ui& ui, int cx, int top, int cw, int bottom) {
@@ -1525,30 +1087,6 @@ void MaterialBrowserPanel::requestDeleteMaterial(const std::string& material_id)
     ConfirmRequest request;
     request.message = std::move(message);
     request.on_confirm = [this, material_id](bool) { ctx_.materials.deleteProjectMaterial(material_id); };
-    ctx_.dialogs.requestConfirm(std::move(request));
-}
-
-void MaterialBrowserPanel::requestDeleteTexture(const std::string& relative_path) {
-    if (relative_path.empty() || !ctx_.textures.exists(relative_path)) return;
-    const int references = ctx_.textures.referenceCountInMaterials(relative_path);
-    ConfirmRequest request;
-    if (references > 0) {
-        request.message = std::string(pick("该纹理正被 ", "This texture is used by ")) + std::to_string(references) +
-                          pick(" 个材质引用，删除后这些材质中的贴图引用将被清除。仍要删除吗？",
-                               " material(s) and those texture references will be cleared. Delete anyway?");
-    } else {
-        request.message = std::string(pick("确定删除纹理 ", "Delete texture ")) + relative_path +
-                          pick(" 吗？此操作无法撤销。", "? This cannot be undone.");
-    }
-    request.on_confirm = [this, relative_path](bool) {
-        std::string error;
-        if (!ctx_.textures.deleteAsset(relative_path, &error)) {
-            ctx_.status.setStatusTransient(std::string(pick("删除纹理失败：", "Failed to delete texture: ")) + error,
-                                           4.0f);
-            return;
-        }
-        ctx_.status.setStatusTransient(std::string(pick("已删除纹理：", "Texture deleted: ")) + relative_path, 3.0f);
-    };
     ctx_.dialogs.requestConfirm(std::move(request));
 }
 
@@ -1702,10 +1240,9 @@ void MaterialBrowserPanel::requestDeleteNode(const std::string& type_key) {
 }
 
 void MaterialBrowserPanel::drawSelf(core::Ui& ui) {
-    const int cx = ctx_.layout.left_panel_.x + 14;
-    const int cw = ctx_.layout.left_panel_.w - 28;
-    int cy = ctx_.dock.docker_content_y_;
-    if (active_tab_ != 5) menu_audio_path_.clear();
+    const int cx = x();
+    const int cw = width();
+    int cy = y();
 
     ui.header(cx, cy, cw, pick("内容浏览器", "Content Browser"));
     cy += 22;
@@ -1762,22 +1299,28 @@ void MaterialBrowserPanel::drawSelf(core::Ui& ui) {
     }
     cy += 30;
 
-    const int bottom = ctx_.layout.left_panel_.y + ctx_.layout.left_panel_.h - 8;
+    const int bottom = y() + height();
+    if (texture_view_) {
+        const bool show_textures = active_tab_ == 3;
+        texture_view_->visible = show_textures;
+        if (show_textures) texture_view_->setBounds(cx, cy, cw, std::max(0, bottom - cy));
+    }
+    if (audio_view_) {
+        const bool show_audios = active_tab_ == 5;
+        audio_view_->visible = show_audios;
+        if (show_audios) audio_view_->setBounds(cx, cy, cw, std::max(0, bottom - cy));
+    }
     if (active_tab_ == 0) {
         drawMaterialsTab(ui, cx, cy, cw, bottom);
     } else if (active_tab_ == 1) {
         drawInstancesTab(ui, cx, cy, cw, bottom);
     } else if (active_tab_ == 2) {
         drawCustomNodesTab(ui, cx, cy, cw, bottom);
-    } else if (active_tab_ == 3) {
-        drawTexturesTab(ui, cx, cy, cw, bottom);
     } else if (active_tab_ == 4) {
         drawMeshesTab(ui, cx, cy, cw, bottom);
-    } else if (active_tab_ == 5) {
-        drawAudiosTab(ui, cx, cy, cw, bottom);
     } else if (active_tab_ == 6) {
         drawSkeletalMeshesTab(ui, cx, cy, cw, bottom);
-    } else {
+    } else if (active_tab_ == 7) {
         drawAnimationsTab(ui, cx, cy, cw, bottom);
     }
 }

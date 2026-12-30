@@ -63,9 +63,9 @@ RegionSectionPanel::RegionSectionPanel(EditorContext& ctx) : ctx_(ctx) {
 
 void RegionSectionPanel::drawSelf(core::Ui& ui) {
     (void)ui;
-    int cx = ctx_.layout.left_panel_.x + 14;
-    int cw = ctx_.layout.left_panel_.w - 28;
-    int cy = ctx_.dock.docker_content_y_;
+    const int cx = x();
+    const int cw = width();
+    int cy = y();
 
     header_layer_->setBounds(cx, cy, cw, 0);
     header_layer_->setText(tr(Str::HeaderRegionLayer));

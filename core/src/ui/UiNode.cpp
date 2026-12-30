@@ -72,10 +72,12 @@ bool UiNode::removeChild(UiNode* child) {
 void UiNode::draw(Ui& ui) {
     if (!visible) return;
     ++g_draw_depth;
+    beginDraw(ui);
     drawSelf(ui);
     for (size_t i = 0; i < children_.size(); ++i) {
         children_[i]->draw(ui);
     }
+    endDraw(ui);
     postDraw();
     --g_draw_depth;
     purgeChildren();

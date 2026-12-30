@@ -14,12 +14,12 @@ struct EditorContext;
 class MapOverviewPanel : public core::UiNode {
 public:
     explicit MapOverviewPanel(EditorContext& ctx);
-
-    // 按给定位置与宽度排布全部控件，返回占用的高度像素。
-    int layout(core::Ui& ui, int x, int y, int w);
+    // 返回内容排布所需的高度，供父容器分配后续区域。
+    int preferredHeight() const;
 
 protected:
     void drawSelf(core::Ui& ui) override;
+    void layoutSelf() override;
 
 private:
     EditorContext& ctx_;

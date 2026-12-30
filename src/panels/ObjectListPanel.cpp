@@ -85,11 +85,11 @@ ObjectListPanel::ObjectListPanel(EditorContext& ctx) : ctx_(ctx) {
 
 void ObjectListPanel::drawSelf(core::Ui& ui) { (void)ui; }
 
-int ObjectListPanel::layout(core::Ui& ui, int x, int y, int w, int max_bottom) {
-    (void)ui;
-    int cx = x;
-    int cw = w;
-    int cy = y;
+void ObjectListPanel::layoutSelf() {
+    const int cx = x();
+    const int cw = width();
+    int cy = y();
+    const int max_bottom = y() + height();
 
     const auto& actors = ctx_.document.world_.actors();
     const auto& lights = ctx_.document.world_.lights();
@@ -162,7 +162,7 @@ int ObjectListPanel::layout(core::Ui& ui, int x, int y, int w, int max_bottom) {
         more_label_->setColorOverride(true, theme::palette().text_faint);
         cy += 18;
     }
-    return cy - y;
+    setBounds(x(), y(), width(), cy - y());
 }
 
 }  // namespace editor

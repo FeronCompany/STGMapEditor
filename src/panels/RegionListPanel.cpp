@@ -26,10 +26,11 @@ RegionListPanel::RegionListPanel(EditorContext& ctx) : ctx_(ctx) {
 
 void RegionListPanel::drawSelf(core::Ui& ui) { (void)ui; }
 
-int RegionListPanel::layout(core::Ui& ui, int x, int y, int w, int max_bottom) {
-    int cx = x;
-    int cw = w;
-    int cy = y;
+void RegionListPanel::layoutSelf() {
+    const int cx = x();
+    const int cw = width();
+    int cy = y();
+    const int max_bottom = y() + height();
 
     const core::Terrain& terrain = ctx_.document.world_.terrain();
     const auto& regions = ctx_.document.world_.regions().regions();
@@ -54,7 +55,7 @@ int RegionListPanel::layout(core::Ui& ui, int x, int y, int w, int max_bottom) {
         region_names_[slot]->setColorOverride(true, info.visible ? theme::palette().text : theme::palette().text_faint);
         float area = ctx_.document.world_.regions().areaOf(terrain, info.id);
         region_area_storage_[slot] = formatString("%.0f m²", static_cast<double>(area));
-        const int area_w = ui.textWidth(region_area_storage_[slot].c_str(), 12);
+        const int area_w = ctx_.ui.textWidth(region_area_storage_[slot].c_str(), 12);
         region_areas_[slot]->visible = true;
         region_areas_[slot]->setBounds(cx + cw - area_w, cy, area_w, 0);
         region_areas_[slot]->setText(region_area_storage_[slot]);
@@ -66,7 +67,7 @@ int RegionListPanel::layout(core::Ui& ui, int x, int y, int w, int max_bottom) {
         region_names_[i]->visible = false;
         region_areas_[i]->visible = false;
     }
-    return cy - y;
+    setBounds(x(), y(), width(), cy - y());
 }
 
 }  // namespace editor

@@ -289,9 +289,9 @@ std::string TerrainSectionPanel::rebuildMaterialItems() {
 
 void TerrainSectionPanel::drawSelf(core::Ui& ui) {
     (void)ui;
-    int cx = ctx_.layout.left_panel_.x + 14;
-    int cw = ctx_.layout.left_panel_.w - 28;
-    int cy = ctx_.dock.docker_content_y_;
+    const int cx = x();
+    const int cw = width();
+    int cy = y();
 
     // 材质槽不默认选中：未选中（-1）或越界时保持 -1，不擅自回退到底色槽 0；
     // 仅剩底色槽时退出涂抹（含移除绘制）；未选中槽但开着移除绘制时仍可涂抹擦除。

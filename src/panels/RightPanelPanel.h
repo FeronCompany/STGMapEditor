@@ -17,6 +17,7 @@ public:
 
 protected:
     void drawSelf(core::Ui& ui) override;
+    void layoutSelf() override;
 
 private:
     EditorContext& ctx_;

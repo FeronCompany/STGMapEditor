@@ -344,9 +344,9 @@ ObjectSectionPanel::ObjectSectionPanel(EditorContext& ctx) : ctx_(ctx) {
 
 void ObjectSectionPanel::drawSelf(core::Ui& ui) {
     (void)ui;
-    const int cx = ctx_.layout.left_panel_.x + 14;
-    const int cw = ctx_.layout.left_panel_.w - 28;
-    int cy = ctx_.dock.docker_content_y_;
+    const int cx = x();
+    const int cw = width();
+    int cy = y();
 
     const int tab_w = cw / 2 - 4;
     const Str tab_labels[2] = {Str::HeaderPrimitives, Str::CategoryCustom};
@@ -440,7 +440,7 @@ void ObjectSectionPanel::drawSelf(core::Ui& ui) {
         }
         custom_hint_->visible = false;
 
-        const int list_bottom = ctx_.layout.left_panel_.y + ctx_.layout.left_panel_.h - 8;
+        const int list_bottom = y() + height() - 8;
         const int view_h = std::max(20, list_bottom - cy);
         const int row_h = 26;
         const int row_step = row_h + 2;
@@ -471,7 +471,7 @@ void ObjectSectionPanel::drawSelf(core::Ui& ui) {
             custom_rows_[i]->setActive(active);
             // 右键点击可放置物体类条目：弹出菜单（编辑 / 删除类）。
             if (mouse.right_pressed && mouse.x >= cx && mouse.y >= ry && mouse.x < cx + cw &&
-                mouse.y < ry + row_h) {
+                mouse.y < ry + row_h && mouse.x < x() + width()) {
                 class_menu_open_ = true;
                 class_menu_key_ = info.type_key;
                 class_menu_x_ = mouse.x;
@@ -626,9 +626,13 @@ void ObjectSectionPanel::drawSelf(core::Ui& ui) {
     sep_sel_->setBounds(cx, cy, cw, 1);
 }
 
-void ObjectSectionPanel::postDraw() {
+void ObjectSectionPanel::endDraw(core::Ui& ui) {
+    core::UiNode::endDraw(ui);
+    drawClassMenu(ui);
+}
+
+void ObjectSectionPanel::drawClassMenu(core::Ui& ui) {
     if (!class_menu_open_) return;
-    core::Ui& ui = ctx_.ui;
     core::ensureBuiltinActorClasses();
     if (ctx_.tool.object_category_ != ObjectCategory::Custom || !core::findActorClass(class_menu_key_)) {
         class_menu_open_ = false;
@@ -642,25 +646,27 @@ void ObjectSectionPanel::postDraw() {
     const char* edit_label = tr(Str::ClassContextEdit);
     const char* delete_label = tr(Str::ClassContextDelete);
     const int text_w = std::max(ui.textWidth(edit_label, 12), ui.textWidth(delete_label, 12));
-    const int menu_w = std::min(std::max(140, text_w + 32), std::max(80, ctx_.layout.left_panel_.w - 8));
+    const int menu_w = std::min(std::max(140, text_w + 32), std::max(40, width() - 8));
     const int menu_h = pad * 2 + item_h * 2 + gap;
-    const int panel_x = ctx_.layout.left_panel_.x;
-    const int panel_w = ctx_.layout.left_panel_.w;
-    const int x = std::clamp(class_menu_x_, panel_x + 4, std::max(panel_x + 4, panel_x + panel_w - menu_w - 4));
-    const int y = std::clamp(class_menu_y_, 4, std::max(4, ctx_.window.height() - menu_h - 4));
+    const int panel_x = x();
+    const int panel_bottom = y() + height();
+    const int menu_x = std::clamp(class_menu_x_, panel_x + 4, std::max(panel_x + 4, panel_x + width() - menu_w - 4));
+    const int menu_y = std::clamp(class_menu_y_, 4, std::max(4, panel_bottom - menu_h - 4));
 
-    ui.fill(x + 2, y + 3, menu_w, menu_h, theme::palette().popup_shadow);
-    ui.fill(x, y, menu_w, menu_h, theme::palette().panel_bg_soft);
-    ui.stroke(x, y, menu_w, menu_h, theme::palette().panel_border);
-    ui.blockRect(x, y, menu_w, menu_h);
+    ui.fill(menu_x + 2, menu_y + 3, menu_w, menu_h, theme::palette().popup_shadow);
+    ui.fill(menu_x, menu_y, menu_w, menu_h, theme::palette().panel_bg_soft);
+    ui.stroke(menu_x, menu_y, menu_w, menu_h, theme::palette().panel_border);
+    ui.blockRect(menu_x, menu_y, menu_w, menu_h);
 
     int action = 0;
-    if (ui.button(kIdClassMenuEdit, x + pad, y + pad, menu_w - pad * 2, item_h, edit_label)) action = 1;
-    if (ui.button(kIdClassMenuDelete, x + pad, y + pad + item_h + gap, menu_w - pad * 2, item_h, delete_label)) {
+    if (ui.button(kIdClassMenuEdit, menu_x + pad, menu_y + pad, menu_w - pad * 2, item_h, edit_label)) action = 1;
+    if (ui.button(kIdClassMenuDelete, menu_x + pad, menu_y + pad + item_h + gap, menu_w - pad * 2, item_h,
+                  delete_label)) {
         action = 2;
     }
 
-    const bool inside = mouse.x >= x && mouse.x < x + menu_w && mouse.y >= y && mouse.y < y + menu_h;
+    const bool inside = mouse.x >= menu_x && mouse.x < menu_x + menu_w && mouse.y >= menu_y &&
+                        mouse.y < menu_y + menu_h;
     if (action == 1) {
         const std::string key = class_menu_key_;
         class_menu_open_ = false;

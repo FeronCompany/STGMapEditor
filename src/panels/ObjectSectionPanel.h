@@ -19,9 +19,10 @@ public:
 
 protected:
     void drawSelf(core::Ui& ui) override;
-    void postDraw() override;
+    void endDraw(core::Ui& ui) override;
 
 private:
+    void drawClassMenu(core::Ui& ui);
     EditorContext& ctx_;
     core::UiTab* tabs_[2] = {};
     core::UiSeparator* sep_top_ = nullptr;

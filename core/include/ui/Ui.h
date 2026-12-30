@@ -46,9 +46,14 @@ public:
     void blockRect(int x, int y, int w, int h);
     bool isOverUi(int x, int y) const;
 
-    // 当前绘制裁剪矩形（屏幕像素坐标）；仅裁剪绘制，不影响命中测试。
+    // 当前裁剪矩形（屏幕像素坐标）；同时约束绘制与控件命中。
     void setClipRect(int x, int y, int w, int h);
     void clearClipRect();
+    // 压入和弹出绘制、命中共用的裁剪矩形；嵌套裁剪自动取交集。
+    void pushClipRect(int x, int y, int w, int h);
+    void popClipRect();
+    // 判断鼠标是否位于矩形内且未被当前裁剪区域裁掉。
+    bool mouseOver(int x, int y, int w, int h) const;
 
     void fill(int x, int y, int w, int h, Rgba color);
     void stroke(int x, int y, int w, int h, Rgba color);
@@ -201,6 +206,14 @@ private:
     int clip_y_ = 0;
     int clip_w_ = 0;
     int clip_h_ = 0;
+    struct ClipState {
+        bool active = false;
+        int x = 0;
+        int y = 0;
+        int w = 0;
+        int h = 0;
+    };
+    std::vector<ClipState> clip_stack_;
 
     void* device_context_ = nullptr;
     unsigned char* pixels_ = nullptr;

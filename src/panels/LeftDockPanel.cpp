@@ -173,11 +173,51 @@ LeftDockPanel::LeftDockPanel(EditorContext& ctx) : ctx_(ctx) {
     empty_label_ = static_cast<core::UiLabel*>(addChild(std::make_unique<core::UiLabel>("", 12)));
 }
 
+void LeftDockPanel::addContent(int id, std::unique_ptr<core::UiNode> content) {
+    if (!content) return;
+    content_[id] = content.get();
+    addChild(std::move(content));
+}
+
+bool LeftDockPanel::hasOpenTabs() const {
+    for (int i = 0; i < 5; ++i) {
+        if (ctx_.dock.dock_open_[kTabOrder[i]]) return true;
+    }
+    return false;
+}
+
+int LeftDockPanel::contentTop() const {
+    if (!hasOpenTabs()) return 16;
+    int count = 0;
+    for (int i = 0; i < 5; ++i) {
+        if (ctx_.dock.dock_open_[kTabOrder[i]]) ++count;
+    }
+    const int cw = width() - 24;
+    const int natural_total = count * kTabIconWidth + kTabGap * (count - 1);
+    const bool show_close = natural_total + kTabCloseReserve * count <= cw;
+    const int content_w = natural_total + (show_close ? kTabCloseReserve * count : 0);
+    const bool overflow = content_w > cw;
+    return 8 + 32 + (overflow ? 18 : 12);
+}
+
+void LeftDockPanel::layoutSelf() {
+    const int top = contentTop();
+    const bool open = hasOpenTabs();
+    for (auto& item : content_) {
+        core::UiNode* node = item.second;
+        if (!node) continue;
+        node->setBounds(x() + 14, y() + top, width() - 28, height() - top - 8);
+        node->visible = open && ctx_.dock.dock_open_[item.first] &&
+                        ctx_.dock.active_dock_panel_ == item.first;
+    }
+    core::UiNode::layoutSelf();
+}
+
 void LeftDockPanel::drawSelf(core::Ui& ui) {
-    const int x = ctx_.layout.left_panel_.x;
-    const int y = ctx_.layout.left_panel_.y;
-    const int w = ctx_.layout.left_panel_.w;
-    const int h = ctx_.layout.left_panel_.h;
+    const int x = this->x();
+    const int y = this->y();
+    const int w = width();
+    const int h = height();
     ui.panel(x, y, w, h);
 
     const bool grip_hot = ctx_.dock.resizing_left_panel_ || ctx_.dock.left_panel_resize_hover_;
@@ -214,12 +254,10 @@ void LeftDockPanel::drawSelf(core::Ui& ui) {
         tabs.push_back(std::move(entry));
     }
 
-    has_section_ = false;
     if (tabs.empty()) {
-        ctx_.dock.docker_content_y_ = y + 16;
         separator_->visible = false;
         empty_label_->visible = true;
-        empty_label_->setBounds(cx, ctx_.dock.docker_content_y_, cw, 0);
+        empty_label_->setBounds(cx, y + 16, cw, 0);
         empty_label_->setText(tr(Str::DockEmptyHint));
         empty_label_->setColorOverride(true, theme::palette().text_dim);
         tab_scroll_ = 0.0f;
@@ -382,15 +420,11 @@ void LeftDockPanel::drawSelf(core::Ui& ui) {
                 hot ? theme::palette().accent : theme::palette().accent_soft);
     }
 
-    ctx_.dock.docker_content_y_ = row_y + tab_h + (overflow ? 18 : 12);
-    separator_->setBounds(cx, ctx_.dock.docker_content_y_ - 7, cw, 1);
-    has_section_ = true;
+    const int content_y = row_y + tab_h + (overflow ? 18 : 12);
+    separator_->setBounds(cx, content_y - 7, cw, 1);
 }
 
 void LeftDockPanel::postDraw() {
-    if (!has_section_) return;
-    // 内容子面板由主工作台统一持有，这里只按当前激活页签请求绘制。
-    if (dock_content_callback_) dock_content_callback_(ctx_.ui, ctx_.dock.active_dock_panel_);
     drawTabTooltip(ctx_.ui);
 }
 
