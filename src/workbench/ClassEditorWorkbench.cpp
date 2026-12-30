@@ -1,4 +1,5 @@
 #include "workbench/ClassEditorWorkbench.h"
+#include "workbench/ClassEditorViews.h"
 #include "editor/EditorContext.h"
 #include "editor/EditorDocument.h"
 #include "editor/MaterialService.h"
@@ -40,7 +41,7 @@
 #include "scene/SoundSourceComponent.h"
 #include "scene/StaticMeshComponent.h"
 #include "ui/Theme.h"
-#include "ui/UiScroll.h"
+#include "ui/UiScrollView.h"
 #include "ui/ViewportWidgets.h"
 
 namespace cec {
@@ -377,6 +378,26 @@ ClassEditorWorkbench::ClassEditorWorkbench(EditorContext& ctx) : Workbench(ctx) 
     preview_rasterizer_.setSharedDevice(ctx.window.d3dDevice(), ctx.window.d3dContext());
     refreshMeshItems();
     initPreviewMeshes();
+    header_view_ = static_cast<ClassEditorHeaderView*>(addChild(std::make_unique<ClassEditorHeaderView>(*this)));
+    graph_view_ = static_cast<ClassEditorGraphView*>(addChild(std::make_unique<ClassEditorGraphView>(*this)));
+    basic_view_ = static_cast<ClassEditorBasicParamsView*>(
+        addChild(std::make_unique<ClassEditorBasicParamsView>(*this)));
+    component_params_view_ = static_cast<ClassEditorComponentParamsView*>(
+        addChild(std::make_unique<ClassEditorComponentParamsView>(*this)));
+    basic_scroll_view_ = static_cast<core::UiScrollView*>(addChild(std::make_unique<core::UiScrollView>()));
+    basic_scroll_view_->setRowStep(40.0f);
+    basic_scroll_view_->setContentPainter([this](core::Ui& ui, int x, int y, int w, int h, float scroll) {
+        drawBasicParamsContent(ui, x, y, w, h, scroll);
+    });
+    component_scroll_view_ = static_cast<core::UiScrollView*>(addChild(std::make_unique<core::UiScrollView>()));
+    component_scroll_view_->setRowStep(40.0f);
+    component_scroll_view_->setContentPainter([this](core::Ui& ui, int x, int y, int w, int h, float scroll) {
+        drawComponentParamsContent(ui, x, y, w, h, scroll);
+    });
+    viewport_frame_view_ = static_cast<ClassEditorViewportFrameView*>(
+        addChild(std::make_unique<ClassEditorViewportFrameView>(*this)));
+    context_menu_view_ = static_cast<ClassEditorContextMenuView*>(
+        addChild(std::make_unique<ClassEditorContextMenuView>(*this)));
 }
 
 ClassEditorWorkbench::~ClassEditorWorkbench() = default;
@@ -434,8 +455,8 @@ int ClassEditorWorkbench::openForActor(const core::Actor& actor) {
         selected_component_ = template_actor_->components().front().get();
     }
     scroll_component_ = nullptr;
-    component_scroll_ = 0.0f;
-    basic_scroll_ = 0.0f;
+    if (component_scroll_view_) component_scroll_view_->resetScroll();
+    if (basic_scroll_view_) basic_scroll_view_->resetScroll();
     component_content_height_ = 0;
     basic_content_height_ = 0;
     row_hits_.clear();
@@ -571,6 +592,16 @@ void ClassEditorWorkbench::layoutWorkbench(int width, int height) {
         for (WorkbenchRect& rect : component_mode_rects_) rect = WorkbenchRect{0, 0, 0, 0};
     }
     preview_camera_.setViewport(std::max(1, viewport_rect_.w), std::max(1, viewport_rect_.h));
+    if (header_view_) header_view_->setBounds(header_rect_.x, header_rect_.y, header_rect_.w, header_rect_.h);
+    if (graph_view_) graph_view_->setBounds(graph_rect_.x, graph_rect_.y, graph_rect_.w, graph_rect_.h);
+    if (basic_view_) basic_view_->setBounds(basic_rect_.x, basic_rect_.y, basic_rect_.w, basic_rect_.h);
+    if (component_params_view_) {
+        component_params_view_->setBounds(component_rect_.x, component_rect_.y, component_rect_.w, component_rect_.h);
+    }
+    if (viewport_frame_view_) {
+        viewport_frame_view_->setBounds(viewport_rect_.x, viewport_rect_.y, viewport_rect_.w, viewport_rect_.h);
+    }
+    if (context_menu_view_) context_menu_view_->setBounds(0, 0, width, height);
 }
 
 void ClassEditorWorkbench::handleInput() {
@@ -653,7 +684,7 @@ void ClassEditorWorkbench::handleInput() {
                 if (picked != selected_component_) {
                     selected_component_ = picked;
                     syncComponentEditor();
-                    component_scroll_ = 0.0f;
+                    if (component_scroll_view_) component_scroll_view_->resetScroll();
                 }
                 component_gizmo_hover_ = pickComponentGizmoHandle(mouse.x, mouse.y);
             }
@@ -786,14 +817,6 @@ void ClassEditorWorkbench::drawSelf(core::Ui& ui) {
     if (vp_right < screen_w) {
         ui.fill(vp_right, vp_top, screen_w - vp_right, std::max(0, vp_bottom - vp_top), theme::palette().panel_bg);
     }
-    drawHeaderBar(ui, header_rect_);
-    drawComponentGraph(ui, graph_rect_);
-    drawBasicParams(ui, basic_rect_);
-    if (selected_component_ && component_rect_.w > 0 && component_rect_.h > 0) {
-        drawComponentParams(ui, component_rect_);
-    }
-    drawViewportFrame(ui, viewport_rect_);
-    drawContextMenu(ui);
 }
 
 void ClassEditorWorkbench::drawHeaderBar(core::Ui& ui, const WorkbenchRect& r) {
@@ -1184,7 +1207,7 @@ std::string ClassEditorWorkbench::uniqueComponentName(const char* prefix) const 
 void ClassEditorWorkbench::syncComponentEditor() {
     if (scroll_component_ != selected_component_) {
         scroll_component_ = selected_component_;
-        component_scroll_ = 0.0f;
+        if (component_scroll_view_) component_scroll_view_->resetScroll();
         material_dropdown_indices_.clear();
         material_synced_ids_.clear();
         mesh_dropdown_synced_kind_ = -1;
@@ -1777,14 +1800,28 @@ void ClassEditorWorkbench::drawBasicParams(core::Ui& ui, const WorkbenchRect& r)
     ui.fill(cx, r.y + 28, cw, 1, theme::palette().panel_border);
     const int top = r.y + 36;
     const int bottom = r.y + r.h - 8;
-    if (bottom - top < 8 || !template_actor_) return;
+    if (bottom - top < 8 || !template_actor_) {
+        if (basic_scroll_view_) basic_scroll_view_->visible = false;
+        return;
+    }
 
     const int view_h = bottom - top;
-    const int inner_w = std::max(60, r.w - 38);
-    basic_scroll_ = core::UiScroll::update(ctx_.input, r.x, top, r.w, view_h, basic_scroll_,
-                                           static_cast<float>(std::max(basic_content_height_, view_h)),
-                                           static_cast<float>(view_h), 40.0f);
-    int cy = top - static_cast<int>(basic_scroll_);
+    if (basic_scroll_view_) {
+        basic_scroll_view_->visible = true;
+        basic_scroll_view_->setBounds(r.x, top, r.w, view_h);
+        basic_scroll_view_->setContentHeight(static_cast<float>(std::max(basic_content_height_, view_h)));
+    }
+}
+
+void ClassEditorWorkbench::drawBasicParamsContent(core::Ui& ui, int viewport_x, int viewport_y, int viewport_w,
+                                                  int viewport_h, float scroll) {
+    const bool read_only = classReadOnly();
+    const bool defaults_editable = classDefaultsEditable();
+    const int cx = viewport_x + 12;
+    const int top = viewport_y;
+    const int bottom = viewport_y + viewport_h;
+    const int inner_w = std::max(60, viewport_w - 38);
+    int cy = top - static_cast<int>(scroll);
     auto visible = [&](int y, int h) { return y + h > top && y < bottom; };
     auto label = [&](int y, const char* text) {
         if (visible(y, 16)) ui.text(cx, y, text, theme::palette().text_dim, 11);
@@ -1923,9 +1960,10 @@ void ClassEditorWorkbench::drawBasicParams(core::Ui& ui, const WorkbenchRect& r)
         cy += 22;
     }
 
-    basic_content_height_ = std::max(0, (cy + static_cast<int>(basic_scroll_)) - top);
-    core::UiScroll::drawBar(ui, r.x + r.w - 10, top, 4, view_h, basic_scroll_,
-                            static_cast<float>(basic_content_height_), static_cast<float>(view_h));
+    basic_content_height_ = std::max(0, (cy + static_cast<int>(scroll)) - top);
+    if (basic_scroll_view_) {
+        basic_scroll_view_->setContentHeight(static_cast<float>(std::max(basic_content_height_, viewport_h)));
+    }
 }
 
 void ClassEditorWorkbench::drawLockedComponentParams(core::Ui& ui, const WorkbenchRect& r) {
@@ -2062,7 +2100,10 @@ void ClassEditorWorkbench::refreshMaterialItems() {
 }
 
 void ClassEditorWorkbench::drawComponentParams(core::Ui& ui, const WorkbenchRect& r) {
-    if (!selected_component_ || !template_actor_ || r.w <= 0 || r.h <= 0) return;
+    if (!selected_component_ || !template_actor_ || r.w <= 0 || r.h <= 0) {
+        if (component_scroll_view_) component_scroll_view_->visible = false;
+        return;
+    }
     ui.panel(r.x, r.y, r.w, r.h);
     const int cx = r.x + 12;
     const int cw = r.w - 24;
@@ -2075,19 +2116,32 @@ void ClassEditorWorkbench::drawComponentParams(core::Ui& ui, const WorkbenchRect
         refreshMeshItems();
     }
     if (isComponentLocked(selected_component_)) {
+        if (component_scroll_view_) component_scroll_view_->visible = false;
         drawLockedComponentParams(ui, r);
         return;
     }
     const int top = r.y + 36;
     const int bottom = r.y + r.h - 8;
-    if (bottom - top < 8) return;
+    if (bottom - top < 8) {
+        if (component_scroll_view_) component_scroll_view_->visible = false;
+        return;
+    }
 
     const int view_h = bottom - top;
-    const int inner_w = std::max(60, r.w - 38);
-    component_scroll_ = core::UiScroll::update(ctx_.input, r.x, top, r.w, view_h, component_scroll_,
-                                               static_cast<float>(std::max(component_content_height_, view_h)),
-                                               static_cast<float>(view_h), 40.0f);
-    int cy = top - static_cast<int>(component_scroll_);
+    if (component_scroll_view_) {
+        component_scroll_view_->visible = true;
+        component_scroll_view_->setBounds(r.x, top, r.w, view_h);
+        component_scroll_view_->setContentHeight(static_cast<float>(std::max(component_content_height_, view_h)));
+    }
+}
+
+void ClassEditorWorkbench::drawComponentParamsContent(core::Ui& ui, int viewport_x, int viewport_y, int viewport_w,
+                                                      int viewport_h, float scroll) {
+    const int cx = viewport_x + 12;
+    const int top = viewport_y;
+    const int bottom = viewport_y + viewport_h;
+    const int inner_w = std::max(60, viewport_w - 38);
+    int cy = top - static_cast<int>(scroll);
     auto visible = [&](int y, int h) { return y + h > top && y < bottom; };
     auto label = [&](int y, const char* text) {
         if (visible(y, 16)) ui.text(cx, y, text, theme::palette().text_dim, 11);
@@ -2433,9 +2487,10 @@ void ClassEditorWorkbench::drawComponentParams(core::Ui& ui, const WorkbenchRect
     }
 
     cy += 8;
-    component_content_height_ = std::max(0, (cy + static_cast<int>(component_scroll_)) - top);
-    core::UiScroll::drawBar(ui, r.x + r.w - 10, top, 4, view_h, component_scroll_,
-                            static_cast<float>(component_content_height_), static_cast<float>(view_h));
+    component_content_height_ = std::max(0, (cy + static_cast<int>(scroll)) - top);
+    if (component_scroll_view_) {
+        component_scroll_view_->setContentHeight(static_cast<float>(std::max(component_content_height_, viewport_h)));
+    }
 }
 
 void ClassEditorWorkbench::drawViewportFrame(core::Ui& ui, const WorkbenchRect& r) {
@@ -2717,8 +2772,8 @@ bool ClassEditorWorkbench::restoreClassEditorSnapshot(const ClassEditorSnapshot&
     base_class_display_ = snapshot.base_display;
     inherited_components_.clear();
     scroll_component_ = nullptr;
-    component_scroll_ = 0.0f;
-    basic_scroll_ = 0.0f;
+    if (component_scroll_view_) component_scroll_view_->resetScroll();
+    if (basic_scroll_view_) basic_scroll_view_->resetScroll();
     context_menu_open_ = false;
     context_submenu_open_ = false;
     context_root_ = false;

@@ -86,6 +86,7 @@ add_library(cec_core SHARED
     src/ui/Ui.cpp
     src/ui/UiNode.cpp
     src/ui/UiScroll.cpp
+    src/ui/UiScrollView.cpp
     src/ui/UiInput.cpp
     src/ui/UiPopups.cpp
     src/ui/UiRenderer.cpp

@@ -13,37 +13,37 @@
 #include "panels/ObjectBaseParamView.h"
 #include "panels/ObjectPhysicsParamView.h"
 #include "scene/Actor.h"
-#include "ui/UiScroll.h"
+#include "ui/UiScrollView.h"
 
 namespace cec {
 namespace editor {
 
 ObjectParamView::ObjectParamView(EditorContext& ctx) : ctx_(ctx) {
-    base_view_ = std::make_unique<ObjectBaseParamView>(ctx_, *this);
+    scroll_view_ = static_cast<core::UiScrollView*>(addChild(std::make_unique<core::UiScrollView>()));
+    scroll_view_->setRowStep(48.0f);
+    scroll_view_->setContentPainter([this](core::Ui& ui, int x, int y, int w, int h, float scroll) {
+        drawContent(ui, x, y, w, h, scroll);
+    });
+    base_view_ = std::make_unique<ObjectBaseParamView>(ctx_, *scroll_view_);
     component_view_ = std::make_unique<ComponentParamView>(ctx_);
-    physics_view_ = std::make_unique<ObjectPhysicsParamView>(ctx_, *this);
-    class_editor_btn_ = static_cast<core::UiButton*>(addChild(std::make_unique<core::UiButton>("")));
+    physics_view_ = std::make_unique<ObjectPhysicsParamView>(ctx_, *scroll_view_);
+    class_editor_btn_ = static_cast<core::UiButton*>(scroll_view_->addChild(std::make_unique<core::UiButton>("")));
     class_editor_btn_->setOnClick([this]() { ctx_.workbenches.openClassEditorForSelectedActor(); });
-    delete_btn_ = static_cast<core::UiButton*>(addChild(std::make_unique<core::UiButton>("")));
+    delete_btn_ = static_cast<core::UiButton*>(scroll_view_->addChild(std::make_unique<core::UiButton>("")));
     delete_btn_->setOnClick([this]() { ctx_.interaction.deleteSelectedObject(); });
 }
 
 ObjectParamView::~ObjectParamView() = default;
 
-void ObjectParamView::finishScroll(core::Ui& ui, int content_end, int scroll_top, int panel_bottom) {
-    const int viewport_h = std::max(1, panel_bottom - scroll_top);
-    content_height_ = std::max(0, (content_end + static_cast<int>(scroll_)) - scroll_top);
-    core::UiScroll::drawBar(ui, x() + width() - 4, scroll_top, 4, viewport_h, scroll_,
-                            static_cast<float>(content_height_), static_cast<float>(viewport_h));
-}
-
 void ObjectParamView::drawSelf(core::Ui& ui) {
+    (void)ui;
     const int node_x = x();
     const int node_y = y();
     const int node_w = width();
     const int node_h = height();
     core::Actor* obj = ctx_.document.world_.findActor(ctx_.selection.selected_object_id_);
     if (node_w <= 0 || node_h <= 0 || !obj) {
+        if (scroll_view_) scroll_view_->visible = false;
         base_view_->hide();
         physics_view_->hide();
         class_editor_btn_->visible = false;
@@ -51,18 +51,28 @@ void ObjectParamView::drawSelf(core::Ui& ui) {
         return;
     }
 
-    const int scroll_top = node_y;
-    const int panel_bottom = node_y + node_h;
-    const int viewport_h = std::max(1, panel_bottom - scroll_top);
     const int scroll_key = ctx_.selection.selected_object_id_ ^ 0x5f3a;
     if (scroll_key != scroll_key_) {
         scroll_key_ = scroll_key;
-        scroll_ = 0.0f;
+        content_height_ = 0;
+        if (scroll_view_) scroll_view_->resetScroll();
     }
-    scroll_ = core::UiScroll::update(ctx_.input, node_x, scroll_top, node_w, viewport_h, scroll_,
-                                     static_cast<float>(content_height_), static_cast<float>(viewport_h), 48.0f);
-    int cy = scroll_top - static_cast<int>(scroll_);
+    if (scroll_view_) {
+        scroll_view_->visible = true;
+        scroll_view_->setBounds(node_x, node_y, node_w, node_h);
+        scroll_view_->setContentHeight(static_cast<float>(content_height_));
+    }
+}
 
+void ObjectParamView::drawContent(core::Ui& ui, int viewport_x, int viewport_y, int viewport_w, int viewport_h,
+                                  float scroll) {
+    core::Actor* obj = ctx_.document.world_.findActor(ctx_.selection.selected_object_id_);
+    if (!obj) return;
+    const int node_x = viewport_x;
+    const int node_w = viewport_w;
+    const int scroll_top = viewport_y;
+    const int panel_bottom = viewport_y + viewport_h;
+    int cy = scroll_top - static_cast<int>(scroll);
     base_view_->draw(ui, obj, node_x, cy, node_w);
     class_editor_btn_->visible = true;
     class_editor_btn_->setBounds(node_x, cy, node_w, 24);
@@ -74,7 +84,8 @@ void ObjectParamView::drawSelf(core::Ui& ui) {
     delete_btn_->setBounds(node_x, cy, node_w, 24);
     delete_btn_->setLabel(tr(Str::ButtonDeleteObject));
     cy += 30;
-    finishScroll(ui, cy, scroll_top, panel_bottom);
+    content_height_ = std::max(0, (cy + static_cast<int>(scroll)) - scroll_top);
+    if (scroll_view_) scroll_view_->setContentHeight(static_cast<float>(content_height_));
 }
 
 }  // namespace editor

@@ -5,9 +5,11 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <memory>
 #include <sstream>
 #include <string>
 
+#include "workbench/EverythingEditorViews.h"
 #include "editor/EditorContext.h"
 #include "editor/EditorDocument.h"
 #include "editor/EditorPreferences.h"
@@ -20,6 +22,7 @@
 #include "i18n/I18n.h"
 #include "ui/Theme.h"
 #include "ui/UiScroll.h"
+#include "ui/UiScrollView.h"
 
 namespace cec {
 namespace editor {
@@ -123,6 +126,26 @@ EverythingEditorWorkbench::EverythingEditorWorkbench(EditorContext& ctx) : Workb
     preview_camera_.far_plane = 500.0f;
     if (!loadWorkingSettings()) selectPreset(core::NaturalObjectType::RockRounded);
     saved_settings_snapshot_ = core::serializeNaturalObjectSettings(params_, name_edit_);
+    header_view_ = static_cast<EverythingEditorHeaderView*>(
+        addChild(std::make_unique<EverythingEditorHeaderView>(*this)));
+    preset_view_ = static_cast<EverythingEditorPresetView*>(
+        addChild(std::make_unique<EverythingEditorPresetView>(*this)));
+    preview_overlay_view_ = static_cast<EverythingEditorPreviewOverlayView*>(
+        addChild(std::make_unique<EverythingEditorPreviewOverlayView>(*this)));
+    properties_view_ = static_cast<EverythingEditorPropertiesView*>(
+        addChild(std::make_unique<EverythingEditorPropertiesView>(*this)));
+    presets_scroll_view_ = static_cast<core::UiScrollView*>(addChild(std::make_unique<core::UiScrollView>()));
+    presets_scroll_view_->setRowStep(static_cast<float>(kPresetRowStep));
+    presets_scroll_view_->setContentPainter([this](core::Ui& ui, int x, int y, int w, int h, float scroll) {
+        drawPresetContent(ui, x, y, w, h, scroll);
+    });
+    props_scroll_view_ = static_cast<core::UiScrollView*>(addChild(std::make_unique<core::UiScrollView>()));
+    props_scroll_view_->setRowStep(static_cast<float>(kPropsRowStep));
+    props_scroll_view_->setContentPainter([this](core::Ui& ui, int x, int y, int w, int h, float scroll) {
+        drawPropertiesContent(ui, x, y, w, h, scroll);
+    });
+    props_overlay_view_ = addChild(std::make_unique<core::UiFunctionNode>(
+        [this](core::Ui& ui) { drawPropertiesOverlay(ui); }));
 }
 
 void EverythingEditorWorkbench::selectPreset(core::NaturalObjectType type) {
@@ -133,7 +156,7 @@ void EverythingEditorWorkbench::selectPreset(core::NaturalObjectType type) {
     status_is_error_ = false;
     ensureMesh();
     focusPreview();
-    props_scroll_ = 0.0f;
+    if (props_scroll_view_) props_scroll_view_->resetScroll();
 }
 
 void EverythingEditorWorkbench::resetCurrent() {
@@ -144,7 +167,7 @@ void EverythingEditorWorkbench::resetCurrent() {
     status_is_error_ = false;
     ensureMesh();
     focusPreview();
-    props_scroll_ = 0.0f;
+    if (props_scroll_view_) props_scroll_view_->resetScroll();
 }
 
 void EverythingEditorWorkbench::randomizeSeed() {
@@ -233,7 +256,7 @@ bool EverythingEditorWorkbench::loadWorkingSettings() {
     status_is_error_ = false;
     ensureMesh();
     focusPreview();
-    props_scroll_ = 0.0f;
+    if (props_scroll_view_) props_scroll_view_->resetScroll();
     saved_settings_snapshot_ = core::serializeNaturalObjectSettings(params_, name_edit_);
     return true;
 }
@@ -346,6 +369,12 @@ void EverythingEditorWorkbench::layoutWorkbench(int width, int height) {
     const int props_x = width - margin - props_w;
     preview_rect_ = WorkbenchRect{preview_x, body_top, std::max(80, props_x - margin - preview_x), body_h};
     props_rect_ = WorkbenchRect{props_x, body_top, props_w, body_h};
+    if (header_view_) header_view_->setBounds(header_rect_.x, header_rect_.y, header_rect_.w, header_rect_.h);
+    if (preset_view_) preset_view_->setBounds(presets_rect_.x, presets_rect_.y, presets_rect_.w, presets_rect_.h);
+    if (preview_overlay_view_) {
+        preview_overlay_view_->setBounds(preview_rect_.x, preview_rect_.y, preview_rect_.w, preview_rect_.h);
+    }
+    if (properties_view_) properties_view_->setBounds(props_rect_.x, props_rect_.y, props_rect_.w, props_rect_.h);
     preview_camera_.setViewport(std::max(1, preview_rect_.w), std::max(1, preview_rect_.h));
 }
 
@@ -546,17 +575,27 @@ void EverythingEditorWorkbench::drawPresetPanel(core::Ui& ui) {
     const int scroll_top = top + 4;
     const int scroll_h = r.y + r.h - scroll_top - 8;
     const int content_h = presetsContentHeight();
-    if (scroll_h < 32) return;
-    presets_scroll_ = core::UiScroll::update(ctx_.input, r.x + 1, scroll_top, r.w - 2, scroll_h, presets_scroll_,
-                                             static_cast<float>(content_h), static_cast<float>(scroll_h),
-                                             static_cast<float>(kPresetRowStep));
-    ui.setClipRect(r.x + 1, scroll_top, r.w - 2, scroll_h);
-    const int view_bottom = scroll_top + scroll_h;
-    int y = scroll_top - static_cast<int>(std::lround(presets_scroll_));
+    if (scroll_h < 32) {
+        if (presets_scroll_view_) presets_scroll_view_->visible = false;
+        return;
+    }
+    if (presets_scroll_view_) {
+        presets_scroll_view_->visible = true;
+        presets_scroll_view_->setBounds(r.x + 1, scroll_top, r.w - 2, scroll_h);
+        presets_scroll_view_->setContentHeight(static_cast<float>(content_h));
+    }
+}
+
+void EverythingEditorWorkbench::drawPresetContent(core::Ui& ui, int viewport_x, int viewport_y, int viewport_w,
+                                                 int viewport_h, float scroll) {
+    const int cx = viewport_x + 11;
+    const int cw = viewport_w - 22;
+    const int view_bottom = viewport_y + viewport_h;
+    int y = viewport_y - static_cast<int>(std::lround(scroll));
     int picked_type = -1;
     const int row_w = cw - 10;
     for (const PresetGroup& group : kPresetGroups) {
-        if (y + kPresetHeaderH > scroll_top && y < view_bottom) {
+        if (y + kPresetHeaderH > viewport_y && y < view_bottom) {
             const std::string count_label =
                 std::string(categoryLabel(group.category)) + " (" + std::to_string(group.count) + ")";
             ui.fill(cx, y + 3, 4, 14, categoryColor(group.category));
@@ -565,7 +604,7 @@ void EverythingEditorWorkbench::drawPresetPanel(core::Ui& ui) {
         y += kPresetHeaderH;
         for (int i = 0; i < group.count; ++i) {
             const core::NaturalObjectType type = group.types[i];
-            if (y + kPresetRowH > scroll_top && y < view_bottom) {
+            if (y + kPresetRowH > viewport_y && y < view_bottom) {
                 const bool active = params_.type == type;
                 if (ui.button(kIdPresetBase + static_cast<int>(type), cx, y, row_w, kPresetRowH, typeLabel(type), active)) {
                     picked_type = static_cast<int>(type);
@@ -574,11 +613,6 @@ void EverythingEditorWorkbench::drawPresetPanel(core::Ui& ui) {
             y += kPresetRowStep;
         }
         y += kPresetGroupGap;
-    }
-    ui.clearClipRect();
-    if (content_h > scroll_h) {
-        core::UiScroll::drawBar(ui, r.x + r.w - 4, scroll_top, 4, scroll_h, presets_scroll_,
-                                static_cast<float>(content_h), static_cast<float>(scroll_h));
     }
     if (picked_type >= 0) {
         const auto type = static_cast<core::NaturalObjectType>(picked_type);
@@ -639,12 +673,8 @@ void EverythingEditorWorkbench::drawProperties(core::Ui& ui) {
     ui.blockRect(r.x, r.y, r.w, r.h);
     const int cx = r.x + 12;
     const int cw = r.w - 24;
-    const bool rock = core::naturalObjectCategory(params_.type) == core::NaturalObjectCategory::Rock;
-    const bool grass = core::naturalObjectCategory(params_.type) == core::NaturalObjectCategory::Grass;
     const bool tree = core::naturalObjectCategory(params_.type) == core::NaturalObjectCategory::Tree;
     const bool sectioned = params_.type == core::NaturalObjectType::RockSectioned;
-    const core::NaturalObjectParams defaults = core::defaultNaturalObjectParams(params_.type);
-    refreshMaterialChoices();
     int top = r.y + 10;
     ui.header(cx, top, cw, pick("物体参数", "Object Parameters"));
     top += kPropsHeaderH + 4;
@@ -652,19 +682,35 @@ void EverythingEditorWorkbench::drawProperties(core::Ui& ui) {
     const int scroll_top = top;
     const int scroll_h = std::max(0, action_y - 8 - scroll_top);
     const int content_h = 382 + (tree ? 90 : 0) + (sectioned ? 118 : 0);
+    dice_tip_active_ = false;
+    if (!props_scroll_view_) return;
+    if (scroll_h < 32) {
+        props_scroll_view_->visible = false;
+        return;
+    }
+    props_scroll_view_->visible = true;
+    props_scroll_view_->setBounds(r.x + 1, scroll_top, r.w - 2, scroll_h);
+    props_scroll_view_->setContentHeight(static_cast<float>(content_h));
+}
+
+void EverythingEditorWorkbench::drawPropertiesContent(core::Ui& ui, int viewport_x, int viewport_y, int viewport_w,
+                                                      int viewport_h, float scroll) {
+    const int cx = viewport_x + 11;
+    const int cw = viewport_w - 22;
+    const bool rock = core::naturalObjectCategory(params_.type) == core::NaturalObjectCategory::Rock;
+    const bool grass = core::naturalObjectCategory(params_.type) == core::NaturalObjectCategory::Grass;
+    const bool tree = core::naturalObjectCategory(params_.type) == core::NaturalObjectCategory::Tree;
+    const bool sectioned = params_.type == core::NaturalObjectType::RockSectioned;
+    const core::NaturalObjectParams defaults = core::defaultNaturalObjectParams(params_.type);
+    refreshMaterialChoices();
+    const int row_w = cw - 10;
+    const int view_bottom = viewport_y + viewport_h;
+    int y = viewport_y - static_cast<int>(std::lround(scroll));
     bool changed = false;
     bool dice_hovered = false;
     int dice_tip_x = 0;
     int dice_tip_y = 0;
-    if (scroll_h >= 32) {
-        const int row_w = cw - 10;
-        props_scroll_ = core::UiScroll::update(ctx_.input, r.x + 1, scroll_top, r.w - 2, scroll_h, props_scroll_,
-                                               static_cast<float>(content_h), static_cast<float>(scroll_h),
-                                               static_cast<float>(kPropsRowStep));
-        ui.setClipRect(r.x + 1, scroll_top, r.w - 2, scroll_h);
-        const int view_bottom = scroll_top + scroll_h;
-        int y = scroll_top - static_cast<int>(std::lround(props_scroll_));
-        auto rowVisible = [&](int row_y, int row_h) { return row_y + row_h > scroll_top && row_y < view_bottom; };
+    auto rowVisible = [&](int row_y, int row_h) { return row_y + row_h > viewport_y && row_y < view_bottom; };
         if (rowVisible(y, 42)) {
             ui.text(cx, y, pick("资产名称", "Asset name"), theme::palette().text_dim, 10);
             ui.textField(kIdNameField, cx, y + 14, row_w, 24, &name_edit_);
@@ -856,19 +902,27 @@ void EverythingEditorWorkbench::drawProperties(core::Ui& ui) {
                 pick(" 保存设置 · 导出到项目后生成网格", " Save settings · Export to generate mesh");
             ui.text(cx, y, hint_text.c_str(), theme::palette().text_faint, 10, false, row_w);
         }
-        ui.clearClipRect();
-    }
-    if (dice_hovered) {
+    dice_tip_active_ = dice_hovered;
+    dice_tip_x_ = dice_tip_x;
+    dice_tip_y_ = dice_tip_y;
+    if (changed) markChanged();
+}
+
+void EverythingEditorWorkbench::drawPropertiesOverlay(core::Ui& ui) {
+    const WorkbenchRect& r = props_rect_;
+    const int cx = r.x + 12;
+    const int cw = r.w - 24;
+    const int action_y = r.y + r.h - 40;
+    if (dice_tip_active_) {
         const char* tip = pick("随机生成一个新种子", "Generate a new random seed");
         const int tip_w = ui.textWidth(tip, 11) + 16;
-        const int tip_x = std::clamp(dice_tip_x - tip_w / 2, props_rect_.x + 4,
-                                     std::max(props_rect_.x + 4, props_rect_.x + props_rect_.w - tip_w - 4));
-        const int tip_y = std::min(dice_tip_y, action_y - 26);
+        const int tip_x = std::clamp(dice_tip_x_ - tip_w / 2, r.x + 4,
+                                     std::max(r.x + 4, r.x + r.w - tip_w - 4));
+        const int tip_y = std::min(dice_tip_y_, action_y - 26);
         ui.fill(tip_x, tip_y, tip_w, 22, theme::palette().panel_bg_soft);
         ui.stroke(tip_x, tip_y, tip_w, 22, theme::palette().panel_border);
         ui.text(tip_x + 8, tip_y + 3, tip, theme::palette().text, 11, false, tip_w - 16);
     }
-    if (changed) markChanged();
     ui.fill(cx, action_y - 8, cw, 1, theme::palette().panel_border);
     const int reset_w = 96;
     if (ui.button(kIdReset, cx, action_y, reset_w, 28, pick("恢复默认", "Reset Defaults"), false)) resetCurrent();
@@ -892,10 +946,6 @@ void EverythingEditorWorkbench::drawSelf(core::Ui& ui) {
     if (vp_right < screen_w) {
         ui.fill(vp_right, vp_top, screen_w - vp_right, std::max(0, vp_bottom - vp_top), theme::palette().panel_bg);
     }
-    drawHeader(ui);
-    drawPresetPanel(ui);
-    drawPreviewOverlay(ui);
-    drawProperties(ui);
 }
 
 }  // namespace editor

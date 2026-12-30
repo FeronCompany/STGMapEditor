@@ -4,8 +4,10 @@
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
+#include <memory>
 #include <string>
 
+#include "workbench/TextureEditorViews.h"
 #include "diagnostics/Log.h"
 #include "editor/EditorContext.h"
 #include "editor/EditorDocument.h"
@@ -97,7 +99,12 @@ core::UiCursor cursorForResizeMode(int mode) {
 }  // namespace detail_texture_editor
 using namespace detail_texture_editor;
 
-TextureEditorWorkbench::TextureEditorWorkbench(EditorContext& ctx) : Workbench(ctx), ctx_(ctx) {}
+TextureEditorWorkbench::TextureEditorWorkbench(EditorContext& ctx) : Workbench(ctx), ctx_(ctx) {
+    header_view_ = static_cast<TextureEditorHeaderView*>(addChild(std::make_unique<TextureEditorHeaderView>(*this)));
+    side_view_ = static_cast<TextureEditorSideView*>(addChild(std::make_unique<TextureEditorSideView>(*this)));
+    preview_view_ = static_cast<TextureEditorPreviewView*>(
+        addChild(std::make_unique<TextureEditorPreviewView>(*this)));
+}
 
 TextureEditorWorkbench::EditorSnapshot TextureEditorWorkbench::captureSnapshot() const {
     EditorSnapshot snapshot;
@@ -212,6 +219,9 @@ void TextureEditorWorkbench::layoutWorkbench(int width, int height) {
     side_rect_ = WorkbenchRect{margin, body_y + margin, side_w, body_h};
     const int px = side_rect_.x + side_rect_.w + margin;
     preview_rect_ = WorkbenchRect{px, body_y + margin, std::max(160, width - px - margin), body_h};
+    if (header_view_) header_view_->setBounds(header_rect_.x, header_rect_.y, header_rect_.w, header_rect_.h);
+    if (side_view_) side_view_->setBounds(side_rect_.x, side_rect_.y, side_rect_.w, side_rect_.h);
+    if (preview_view_) preview_view_->setBounds(preview_rect_.x, preview_rect_.y, preview_rect_.w, preview_rect_.h);
 }
 
 void TextureEditorWorkbench::resetCropSelection() {
@@ -875,9 +885,6 @@ void TextureEditorWorkbench::drawSelf(core::Ui& ui) {
     const int screen_h = ctx_.window.height();
     const int body_y = header_rect_.y + header_rect_.h;
     ui.fill(0, body_y, screen_w, std::max(0, screen_h - body_y), theme::palette().panel_bg);
-    drawHeader(ui);
-    drawSidePanel(ui);
-    drawPreviews(ui);
 }
 
 }  // namespace editor

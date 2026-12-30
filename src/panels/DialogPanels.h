@@ -10,6 +10,9 @@
 #include "ui/UiNode.h"
 
 namespace cec {
+namespace core {
+class UiScrollView;
+}
 namespace editor {
 
 struct EditorContext;
@@ -112,8 +115,8 @@ private:
     int capture_player_action_ = -1;
     int axis_mode_index_ = 0;
     int default_map_index_ = 0;
-    float settings_nav_scroll_ = 0.0f;
-    float settings_shortcut_scroll_ = 0.0f;
+    core::UiScrollView* nav_scroll_view_ = nullptr;
+    core::UiScrollView* shortcut_scroll_view_ = nullptr;
     core::UiLabel* title_label_ = nullptr;
     core::UiSeparator* sep_ = nullptr;
     core::UiButton* nav_btns_[5] = {};
@@ -188,7 +191,7 @@ private:
     std::filesystem::path dir_;
     std::vector<std::pair<std::string, bool>> entries_;
     int selected_ = -1;
-    float scroll_ = 0.0f;
+    core::UiScrollView* list_scroll_view_ = nullptr;
     std::string name_;
     std::string path_input_;
     core::UiLabel* title_label_ = nullptr;
@@ -236,7 +239,7 @@ private:
     std::filesystem::path dir_;
     std::vector<std::pair<std::string, bool>> entries_;
     int selected_ = -1;
-    float scroll_ = 0.0f;
+    core::UiScrollView* list_scroll_view_ = nullptr;
     std::string path_input_;
     std::string error_;
     std::string selected_name_;
@@ -298,7 +301,7 @@ private:
     std::filesystem::path dir_;
     std::vector<std::pair<std::string, bool>> entries_;
     int selected_ = -1;
-    float scroll_ = 0.0f;
+    core::UiScrollView* list_scroll_view_ = nullptr;
     std::string path_input_;
     std::string error_;
     std::string selected_name_;

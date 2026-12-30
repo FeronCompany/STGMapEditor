@@ -601,6 +601,7 @@ bool EditorApp::stepFrame(bool screenshot_mode, bool bench_mode) {
     if (session_ && session_->run_mode_ == RunMode::Play && !screenshot_mode && !bench_mode) return true;
     updateWindowState();
     layoutViewportFrame();
+    updateUi();
     const bool first_frame = frames_drawn_ == 0;
     auto t_stage = std::chrono::steady_clock::now();
     handleInput();
@@ -866,6 +867,14 @@ void EditorApp::drawUi() {
     }
     if (ui_background_) ui_background_->draw(ui_);
     if (ui_popups_) ui_popups_->draw(ui_);
+}
+
+void EditorApp::updateUi() {
+    const float frame_dt = context_->input.delta_time;
+    const bool modal_open = dialog_router_->modalOpen();
+    if (!modal_open && ui_background_) ui_background_->update(context_->input, frame_dt);
+    if (ui_modal_) ui_modal_->update(context_->input, frame_dt);
+    if (ui_popups_) ui_popups_->update(context_->input, frame_dt);
 }
 
 void EditorApp::handleInput() {

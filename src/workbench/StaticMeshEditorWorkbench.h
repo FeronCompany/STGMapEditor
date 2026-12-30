@@ -12,9 +12,15 @@
 #include "workbench/Workbench.h"
 
 namespace cec {
+namespace core {
+class UiScrollView;
+}
 namespace editor {
 
 struct EditorContext;
+class StaticMeshEditorHeaderView;
+class StaticMeshEditorPreviewOverlayView;
+class StaticMeshEditorPropertiesView;
 
 // 静态网格体编辑器工作台：预览项目 .pdmesh，并编辑资产级默认碰撞体与各材质槽默认材质。
 class StaticMeshEditorWorkbench : public Workbench {
@@ -31,7 +37,7 @@ public:
     void onActivated() override;
     void onDeactivated() override;
     void layoutWorkbench(int width, int height) override;
-    void handleInput();
+    void handleInput() override;
     void renderViewport();
     // 将默认碰撞体与默认材质写回 .pdmesh 并刷新引用组件；成功返回 true。
     bool saveMesh();
@@ -43,8 +49,14 @@ protected:
     void drawSelf(core::Ui& ui) override;
 
 private:
+    friend class StaticMeshEditorHeaderView;
+    friend class StaticMeshEditorPreviewOverlayView;
+    friend class StaticMeshEditorPropertiesView;
+
     void drawHeader(core::Ui& ui);
     void drawProperties(core::Ui& ui);
+    void drawPropertiesContent(core::Ui& ui, int viewport_x, int viewport_y, int viewport_w, int viewport_h,
+                               float scroll);
     void drawPreviewOverlay(core::Ui& ui);
     void renderPreviewFrame();
     void refreshMaterialChoices();
@@ -81,7 +93,6 @@ private:
     WorkbenchRect header_rect_;
     WorkbenchRect preview_rect_;
     WorkbenchRect props_rect_;
-    float props_scroll_ = 0.0f;
 
     std::vector<std::string> material_labels_;
     std::vector<std::string> material_ids_;
@@ -89,6 +100,10 @@ private:
     unsigned long long material_choices_revision_ = 0;
     std::vector<int> material_indices_;
     std::vector<std::string> material_synced_ids_;
+    StaticMeshEditorHeaderView* header_view_ = nullptr;
+    StaticMeshEditorPreviewOverlayView* preview_overlay_view_ = nullptr;
+    StaticMeshEditorPropertiesView* properties_view_ = nullptr;
+    core::UiScrollView* props_scroll_view_ = nullptr;
 };
 
 }  // namespace editor

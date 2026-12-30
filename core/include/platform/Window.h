@@ -35,6 +35,8 @@ struct InputState {
     bool quit = false;
     float delta_time = 0.016f;
     bool surface_changed = false;
+    // 本帧滚轮是否已被 UI 更新阶段消费，供视口相机避免重复响应。
+    bool wheel_consumed = false;
 
     // 本帧输入的可见字符（WM_CHAR，UTF-8 编码），供文本框使用；不包含退格/回车等控制键
     // （它们走 key_pressed[VK_BACK] / key_pressed[VK_RETURN]）。

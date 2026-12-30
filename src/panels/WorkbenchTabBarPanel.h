@@ -3,6 +3,9 @@
 #include "ui/UiNode.h"
 
 namespace cec {
+namespace core {
+class UiScrollView;
+}
 namespace editor {
 
 struct EditorContext;
@@ -16,8 +19,10 @@ protected:
     void drawSelf(core::Ui& ui) override;
 
 private:
+    void drawTabs(core::Ui& ui, int x, int y, int w, int h, float scroll);
+
     EditorContext& ctx_;
-    float scroll_ = 0.0f;
+    core::UiScrollView* scroll_view_ = nullptr;
 };
 
 }  // namespace editor

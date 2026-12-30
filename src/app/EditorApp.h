@@ -47,6 +47,7 @@ private:
     void layout();
     void buildUiTree();
     void drawUi();
+    void updateUi();
     void handleInput();
 
     void bindServices();

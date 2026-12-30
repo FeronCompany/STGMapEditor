@@ -83,7 +83,7 @@ void UiNode::draw(Ui& ui) {
     purgeChildren();
 }
 
-void UiNode::update(const InputState& input, float dt) {
+void UiNode::update(InputState& input, float dt) {
     if (!visible) return;
     ++g_draw_depth;
     updateSelf(input, dt);

@@ -11,9 +11,16 @@
 #include "workbench/Workbench.h"
 
 namespace cec {
+namespace core {
+class UiScrollView;
+}
 namespace editor {
 
 struct EditorContext;
+class EverythingEditorHeaderView;
+class EverythingEditorPresetView;
+class EverythingEditorPreviewOverlayView;
+class EverythingEditorPropertiesView;
 
 // 万物编辑器工作台：左侧选择内置自然物体类型，中间实时 3D 预览，右侧调节参数并创建为项目 .pdmesh。
 class EverythingEditorWorkbench : public Workbench {
@@ -29,7 +36,7 @@ public:
     void onActivated() override;
     void onDeactivated() override;
     void layoutWorkbench(int width, int height) override;
-    void handleInput();
+    void handleInput() override;
     void renderViewport();
     // 点击“导出到项目”时才将当前参数生成的网格写入项目 data/meshes；成功返回 true。
     bool exportObject();
@@ -44,10 +51,19 @@ protected:
     void drawSelf(core::Ui& ui) override;
 
 private:
+    friend class EverythingEditorHeaderView;
+    friend class EverythingEditorPresetView;
+    friend class EverythingEditorPreviewOverlayView;
+    friend class EverythingEditorPropertiesView;
+
     void drawHeader(core::Ui& ui);
     void drawPresetPanel(core::Ui& ui);
+    void drawPresetContent(core::Ui& ui, int viewport_x, int viewport_y, int viewport_w, int viewport_h, float scroll);
     void drawPreviewOverlay(core::Ui& ui);
     void drawProperties(core::Ui& ui);
+    void drawPropertiesContent(core::Ui& ui, int viewport_x, int viewport_y, int viewport_w, int viewport_h,
+                               float scroll);
+    void drawPropertiesOverlay(core::Ui& ui);
     void selectPreset(core::NaturalObjectType type);
     void randomizeSeed();
     void ensureMesh();
@@ -79,8 +95,6 @@ private:
     WorkbenchRect presets_rect_;
     WorkbenchRect preview_rect_;
     WorkbenchRect props_rect_;
-    float presets_scroll_ = 0.0f;
-    float props_scroll_ = 0.0f;
     bool random_dice_pressed_ = false;
     std::vector<std::string> material_labels_;
     std::vector<std::string> material_ids_;
@@ -89,6 +103,16 @@ private:
     int material_indices_[2] = {0, 0};
     std::string material_synced_ids_[2];
     unsigned long long preview_mesh_version_ = 1;
+    EverythingEditorHeaderView* header_view_ = nullptr;
+    EverythingEditorPresetView* preset_view_ = nullptr;
+    EverythingEditorPreviewOverlayView* preview_overlay_view_ = nullptr;
+    EverythingEditorPropertiesView* properties_view_ = nullptr;
+    core::UiScrollView* presets_scroll_view_ = nullptr;
+    core::UiScrollView* props_scroll_view_ = nullptr;
+    core::UiNode* props_overlay_view_ = nullptr;
+    bool dice_tip_active_ = false;
+    int dice_tip_x_ = 0;
+    int dice_tip_y_ = 0;
 };
 
 }  // namespace editor

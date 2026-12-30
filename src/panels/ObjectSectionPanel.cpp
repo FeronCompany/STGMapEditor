@@ -21,7 +21,7 @@
 #include "panels/EditorSectionShared.h"
 #include "scene/ActorClasses.h"
 #include "ui/Theme.h"
-#include "ui/UiScroll.h"
+#include "ui/UiScrollView.h"
 
 namespace cec {
 namespace editor {
@@ -70,8 +70,11 @@ ObjectSectionPanel::ObjectSectionPanel(EditorContext& ctx) : ctx_(ctx) {
     create_class_btn_ = static_cast<core::UiButton*>(addChild(std::make_unique<core::UiButton>("")));
     create_class_btn_->setOnClick([this]() { ctx_.dialogs.openCreateClass(); });
     custom_hint_ = static_cast<core::UiLabel*>(addChild(std::make_unique<core::UiLabel>("", 12)));
+    custom_scroll_view_ = static_cast<core::UiScrollView*>(addChild(std::make_unique<core::UiScrollView>()));
+    custom_scroll_view_->setRowStep(28.0f);
     for (int i = 0; i < kCustomRows; ++i) {
-        core::UiListRow* row = static_cast<core::UiListRow*>(addChild(std::make_unique<core::UiListRow>("")));
+        core::UiListRow* row = static_cast<core::UiListRow*>(
+            custom_scroll_view_->addChild(std::make_unique<core::UiListRow>("")));
         custom_rows_[i] = row;
         row->setOnClick([this, i]() {
             if (class_menu_open_) return;
@@ -366,6 +369,7 @@ void ObjectSectionPanel::drawSelf(core::Ui& ui) {
     custom_header_->visible = is_custom;
     custom_hint_->visible = is_custom;
     create_class_btn_->visible = is_custom;
+    if (custom_scroll_view_) custom_scroll_view_->visible = false;
     for (int i = 0; i < kCustomRows; ++i) custom_rows_[i]->visible = false;
     cat_lights_->visible = is_basic;
     const bool light_open_all = is_basic && light_expanded_;
@@ -445,12 +449,15 @@ void ObjectSectionPanel::drawSelf(core::Ui& ui) {
         const int row_h = 26;
         const int row_step = row_h + 2;
         const int total = std::min(static_cast<int>(classes.size()), kCustomRows);
-        custom_scroll_ = core::UiScroll::update(ctx_.input, cx, cy, cw, view_h, custom_scroll_,
-                                                static_cast<float>(total * row_step), static_cast<float>(view_h),
-                                                static_cast<float>(row_step));
+        if (custom_scroll_view_) {
+            custom_scroll_view_->visible = true;
+            custom_scroll_view_->setBounds(cx, cy, cw, view_h);
+            custom_scroll_view_->setContentHeight(static_cast<float>(total * row_step));
+        }
+        const float scroll = custom_scroll_view_ ? custom_scroll_view_->scroll() : 0.0f;
         const bool placing = ctx_.placement.place_enabled_ && ctx_.tool.object_category_ == ObjectCategory::Custom;
         for (int i = 0; i < total; ++i) {
-            const int ry = cy + 2 + i * row_step - static_cast<int>(custom_scroll_);
+            const int ry = cy + 2 + i * row_step - static_cast<int>(scroll);
             if (ry + row_h <= cy || ry >= list_bottom) continue;
             const core::ActorClassInfo& info = classes[static_cast<size_t>(i)];
             const bool active = placing && ctx_.placement.place_custom_class_key_ == info.type_key;
@@ -478,8 +485,6 @@ void ObjectSectionPanel::drawSelf(core::Ui& ui) {
                 class_menu_y_ = mouse.y;
             }
         }
-        core::UiScroll::drawBar(ui, cx + cw - 4, cy, 4, view_h, custom_scroll_,
-                                static_cast<float>(total * row_step), static_cast<float>(view_h));
         return;
     }
 

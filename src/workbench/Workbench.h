@@ -24,6 +24,8 @@ public:
 
     virtual WorkbenchKind kind() const = 0;
     virtual const char* id() const = 0;
+    // 处理当前工作台的输入；由宿主统一通过工作台基类分发。
+    virtual void handleInput() {}
     // 按窗口尺寸重新计算工作台内部各区域的布局。
     virtual void layoutWorkbench(int width, int height) {
         (void)width;

@@ -889,13 +889,7 @@ void WorkbenchHost::layoutWorkbenches(int width, int height) {
 
 void WorkbenchHost::handleActiveWorkbenchInput() {
     TabEntry* tab = activeTab();
-    if (!tab) return;
-    if (tab->class_editor) tab->class_editor->handleInput();
-    else if (tab->material_editor) tab->material_editor->handleInput();
-    else if (tab->texture_editor) tab->texture_editor->handleInput();
-    else if (tab->audio_editor) tab->audio_editor->handleInput();
-    else if (tab->everything_editor) tab->everything_editor->handleInput();
-    else if (tab->static_mesh_editor) tab->static_mesh_editor->handleInput();
+    if (tab && tab->workbench) tab->workbench->handleInput();
 }
 
 bool WorkbenchHost::handleActiveWorkbenchSave() {

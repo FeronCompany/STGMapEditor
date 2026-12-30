@@ -4,9 +4,11 @@
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
+#include <memory>
 #include <string>
 #include <utility>
 
+#include "workbench/AudioEditorViews.h"
 #include "diagnostics/Log.h"
 #include "editor/AudioService.h"
 #include "editor/EditorContext.h"
@@ -48,7 +50,11 @@ double niceTimeStep(double duration) {
 }  // namespace detail_audio_editor
 using namespace detail_audio_editor;
 
-AudioEditorWorkbench::AudioEditorWorkbench(EditorContext& ctx) : Workbench(ctx), ctx_(ctx) {}
+AudioEditorWorkbench::AudioEditorWorkbench(EditorContext& ctx) : Workbench(ctx), ctx_(ctx) {
+    header_view_ = static_cast<AudioEditorHeaderView*>(addChild(std::make_unique<AudioEditorHeaderView>(*this)));
+    side_view_ = static_cast<AudioEditorSideView*>(addChild(std::make_unique<AudioEditorSideView>(*this)));
+    main_view_ = static_cast<AudioEditorMainView*>(addChild(std::make_unique<AudioEditorMainView>(*this)));
+}
 
 int AudioEditorWorkbench::openForAudio(const std::string& relative_path) {
     relative_path_ = relative_path;
@@ -433,6 +439,9 @@ void AudioEditorWorkbench::layoutWorkbench(int width, int height) {
     side_rect_ = WorkbenchRect{margin, body_y + margin, side_w, body_h};
     const int main_x = side_rect_.x + side_rect_.w + margin;
     main_rect_ = WorkbenchRect{main_x, body_y + margin, std::max(240, width - main_x - margin), body_h};
+    if (header_view_) header_view_->setBounds(header_rect_.x, header_rect_.y, header_rect_.w, header_rect_.h);
+    if (side_view_) side_view_->setBounds(side_rect_.x, side_rect_.y, side_rect_.w, side_rect_.h);
+    if (main_view_) main_view_->setBounds(main_rect_.x, main_rect_.y, main_rect_.w, main_rect_.h);
 }
 
 void AudioEditorWorkbench::handleInput() {
@@ -807,9 +816,6 @@ void AudioEditorWorkbench::drawSelf(core::Ui& ui) {
     const int screen_h = ctx_.window.height();
     const int body_y = header_rect_.y + header_rect_.h;
     ui.fill(0, body_y, screen_w, std::max(0, screen_h - body_y), theme::palette().panel_bg);
-    drawHeader(ui);
-    drawSidePanel(ui);
-    drawMainPanel(ui);
     sanitizeParameters();
     if (old_start != trim_start_ || old_end != trim_end_ || old_gain != gain_db_ || old_fade_in != fade_in_ms_ ||
         old_fade_out != fade_out_ms_ || old_normalize != normalize_) {

@@ -1,4 +1,5 @@
 #include "workbench/MaterialEditorWorkbench.h"
+#include "workbench/MaterialEditorViews.h"
 
 #include <algorithm>
 #include <array>
@@ -22,7 +23,7 @@
 #include "render/TextureAsset.h"
 #include "scene/MaterialSlot.h"
 #include "ui/Theme.h"
-#include "ui/UiScroll.h"
+#include "ui/UiScrollView.h"
 
 namespace cec {
 namespace editor {
@@ -365,6 +366,21 @@ MaterialEditorWorkbench::MaterialEditorWorkbench(EditorContext& ctx) : Workbench
         const float saved = ctx_.preferences.settings_.material_editor_graph_ratio;
         if (std::isfinite(saved)) graph_ratio_ = std::clamp(saved, 0.50f, 0.80f);
     }
+    header_view_ = static_cast<MaterialEditorHeaderView*>(
+        addChild(std::make_unique<MaterialEditorHeaderView>(*this)));
+    properties_view_ = static_cast<MaterialEditorPropertiesView*>(
+        addChild(std::make_unique<MaterialEditorPropertiesView>(*this)));
+    node_graph_view_ = static_cast<MaterialEditorNodeGraphView*>(
+        addChild(std::make_unique<MaterialEditorNodeGraphView>(*this)));
+    viewport_overlay_view_ = static_cast<MaterialEditorViewportOverlayView*>(
+        addChild(std::make_unique<MaterialEditorViewportOverlayView>(*this)));
+    splitter_view_ = static_cast<MaterialEditorSplitterView*>(
+        addChild(std::make_unique<MaterialEditorSplitterView>(*this)));
+    props_scroll_view_ = static_cast<core::UiScrollView*>(addChild(std::make_unique<core::UiScrollView>()));
+    props_scroll_view_->setRowStep(44.0f);
+    props_scroll_view_->setContentPainter([this](core::Ui& ui, int x, int y, int w, int h, float scroll) {
+        drawPropertiesContent(ui, x, y, w, h, scroll);
+    });
 }
 
 bool MaterialEditorWorkbench::splitterHot() const {
@@ -390,7 +406,7 @@ void MaterialEditorWorkbench::resetMaterial() {
     box_selecting_ = false;
     box_select_moved_ = false;
     box_select_base_.clear();
-    props_scroll_ = 0.0f;
+    if (props_scroll_view_) props_scroll_view_->resetScroll();
     props_content_height_ = 0.0f;
     linking_ = false;
     link_press_active_ = false;
@@ -436,7 +452,7 @@ int MaterialEditorWorkbench::openForMaterial(const std::string& material_id) {
     box_selecting_ = false;
     box_select_moved_ = false;
     box_select_base_.clear();
-    props_scroll_ = 0.0f;
+    if (props_scroll_view_) props_scroll_view_->resetScroll();
     props_content_height_ = 0.0f;
     linking_ = false;
     link_press_active_ = false;
@@ -800,6 +816,13 @@ void MaterialEditorWorkbench::layoutWorkbench(int width, int height) {
     const int bx = viewport_rect_.x + 10;
     const int by = viewport_rect_.y + 10;
     for (int i = 0; i < 3; ++i) shape_rects_[i] = WorkbenchRect{bx + i * (bw + gap), by, bw, 24};
+    if (header_view_) header_view_->setBounds(header_rect_.x, header_rect_.y, header_rect_.w, header_rect_.h);
+    if (properties_view_) properties_view_->setBounds(props_rect_.x, props_rect_.y, props_rect_.w, props_rect_.h);
+    if (node_graph_view_) node_graph_view_->setBounds(graph_rect_.x, graph_rect_.y, graph_rect_.w, graph_rect_.h);
+    if (viewport_overlay_view_) {
+        viewport_overlay_view_->setBounds(viewport_rect_.x, viewport_rect_.y, viewport_rect_.w, viewport_rect_.h);
+    }
+    if (splitter_view_) splitter_view_->setBounds(splitter_rect_.x, splitter_rect_.y, splitter_rect_.w, splitter_rect_.h);
 }
 
 void MaterialEditorWorkbench::handleInput() {
@@ -1108,18 +1131,27 @@ void MaterialEditorWorkbench::drawProperties(core::Ui& ui) {
     const int scroll_h = r.y + r.h - 8 - scroll_top;
     if (scroll_h < 32) {
         props_content_height_ = 0.0f;
+        if (props_scroll_view_) props_scroll_view_->visible = false;
         return;
     }
     ui.fill(cx, scroll_top - 2, cw, 1, theme::palette().panel_border);
-    props_scroll_ = core::UiScroll::update(ctx_.input, r.x + 1, scroll_top, r.w - 2, scroll_h, props_scroll_,
-                                           props_content_height_, static_cast<float>(scroll_h), 44.0f);
-    ui.setClipRect(r.x + 1, scroll_top, r.w - 2, scroll_h);
-    const int view_bottom = scroll_top + scroll_h;
-    const int scroll_px = static_cast<int>(std::lround(props_scroll_));
-    int y = scroll_top - scroll_px;
+    if (props_scroll_view_) {
+        props_scroll_view_->visible = true;
+        props_scroll_view_->setBounds(r.x + 1, scroll_top, r.w - 2, scroll_h);
+        props_scroll_view_->setContentHeight(props_content_height_);
+    }
+}
+
+void MaterialEditorWorkbench::drawPropertiesContent(core::Ui& ui, int viewport_x, int viewport_y, int viewport_w,
+                                                     int viewport_h, float scroll) {
+    const int cx = viewport_x + 11;
+    const int cw = viewport_w - 22;
+    const int view_bottom = viewport_y + viewport_h;
+    const int scroll_px = static_cast<int>(std::lround(scroll));
+    int y = viewport_y - scroll_px;
     const int row_x = cx;
     const int row_w = cw - 10;
-    auto rowVisible = [&](int top, int height) { return top >= scroll_top && top + height <= view_bottom; };
+    auto rowVisible = [&](int top, int height) { return top >= viewport_y && top + height <= view_bottom; };
 
     // 选中节点参数。
     core::MaterialNode* node = selectedNode();
@@ -1469,12 +1501,8 @@ void MaterialEditorWorkbench::drawProperties(core::Ui& ui) {
             y += 18;
         }
     }
-    ui.clearClipRect();
-    props_content_height_ = static_cast<float>(std::max(0, y - scroll_top + scroll_px));
-    const float max_scroll = std::max(0.0f, props_content_height_ - static_cast<float>(scroll_h));
-    props_scroll_ = std::clamp(props_scroll_, 0.0f, max_scroll);
-    core::UiScroll::drawBar(ui, r.x + r.w - 8, scroll_top, 5, scroll_h, props_scroll_, props_content_height_,
-                            static_cast<float>(scroll_h));
+    props_content_height_ = static_cast<float>(std::max(0, y - viewport_y + scroll_px));
+    if (props_scroll_view_) props_scroll_view_->setContentHeight(props_content_height_);
 }
 
 void MaterialEditorWorkbench::drawNodeGraph(core::Ui& ui) {
@@ -3049,10 +3077,9 @@ void MaterialEditorWorkbench::drawSelf(core::Ui& ui) {
     if (vp_right < screen_w) {
         ui.fill(vp_right, vp_top, screen_w - vp_right, std::max(0, vp_bottom - vp_top), theme::palette().panel_bg);
     }
-    drawHeader(ui);
-    drawProperties(ui);
-    drawNodeGraph(ui);
-    drawViewportOverlay(ui);
+}
+
+void MaterialEditorWorkbench::drawSplitter(core::Ui& ui) {
     const core::MouseState& mouse = ctx_.input.mouse;
     const bool splitter_hot = resizing_splitter_ ||
                               (mouse.x >= splitter_rect_.x - 2 && mouse.x < splitter_rect_.x + splitter_rect_.w + 2 &&

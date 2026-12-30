@@ -12,9 +12,17 @@
 #include "workbench/Workbench.h"
 
 namespace cec {
+namespace core {
+class UiScrollView;
+}
 namespace editor {
 
 struct EditorContext;
+class MaterialEditorHeaderView;
+class MaterialEditorPropertiesView;
+class MaterialEditorNodeGraphView;
+class MaterialEditorViewportOverlayView;
+class MaterialEditorSplitterView;
 
 // 材质编辑器工作台：左侧材质属性、右上预览视口（无限灰白网格 + 预览网格体）、
 // 右下节点连线图；项目材质可编辑并落盘，内置材质只读（可复制为项目材质）。
@@ -39,7 +47,7 @@ public:
     bool readOnly() const { return read_only_; }
 
     void layoutWorkbench(int width, int height) override;
-    void handleInput();
+    void handleInput() override;
     void renderViewport();
     // 在切换到本工作台前预先完成布局、编译材质管线与预览渲染资源初始化。
     void prepare();
@@ -50,6 +58,12 @@ protected:
     void drawSelf(core::Ui& ui) override;
 
 private:
+    friend class MaterialEditorHeaderView;
+    friend class MaterialEditorPropertiesView;
+    friend class MaterialEditorNodeGraphView;
+    friend class MaterialEditorViewportOverlayView;
+    friend class MaterialEditorSplitterView;
+
     struct PinHit {
         int node_id = 0;
         int pin = 0;
@@ -60,8 +74,11 @@ private:
 
     void drawHeader(core::Ui& ui);
     void drawProperties(core::Ui& ui);
+    void drawPropertiesContent(core::Ui& ui, int viewport_x, int viewport_y, int viewport_w, int viewport_h,
+                               float scroll);
     void drawNodeGraph(core::Ui& ui);
     void drawViewportOverlay(core::Ui& ui);
+    void drawSplitter(core::Ui& ui);
     void commitMaterial(bool save_file);
     void renderPreviewFrame();
     core::ShadeEnv previewEnv(const core::Vec3& background) const;
@@ -141,8 +158,6 @@ private:
     int box_select_x1_ = 0;
     int box_select_y1_ = 0;
     std::vector<int> box_select_base_;
-    // 左侧属性/暴露参数区域的滚动状态。
-    float props_scroll_ = 0.0f;
     float props_content_height_ = 0.0f;
     bool linking_ = false;
     int link_from_node_ = 0;
@@ -210,6 +225,12 @@ private:
     std::string texture_slot_value_[core::kMaxMaterialTextures];
     std::map<std::string, NodeTexturePreview> node_texture_previews_;
     int next_node_preview_image_id_ = 200000;
+    MaterialEditorHeaderView* header_view_ = nullptr;
+    MaterialEditorPropertiesView* properties_view_ = nullptr;
+    MaterialEditorNodeGraphView* node_graph_view_ = nullptr;
+    MaterialEditorViewportOverlayView* viewport_overlay_view_ = nullptr;
+    MaterialEditorSplitterView* splitter_view_ = nullptr;
+    core::UiScrollView* props_scroll_view_ = nullptr;
 };
 
 }  // namespace editor

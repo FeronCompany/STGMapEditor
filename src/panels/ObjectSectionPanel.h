@@ -6,6 +6,9 @@
 #include "ui/UiNode.h"
 
 namespace cec {
+namespace core {
+class UiScrollView;
+}
 namespace editor {
 
 struct EditorContext;
@@ -32,7 +35,7 @@ private:
     static constexpr int kCustomRows = 32;
     core::UiListRow* custom_rows_[kCustomRows] = {};
     std::string custom_row_keys_[kCustomRows];
-    float custom_scroll_ = 0.0f;
+    core::UiScrollView* custom_scroll_view_ = nullptr;
     bool class_menu_open_ = false;
     std::string class_menu_key_;
     int class_menu_x_ = 0;

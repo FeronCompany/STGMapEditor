@@ -1,9 +1,11 @@
 #include "workbench/StaticMeshEditorWorkbench.h"
+#include "workbench/StaticMeshEditorViews.h"
 
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
+#include <memory>
 #include <string>
 #include <utility>
 
@@ -23,7 +25,7 @@
 #include "render/Mesh.h"
 #include "render/MeshLod.h"
 #include "ui/Theme.h"
-#include "ui/UiScroll.h"
+#include "ui/UiScrollView.h"
 
 namespace cec {
 namespace editor {
@@ -62,6 +64,18 @@ StaticMeshEditorWorkbench::StaticMeshEditorWorkbench(EditorContext& ctx) : Workb
     preview_camera_.fov_y_deg = 38.0f;
     preview_camera_.near_plane = 0.02f;
     preview_camera_.far_plane = 500.0f;
+    header_view_ = static_cast<StaticMeshEditorHeaderView*>(
+        addChild(std::make_unique<StaticMeshEditorHeaderView>(*this)));
+    preview_overlay_view_ = static_cast<StaticMeshEditorPreviewOverlayView*>(
+        addChild(std::make_unique<StaticMeshEditorPreviewOverlayView>(*this)));
+    properties_view_ = static_cast<StaticMeshEditorPropertiesView*>(
+        addChild(std::make_unique<StaticMeshEditorPropertiesView>(*this)));
+    props_scroll_view_ = static_cast<core::UiScrollView*>(addChild(std::make_unique<core::UiScrollView>()));
+    props_scroll_view_->setRowStep(32.0f);
+    props_scroll_view_->setContentPainter(
+        [this](core::Ui& ui, int x, int y, int w, int h, float scroll) {
+            drawPropertiesContent(ui, x, y, w, h, scroll);
+        });
 }
 
 int StaticMeshEditorWorkbench::openForMesh(const std::string& relative_path) {
@@ -92,7 +106,7 @@ int StaticMeshEditorWorkbench::openForMesh(const std::string& relative_path) {
     error_.clear();
     status_.clear();
     status_is_error_ = false;
-    props_scroll_ = 0.0f;
+    if (props_scroll_view_) props_scroll_view_->resetScroll();
     lod_preview_ = 0;
     lod_message_.clear();
     viewport_camera_.reset();
@@ -132,6 +146,11 @@ void StaticMeshEditorWorkbench::layoutWorkbench(int width, int height) {
     const int body_top = body_y + margin;
     preview_rect_ = WorkbenchRect{margin, body_top, std::max(120, props_x - margin - margin), body_h};
     props_rect_ = WorkbenchRect{props_x, body_top, props_w, body_h};
+    if (header_view_) header_view_->setBounds(header_rect_.x, header_rect_.y, header_rect_.w, header_rect_.h);
+    if (preview_overlay_view_) {
+        preview_overlay_view_->setBounds(preview_rect_.x, preview_rect_.y, preview_rect_.w, preview_rect_.h);
+    }
+    if (properties_view_) properties_view_->setBounds(props_rect_.x, props_rect_.y, props_rect_.w, props_rect_.h);
     preview_camera_.setViewport(std::max(1, preview_rect_.w), std::max(1, preview_rect_.h));
 }
 
@@ -444,16 +463,28 @@ void StaticMeshEditorWorkbench::drawProperties(core::Ui& ui) {
     top += 28;
     const int scroll_top = top;
     const int scroll_h = std::max(0, r.y + r.h - 10 - scroll_top);
-    if (scroll_h < 32) return;
-    const int row_w = cw - 10;
+    if (scroll_h < 32) {
+        if (props_scroll_view_) props_scroll_view_->visible = false;
+        return;
+    }
     const int slot_count = static_cast<int>(mesh_.materials.size());
     const int content_h = 70 + 26 + 34 + 74 + 26 + 160 + slot_count * kRowStep + 50;
-    props_scroll_ = core::UiScroll::update(ctx_.input, r.x + 1, scroll_top, r.w - 2, scroll_h, props_scroll_,
-                                           static_cast<float>(content_h), static_cast<float>(scroll_h), 32.0f);
-    ui.setClipRect(r.x + 1, scroll_top, r.w - 2, scroll_h);
-    const int view_bottom = scroll_top + scroll_h;
-    int y = scroll_top - static_cast<int>(std::lround(props_scroll_));
-    auto rowVisible = [&](int row_y, int row_h) { return row_y + row_h > scroll_top && row_y < view_bottom; };
+    if (props_scroll_view_) {
+        props_scroll_view_->visible = true;
+        props_scroll_view_->setBounds(r.x + 1, scroll_top, r.w - 2, scroll_h);
+        props_scroll_view_->setContentHeight(static_cast<float>(content_h));
+    }
+}
+
+void StaticMeshEditorWorkbench::drawPropertiesContent(core::Ui& ui, int viewport_x, int viewport_y, int viewport_w,
+                                                      int viewport_h, float scroll) {
+    const int cx = viewport_x + 11;
+    const int cw = viewport_w - 22;
+    const int row_w = cw - 10;
+    const int slot_count = static_cast<int>(mesh_.materials.size());
+    const int view_bottom = viewport_y + viewport_h;
+    int y = viewport_y - static_cast<int>(std::lround(scroll));
+    auto rowVisible = [&](int row_y, int row_h) { return row_y + row_h > viewport_y && row_y < view_bottom; };
 
     if (rowVisible(y, 56)) {
         ui.text(cx, y, pick("资产", "Asset"), theme::palette().text_dim, 10, false, row_w);
@@ -602,11 +633,6 @@ void StaticMeshEditorWorkbench::drawProperties(core::Ui& ui) {
                             "Referencing components refresh after saving; per-component overrides stay."),
                 theme::palette().text_faint, 10, false, row_w);
     }
-    ui.clearClipRect();
-    if (content_h > scroll_h) {
-        core::UiScroll::drawBar(ui, r.x + r.w - 4, scroll_top, 4, scroll_h, props_scroll_,
-                                static_cast<float>(content_h), static_cast<float>(scroll_h));
-    }
 }
 
 void StaticMeshEditorWorkbench::drawPreviewOverlay(core::Ui& ui) {
@@ -688,9 +714,6 @@ void StaticMeshEditorWorkbench::drawSelf(core::Ui& ui) {
     if (vp_right < screen_w) {
         ui.fill(vp_right, vp_top, screen_w - vp_right, std::max(0, vp_bottom - vp_top), theme::palette().panel_bg);
     }
-    drawHeader(ui);
-    drawPreviewOverlay(ui);
-    drawProperties(ui);
 }
 
 }  // namespace editor

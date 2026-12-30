@@ -12,6 +12,9 @@ namespace cec {
 namespace editor {
 
 struct EditorContext;
+class AudioEditorHeaderView;
+class AudioEditorSideView;
+class AudioEditorMainView;
 
 // 音频编辑器工作台：查看波形、选择可播放片段，调整增益/淡入淡出/归一化并试听。
 // 原始音频与当前剪辑状态保存在 .pdaudio 旁边，应用后仍可重新选择任意片段。
@@ -40,12 +43,16 @@ public:
     bool canRedo() const { return !redo_stack_.empty(); }
 
     void layoutWorkbench(int width, int height) override;
-    void handleInput();
+    void handleInput() override;
 
 protected:
     void drawSelf(core::Ui& ui) override;
 
 private:
+    friend class AudioEditorHeaderView;
+    friend class AudioEditorSideView;
+    friend class AudioEditorMainView;
+
     struct AudioEditState {
         float trim_start = 0.0f;
         float trim_end = 0.0f;
@@ -120,6 +127,9 @@ private:
     WorkbenchRect side_rect_;
     WorkbenchRect main_rect_;
     WorkbenchRect waveform_rect_;
+    AudioEditorHeaderView* header_view_ = nullptr;
+    AudioEditorSideView* side_view_ = nullptr;
+    AudioEditorMainView* main_view_ = nullptr;
 };
 
 }  // namespace editor

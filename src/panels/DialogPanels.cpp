@@ -32,7 +32,7 @@
 #include "audio/AudioAsset.h"
 #include "ui/Logo.h"
 #include "ui/Theme.h"
-#include "ui/UiScroll.h"
+#include "ui/UiScrollView.h"
 
 namespace cec {
 namespace editor {
@@ -374,8 +374,13 @@ SettingsDialogPanel::SettingsDialogPanel(EditorContext& ctx) : ctx_(ctx) {
     setDialogSize(760, 560);
     title_label_ = static_cast<core::UiLabel*>(addChild(std::make_unique<core::UiLabel>("", 16, true)));
     sep_ = static_cast<core::UiSeparator*>(addChild(std::make_unique<core::UiSeparator>()));
+    nav_scroll_view_ = static_cast<core::UiScrollView*>(addChild(std::make_unique<core::UiScrollView>()));
+    nav_scroll_view_->setRowStep(34.0f);
+    shortcut_scroll_view_ = static_cast<core::UiScrollView*>(addChild(std::make_unique<core::UiScrollView>()));
+    shortcut_scroll_view_->setRowStep(36.0f);
     for (int i = 0; i < 5; ++i) {
-        core::UiButton* button = static_cast<core::UiButton*>(addChild(std::make_unique<core::UiButton>("")));
+        core::UiButton* button =
+            static_cast<core::UiButton*>(nav_scroll_view_->addChild(std::make_unique<core::UiButton>("")));
         nav_btns_[i] = button;
         button->setOnClick([this, i]() {
             settings_page_ = i;
@@ -449,8 +454,10 @@ SettingsDialogPanel::SettingsDialogPanel(EditorContext& ctx) : ctx_(ctx) {
         screen_log_color_pickers_[i] = picker;
     }
     for (int i = 0; i < kMaxActions; ++i) {
-        action_label_[i] = static_cast<core::UiLabel*>(addChild(std::make_unique<core::UiLabel>("", 12)));
-        core::UiButton* chord = static_cast<core::UiButton*>(addChild(std::make_unique<core::UiButton>("")));
+        action_label_[i] =
+            static_cast<core::UiLabel*>(shortcut_scroll_view_->addChild(std::make_unique<core::UiLabel>("", 12)));
+        core::UiButton* chord =
+            static_cast<core::UiButton*>(shortcut_scroll_view_->addChild(std::make_unique<core::UiButton>("")));
         chord_btn_[i] = chord;
         chord->setOnClick([this, i]() {
             if (capture_action_ == i) {
@@ -460,7 +467,8 @@ SettingsDialogPanel::SettingsDialogPanel(EditorContext& ctx) : ctx_(ctx) {
                 capture_player_action_ = -1;
             }
         });
-        core::UiButton* cancel = static_cast<core::UiButton*>(addChild(std::make_unique<core::UiButton>("")));
+        core::UiButton* cancel =
+            static_cast<core::UiButton*>(shortcut_scroll_view_->addChild(std::make_unique<core::UiButton>("")));
         cancel_btn_[i] = cancel;
         cancel->setOnClick([this]() { capture_action_ = -1; });
     }
@@ -514,7 +522,8 @@ SettingsDialogPanel::SettingsDialogPanel(EditorContext& ctx) : ctx_(ctx) {
 
 void SettingsDialogPanel::open() {
     settings_page_ = 0;
-    settings_nav_scroll_ = 0.0f;
+    if (nav_scroll_view_) nav_scroll_view_->resetScroll();
+    if (shortcut_scroll_view_) shortcut_scroll_view_->resetScroll();
     capture_action_ = -1;
     capture_player_action_ = -1;
     axis_mode_index_ = static_cast<int>(ctx_.document.axisMode());
@@ -765,11 +774,14 @@ void SettingsDialogPanel::drawSelf(core::Ui& ui) {
     const int nav_row_h = 34;
     const int nav_inner_h = nav_h - 8;
     const core::MouseState& mouse = ctx_.input.mouse;
-    settings_nav_scroll_ = core::UiScroll::update(
-        ctx_.input, nav_x, nav_y, nav_w, nav_h, settings_nav_scroll_,
-        static_cast<float>(page_count * nav_row_h), static_cast<float>(nav_inner_h), static_cast<float>(nav_row_h));
+    if (nav_scroll_view_) {
+        nav_scroll_view_->visible = true;
+        nav_scroll_view_->setBounds(nav_x + 4, nav_y + 4, nav_w - 8, nav_inner_h);
+        nav_scroll_view_->setContentHeight(static_cast<float>(page_count * nav_row_h));
+    }
+    const float nav_scroll = nav_scroll_view_ ? nav_scroll_view_->scroll() : 0.0f;
     for (int i = 0; i < page_count; ++i) {
-        const int ry = nav_y + 4 + i * nav_row_h - static_cast<int>(settings_nav_scroll_);
+        const int ry = nav_y + 4 + i * nav_row_h - static_cast<int>(nav_scroll);
         const bool visible = !(ry + nav_row_h <= nav_y + 4 || ry >= nav_y + nav_h - 4);
         nav_btns_[i]->visible = visible;
         if (visible) {
@@ -826,6 +838,7 @@ void SettingsDialogPanel::drawSelf(core::Ui& ui) {
         screen_log_color_pickers_[i]->visible = show_debug;
     }
     if (!show_shortcuts) {
+        if (shortcut_scroll_view_) shortcut_scroll_view_->visible = false;
         for (int i = 0; i < kMaxActions; ++i) {
             action_label_[i]->visible = false;
             chord_btn_[i]->visible = false;
@@ -988,10 +1001,12 @@ void SettingsDialogPanel::drawSelf(core::Ui& ui) {
         const int total = static_cast<int>(ShortcutAction::Count);
         const int row_h = 36;
         const int inner_h = content_h - 8;
-        const float max_scroll = std::max(0.0f, static_cast<float>(total * row_h - inner_h));
-        settings_shortcut_scroll_ = core::UiScroll::update(
-            ctx_.input, content_x, content_y, content_w, content_h, settings_shortcut_scroll_,
-            static_cast<float>(total * row_h), static_cast<float>(inner_h), static_cast<float>(row_h));
+        if (shortcut_scroll_view_) {
+            shortcut_scroll_view_->visible = true;
+            shortcut_scroll_view_->setBounds(content_x, content_y + 4, content_w, inner_h);
+            shortcut_scroll_view_->setContentHeight(static_cast<float>(total * row_h));
+        }
+        const float shortcut_scroll = shortcut_scroll_view_ ? shortcut_scroll_view_->scroll() : 0.0f;
 
         ui.fill(content_x, content_y, content_w, content_h, theme::palette().panel_bg);
         ui.stroke(content_x, content_y, content_w, content_h, theme::palette().panel_border);
@@ -1007,7 +1022,7 @@ void SettingsDialogPanel::drawSelf(core::Ui& ui) {
                 cancel_btn_[i]->visible = false;
                 continue;
             }
-            const int ry = content_y + 6 + i * row_h - static_cast<int>(settings_shortcut_scroll_);
+            const int ry = content_y + 6 + i * row_h - static_cast<int>(shortcut_scroll);
             const bool visible = !(ry + row_h - 6 <= content_y + 4 || ry >= content_y + content_h - 4);
             action_label_[i]->visible = visible;
             chord_btn_[i]->visible = visible;
@@ -1030,11 +1045,6 @@ void SettingsDialogPanel::drawSelf(core::Ui& ui) {
             } else {
                 chord_btn_[i]->setLabel(ctx_.preferences.shortcuts_.get(action).toString());
             }
-        }
-        if (max_scroll > 0.0f) {
-            core::UiScroll::drawBar(ui, content_x + content_w - 10, content_y + 6, 4, content_h - 12,
-                                    settings_shortcut_scroll_, static_cast<float>(total * row_h),
-                                    static_cast<float>(inner_h));
         }
     }
 
@@ -1084,8 +1094,11 @@ ProjectDialogPanel::ProjectDialogPanel(EditorContext& ctx) : ctx_(ctx) {
         refreshEntries();
     });
     empty_label_ = static_cast<core::UiLabel*>(addChild(std::make_unique<core::UiLabel>("", 12)));
+    list_scroll_view_ = static_cast<core::UiScrollView*>(addChild(std::make_unique<core::UiScrollView>()));
+    list_scroll_view_->setRowStep(28.0f);
     for (int i = 0; i < kMaxRows; ++i) {
-        core::UiButton* row = static_cast<core::UiButton*>(addChild(std::make_unique<core::UiButton>("")));
+        core::UiButton* row =
+            static_cast<core::UiButton*>(list_scroll_view_->addChild(std::make_unique<core::UiButton>("")));
         row_btns_[i] = row;
         row->visible = false;
         row->setOnClick([this, i]() {
@@ -1109,7 +1122,7 @@ void ProjectDialogPanel::open(ProjectDialogMode mode, const std::filesystem::pat
                               const std::string& default_name) {
     mode_ = mode;
     selected_ = -1;
-    scroll_ = 0.0f;
+    if (list_scroll_view_) list_scroll_view_->resetScroll();
     dir_ = initial_dir;
     name_ = default_name;
     refreshEntries();
@@ -1118,7 +1131,7 @@ void ProjectDialogPanel::open(ProjectDialogMode mode, const std::filesystem::pat
 void ProjectDialogPanel::refreshEntries() {
     entries_.clear();
     selected_ = -1;
-    scroll_ = 0.0f;
+    if (list_scroll_view_) list_scroll_view_->resetScroll();
     std::error_code ec;
     if (dir_.empty()) {
         path_input_.clear();
@@ -1203,10 +1216,12 @@ void ProjectDialogPanel::drawSelf(core::Ui& ui) {
     const int row_h = 28;
     const int total = static_cast<int>(entries_.size());
     const int inner_h = list_h - 8;
-    const float max_scroll = std::max(0.0f, static_cast<float>(total * row_h - inner_h));
-    scroll_ = core::UiScroll::update(ctx_.input, list_x, list_y, list_w, list_h, scroll_,
-                                     static_cast<float>(total * row_h), static_cast<float>(inner_h),
-                                     static_cast<float>(row_h));
+    if (list_scroll_view_) {
+        list_scroll_view_->visible = true;
+        list_scroll_view_->setBounds(list_x + 4, list_y + 4, list_w - 8, inner_h);
+        list_scroll_view_->setContentHeight(static_cast<float>(total * row_h));
+    }
+    const float scroll = list_scroll_view_ ? list_scroll_view_->scroll() : 0.0f;
 
     empty_label_->visible = (total == 0);
     if (total == 0) {
@@ -1221,7 +1236,7 @@ void ProjectDialogPanel::drawSelf(core::Ui& ui) {
             row_is_dir_[i] = false;
             continue;
         }
-        const int ry = list_y + 4 + i * row_h - static_cast<int>(scroll_);
+        const int ry = list_y + 4 + i * row_h - static_cast<int>(scroll);
         const bool visible = !(ry + row_h <= list_y + 4 || ry >= list_y + list_h - 4);
         row_btns_[i]->visible = visible;
         if (!visible) continue;
@@ -1234,11 +1249,6 @@ void ProjectDialogPanel::drawSelf(core::Ui& ui) {
         row_btns_[i]->setLabel(label);
         row_btns_[i]->setActive(selected_ == i);
     }
-    if (max_scroll > 0.0f) {
-        core::UiScroll::drawBar(ui, list_x + list_w - 10, list_y + 6, 4, list_h - 12, scroll_,
-                                static_cast<float>(total * row_h), static_cast<float>(inner_h));
-    }
-
     const int footer_y = by + box_h - 46;
     name_label_->visible = save;
     name_field_->visible = save;
@@ -1312,8 +1322,11 @@ TextureImportDialogPanel::TextureImportDialogPanel(EditorContext& ctx) : ctx_(ct
     empty_label_ = static_cast<core::UiLabel*>(addChild(std::make_unique<core::UiLabel>("", 12)));
     selection_label_ = static_cast<core::UiLabel*>(addChild(std::make_unique<core::UiLabel>("", 12)));
     error_label_ = static_cast<core::UiLabel*>(addChild(std::make_unique<core::UiLabel>("", 12)));
+    list_scroll_view_ = static_cast<core::UiScrollView*>(addChild(std::make_unique<core::UiScrollView>()));
+    list_scroll_view_->setRowStep(28.0f);
     for (int i = 0; i < kMaxRows; ++i) {
-        core::UiButton* row = static_cast<core::UiButton*>(addChild(std::make_unique<core::UiButton>("")));
+        core::UiButton* row =
+            static_cast<core::UiButton*>(list_scroll_view_->addChild(std::make_unique<core::UiButton>("")));
         row_btns_[i] = row;
         row->visible = false;
         row->setOnClick([this, i]() {
@@ -1345,7 +1358,7 @@ void TextureImportDialogPanel::rememberDirectory(bool save) {
 
 void TextureImportDialogPanel::open(const std::filesystem::path& initial_dir) {
     selected_ = -1;
-    scroll_ = 0.0f;
+    if (list_scroll_view_) list_scroll_view_->resetScroll();
     error_.clear();
     selected_name_.clear();
     replace_target_.clear();
@@ -1364,7 +1377,7 @@ void TextureImportDialogPanel::openForReplace(const std::string& relative_path, 
 void TextureImportDialogPanel::refreshEntries() {
     entries_.clear();
     selected_ = -1;
-    scroll_ = 0.0f;
+    if (list_scroll_view_) list_scroll_view_->resetScroll();
     preview_path_.clear();
     preview_error_.clear();
     preview_bgra_.clear();
@@ -1554,10 +1567,12 @@ void TextureImportDialogPanel::drawSelf(core::Ui& ui) {
     const int row_h = 28;
     const int total = static_cast<int>(entries_.size());
     const int inner_h = list_h - 8;
-    const float max_scroll = std::max(0.0f, static_cast<float>(total * row_h - inner_h));
-    scroll_ = core::UiScroll::update(ctx_.input, list_x, list_y, list_w, list_h, scroll_,
-                                     static_cast<float>(total * row_h), static_cast<float>(inner_h),
-                                     static_cast<float>(row_h));
+    if (list_scroll_view_) {
+        list_scroll_view_->visible = true;
+        list_scroll_view_->setBounds(list_x + 4, list_y + 4, list_w - 8, inner_h);
+        list_scroll_view_->setContentHeight(static_cast<float>(total * row_h));
+    }
+    const float scroll = list_scroll_view_ ? list_scroll_view_->scroll() : 0.0f;
 
     empty_label_->visible = (total == 0);
     if (total == 0) {
@@ -1573,7 +1588,7 @@ void TextureImportDialogPanel::drawSelf(core::Ui& ui) {
             row_is_dir_[i] = false;
             continue;
         }
-        const int ry = list_y + 4 + i * row_h - static_cast<int>(scroll_);
+        const int ry = list_y + 4 + i * row_h - static_cast<int>(scroll);
         const bool visible = !(ry + row_h <= list_y + 4 || ry >= list_y + list_h - 4);
         row_btns_[i]->visible = visible;
         if (!visible) continue;
@@ -1587,11 +1602,6 @@ void TextureImportDialogPanel::drawSelf(core::Ui& ui) {
         row_btns_[i]->setActive(!entry.second && selected_ == i);
         if (!entry.second && selected_ == i) selected_name_ = entry.first;
     }
-    if (max_scroll > 0.0f) {
-        core::UiScroll::drawBar(ui, list_x + list_w - 10, list_y + 6, 4, list_h - 12, scroll_,
-                                static_cast<float>(total * row_h), static_cast<float>(inner_h));
-    }
-
     const int preview_x = list_x + list_w + 16;
     const int preview_y = list_y;
     const int preview_panel_w = std::max(120, box_w - 48 - list_w - 16);
@@ -1685,8 +1695,11 @@ AssetImportDialogPanel::AssetImportDialogPanel(EditorContext& ctx) : ctx_(ctx) {
     empty_label_ = static_cast<core::UiLabel*>(addChild(std::make_unique<core::UiLabel>("", 12)));
     selection_label_ = static_cast<core::UiLabel*>(addChild(std::make_unique<core::UiLabel>("", 12)));
     error_label_ = static_cast<core::UiLabel*>(addChild(std::make_unique<core::UiLabel>("", 12)));
+    list_scroll_view_ = static_cast<core::UiScrollView*>(addChild(std::make_unique<core::UiScrollView>()));
+    list_scroll_view_->setRowStep(28.0f);
     for (int i = 0; i < kMaxRows; ++i) {
-        core::UiButton* row = static_cast<core::UiButton*>(addChild(std::make_unique<core::UiButton>("")));
+        core::UiButton* row =
+            static_cast<core::UiButton*>(list_scroll_view_->addChild(std::make_unique<core::UiButton>("")));
         row_btns_[i] = row;
         row->visible = false;
         row->setOnClick([this, i]() {
@@ -1724,7 +1737,7 @@ bool AssetImportDialogPanel::acceptsEntry(const std::string& name) const {
 void AssetImportDialogPanel::open(AssetImportKind kind, const std::filesystem::path& initial_dir) {
     kind_ = kind;
     selected_ = -1;
-    scroll_ = 0.0f;
+    if (list_scroll_view_) list_scroll_view_->resetScroll();
     error_.clear();
     selected_name_.clear();
     selected_info_.clear();
@@ -1737,7 +1750,7 @@ void AssetImportDialogPanel::open(AssetImportKind kind, const std::filesystem::p
 void AssetImportDialogPanel::refreshEntries() {
     entries_.clear();
     selected_ = -1;
-    scroll_ = 0.0f;
+    if (list_scroll_view_) list_scroll_view_->resetScroll();
     selected_name_.clear();
     selected_info_.clear();
     std::error_code ec;
@@ -1901,10 +1914,12 @@ void AssetImportDialogPanel::drawSelf(core::Ui& ui) {
     const int row_h = 28;
     const int total = static_cast<int>(entries_.size());
     const int inner_h = list_h - 8;
-    const float max_scroll = std::max(0.0f, static_cast<float>(total * row_h - inner_h));
-    scroll_ = core::UiScroll::update(ctx_.input, list_x, list_y, list_w, list_h, scroll_,
-                                     static_cast<float>(total * row_h), static_cast<float>(inner_h),
-                                     static_cast<float>(row_h));
+    if (list_scroll_view_) {
+        list_scroll_view_->visible = true;
+        list_scroll_view_->setBounds(list_x + 4, list_y + 4, list_w - 8, inner_h);
+        list_scroll_view_->setContentHeight(static_cast<float>(total * row_h));
+    }
+    const float scroll = list_scroll_view_ ? list_scroll_view_->scroll() : 0.0f;
 
     empty_label_->visible = (total == 0);
     if (total == 0) {
@@ -1922,7 +1937,7 @@ void AssetImportDialogPanel::drawSelf(core::Ui& ui) {
             row_is_dir_[i] = false;
             continue;
         }
-        const int ry = list_y + 4 + i * row_h - static_cast<int>(scroll_);
+        const int ry = list_y + 4 + i * row_h - static_cast<int>(scroll);
         const bool visible = !(ry + row_h <= list_y + 4 || ry >= list_y + list_h - 4);
         row_btns_[i]->visible = visible;
         if (!visible) continue;
@@ -1935,11 +1950,6 @@ void AssetImportDialogPanel::drawSelf(core::Ui& ui) {
         row_btns_[i]->setLabel(label);
         row_btns_[i]->setActive(!entry.second && selected_ == i);
     }
-    if (max_scroll > 0.0f) {
-        core::UiScroll::drawBar(ui, list_x + list_w - 10, list_y + 6, 4, list_h - 12, scroll_,
-                                static_cast<float>(total * row_h), static_cast<float>(inner_h));
-    }
-
     const int preview_x = list_x + list_w + 16;
     const int preview_y = list_y;
     const int preview_panel_w = std::max(120, box_w - 48 - list_w - 16);

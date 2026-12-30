@@ -7,7 +7,7 @@
 namespace cec {
 namespace editor {
 
-EditorContext::EditorContext(AppOptions& options_, core::Ui& ui_, const core::InputState& input_,
+EditorContext::EditorContext(AppOptions& options_, core::Ui& ui_, core::InputState& input_,
                              core::Win32Window& window_, core::FrameBuffer& frame_, core::Rasterizer& rasterizer_,
                              EditorLayout& layout_, const FrameStats& stats_, EditorDocument& document_,
                              ProjectWorkflow& project_workflow_, MaterialService& materials_, TextureService& textures_,

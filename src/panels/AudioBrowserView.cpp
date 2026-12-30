@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -10,8 +11,9 @@
 #include "editor/EditorStatus.h"
 #include "editor/EditorPorts.h"
 #include "i18n/I18n.h"
+#include "panels/AssetBrowserWidgets.h"
 #include "ui/Theme.h"
-#include "ui/UiScroll.h"
+#include "ui/UiScrollView.h"
 
 namespace cec {
 namespace editor {
@@ -25,8 +27,19 @@ constexpr int kIdAudioMenuEdit = 2140612;
 }  // namespace detail_audio_browser
 using namespace detail_audio_browser;
 
-AudioBrowserView::AudioBrowserView(EditorContext& ctx, RowPainter row_painter)
-    : ctx_(ctx), row_painter_(std::move(row_painter)) {}
+AudioBrowserView::AudioBrowserView(EditorContext& ctx) : ctx_(ctx) {
+    project_scroll_view_ = static_cast<core::UiScrollView*>(addChild(std::make_unique<core::UiScrollView>()));
+    builtin_scroll_view_ = static_cast<core::UiScrollView*>(addChild(std::make_unique<core::UiScrollView>()));
+    for (core::UiScrollView* view : {project_scroll_view_, builtin_scroll_view_}) {
+        view->setRowStep(34.0f);
+    }
+    project_scroll_view_->setContentPainter([this](core::Ui& ui, int cx, int cy, int cw, int ch, float scroll) {
+        drawSectionList(ui, cx, cy, cw, ch, scroll, true);
+    });
+    builtin_scroll_view_->setContentPainter([this](core::Ui& ui, int cx, int cy, int cw, int ch, float scroll) {
+        drawSectionList(ui, cx, cy, cw, ch, scroll, false);
+    });
+}
 
 void AudioBrowserView::refreshRows() {
     project_audio_rows_.clear();
@@ -64,8 +77,6 @@ void AudioBrowserView::drawSelf(core::Ui& ui) {
     if (!menu_audio_path_.empty() && !ctx_.audios.exists(menu_audio_path_)) menu_audio_path_.clear();
     const core::MouseState& mouse = ctx_.input.mouse;
     if (mouse.right_pressed) menu_audio_path_.clear();
-    const std::string editing = ctx_.workbenches.editingAudioPath();
-    const int list_top = cy;
     const int row_h = 30;
     const int row_gap = 4;
     const int row_step = row_h + row_gap;
@@ -98,58 +109,74 @@ void AudioBrowserView::drawSelf(core::Ui& ui) {
     } else if (audio_builtin_expanded_) {
         builtin_height = list_space;
     }
-    auto drawSection = [&](const char* title, const std::vector<AudioRow>& rows, bool* expanded, int id_header,
-                           int id_base, float* scroll, int list_height, const char* empty_text,
-                           bool project_section) {
+    auto layoutSection = [&](const char* title, const std::vector<AudioRow>& rows, bool* expanded, int id_header,
+                             core::UiScrollView* view, int list_height, const char* empty_text) {
         const std::string label = std::string(title) + " (" + std::to_string(rows.size()) + ")";
         if (ui.collapseHeader(id_header, cx, cy, cw, label.c_str(), *expanded)) *expanded = !*expanded;
         cy += header_h;
-        if (!*expanded) return;
+        if (!*expanded) {
+            if (view) view->visible = false;
+            return;
+        }
         const int view_h = std::max(20, list_height);
         const int total = static_cast<int>(rows.size());
         if (total == 0) {
+            if (view) view->visible = false;
             ui.text(cx, cy + 2, empty_text, theme::palette().text_faint, 11, false, cw);
             cy += view_h + section_gap;
             return;
         }
-        *scroll = core::UiScroll::update(ctx_.input, cx, cy, cw, view_h, *scroll,
-                                         static_cast<float>(total * row_step), static_cast<float>(view_h),
-                                         static_cast<float>(row_step));
-        const bool audio_menu_open = !menu_audio_path_.empty();
-        for (int i = 0; i < total; ++i) {
-            const AudioRow& row = rows[static_cast<size_t>(i)];
-            const int ry = cy + i * row_step - static_cast<int>(*scroll);
-            if (ry + row_h <= cy || ry >= cy + view_h) continue;
-            const bool active = project_section && editing == row.relative_path;
-            if (row_painter_ && row_painter_(ui, id_base + i, cx, ry, cw, row_h, row.label, row.tag, !row.builtin,
-                                             active) &&
-                !audio_menu_open && menu_audio_path_.empty()) {
-                ctx_.dialogs.openAudioPlayer(row.relative_path);
-            }
-            if (audio_menu_open && mouse.left_pressed) row_pressed_id_ = 0;
-            if (project_section && mouse.right_pressed && mouse.x >= cx && mouse.y >= ry && mouse.x < cx + cw &&
-                mouse.y < ry + row_h) {
-                menu_audio_path_ = row.relative_path;
-                menu_audio_x_ = mouse.x;
-                menu_audio_y_ = mouse.y;
-            }
-            if (project_section && menu_audio_path_ == row.relative_path) {
-                ui.stroke(cx, ry, cw, row_h, theme::palette().accent);
-            }
+        if (view) {
+            view->visible = true;
+            view->setBounds(cx, cy, cw, view_h);
+            view->setContentHeight(static_cast<float>(total * row_step));
         }
-        core::UiScroll::drawBar(ui, cx + cw - 4, cy, 4, view_h, *scroll,
-                                static_cast<float>(total * row_step), static_cast<float>(view_h));
         cy += view_h + section_gap;
     };
-    drawSection(pick("项目音频", "Project Audio"), project_audio_rows_, &audio_project_expanded_, 2140700,
-                kAudioRowIdBase, &project_audio_scroll_, project_height,
-                pick("暂无项目音频。通过“文件 → 导入 → 导入音频”添加。",
-                     "No project audio. Use File > Import > Import Audio."),
-                true);
-    drawSection(pick("内置音频", "Built-in Audio"), builtin_audio_rows_, &audio_builtin_expanded_, 2140701,
-                kAudioRowIdBase + 10000, &builtin_audio_scroll_, builtin_height,
-                pick("暂无系统内置音频", "No built-in system audio"), false);
-    if (!menu_audio_path_.empty()) drawAudioMenu(ui, cx, list_top, cw, bottom);
+    layoutSection(pick("项目音频", "Project Audio"), project_audio_rows_, &audio_project_expanded_, 2140700,
+                  project_scroll_view_, project_height,
+                  pick("暂无项目音频。通过“文件 → 导入 → 导入音频”添加。",
+                       "No project audio. Use File > Import > Import Audio."));
+    layoutSection(pick("内置音频", "Built-in Audio"), builtin_audio_rows_, &audio_builtin_expanded_, 2140701,
+                  builtin_scroll_view_, builtin_height,
+                  pick("暂无系统内置音频", "No built-in system audio"));
+}
+
+void AudioBrowserView::drawSectionList(core::Ui& ui, int cx, int cy, int cw, int ch, float scroll,
+                                       bool project_section) {
+    const std::vector<AudioRow>& rows = project_section ? project_audio_rows_ : builtin_audio_rows_;
+    const int id_base = project_section ? kAudioRowIdBase : kAudioRowIdBase + 10000;
+    const std::string editing = ctx_.workbenches.editingAudioPath();
+    const int row_h = 30;
+    const int row_step = row_h + 4;
+    const int total = static_cast<int>(rows.size());
+    const core::MouseState& mouse = ctx_.input.mouse;
+    const bool audio_menu_open = !menu_audio_path_.empty();
+    for (int i = 0; i < total; ++i) {
+        const AudioRow& row = rows[static_cast<size_t>(i)];
+        const int ry = cy + i * row_step - static_cast<int>(scroll);
+        if (ry + row_h <= cy || ry >= cy + ch) continue;
+        const bool active = project_section && editing == row.relative_path;
+        if (drawAssetBrowserRow(ctx_, row_pressed_id_, ui, id_base + i, cx, ry, cw, row_h, row.label, row.tag,
+                                !row.builtin, active, false, nullptr, 146, true) &&
+            !audio_menu_open && menu_audio_path_.empty()) {
+            ctx_.dialogs.openAudioPlayer(row.relative_path);
+        }
+        if (audio_menu_open && mouse.left_pressed) row_pressed_id_ = 0;
+        if (project_section && mouse.right_pressed && mouse.x >= cx && mouse.y >= ry && mouse.x < cx + cw &&
+            mouse.y < ry + row_h && ry >= cy && ry + row_h <= cy + ch) {
+            menu_audio_path_ = row.relative_path;
+            menu_audio_x_ = mouse.x;
+            menu_audio_y_ = mouse.y;
+        }
+        if (project_section && menu_audio_path_ == row.relative_path) {
+            ui.stroke(cx, ry, cw, row_h, theme::palette().accent);
+        }
+    }
+}
+
+void AudioBrowserView::postDraw() {
+    if (!menu_audio_path_.empty()) drawAudioMenu(ctx_.ui, x(), y(), width(), height());
 }
 
 void AudioBrowserView::drawAudioMenu(core::Ui& ui, int cx, int top, int cw, int bottom) {

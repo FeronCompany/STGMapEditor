@@ -18,11 +18,18 @@ namespace cec {
 namespace core {
 class Component;
 class StaticMeshComponent;
+class UiScrollView;
 }  // namespace core
 namespace editor {
 
 struct EditorContext;
 struct ClassEditorSnapshot;
+class ClassEditorHeaderView;
+class ClassEditorGraphView;
+class ClassEditorBasicParamsView;
+class ClassEditorComponentParamsView;
+class ClassEditorViewportFrameView;
+class ClassEditorContextMenuView;
 
 // 类编辑器工作台：编辑类的默认参数与组件父子层级，并在独立视口中可视化类成员（网格体、碰撞体等）。
 // 当前由 Actor 参数面板入口打开，以选中 Actor 的类型与组件层级作为类模版；
@@ -53,7 +60,7 @@ public:
     // 按窗口尺寸计算工作台内部区域：标题条、组件视图、基本参数面板、预览视口与组件参数面板。
     void layoutWorkbench(int width, int height) override;
     // 处理类编辑器输入：返回主工作台快捷键、预览视口相机的旋转/平移/缩放。
-    void handleInput();
+    void handleInput() override;
     // 渲染独立的白底灰网格平台视口，递归绘制类组件并拷贝到窗口表面。
     void renderViewport();
     // 在切换到本工作台前预先完成布局与预览渲染资源初始化。
@@ -63,6 +70,13 @@ protected:
     void drawSelf(core::Ui& ui) override;
 
 private:
+    friend class ClassEditorHeaderView;
+    friend class ClassEditorGraphView;
+    friend class ClassEditorBasicParamsView;
+    friend class ClassEditorComponentParamsView;
+    friend class ClassEditorViewportFrameView;
+    friend class ClassEditorContextMenuView;
+
     struct RowHit {
         core::Component* component = nullptr;
         int x = 0;
@@ -74,7 +88,11 @@ private:
     void drawHeaderBar(core::Ui& ui, const WorkbenchRect& rect);
     void drawComponentGraph(core::Ui& ui, const WorkbenchRect& rect);
     void drawBasicParams(core::Ui& ui, const WorkbenchRect& rect);
+    void drawBasicParamsContent(core::Ui& ui, int viewport_x, int viewport_y, int viewport_w, int viewport_h,
+                                float scroll);
     void drawComponentParams(core::Ui& ui, const WorkbenchRect& rect);
+    void drawComponentParamsContent(core::Ui& ui, int viewport_x, int viewport_y, int viewport_w, int viewport_h,
+                                    float scroll);
     void drawViewportFrame(core::Ui& ui, const WorkbenchRect& rect);
     void drawContextMenu(core::Ui& ui);
     // 将类编辑器中对自定义/项目/脚本类的可编辑修改写回项目 .pdclass。
@@ -230,10 +248,16 @@ private:
     std::string sound_audio_synced_ref_;
     std::string sound_audio_search_;
     void refreshMaterialItems();
-    float component_scroll_ = 0.0f;
     int component_content_height_ = 0;
-    float basic_scroll_ = 0.0f;
     int basic_content_height_ = 0;
+    ClassEditorHeaderView* header_view_ = nullptr;
+    ClassEditorGraphView* graph_view_ = nullptr;
+    ClassEditorBasicParamsView* basic_view_ = nullptr;
+    ClassEditorComponentParamsView* component_params_view_ = nullptr;
+    ClassEditorViewportFrameView* viewport_frame_view_ = nullptr;
+    ClassEditorContextMenuView* context_menu_view_ = nullptr;
+    core::UiScrollView* basic_scroll_view_ = nullptr;
+    core::UiScrollView* component_scroll_view_ = nullptr;
 };
 
 }  // namespace editor

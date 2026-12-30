@@ -10,6 +10,9 @@
 #include "ui/UiNode.h"
 
 namespace cec {
+namespace core {
+class UiScrollView;
+}
 namespace editor {
 
 struct EditorContext;
@@ -86,7 +89,7 @@ private:
     RowBinding row_bindings_[kMaxRows];
     std::vector<TreeNode> tree_nodes_;
     std::vector<RowBinding> visible_rows_;
-    float tree_scroll_ = 0.0f;
+    core::UiScrollView* tree_scroll_view_ = nullptr;
 
     std::string class_name_edit_;
     std::string search_edit_;

@@ -3,6 +3,7 @@
 
 #include "ui/Ui.h"
 #include "ui/UiNode.h"
+#include "ui/UiScrollView.h"
 
 namespace {
 
@@ -11,6 +12,7 @@ using cec::core::Ui;
 using cec::core::UiClipNode;
 using cec::core::UiGroupNode;
 using cec::core::UiNode;
+using cec::core::UiScrollView;
 
 int failures = 0;
 
@@ -91,6 +93,59 @@ void testLayoutTraversal(Ui& ui) {
     ui.endFrame();
 }
 
+void testScrollView(InputState& input) {
+    UiScrollView view;
+    view.setBounds(0, 0, 40, 20);
+    view.setContentHeight(100.0f);
+    view.setRowStep(10.0f);
+    input.mouse.x = 10;
+    input.mouse.y = 10;
+    input.mouse.wheel = -1;
+    view.update(input, 0.0f);
+    check(view.scroll() == 10.0f, "scroll view owns wheel scrolling");
+    input.mouse.x = 100;
+    view.update(input, 0.0f);
+    check(view.scroll() == 10.0f, "scroll view ignores wheel outside its viewport");
+    view.setScroll(1000.0f);
+    check(view.scroll() == 80.0f, "scroll view clamps to content height");
+    view.setContentHeight(10.0f);
+    check(view.scroll() == 0.0f, "scroll view clamps when content shrinks");
+
+    UiScrollView horizontal;
+    horizontal.setHorizontal(true);
+    horizontal.setBounds(0, 0, 40, 20);
+    horizontal.setContentWidth(100.0f);
+    horizontal.setRowStep(10.0f);
+    input.mouse.x = 10;
+    input.mouse.y = 10;
+    input.mouse.wheel = -1;
+    horizontal.update(input, 0.0f);
+    check(horizontal.scroll() == 10.0f, "horizontal scroll view owns wheel scrolling");
+    horizontal.setScroll(1000.0f);
+    check(horizontal.scroll() == 60.0f, "horizontal scroll view clamps to content width");
+    horizontal.setContentWidth(10.0f);
+    check(horizontal.scroll() == 0.0f, "horizontal scroll view clamps when content shrinks");
+
+    UiScrollView consumer;
+    consumer.setBounds(0, 0, 40, 20);
+    consumer.setContentHeight(200.0f);
+    input.mouse.x = 10;
+    input.mouse.y = 10;
+    input.mouse.wheel = -1;
+    input.wheel_consumed = false;
+    consumer.update(input, 0.0f);
+    check(input.wheel_consumed, "update phase marks wheel consumed over scroll view");
+    input.wheel_consumed = false;
+    input.mouse.x = 100;
+    consumer.update(input, 0.0f);
+    check(!input.wheel_consumed, "scroll view does not consume wheel outside viewport");
+    input.mouse.x = 10;
+    input.mouse.wheel = 0;
+    input.wheel_consumed = false;
+    consumer.update(input, 0.0f);
+    check(!input.wheel_consumed, "scroll view ignores empty wheel events");
+}
+
 }  // namespace
 
 int main() {
@@ -99,6 +154,7 @@ int main() {
     testClipAndHit(ui, input);
     testEmptyClipStillBlocks(ui, input);
     testLayoutTraversal(ui);
+    testScrollView(input);
     std::printf("ui node check: %d failure(s)\n", failures);
     return failures == 0 ? 0 : 1;
 }

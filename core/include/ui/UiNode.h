@@ -50,12 +50,12 @@ public:
 
     // ---- 每帧递归处理 ----
     void draw(Ui& ui);
-    void update(const InputState& input, float dt);
+    void update(InputState& input, float dt);
     void layout();
 
 protected:
     virtual void drawSelf(Ui& ui) {}
-    virtual void updateSelf(const InputState& input, float dt) {}
+    virtual void updateSelf(InputState& input, float dt) {}
     virtual void layoutSelf() {}
     // 整个节点绘制前后的钩子，供裁剪等容器约束自身与整棵子树。
     virtual void beginDraw(Ui& ui) { (void)ui; }

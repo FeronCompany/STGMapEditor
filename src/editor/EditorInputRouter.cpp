@@ -160,12 +160,13 @@ void EditorInputRouter::handleOrbitInput(bool over_canvas, float dt, bool typing
 
 void EditorInputRouter::handlePanAndPlacementWheel(bool over_canvas, float dt, bool typing) {
     const core::MouseState& m = ctx_->input.mouse;
+    const bool wheel_used = m.wheel != 0 && !ctx_->input.wheel_consumed;
     const bool placing_object = ctx_->tool.tool_ == ToolMode::Object && ctx_->placement.place_enabled_ &&
                                 ctx_->tool.object_category_ != ObjectCategory::Light && over_canvas && !typing;
     const bool place_rotate_mode = placing_object && ctx_->input.shift;
     const bool middle_rotate = place_rotate_mode && m.middle;
-    const bool wheel_rotate = placing_object && !ctx_->input.alt && m.wheel != 0;
-    const bool wheel_resize = placing_object && ctx_->input.alt && m.wheel != 0;
+    const bool wheel_rotate = placing_object && !ctx_->input.alt && wheel_used;
+    const bool wheel_resize = placing_object && ctx_->input.alt && wheel_used;
 
     if ((m.middle && !middle_rotate) || (m.left && ctx_->input.alt)) {
         ctx_->view.pan_pending_x_ += static_cast<float>(m.delta_x);
@@ -179,7 +180,7 @@ void EditorInputRouter::handlePanAndPlacementWheel(bool over_canvas, float dt, b
     if (pan_x != 0.0f || pan_y != 0.0f) {
         ctx_->view.camera_.pan(pan_x * ctx_->view.camera_move_speed_, pan_y * ctx_->view.camera_move_speed_);
     }
-    if (over_canvas && m.wheel != 0 && !wheel_rotate && !wheel_resize) {
+    if (over_canvas && wheel_used && !wheel_rotate && !wheel_resize) {
         ctx_->view.camera_.advance(static_cast<float>(m.wheel) * ctx_->view.camera_move_speed_);
     }
     if (middle_rotate || wheel_rotate) {

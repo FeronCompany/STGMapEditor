@@ -8,12 +8,15 @@
 #include "ui/UiNode.h"
 
 namespace cec {
+namespace core {
+class UiScrollView;
+}
 namespace editor {
 
 struct EditorContext;
 
 // 纹理浏览器视图：显示纹理列表，处理缩略图、滚动、打开与删除。
-class TextureBrowserView : public core::UiNode {
+class TextureBrowserView : public core::UiClipNode {
 public:
     explicit TextureBrowserView(EditorContext& ctx);
     // 关闭可能展开的右键菜单。
@@ -21,6 +24,7 @@ public:
 
 protected:
     void drawSelf(core::Ui& ui) override;
+    void postDraw() override;
 
 private:
     struct TextureRow {
@@ -30,8 +34,7 @@ private:
     };
 
     void refreshRows();
-    bool drawRow(core::Ui& ui, int id, int x, int y, int w, int h, const std::string& label,
-                 const std::string& tag, bool active, const AssetThumbnailService::Cache* thumbnail);
+    void drawList(core::Ui& ui, int cx, int cy, int cw, int ch, float scroll);
     void drawDeleteMenu(core::Ui& ui, int cx, int top, int cw, int bottom);
     void requestDelete(const std::string& relative_path);
 
@@ -39,7 +42,7 @@ private:
     std::vector<TextureRow> rows_;
     unsigned long long seen_revision_ = 0;
     std::string seen_root_;
-    float scroll_ = 0.0f;
+    core::UiScrollView* scroll_view_ = nullptr;
     int row_pressed_id_ = 0;
     std::string menu_key_;
     int menu_x_ = 0;

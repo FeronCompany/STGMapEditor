@@ -102,14 +102,27 @@ add_executable(STGMapEditor WIN32
     src/panels/CreateClassPanel.cpp
     src/panels/TextureBrowserView.cpp
     src/panels/AudioBrowserView.cpp
+    src/panels/AssetBrowserWidgets.cpp
+    src/panels/MeshBrowserView.cpp
+    src/panels/SkeletalMeshBrowserView.cpp
+    src/panels/AnimationBrowserView.cpp
+    src/panels/MaterialBrowserView.cpp
+    src/panels/MaterialInstanceBrowserView.cpp
+    src/panels/CustomNodeBrowserView.cpp
     src/panels/MaterialBrowserPanel.cpp
     src/workbench/MainWorkbench.cpp
     src/workbench/ClassEditorWorkbench.cpp
+    src/workbench/ClassEditorViews.cpp
     src/workbench/MaterialEditorWorkbench.cpp
+    src/workbench/MaterialEditorViews.cpp
     src/workbench/TextureEditorWorkbench.cpp
+    src/workbench/TextureEditorViews.cpp
     src/workbench/AudioEditorWorkbench.cpp
+    src/workbench/AudioEditorViews.cpp
     src/workbench/EverythingEditorWorkbench.cpp
+    src/workbench/EverythingEditorViews.cpp
     src/workbench/StaticMeshEditorWorkbench.cpp
+    src/workbench/StaticMeshEditorViews.cpp
     src/workbench/WorkbenchHost.cpp
     src/workbench/DialogRouter.cpp
     src/workbench/ViewportCameraController.cpp

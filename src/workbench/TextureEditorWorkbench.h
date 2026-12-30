@@ -10,6 +10,9 @@ namespace cec {
 namespace editor {
 
 struct EditorContext;
+class TextureEditorHeaderView;
+class TextureEditorSideView;
+class TextureEditorPreviewView;
 
 // 纹理编辑器工作台：预览导入后的 .pdtexture、裁剪/缩放、撤销重做、改名并同步下游引用、生成法线/粗糙度贴图。
 class TextureEditorWorkbench : public Workbench {
@@ -35,7 +38,7 @@ public:
     void layoutWorkbench(int width, int height) override;
     // 磁盘上的纹理内容变化后重新加载（例如重新导入覆盖）。
     void reloadFromDisk();
-    void handleInput();
+    void handleInput() override;
     bool undo();
     bool redo();
     bool canUndo() const { return !undo_stack_.empty(); }
@@ -45,6 +48,10 @@ protected:
     void drawSelf(core::Ui& ui) override;
 
 private:
+    friend class TextureEditorHeaderView;
+    friend class TextureEditorSideView;
+    friend class TextureEditorPreviewView;
+
     struct EditorSnapshot {
         core::TextureAssetData data;
         std::string relative_path;
@@ -111,6 +118,9 @@ private:
     WorkbenchRect header_rect_;
     WorkbenchRect side_rect_;
     WorkbenchRect preview_rect_;
+    TextureEditorHeaderView* header_view_ = nullptr;
+    TextureEditorSideView* side_view_ = nullptr;
+    TextureEditorPreviewView* preview_view_ = nullptr;
 };
 
 }  // namespace editor

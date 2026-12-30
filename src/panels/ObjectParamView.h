@@ -7,6 +7,7 @@
 namespace cec {
 namespace core {
 class Actor;
+class UiScrollView;
 }
 namespace editor {
 
@@ -25,7 +26,7 @@ protected:
     void drawSelf(core::Ui& ui) override;
 
 private:
-    void finishScroll(core::Ui& ui, int content_end, int scroll_top, int panel_bottom);
+    void drawContent(core::Ui& ui, int viewport_x, int viewport_y, int viewport_w, int viewport_h, float scroll);
 
     EditorContext& ctx_;
     std::unique_ptr<ObjectBaseParamView> base_view_;
@@ -33,7 +34,7 @@ private:
     std::unique_ptr<ObjectPhysicsParamView> physics_view_;
     core::UiButton* class_editor_btn_ = nullptr;
     core::UiButton* delete_btn_ = nullptr;
-    float scroll_ = 0.0f;
+    core::UiScrollView* scroll_view_ = nullptr;
     int content_height_ = 0;
     int scroll_key_ = -1;
 };
