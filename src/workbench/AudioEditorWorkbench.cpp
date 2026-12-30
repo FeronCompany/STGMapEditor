@@ -453,6 +453,7 @@ void AudioEditorWorkbench::handleInput() {
         return;
     }
     if (input.ctrl && (input.key_pressed['Y'] || (input.shift && input.key_pressed['Z']))) redo();
+    handleWaveformInteraction(waveform_rect_);
 }
 
 std::string AudioEditorWorkbench::formatTime(double seconds) const {
@@ -777,7 +778,6 @@ void AudioEditorWorkbench::drawMainPanel(core::Ui& ui) {
     const int box_h = std::max(100, box_bottom - box_y);
     waveform_rect_ = WorkbenchRect{r.x + pad, box_y, std::max(80, r.w - pad * 2), box_h};
     drawWaveform(ui, waveform_rect_);
-    handleWaveformInteraction(waveform_rect_);
     const int ty = box_y + box_h + 10;
     const bool playing = preview_open_ && preview_player_.isPlaying();
     const std::string play_label = playing ? pick("停止试听", "Stop Preview") : pick("试听选区", "Play Selection");

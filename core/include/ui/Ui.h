@@ -33,7 +33,14 @@ public:
     // 开始一帧 UI 绘制；device_context 为当前窗口的设备上下文。
     void beginFrame(unsigned char* pixels, int width, int height, InputState& input,
                     void* device_context);
+    // 输入帧：建立本帧输入状态并允许控件处理命中/键盘，但所有绘制调用不写像素。
+    void beginInputFrame(unsigned char* pixels, int width, int height, InputState& input,
+                         void* device_context);
+    // 绘制帧：禁用原始输入处理，仅保留鼠标位置供悬停绘制，并开始 GPU UI 批处理。
+    void beginDrawPass();
     void endFrame();
+    bool isInputPhase() const { return input_enabled_; }
+    bool isDrawPhase() const { return draw_enabled_; }
 
     // 当前帧 UI 表面尺寸（像素），供 core 内的通用面板/对话框做居中布局。
     int screenWidth() const { return width_; }
@@ -200,6 +207,10 @@ private:
     int caretIndexForX(const char* text, int len, int origin_x, int click_x, int font_size);
 
     InputState* input_state_ = nullptr;
+    InputState saved_draw_input_;
+    bool draw_input_saved_ = false;
+    bool input_enabled_ = true;
+    bool draw_enabled_ = true;
 
     bool clip_active_ = false;
     int clip_x_ = 0;

@@ -261,6 +261,8 @@ void LeftDockPanel::drawSelf(core::Ui& ui) {
         empty_label_->setText(tr(Str::DockEmptyHint));
         empty_label_->setColorOverride(true, theme::palette().text_dim);
         tab_scroll_ = 0.0f;
+        tab_max_scroll_ = 0.0f;
+        tab_content_width_ = 0.0f;
         last_active_tab_ = -1;
         dragging_tab_scrollbar_ = false;
         return;
@@ -297,6 +299,13 @@ void LeftDockPanel::drawSelf(core::Ui& ui) {
         }
     }
     const float max_scroll = static_cast<float>(std::max(0, content_w - cw));
+    tab_max_scroll_ = overflow ? max_scroll : 0.0f;
+    tab_content_width_ = overflow ? static_cast<float>(std::max(1, content_w)) : 0.0f;
+    tab_track_x_ = cx;
+    tab_track_y_ = row_y + tab_h + 3;
+    tab_track_w_ = cw;
+    tab_strip_y_ = row_y;
+    tab_strip_h_ = tab_h + kScrollBarHeight + 8;
     if (!overflow) {
         tab_scroll_ = 0.0f;
         dragging_tab_scrollbar_ = false;
@@ -305,47 +314,6 @@ void LeftDockPanel::drawSelf(core::Ui& ui) {
     }
 
     const int bar_y = row_y + tab_h + 3;
-    if (overflow) {
-        const core::MouseState& mouse = ctx_.input.mouse;
-        const bool over_strip = mouse.x >= cx && mouse.x < cx + cw && mouse.y >= row_y &&
-                                mouse.y < row_y + tab_h + kScrollBarHeight + 8;
-        if (mouse.wheel != 0 && over_strip) {
-            tab_scroll_ -= static_cast<float>(mouse.wheel) * 46.0f;
-            tab_scroll_ = std::clamp(tab_scroll_, 0.0f, max_scroll);
-        }
-
-        const int track_x = cx;
-        const int track_w = cw;
-        const int thumb_w = std::max(24, static_cast<int>(static_cast<float>(track_w) * cw /
-                                                          static_cast<float>(std::max(1, content_w))));
-        int thumb_x = track_x + static_cast<int>((static_cast<float>(track_w - thumb_w)) * (tab_scroll_ / max_scroll));
-        const int hit_y = bar_y - 3;
-        const int hit_h = kScrollBarHeight + 6;
-        const bool over_bar = mouse.x >= track_x && mouse.x < track_x + track_w && mouse.y >= hit_y &&
-                              mouse.y < hit_y + hit_h;
-        if (over_bar || dragging_tab_scrollbar_) ui.setCursorHand(true);
-        if (dragging_tab_scrollbar_) {
-            if (!mouse.left) {
-                dragging_tab_scrollbar_ = false;
-            } else {
-                const int travel = std::max(1, track_w - thumb_w);
-                const int nx = std::clamp(mouse.x - static_cast<int>(tab_scroll_drag_offset_ + 0.5f), track_x,
-                                          track_x + travel);
-                const float ratio = static_cast<float>(nx - track_x) / static_cast<float>(travel);
-                tab_scroll_ = std::clamp(ratio * max_scroll, 0.0f, max_scroll);
-            }
-        } else if (mouse.left_pressed && over_bar) {
-            const bool on_thumb = mouse.x >= thumb_x && mouse.x < thumb_x + thumb_w;
-            const int offset = on_thumb ? mouse.x - thumb_x : thumb_w / 2;
-            tab_scroll_drag_offset_ = static_cast<float>(offset);
-            dragging_tab_scrollbar_ = true;
-            const int travel = std::max(1, track_w - thumb_w);
-            const int nx = std::clamp(mouse.x - offset, track_x, track_x + travel);
-            const float ratio = static_cast<float>(nx - track_x) / static_cast<float>(travel);
-            tab_scroll_ = std::clamp(ratio * max_scroll, 0.0f, max_scroll);
-        }
-        if (over_bar) ui.blockRect(track_x, hit_y, track_w, hit_h);
-    }
 
     // 切到其它页签时自动把当前页签滚入可视区（拖动滑条时不强行拉回）。
     if (!overflow) {
@@ -411,10 +379,14 @@ void LeftDockPanel::drawSelf(core::Ui& ui) {
                                                           static_cast<float>(std::max(1, content_w))));
         const int travel = std::max(1, track_w - thumb_w);
         const int thumb_x = track_x + static_cast<int>(static_cast<float>(travel) * (tab_scroll_ / max_scroll));
-        const bool hot = dragging_tab_scrollbar_ || (ctx_.input.mouse.x >= thumb_x &&
-                                                      ctx_.input.mouse.x < thumb_x + thumb_w &&
-                                                      ctx_.input.mouse.y >= bar_y - 3 &&
-                                                      ctx_.input.mouse.y < bar_y + kScrollBarHeight + 3);
+        const bool over_bar = ctx_.input.mouse.x >= track_x && ctx_.input.mouse.x < track_x + track_w &&
+                              ctx_.input.mouse.y >= bar_y - 3 &&
+                              ctx_.input.mouse.y < bar_y + kScrollBarHeight + 3;
+        if (over_bar || dragging_tab_scrollbar_) ui.setCursorHand(true);
+        if (over_bar) ui.blockRect(track_x, bar_y - 3, track_w, kScrollBarHeight + 6);
+        const bool hot = dragging_tab_scrollbar_ ||
+                         (ctx_.input.mouse.x >= thumb_x && ctx_.input.mouse.x < thumb_x + thumb_w &&
+                          ctx_.input.mouse.y >= bar_y - 3 && ctx_.input.mouse.y < bar_y + kScrollBarHeight + 3);
         ui.fill(track_x, bar_y, track_w, kScrollBarHeight, theme::palette().panel_bg_soft);
         ui.fill(thumb_x, bar_y, thumb_w, kScrollBarHeight,
                 hot ? theme::palette().accent : theme::palette().accent_soft);
@@ -422,6 +394,48 @@ void LeftDockPanel::drawSelf(core::Ui& ui) {
 
     const int content_y = row_y + tab_h + (overflow ? 18 : 12);
     separator_->setBounds(cx, content_y - 7, cw, 1);
+}
+
+void LeftDockPanel::updateSelf(core::InputState& input, float dt) {
+    (void)dt;
+    const core::MouseState& mouse = input.mouse;
+    if (tab_max_scroll_ <= 0.0f || tab_track_w_ <= 0) {
+        dragging_tab_scrollbar_ = false;
+        return;
+    }
+    const int thumb_w = std::max(24, static_cast<int>(static_cast<float>(tab_track_w_) * tab_track_w_ /
+                                                      tab_content_width_));
+    const int travel = std::max(1, tab_track_w_ - thumb_w);
+    const int thumb_x = tab_track_x_ +
+                        static_cast<int>(static_cast<float>(travel) * (tab_scroll_ / tab_max_scroll_));
+    const int hit_y = tab_track_y_ - 3;
+    const int hit_h = kScrollBarHeight + 6;
+    const bool over_bar = mouse.x >= tab_track_x_ && mouse.x < tab_track_x_ + tab_track_w_ && mouse.y >= hit_y &&
+                          mouse.y < hit_y + hit_h;
+    const bool over_strip = mouse.x >= tab_track_x_ && mouse.x < tab_track_x_ + tab_track_w_ &&
+                            mouse.y >= tab_strip_y_ && mouse.y < tab_strip_y_ + tab_strip_h_;
+    if (mouse.wheel != 0 && over_strip) {
+        tab_scroll_ = std::clamp(tab_scroll_ - static_cast<float>(mouse.wheel) * 46.0f, 0.0f, tab_max_scroll_);
+        input.wheel_consumed = true;
+    }
+    if (dragging_tab_scrollbar_) {
+        if (!mouse.left) {
+            dragging_tab_scrollbar_ = false;
+        } else {
+            const int nx = std::clamp(mouse.x - static_cast<int>(tab_scroll_drag_offset_ + 0.5f), tab_track_x_,
+                                      tab_track_x_ + travel);
+            const float ratio = static_cast<float>(nx - tab_track_x_) / static_cast<float>(travel);
+            tab_scroll_ = std::clamp(ratio * tab_max_scroll_, 0.0f, tab_max_scroll_);
+        }
+    } else if (mouse.left_pressed && over_bar) {
+        const bool on_thumb = mouse.x >= thumb_x && mouse.x < thumb_x + thumb_w;
+        const int offset = on_thumb ? mouse.x - thumb_x : thumb_w / 2;
+        tab_scroll_drag_offset_ = static_cast<float>(offset);
+        dragging_tab_scrollbar_ = true;
+        const int nx = std::clamp(mouse.x - offset, tab_track_x_, tab_track_x_ + travel);
+        const float ratio = static_cast<float>(nx - tab_track_x_) / static_cast<float>(travel);
+        tab_scroll_ = std::clamp(ratio * tab_max_scroll_, 0.0f, tab_max_scroll_);
+    }
 }
 
 void LeftDockPanel::postDraw() {

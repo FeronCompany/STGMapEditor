@@ -34,7 +34,23 @@ private:
 // 材质编辑器节点图节点。
 class MaterialEditorNodeGraphView : public core::UiNode {
 public:
-    explicit MaterialEditorNodeGraphView(MaterialEditorWorkbench& workbench) : workbench_(workbench) {}
+    explicit MaterialEditorNodeGraphView(MaterialEditorWorkbench& workbench);
+
+    // 返回节点图画布子节点。
+    class MaterialEditorNodeGraphCanvasView* canvasView() const { return canvas_view_; }
+
+protected:
+    void drawSelf(core::Ui& ui) override;
+
+private:
+    MaterialEditorWorkbench& workbench_;
+    class MaterialEditorNodeGraphCanvasView* canvas_view_ = nullptr;
+};
+
+// 材质编辑器节点图画布节点：负责裁剪节点、连线与画布内浮层。
+class MaterialEditorNodeGraphCanvasView : public core::UiClipNode {
+public:
+    explicit MaterialEditorNodeGraphCanvasView(MaterialEditorWorkbench& workbench) : workbench_(workbench) {}
 
 protected:
     void drawSelf(core::Ui& ui) override;

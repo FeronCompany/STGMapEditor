@@ -430,7 +430,7 @@ void TerrainSectionPanel::drawSelf(core::Ui& ui) {
         mat_name_field_->setBounds(cx, cy, cw, 20);
         cy += 26;
         // 当前槽的纹理打乱强度：仅在选中槽或外部值变化时回填，不打断正在拖动滑块。
-        if (!ctx_.input.mouse.left) mat_uv_jitter_dragging_ = false;
+        if (!ctx_.input.ui_draw_phase && !ctx_.input.mouse.left) mat_uv_jitter_dragging_ = false;
         const float current_jitter = slot >= 0 ? layers.slotUvJitter(slot) : 0.0f;
         if (slot != mat_uv_jitter_slot_ || current_jitter != mat_uv_jitter_synced_) {
             mat_uv_jitter_slot_ = slot;

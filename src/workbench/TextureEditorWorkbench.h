@@ -67,6 +67,7 @@ private:
     void drawPreviewCard(core::Ui& ui, int x, int y, int w, int h, const char* title, int image_id,
                          const std::vector<unsigned char>& bgra, int preview_w, int preview_h, bool available,
                          const char* empty_text, WorkbenchRect* out_canvas_rect = nullptr);
+    void handleBaseCropInteraction(core::Ui& ui, const WorkbenchRect& content_rect);
     void drawBaseCropOverlay(core::Ui& ui, const WorkbenchRect& content_rect);
     void resetCropSelection();
     bool cropSelectionChanged() const;
@@ -118,6 +119,7 @@ private:
     WorkbenchRect header_rect_;
     WorkbenchRect side_rect_;
     WorkbenchRect preview_rect_;
+    WorkbenchRect base_crop_content_;
     TextureEditorHeaderView* header_view_ = nullptr;
     TextureEditorSideView* side_view_ = nullptr;
     TextureEditorPreviewView* preview_view_ = nullptr;

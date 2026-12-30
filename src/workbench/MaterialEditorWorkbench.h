@@ -21,6 +21,7 @@ struct EditorContext;
 class MaterialEditorHeaderView;
 class MaterialEditorPropertiesView;
 class MaterialEditorNodeGraphView;
+class MaterialEditorNodeGraphCanvasView;
 class MaterialEditorViewportOverlayView;
 class MaterialEditorSplitterView;
 
@@ -61,6 +62,7 @@ private:
     friend class MaterialEditorHeaderView;
     friend class MaterialEditorPropertiesView;
     friend class MaterialEditorNodeGraphView;
+    friend class MaterialEditorNodeGraphCanvasView;
     friend class MaterialEditorViewportOverlayView;
     friend class MaterialEditorSplitterView;
 
@@ -77,6 +79,7 @@ private:
     void drawPropertiesContent(core::Ui& ui, int viewport_x, int viewport_y, int viewport_w, int viewport_h,
                                float scroll);
     void drawNodeGraph(core::Ui& ui);
+    void drawNodeGraphCanvas(core::Ui& ui);
     void drawViewportOverlay(core::Ui& ui);
     void drawSplitter(core::Ui& ui);
     void commitMaterial(bool save_file);

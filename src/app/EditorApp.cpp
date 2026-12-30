@@ -691,7 +691,7 @@ void EditorApp::renderActiveViewport() {
 void EditorApp::drawFrame(bool bench_mode) {
     auto t_stage = std::chrono::steady_clock::now();
     ui_.setStyle(&theme::palette());
-    ui_.beginFrame(window_.surface(), window_.width(), window_.height(), input_, window_.deviceContext());
+    ui_.beginDrawPass();
     drawUi();
     ui_.endFrame();
     if (bench_mode) bench_ms_ui_.push_back(static_cast<float>(elapsedMs(t_stage)));
@@ -875,6 +875,18 @@ void EditorApp::updateUi() {
     if (!modal_open && ui_background_) ui_background_->update(context_->input, frame_dt);
     if (ui_modal_) ui_modal_->update(context_->input, frame_dt);
     if (ui_popups_) ui_popups_->update(context_->input, frame_dt);
+    const int ui_w = window_.width();
+    const int ui_h = window_.height();
+    if (ui_w <= 0 || ui_h <= 0) return;
+    ui_.setStyle(&theme::palette());
+    ui_.beginInputFrame(window_.surface(), ui_w, ui_h, context_->input, window_.deviceContext());
+    if (modal_open) {
+        if (ui_modal_) ui_modal_->input(ui_);
+        if (ui_popups_) ui_popups_->input(ui_);
+    } else {
+        if (ui_background_) ui_background_->input(ui_);
+        if (ui_popups_) ui_popups_->input(ui_);
+    }
 }
 
 void EditorApp::handleInput() {

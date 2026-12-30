@@ -1728,7 +1728,7 @@ void ClassEditorWorkbench::drawContextMenu(core::Ui& ui) {
     const int add_row_y = iy;
     const WorkbenchRect add_row{menu.x + 6, iy, menu.w - 12, 24};
     const bool add_hovered = pointInside(add_row, mouse.x, mouse.y);
-    if (add_hovered) context_submenu_open_ = true;
+    if (!ctx_.input.ui_draw_phase && add_hovered) context_submenu_open_ = true;
     if (ui.button(kIdCtxAddMenu, add_row.x, add_row.y, add_row.w, add_row.h,
                   tr(Str::ClassEditorAddComponent), context_submenu_open_)) {
         context_submenu_open_ = true;
@@ -1743,7 +1743,7 @@ void ClassEditorWorkbench::drawContextMenu(core::Ui& ui) {
             action = 1;
         }
         const WorkbenchRect delete_row{menu.x + 6, iy, menu.w - 12, 24};
-        if (pointInside(delete_row, mouse.x, mouse.y)) context_submenu_open_ = false;
+        if (!ctx_.input.ui_draw_phase && pointInside(delete_row, mouse.x, mouse.y)) context_submenu_open_ = false;
         iy += kContextMenuItemHeight;
     }
 

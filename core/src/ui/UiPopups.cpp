@@ -853,7 +853,7 @@ void Ui::drawPalettePopup() {
         palette_edit_dragging_ = false;
     };
 
-    if (palette_edit_channel_ >= 0) {
+    if (input_enabled_ && palette_edit_channel_ >= 0) {
         if (palette_edit_cursor_ > palette_edit_len_) palette_edit_cursor_ = palette_edit_len_;
         if (palette_edit_cursor_ < 0) palette_edit_cursor_ = 0;
         if (palette_edit_selection_anchor_ > palette_edit_len_) palette_edit_selection_anchor_ = palette_edit_len_;
@@ -1039,16 +1039,18 @@ void Ui::drawPalettePopup() {
             text(field_x + field_w - textWidth(value_text, 10) - 3, row_y - 1, value_text, style().text, 10);
         }
     }
-    if (!mouse_down_ && !mouse_pressed_) {
-        palette_slider_ = -1;
-    } else if (palette_slider_ >= 0) {
-        const float t = clampf(static_cast<float>(mouse_.x - track_x0) /
-                                   static_cast<float>(std::max(1, track_x1 - track_x0)),
-                               0.0f, 1.0f);
-        if (palette_slider_ == 0) edited.x = t;
-        else if (palette_slider_ == 1) edited.y = t;
-        else edited.z = t;
-        palette_dirty = true;
+    if (input_enabled_) {
+        if (!mouse_down_ && !mouse_pressed_) {
+            palette_slider_ = -1;
+        } else if (palette_slider_ >= 0) {
+            const float t = clampf(static_cast<float>(mouse_.x - track_x0) /
+                                       static_cast<float>(std::max(1, track_x1 - track_x0)),
+                                   0.0f, 1.0f);
+            if (palette_slider_ == 0) edited.x = t;
+            else if (palette_slider_ == 1) edited.y = t;
+            else edited.z = t;
+            palette_dirty = true;
+        }
     }
     if (palette_dirty) {
         *popup_color_ = edited;

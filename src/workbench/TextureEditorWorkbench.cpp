@@ -326,10 +326,12 @@ bool TextureEditorWorkbench::redo() {
 
 void TextureEditorWorkbench::handleInput() {
     if (!visible || relative_path_.empty()) return;
-    if (ctx_.ui.isEditingText()) return;
     const core::InputState& input = ctx_.input;
-    const bool redo_pressed = input.ctrl && (input.key_pressed['Y'] || (input.shift && input.key_pressed['Z']));
+    const bool editing = ctx_.ui.isEditingText();
+    const bool redo_pressed = !editing && input.ctrl && (input.key_pressed['Y'] || (input.shift && input.key_pressed['Z']));
     if (redo_pressed) redo();
+    if (editing) return;
+    handleBaseCropInteraction(ctx_.ui, base_crop_content_);
 }
 
 void TextureEditorWorkbench::drawHeader(core::Ui& ui) {
@@ -655,7 +657,7 @@ void TextureEditorWorkbench::drawPreviewCard(core::Ui& ui, int x, int y, int w, 
             theme::palette().text_faint, 12);
 }
 
-void TextureEditorWorkbench::drawBaseCropOverlay(core::Ui& ui, const WorkbenchRect& content_rect) {
+void TextureEditorWorkbench::handleBaseCropInteraction(core::Ui& ui, const WorkbenchRect& content_rect) {
     if (content_rect.w <= 2 || content_rect.h <= 2 || data_.width <= 0 || data_.height <= 0) {
         crop_drag_mode_ = 0;
         return;
@@ -811,6 +813,23 @@ void TextureEditorWorkbench::drawBaseCropOverlay(core::Ui& ui, const WorkbenchRe
     }
     const int active_mode = crop_drag_mode_ != 0 ? crop_drag_mode_ : hover_mode;
     if (in_content || crop_drag_mode_ != 0) ui.setCursorShape(cursorForResizeMode(active_mode));
+}
+
+void TextureEditorWorkbench::drawBaseCropOverlay(core::Ui& ui, const WorkbenchRect& content_rect) {
+    if (content_rect.w <= 2 || content_rect.h <= 2 || data_.width <= 0 || data_.height <= 0) return;
+    const float image_w = static_cast<float>(data_.width);
+    const float image_h = static_cast<float>(data_.height);
+    const float scale_x = static_cast<float>(content_rect.w) / image_w;
+    const float scale_y = static_cast<float>(content_rect.h) / image_h;
+    if (scale_x <= 0.0f || scale_y <= 0.0f) return;
+    const int ix = content_rect.x;
+    const int iy = content_rect.y;
+    auto to_screen_x = [&](float value) {
+        return content_rect.x + static_cast<int>(std::lround(value * scale_x));
+    };
+    auto to_screen_y = [&](float value) {
+        return content_rect.y + static_cast<int>(std::lround(value * scale_y));
+    };
     const int rx0 = to_screen_x(crop_x0_);
     const int ry0 = to_screen_y(crop_y0_);
     const int rx1 = to_screen_x(crop_x1_);
@@ -873,9 +892,10 @@ void TextureEditorWorkbench::drawPreviews(core::Ui& ui) {
         content.y = base_canvas.y + static_cast<int>(std::lround(off_y * canvas_to_screen));
         content.w = std::max(1, static_cast<int>(std::lround(content_sw * canvas_to_screen)));
         content.h = std::max(1, static_cast<int>(std::lround(content_sh * canvas_to_screen)));
+        base_crop_content_ = content;
         drawBaseCropOverlay(ui, content);
     } else {
-        crop_drag_mode_ = 0;
+        base_crop_content_ = WorkbenchRect{};
     }
 }
 

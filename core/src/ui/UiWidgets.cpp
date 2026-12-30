@@ -328,9 +328,9 @@ bool Ui::slider(int id, int x, int y, int w, int h, const char* label, float* va
         over_ui_ = true;
         if (press_) active_id_ = id;
     }
-    if (active_id_ == id && !mouse_down_) active_id_ = 0;
+    if (input_enabled_ && active_id_ == id && !mouse_down_) active_id_ = 0;
 
-    if (active_id_ == id) {
+    if (input_enabled_ && active_id_ == id) {
         float t = static_cast<float>(mouse_.x - track_x0) / static_cast<float>(std::max(1, track_x1 - track_x0));
         t = std::clamp(t, 0.0f, 1.0f);
         float new_value = tToValue(t);

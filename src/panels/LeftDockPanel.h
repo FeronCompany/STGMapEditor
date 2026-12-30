@@ -22,6 +22,7 @@ protected:
     void drawSelf(core::Ui& ui) override;
     void layoutSelf() override;
     void postDraw() override;
+    void updateSelf(core::InputState& input, float dt) override;
 
 private:
     int contentTop() const;
@@ -38,6 +39,14 @@ private:
     // 页签栏下方窄滑条拖动状态。
     bool dragging_tab_scrollbar_ = false;
     float tab_scroll_drag_offset_ = 0.0f;
+    // 页签滚动条上一帧布局，供更新阶段处理滚轮与滑条拖动。
+    int tab_track_x_ = 0;
+    int tab_track_y_ = 0;
+    int tab_track_w_ = 0;
+    int tab_strip_y_ = 0;
+    int tab_strip_h_ = 0;
+    float tab_content_width_ = 0.0f;
+    float tab_max_scroll_ = 0.0f;
     std::string tab_tooltip_;
     int tab_tooltip_x_ = 0;
     int tab_tooltip_y_ = 0;

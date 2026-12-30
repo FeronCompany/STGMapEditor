@@ -50,6 +50,8 @@ public:
 
     // ---- 每帧递归处理 ----
     void draw(Ui& ui);
+    // 输入帧遍历：按与绘制相同的树顺序执行 drawSelf，但 Ui 处于只处理输入的阶段。
+    void input(Ui& ui);
     void update(InputState& input, float dt);
     void layout();
 

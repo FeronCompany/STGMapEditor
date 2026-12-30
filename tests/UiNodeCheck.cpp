@@ -43,6 +43,19 @@ protected:
     }
 };
 
+class ClickProbeNode : public UiNode {
+public:
+    int input_clicks = 0;
+    int draw_clicks = 0;
+
+protected:
+    void drawSelf(Ui& ui) override {
+        if (!ui.button(900001, 4, 4, 32, 20, "probe")) return;
+        if (ui.isInputPhase()) ++input_clicks;
+        if (ui.isDrawPhase()) ++draw_clicks;
+    }
+};
+
 void testClipAndHit(Ui& ui, InputState& input) {
     unsigned char pixels[64 * 64 * 4] = {};
     input.mouse.x = 40;
@@ -146,6 +159,47 @@ void testScrollView(InputState& input) {
     check(!input.wheel_consumed, "scroll view ignores empty wheel events");
 }
 
+void testInputDrawPhases(Ui& ui) {
+    unsigned char pixels[64 * 64 * 4] = {};
+    InputState input;
+    input.mouse.x = 10;
+    input.mouse.y = 10;
+    ClickProbeNode node;
+    node.setBounds(0, 0, 64, 64);
+
+    input.mouse.left = true;
+    input.mouse.left_pressed = true;
+    ui.beginInputFrame(pixels, 64, 64, input, nullptr);
+    check(ui.isInputPhase() && !ui.isDrawPhase(), "input frame marks input phase");
+    node.input(ui);
+    ui.beginDrawPass();
+    check(!ui.isInputPhase() && ui.isDrawPhase(), "draw pass marks draw phase");
+    node.draw(ui);
+    ui.endFrame();
+    check(node.input_clicks == 0 && node.draw_clicks == 0, "button press does not click before release");
+
+    input.mouse.left = false;
+    input.mouse.left_pressed = false;
+    input.mouse.left_released = true;
+    ui.beginInputFrame(pixels, 64, 64, input, nullptr);
+    node.input(ui);
+    ui.beginDrawPass();
+    node.draw(ui);
+    ui.endFrame();
+    check(node.input_clicks == 1, "button click is consumed in input phase");
+    check(node.draw_clicks == 0, "draw phase does not report the click again");
+
+    unsigned char blank[64 * 64 * 4] = {};
+    InputState paint_input;
+    ui.beginInputFrame(blank, 64, 64, paint_input, nullptr);
+    ui.fill(0, 0, 64, 64, cec::core::rgba(255, 0, 0, 255));
+    check(blank[2] == 0, "input phase suppresses pixel writes");
+    ui.beginDrawPass();
+    ui.fill(0, 0, 64, 64, cec::core::rgba(255, 0, 0, 255));
+    check(blank[2] == 255 && blank[0] == 0, "draw phase writes pixels");
+    ui.endFrame();
+}
+
 }  // namespace
 
 int main() {
@@ -155,6 +209,7 @@ int main() {
     testEmptyClipStillBlocks(ui, input);
     testLayoutTraversal(ui);
     testScrollView(input);
+    testInputDrawPhases(ui);
     std::printf("ui node check: %d failure(s)\n", failures);
     return failures == 0 ? 0 : 1;
 }

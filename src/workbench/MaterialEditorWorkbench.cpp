@@ -858,6 +858,14 @@ void MaterialEditorWorkbench::handleInput() {
     const bool over_splitter = !over_popup && mouse.x >= splitter_rect_.x - 2 &&
                                mouse.x < splitter_rect_.x + splitter_rect_.w + 2 &&
                                mouse.y >= splitter_rect_.y && mouse.y < splitter_rect_.y + splitter_rect_.h;
+    const int toolbar_h = 34;
+    const bool over_graph_canvas =
+        !ctx_.ui.popupOpen() && !resizing_splitter_ && mouse.x >= graph_rect_.x + 1 &&
+        mouse.x < graph_rect_.x + graph_rect_.w - 1 && mouse.y >= graph_rect_.y + toolbar_h &&
+        mouse.y < graph_rect_.y + graph_rect_.h - 1;
+    if (over_graph_canvas && !input.wheel_consumed && mouse.wheel != 0) {
+        zoom_ = std::clamp(zoom_ + static_cast<float>(mouse.wheel) * 0.1f, 0.25f, 2.0f);
+    }
     const bool was_resizing = resizing_splitter_;
     if (mouse.left_pressed && over_splitter) resizing_splitter_ = true;
     if (!mouse.left) resizing_splitter_ = false;
@@ -1513,24 +1521,18 @@ void MaterialEditorWorkbench::drawNodeGraph(core::Ui& ui) {
     const int canvas_y = r.y + toolbar_h;
     const int canvas_w = r.w - 2;
     const int canvas_h = r.h - toolbar_h - 1;
-    if (canvas_w <= 10 || canvas_h <= 10) return;
+    if (canvas_w <= 10 || canvas_h <= 10) {
+        if (node_graph_view_ && node_graph_view_->canvasView()) node_graph_view_->canvasView()->visible = false;
+        return;
+    }
     ui.fill(canvas_x, canvas_y, canvas_w, canvas_h, theme::palette().panel_bg);
+    if (node_graph_view_ && node_graph_view_->canvasView()) {
+        node_graph_view_->canvasView()->visible = true;
+        node_graph_view_->canvasView()->setBounds(canvas_x, canvas_y, canvas_w, canvas_h);
+    }
     if (fit_graph_pending_) {
         fitGraphToView(canvas_x, canvas_y, canvas_w, canvas_h);
         fit_graph_pending_ = false;
-    }
-    // 节点图所有图元都裁剪在画布矩形内，避免平移或大图时覆盖相邻 UI。
-    ui.setClipRect(canvas_x, canvas_y, canvas_w, canvas_h);
-
-    // 节点调色盘的颜色变化实时写回节点并落盘。
-    if (color_palette_node_ >= 0 && canEditGraph()) {
-        if (ui.paletteChanged(kIdNodePalette)) {
-            if (core::MaterialNode* node = core::findMaterialNode(material_, color_palette_node_)) {
-                node->value = core::Vec4(inline_color_.x, inline_color_.y, inline_color_.z, 1.0f);
-                commitMaterial(false);
-            }
-        }
-        if (!ui.popupOpen()) color_palette_node_ = -1;
     }
 
     // 工具栏：添加节点 / 删除节点 / 操作提示。
@@ -1554,6 +1556,27 @@ void MaterialEditorWorkbench::drawNodeGraph(core::Ui& ui) {
             pick("滚轮缩放 · 左键空白框选 / 拖动节点 · 右键空白添加 / 右键节点删除 · 双击连线加中继点（中键删除）",
                  "Wheel zoom · LMB blank box-select / drag nodes · RMB blank add / RMB node manage · Double-click wire for reroute (MMB removes)"),
             theme::palette().text_faint, 11, false, std::max(40, r.w - 294));
+}
+
+void MaterialEditorWorkbench::drawNodeGraphCanvas(core::Ui& ui) {
+    const WorkbenchRect& r = graph_rect_;
+    const int toolbar_h = 34;
+    const int canvas_x = r.x + 1;
+    const int canvas_y = r.y + toolbar_h;
+    const int canvas_w = r.w - 2;
+    const int canvas_h = r.h - toolbar_h - 1;
+    if (canvas_w <= 10 || canvas_h <= 10) return;
+
+    // 节点调色盘的颜色变化实时写回节点并落盘。
+    if (color_palette_node_ >= 0 && canEditGraph()) {
+        if (ui.paletteChanged(kIdNodePalette)) {
+            if (core::MaterialNode* node = core::findMaterialNode(material_, color_palette_node_)) {
+                node->value = core::Vec4(inline_color_.x, inline_color_.y, inline_color_.z, 1.0f);
+                commitMaterial(false);
+            }
+        }
+        if (!ui.popupOpen()) color_palette_node_ = -1;
+    }
 
     if (show_add_menu_) {
         const std::vector<std::string> addable_types = addableMaterialNodeTypes();
@@ -1579,18 +1602,15 @@ void MaterialEditorWorkbench::drawNodeGraph(core::Ui& ui) {
                 show_add_menu_ = false;
             }
         }
-        ui.clearClipRect();
         return;
     }
 
     const core::MouseState& mouse = ctx_.input.mouse;
+    const bool input_phase = !ctx_.input.ui_draw_phase;
     const bool over_canvas = mouse.x >= canvas_x && mouse.y >= canvas_y && mouse.x < canvas_x + canvas_w &&
                              mouse.y < canvas_y + canvas_h && !ctx_.ui.popupOpen();
-    if (over_canvas && mouse.wheel != 0) {
-        zoom_ = std::clamp(zoom_ + static_cast<float>(mouse.wheel) * 0.1f, 0.25f, 2.0f);
-    }
     // 右键：按住拖动画布平移，按下后未移动便松手则弹出节点图右键菜单。
-    if (mouse.right_pressed) {
+    if (input_phase && mouse.right_pressed) {
         if (context_menu_open_) {
             context_menu_open_ = false;
             context_submenu_open_ = false;
@@ -1604,7 +1624,7 @@ void MaterialEditorWorkbench::drawNodeGraph(core::Ui& ui) {
         right_press_x_ = mouse.x;
         right_press_y_ = mouse.y;
     }
-    if (right_pan_candidate_ && mouse.right) {
+    if (input_phase && right_pan_candidate_ && mouse.right) {
         if (!right_pan_dragging_ &&
             (std::abs(mouse.x - right_press_x_) > 4 || std::abs(mouse.y - right_press_y_) > 4)) {
             right_pan_dragging_ = true;
@@ -1614,7 +1634,7 @@ void MaterialEditorWorkbench::drawNodeGraph(core::Ui& ui) {
             pan_y_ += static_cast<float>(mouse.delta_y);
         }
     }
-    if (right_pan_candidate_ && !mouse.right) {
+    if (input_phase && right_pan_candidate_ && !mouse.right) {
         if (!right_pan_dragging_ && over_canvas && canEditGraph()) right_menu_pending_ = true;
         right_pan_candidate_ = false;
         right_pan_dragging_ = false;
@@ -1870,12 +1890,13 @@ void MaterialEditorWorkbench::drawNodeGraph(core::Ui& ui) {
         }
     }
 
-    const bool active_input = over_canvas && !read_only_;
+    const bool hover_active = over_canvas && !read_only_;
+    const bool active_input = input_phase && hover_active;
     const int type_tag_extra = std::max(14, static_cast<int>(18.0f * zoom_));
     PinHit* hover_pin = nullptr;
     RerouteHit* hover_reroute = nullptr;
     NodeBox* hover_box = nullptr;
-    if (active_input) {
+    if (hover_active) {
         for (PinHit& hit : pins) {
             const int dx = mouse.x - hit.x;
             const int dy = mouse.y - hit.y;
@@ -1904,7 +1925,7 @@ void MaterialEditorWorkbench::drawNodeGraph(core::Ui& ui) {
             }
         }
     }
-    if (active_input && (hover_pin || hover_reroute)) ui.setCursorHand(true);
+    if (hover_active && (hover_pin || hover_reroute)) ui.setCursorHand(true);
 
     // 绘制连线：每段都使用类似 UE5 的柔和三次贝塞尔曲线，中继点作为曲线锚点。
     std::vector<core::Vec2> anchors;
@@ -1940,13 +1961,13 @@ void MaterialEditorWorkbench::drawNodeGraph(core::Ui& ui) {
     }
 
     // 接口拖拽距离超过阈值后视为拖拽手势（用于松手弹出“选择节点类型”菜单）。
-    if (linking_ && link_press_active_ && mouse.left) {
+    if (input_phase && linking_ && link_press_active_ && mouse.left) {
         const float dx = static_cast<float>(mouse.x) - link_press_x_;
         const float dy = static_cast<float>(mouse.y) - link_press_y_;
         if (dx * dx + dy * dy > 36.0f) link_dragging_ = true;
     }
     // 拖动接口松手：落在相反类型接口上直接连线；落在空白处弹出可选节点类型菜单。
-    if (link_press_active_ && !link_menu_open_ && (mouse.left_released || !mouse.left)) {
+    if (input_phase && link_press_active_ && !link_menu_open_ && (mouse.left_released || !mouse.left)) {
         const bool was_dragging = link_dragging_;
         link_press_active_ = false;
         link_dragging_ = false;
@@ -3048,7 +3069,6 @@ void MaterialEditorWorkbench::drawNodeGraph(core::Ui& ui) {
         }
     }
     ui.stroke(canvas_x, canvas_y, canvas_w, canvas_h, theme::palette().panel_border);
-    ui.clearClipRect();
 }
 
 void MaterialEditorWorkbench::drawViewportOverlay(core::Ui& ui) {

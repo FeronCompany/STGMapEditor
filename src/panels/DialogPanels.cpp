@@ -773,7 +773,6 @@ void SettingsDialogPanel::drawSelf(core::Ui& ui) {
     const int page_count = 5;
     const int nav_row_h = 34;
     const int nav_inner_h = nav_h - 8;
-    const core::MouseState& mouse = ctx_.input.mouse;
     if (nav_scroll_view_) {
         nav_scroll_view_->visible = true;
         nav_scroll_view_->setBounds(nav_x + 4, nav_y + 4, nav_w - 8, nav_inner_h);

@@ -248,11 +248,12 @@ void AudioPlayerDialogPanel::drawSelf(core::Ui& ui) {
     const int bar_h = 6;
     const bool has_audio = player_.isOpen() && player_.durationSeconds() > 0.0;
     const double duration = std::max(0.001, player_.durationSeconds());
+    const bool input_phase = !ctx_.input.ui_draw_phase;
     const core::MouseState& mouse = ctx_.input.mouse;
     const bool over_bar = has_audio && mouse.x >= bar_x - 6 && mouse.x < bar_x + bar_w + 6 &&
                           mouse.y >= bar_y - 14 && mouse.y < bar_y + bar_h + 14;
     if (over_bar || dragging_) ui.setCursorHand(true);
-    if (mouse.left_pressed && over_bar) {
+    if (input_phase && mouse.left_pressed && over_bar) {
         dragging_ = true;
         resume_after_drag_ = player_.isPlaying();
         if (resume_after_drag_) {
@@ -263,7 +264,7 @@ void AudioPlayerDialogPanel::drawSelf(core::Ui& ui) {
                                    0.0f, 1.0f);
         drag_position_ = static_cast<double>(t) * duration;
     }
-    if (dragging_) {
+    if (input_phase && dragging_) {
         if (mouse.left && has_audio) {
             const float t = std::clamp(static_cast<float>(mouse.x - bar_x) / static_cast<float>(std::max(1, bar_w)),
                                        0.0f, 1.0f);
@@ -313,8 +314,8 @@ void AudioPlayerDialogPanel::drawSelf(core::Ui& ui) {
     const bool over_volume = mouse.x >= vol_x - 6 && mouse.x < vol_x + vol_w + 6 &&
                              mouse.y >= vol_y - 12 && mouse.y < vol_y + vol_h + 12;
     if (over_volume || volume_dragging_) ui.setCursorHand(true);
-    if (mouse.left_pressed && over_volume) volume_dragging_ = true;
-    if (volume_dragging_) {
+    if (input_phase && mouse.left_pressed && over_volume) volume_dragging_ = true;
+    if (input_phase && volume_dragging_) {
         if (mouse.left) {
             const float t = std::clamp(static_cast<float>(mouse.x - vol_x) / static_cast<float>(std::max(1, vol_w)),
                                        0.0f, 1.0f);

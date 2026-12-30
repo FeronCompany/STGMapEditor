@@ -37,6 +37,8 @@ struct InputState {
     bool surface_changed = false;
     // 本帧滚轮是否已被 UI 更新阶段消费，供视口相机避免重复响应。
     bool wheel_consumed = false;
+    // 当前是否处于 UI 绘制帧（与输入帧分离）；绘制帧只绘制，不处理新的原始输入。
+    bool ui_draw_phase = false;
 
     // 本帧输入的可见字符（WM_CHAR，UTF-8 编码），供文本框使用；不包含退格/回车等控制键
     // （它们走 key_pressed[VK_BACK] / key_pressed[VK_RETURN]）。

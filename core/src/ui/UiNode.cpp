@@ -83,6 +83,20 @@ void UiNode::draw(Ui& ui) {
     purgeChildren();
 }
 
+void UiNode::input(Ui& ui) {
+    if (!visible) return;
+    ++g_draw_depth;
+    beginDraw(ui);
+    drawSelf(ui);
+    for (size_t i = 0; i < children_.size(); ++i) {
+        children_[i]->input(ui);
+    }
+    endDraw(ui);
+    postDraw();
+    --g_draw_depth;
+    purgeChildren();
+}
+
 void UiNode::update(InputState& input, float dt) {
     if (!visible) return;
     ++g_draw_depth;
