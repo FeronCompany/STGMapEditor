@@ -8,6 +8,7 @@
 #include <utility>
 #include <vector>
 
+#include "editor/EditorUiIds.h"
 #include "i18n/I18n.h"
 #include "render/Mesh.h"
 #include "scene/Actor.h"
@@ -24,45 +25,45 @@ namespace editor {
 namespace detail_classeditor {
 
 // 立即模式控件 id：与 UiNode 分配的控件 id（10 万段）及 slider 派生的数值框 id（+100 万）错开。
-constexpr int kIdBack = 2010000;
-constexpr int kIdComponentSearch = 2010020;
-constexpr int kIdCtxAddMenu = 2010030;
-constexpr int kIdCtxDelete = 2010033;
-constexpr int kIdCtxAddSubItemBase = 2010060;
-constexpr int kIdViewportSpeed = 2010040;
-constexpr int kIdComponentModeMove = 2010050;
-constexpr int kIdComponentModeRotate = 2010051;
-constexpr int kIdComponentModeScale = 2010052;
-constexpr int kIdGraphRoot = 2010990;
-constexpr int kIdGraphRow = 2020000;
-constexpr int kIdSearchResult = 2021000;
-constexpr int kIdClassName = 2030000;
-constexpr int kIdBasicScale = 2030001;
-constexpr int kIdBasicPhys = 2030006;
-constexpr int kIdBasicMotion = 2030010;
-constexpr int kIdBasicManualMass = 2030014;
-constexpr int kIdBasicMass = 2030015;
-constexpr int kIdMeshDropdown = 2040000;
-constexpr int kIdMeshMaterialBase = 2035500;
-constexpr int kIdMatPbr = 2040002;
-constexpr int kIdMatMetallic = 2040010;
-constexpr int kIdMatRoughness = 2040011;
-constexpr int kIdMatOcclusion = 2040012;
-constexpr int kIdMatEmission = 2040013;
-constexpr int kIdMatCutoff = 2040014;
-constexpr int kIdMatBake = 2040015;
-constexpr int kIdMatColorMap = 2040020;
-constexpr int kIdMatNormalMap = 2040021;
-constexpr int kIdMatOrmMap = 2040022;
-constexpr int kIdColTrigger = 2040030;
-constexpr int kIdColDensity = 2040031;
-constexpr int kIdColFrictionStatic = 2040032;
-constexpr int kIdColFrictionDynamic = 2040033;
-constexpr int kIdColRestitution = 2040034;
-constexpr int kIdColOffset = 2040035;
-constexpr int kIdCompOffset = 2050000;
-constexpr int kIdCompRotation = 2050003;
-constexpr int kIdCompScale = 2050006;
+constexpr int kIdBack = ui_id_ranges::kClassHeader.control(0);
+constexpr int kIdComponentSearch = ui_id_ranges::kClassHeader.control(20);
+constexpr int kIdCtxAddMenu = ui_id_ranges::kClassHeader.control(30);
+constexpr int kIdCtxDelete = ui_id_ranges::kClassHeader.control(33);
+constexpr int kIdCtxAddSubItemBase = ui_id_ranges::kClassHeader.control(60);
+constexpr int kIdViewportSpeed = ui_id_ranges::kClassHeader.control(40);
+constexpr int kIdComponentModeMove = ui_id_ranges::kClassHeader.control(50);
+constexpr int kIdComponentModeRotate = ui_id_ranges::kClassHeader.control(51);
+constexpr int kIdComponentModeScale = ui_id_ranges::kClassHeader.control(52);
+constexpr int kIdGraphRoot = ui_id_ranges::kClassHeader.control(990);
+constexpr int kIdGraphRow = ui_id_ranges::kClassGraphRow.control(0);
+constexpr int kIdSearchResult = ui_id_ranges::kClassSearchResult.control(0);
+constexpr int kIdClassName = ui_id_ranges::kClassBasic.control(0);
+constexpr int kIdBasicScale = ui_id_ranges::kClassBasic.control(1);
+constexpr int kIdBasicPhys = ui_id_ranges::kClassBasic.control(6);
+constexpr int kIdBasicMotion = ui_id_ranges::kClassBasic.control(10);
+constexpr int kIdBasicManualMass = ui_id_ranges::kClassBasic.control(14);
+constexpr int kIdBasicMass = ui_id_ranges::kClassBasic.control(15);
+constexpr int kIdMeshDropdown = ui_id_ranges::kClassMesh.control(0);
+constexpr int kIdMeshMaterialBase = ui_id_ranges::kClassBasic.control(5500);
+constexpr int kIdMatPbr = ui_id_ranges::kClassMesh.control(2);
+constexpr int kIdMatMetallic = ui_id_ranges::kClassMesh.control(10);
+constexpr int kIdMatRoughness = ui_id_ranges::kClassMesh.control(11);
+constexpr int kIdMatOcclusion = ui_id_ranges::kClassMesh.control(12);
+constexpr int kIdMatEmission = ui_id_ranges::kClassMesh.control(13);
+constexpr int kIdMatCutoff = ui_id_ranges::kClassMesh.control(14);
+constexpr int kIdMatBake = ui_id_ranges::kClassMesh.control(15);
+constexpr int kIdMatColorMap = ui_id_ranges::kClassMesh.control(20);
+constexpr int kIdMatNormalMap = ui_id_ranges::kClassMesh.control(21);
+constexpr int kIdMatOrmMap = ui_id_ranges::kClassMesh.control(22);
+constexpr int kIdColTrigger = ui_id_ranges::kClassMesh.control(30);
+constexpr int kIdColDensity = ui_id_ranges::kClassMesh.control(31);
+constexpr int kIdColFrictionStatic = ui_id_ranges::kClassMesh.control(32);
+constexpr int kIdColFrictionDynamic = ui_id_ranges::kClassMesh.control(33);
+constexpr int kIdColRestitution = ui_id_ranges::kClassMesh.control(34);
+constexpr int kIdColOffset = ui_id_ranges::kClassMesh.control(35);
+constexpr int kIdCompOffset = ui_id_ranges::kClassComponent.control(0);
+constexpr int kIdCompRotation = ui_id_ranges::kClassComponent.control(3);
+constexpr int kIdCompScale = ui_id_ranges::kClassComponent.control(6);
 
 constexpr int kMeshes = 7;
 constexpr int kContextMenuItems = 2;

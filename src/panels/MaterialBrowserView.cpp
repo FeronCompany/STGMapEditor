@@ -1,9 +1,10 @@
-#include "panels/MaterialBrowserView.h"
+﻿#include "panels/MaterialBrowserView.h"
+#include "panels/AssetBrowserIds.h"
 
 #include <algorithm>
 #include <memory>
 
-#include "editor/EditorContext.h"
+#include "editor/EditorViewContext.h"
 #include "editor/EditorPorts.h"
 #include "editor/EditorStatus.h"
 #include "editor/MaterialService.h"
@@ -16,16 +17,7 @@
 namespace cec {
 namespace editor {
 
-namespace detail_material_browser_view {
-constexpr int kIdNew = 2140000;
-constexpr int kIdDuplicate = 2140001;
-constexpr int kIdDelete = 2140002;
-constexpr int kIdCreateInstance = 2140003;
-constexpr int kRowIdBase = 2140100;
-}  // namespace detail_material_browser_view
-using namespace detail_material_browser_view;
-
-MaterialBrowserView::MaterialBrowserView(EditorContext& ctx, TabSwitch tab_switch)
+MaterialBrowserView::MaterialBrowserView(EditorViewContext ctx, TabSwitch tab_switch)
     : ctx_(ctx), tab_switch_(std::move(tab_switch)) {
     thumbnails_.bindContext(ctx_);
     scroll_view_ = static_cast<core::UiScrollView*>(addChild(std::make_unique<core::UiScrollView>()));
@@ -63,7 +55,7 @@ void MaterialBrowserView::drawSelf(core::Ui& ui) {
     const int bottom = y() + height();
     if (ctx_.materials.materials_.revision() != seen_revision_) refreshRows();
     if (rows_.empty()) refreshRows();
-    if (ui.button(kIdNew, cx, cy, cw, 24, pick("新建材质", "New Material"), false)) {
+    if (ui.button(asset_id_ranges::kMaterial.control(0), cx, cy, cw, 24, pick("新建材质", "New Material"), false)) {
         ctx_.materials.createProjectMaterial();
     }
     cy += 30;
@@ -90,7 +82,7 @@ void MaterialBrowserView::drawList(core::Ui& ui, int cx, int cy, int cw, int ch,
         if (ry + row_h <= cy || ry >= cy + ch) continue;
         const bool active = ctx_.workbenches.editingMaterialId() == row.id;
         const AssetThumbnailService::Cache* thumbnail = thumbnails_.materialThumbnail(row.id, &thumbnail_budget);
-        if (drawAssetBrowserRow(ctx_, row_pressed_id_, ui, kRowIdBase + i, cx, ry, cw, row_h, row.label, row.tag,
+        if (drawAssetBrowserRow(ctx_, row_pressed_id_, ui, asset_id_ranges::kMaterial.row(i), cx, ry, cw, row_h, row.label, row.tag,
                                 !row.builtin, active, true, thumbnail) &&
             menu_material_id_.empty()) {
             ctx_.workbenches.openMaterialEditor(row.id);
@@ -125,7 +117,7 @@ void MaterialBrowserView::drawMenu(core::Ui& ui) {
     ui.stroke(mx, my, menu_w, menu_h, theme::palette().panel_border);
     ui.blockRect(mx, my, menu_w, menu_h);
     int item_y = my + 4;
-    if (ui.button(kIdDuplicate, mx + 4, item_y, menu_w - 8, 24,
+    if (ui.button(asset_id_ranges::kMaterial.control(1), mx + 4, item_y, menu_w - 8, 24,
                   builtin ? pick("复制为项目材质", "Duplicate as Project") : pick("复制材质", "Duplicate"), false)) {
         const std::string source = menu_material_id_;
         menu_material_id_.clear();
@@ -133,7 +125,7 @@ void MaterialBrowserView::drawMenu(core::Ui& ui) {
         if (!created.empty()) ctx_.workbenches.openMaterialEditor(created);
     }
     item_y += 28;
-    if (ui.button(kIdCreateInstance, mx + 4, item_y, menu_w - 8, 24,
+    if (ui.button(asset_id_ranges::kMaterial.control(3), mx + 4, item_y, menu_w - 8, 24,
                   pick("创建材质实例", "Create Material Instance"), false)) {
         const std::string source = menu_material_id_;
         menu_material_id_.clear();
@@ -142,7 +134,7 @@ void MaterialBrowserView::drawMenu(core::Ui& ui) {
     }
     item_y += 28;
     if (!builtin &&
-        ui.button(kIdDelete, mx + 4, item_y, menu_w - 8, 24, pick("删除材质", "Delete Material"), false)) {
+        ui.button(asset_id_ranges::kMaterial.control(2), mx + 4, item_y, menu_w - 8, 24, pick("删除材质", "Delete Material"), false)) {
         const std::string target = menu_material_id_;
         menu_material_id_.clear();
         requestDelete(target);

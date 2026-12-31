@@ -6,7 +6,9 @@
 #include <string>
 #include <utility>
 
-#include "editor/EditorContext.h"
+#include "editor/EditorPorts.h"
+#include "editor/EditorViewContext.h"
+#include "editor/EditorUiIds.h"
 #include "editor/EditorPreferences.h"
 #include "editor/EditorStatus.h"
 #include "editor/TextureService.h"
@@ -19,24 +21,24 @@ namespace editor {
 
 namespace detail_texture_views {
 
-constexpr int kIdBack = 2160000;
-constexpr int kIdNameField = 2160001;
-constexpr int kIdStrength = 2160002;
-constexpr int kIdGenerateNormal = 2160003;
-constexpr int kIdGenerateRoughness = 2160004;
-constexpr int kIdRename = 2160005;
-constexpr int kIdSquareCrop = 2160006;
-constexpr int kIdResizeWidth = 2160008;
-constexpr int kIdResizeApply = 2160010;
-constexpr int kIdCropApply = 2160011;
-constexpr int kIdCropReset = 2160012;
-constexpr int kIdReimport = 2160013;
-constexpr int kIdUndo = 2160014;
-constexpr int kIdRedo = 2160015;
-constexpr int kIdSharpen = 2160016;
-constexpr int kPreviewBaseImage = 2660001;
-constexpr int kPreviewNormalImage = 2660002;
-constexpr int kPreviewRoughnessImage = 2660003;
+constexpr int kIdBack = ui_id_ranges::kTextureEditor.control(0);
+constexpr int kIdNameField = ui_id_ranges::kTextureEditor.control(1);
+constexpr int kIdStrength = ui_id_ranges::kTextureEditor.control(2);
+constexpr int kIdGenerateNormal = ui_id_ranges::kTextureEditor.control(3);
+constexpr int kIdGenerateRoughness = ui_id_ranges::kTextureEditor.control(4);
+constexpr int kIdRename = ui_id_ranges::kTextureEditor.control(5);
+constexpr int kIdSquareCrop = ui_id_ranges::kTextureEditor.control(6);
+constexpr int kIdResizeWidth = ui_id_ranges::kTextureEditor.control(8);
+constexpr int kIdResizeApply = ui_id_ranges::kTextureEditor.control(10);
+constexpr int kIdCropApply = ui_id_ranges::kTextureEditor.control(11);
+constexpr int kIdCropReset = ui_id_ranges::kTextureEditor.control(12);
+constexpr int kIdReimport = ui_id_ranges::kTextureEditor.control(13);
+constexpr int kIdUndo = ui_id_ranges::kTextureEditor.control(14);
+constexpr int kIdRedo = ui_id_ranges::kTextureEditor.control(15);
+constexpr int kIdSharpen = ui_id_ranges::kTextureEditor.control(16);
+constexpr int kPreviewBaseImage = ui_id_ranges::kTextureEditorPreview.control(1);
+constexpr int kPreviewNormalImage = ui_id_ranges::kTextureEditorPreview.control(2);
+constexpr int kPreviewRoughnessImage = ui_id_ranges::kTextureEditorPreview.control(3);
 
 core::UiCursor cursorForResizeMode(int mode) {
     switch (mode) {
@@ -56,7 +58,7 @@ core::UiCursor cursorForResizeMode(int mode) {
 }  // namespace detail_texture_views
 using namespace detail_texture_views;
 
-TextureEditorHeaderView::TextureEditorHeaderView(EditorContext& ctx, const TextureEditorSession& session,
+TextureEditorHeaderView::TextureEditorHeaderView(EditorViewContext ctx, const TextureEditorSession& session,
                                                  std::function<void()> on_back, std::function<void()> on_reimport,
                                                  std::function<void()> on_undo, std::function<void()> on_redo)
     : ctx_(ctx),
@@ -106,7 +108,7 @@ void TextureEditorHeaderView::drawSelf(core::Ui& ui) {
     if (ui.button(kIdRedo, redo_x, ry + (rh - 28) / 2, redo_w, 28, redo_label.c_str(), false) && on_redo_) on_redo_();
 }
 
-TextureEditorSideView::TextureEditorSideView(EditorContext& ctx, TextureEditorSession& session)
+TextureEditorSideView::TextureEditorSideView(EditorViewContext ctx, TextureEditorSession& session)
     : ctx_(ctx), session_(session) {}
 
 void TextureEditorSideView::drawSelf(core::Ui& ui) {
@@ -378,7 +380,7 @@ void TextureEditorSideView::drawSelf(core::Ui& ui) {
     (void)cy;
 }
 
-TextureEditorPreviewView::TextureEditorPreviewView(EditorContext& ctx, TextureEditorSession& session)
+TextureEditorPreviewView::TextureEditorPreviewView(EditorViewContext ctx, TextureEditorSession& session)
     : ctx_(ctx), session_(session) {}
 
 void TextureEditorPreviewView::drawPreviewCard(core::Ui& ui, int x, int y, int w, int h, const char* title,

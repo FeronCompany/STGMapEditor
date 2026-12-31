@@ -10,6 +10,7 @@ namespace cec {
 namespace editor {
 
 struct EditorContext;
+struct EditorViewContext;
 
 constexpr int kTexturePreviewCanvas = 256;
 
@@ -23,13 +24,13 @@ struct TextureEditorSession {
     };
 
     // 打开指定相对路径的纹理资产；成功返回 0。
-    int openForTexture(EditorContext& ctx, const std::string& relative_path);
+    int openForTexture(const EditorViewContext& ctx, const std::string& relative_path);
     // 打开裁剪模式下尚未保存的导入纹理。
     void openForPendingTexture(const std::string& relative_path, core::TextureAssetData data);
     // 磁盘上的纹理内容变化后重新加载。
-    void reloadFromDisk(EditorContext& ctx);
+    void reloadFromDisk(const EditorViewContext& ctx);
     // 重新读取当前纹理资产并重建预览。
-    void reloadAsset(EditorContext& ctx);
+    void reloadAsset(const EditorViewContext& ctx);
     // 重新生成基础颜色/法线/粗糙度预览缓存。
     void rebuildPreviews();
     // 纹理改名后同步当前路径与显示名称。
@@ -43,16 +44,16 @@ struct TextureEditorSession {
     // 当前是否禁止编辑（待裁剪或不是正方形）。
     bool editBlocked() const { return pending_save_ || !canSaveSquare(); }
     // 将当前纹理提交到资产文件。
-    bool commitCurrent(EditorContext& ctx, const std::string& success_status);
+    bool commitCurrent(const EditorViewContext& ctx, const std::string& success_status);
 
     EditorSnapshot captureSnapshot() const;
     void pushUndoSnapshot();
     void pushRedoSnapshot(EditorSnapshot snapshot);
     void trimHistory(std::vector<EditorSnapshot>* stack);
     static size_t snapshotBytes(const EditorSnapshot& snapshot);
-    bool restoreSnapshot(EditorContext& ctx, const EditorSnapshot& snapshot);
-    bool undo(EditorContext& ctx);
-    bool redo(EditorContext& ctx);
+    bool restoreSnapshot(const EditorViewContext& ctx, const EditorSnapshot& snapshot);
+    bool undo(const EditorViewContext& ctx);
+    bool redo(const EditorViewContext& ctx);
     bool canUndo() const { return !undo_stack_.empty(); }
     bool canRedo() const { return !redo_stack_.empty(); }
 

@@ -5,6 +5,7 @@
 #include <vector>
 
 #include "render/Material.h"
+#include "editor/EditorViewContext.h"
 #include "ui/UiNode.h"
 #include "workbench/MaterialEditorSession.h"
 
@@ -14,19 +15,18 @@ class UiScrollView;
 }
 namespace editor {
 
-struct EditorContext;
 class MaterialEditorWorkbench;
 
 // 材质编辑器页签栏节点。
 class MaterialEditorHeaderView : public core::UiNode {
 public:
-    MaterialEditorHeaderView(EditorContext& ctx, const MaterialEditorSession& session, std::function<void()> on_back);
+    MaterialEditorHeaderView(EditorViewContext ctx, const MaterialEditorSession& session, std::function<void()> on_back);
 
 protected:
     void drawSelf(core::Ui& ui) override;
 
 private:
-    EditorContext& ctx_;
+    EditorViewContext ctx_;
     const MaterialEditorSession& session_;
     std::function<void()> on_back_;
 };
@@ -34,7 +34,7 @@ private:
 // 材质编辑器属性面板节点。
 class MaterialEditorPropertiesView : public core::UiNode {
 public:
-    MaterialEditorPropertiesView(EditorContext& ctx, MaterialEditorSession& session, MaterialEditorWorkbench& workbench);
+    MaterialEditorPropertiesView(EditorViewContext ctx, MaterialEditorSession& session, MaterialEditorWorkbench& workbench);
 
     // 切换材质后重置滚动位置、名称与纹理下拉状态。
     void reset();
@@ -48,7 +48,7 @@ private:
     void drawContent(core::Ui& ui, int viewport_x, int viewport_y, int viewport_w, int viewport_h, float scroll);
     void refreshTextureChoices();
 
-    EditorContext& ctx_;
+    EditorViewContext ctx_;
     MaterialEditorSession& session_;
     MaterialEditorWorkbench& workbench_;
     core::UiScrollView* scroll_view_ = nullptr;
@@ -70,7 +70,7 @@ private:
 // 材质编辑器节点图节点。
 class MaterialEditorNodeGraphView : public core::UiNode {
 public:
-    MaterialEditorNodeGraphView(EditorContext& ctx, MaterialEditorSession& session, MaterialEditorWorkbench& workbench);
+    MaterialEditorNodeGraphView(EditorViewContext ctx, MaterialEditorSession& session, MaterialEditorWorkbench& workbench);
 
     // 返回节点图画布子节点。
     class MaterialEditorNodeGraphCanvasView* canvasView() const { return canvas_view_; }
@@ -79,7 +79,7 @@ protected:
     void drawSelf(core::Ui& ui) override;
 
 private:
-    EditorContext& ctx_;
+    EditorViewContext ctx_;
     MaterialEditorSession& session_;
     MaterialEditorWorkbench& workbench_;
     class MaterialEditorNodeGraphCanvasView* canvas_view_ = nullptr;
@@ -88,7 +88,7 @@ private:
 // 材质编辑器节点图画布节点：负责裁剪节点、连线与画布内浮层。
 class MaterialEditorNodeGraphCanvasView : public core::UiClipNode {
 public:
-    MaterialEditorNodeGraphCanvasView(EditorContext& ctx, MaterialEditorSession& session,
+    MaterialEditorNodeGraphCanvasView(EditorViewContext ctx, MaterialEditorSession& session,
                                       MaterialEditorWorkbench& workbench)
         : ctx_(ctx), session_(session), workbench_(workbench) {}
 
@@ -100,7 +100,7 @@ private:
     void handleNodeGraphInput(core::Ui& ui);
     void collectNodeGraphLayout(MaterialEditorSession::NodeGraphLayout* out);
 
-    EditorContext& ctx_;
+    EditorViewContext ctx_;
     MaterialEditorSession& session_;
     MaterialEditorWorkbench& workbench_;
 };
@@ -120,13 +120,13 @@ private:
 // 材质编辑器左右分隔条节点。
 class MaterialEditorSplitterView : public core::UiNode {
 public:
-    MaterialEditorSplitterView(EditorContext& ctx, const MaterialEditorSession& session) : ctx_(ctx), session_(session) {}
+    MaterialEditorSplitterView(EditorViewContext ctx, const MaterialEditorSession& session) : ctx_(std::move(ctx)), session_(session) {}
 
 protected:
     void drawSelf(core::Ui& ui) override;
 
 private:
-    EditorContext& ctx_;
+    EditorViewContext ctx_;
     const MaterialEditorSession& session_;
 };
 

@@ -6,7 +6,9 @@
 #include <string>
 #include <utility>
 
-#include "editor/EditorContext.h"
+#include "editor/EditorPorts.h"
+#include "editor/EditorViewContext.h"
+#include "editor/EditorUiIds.h"
 #include "editor/EditorPreferences.h"
 #include "i18n/I18n.h"
 #include "ui/Theme.h"
@@ -17,19 +19,19 @@ namespace editor {
 
 namespace detail_audio_views {
 
-constexpr int kIdBack = 2170000;
-constexpr int kIdUndo = 2170001;
-constexpr int kIdRedo = 2170002;
-constexpr int kIdStart = 2170010;
-constexpr int kIdEnd = 2170011;
-constexpr int kIdSelectAll = 2170012;
-constexpr int kIdGain = 2170013;
-constexpr int kIdFadeIn = 2170014;
-constexpr int kIdFadeOut = 2170015;
-constexpr int kIdNormalize = 2170016;
-constexpr int kIdPreview = 2170017;
-constexpr int kIdLoop = 2170018;
-constexpr int kIdRestoreOriginal = 2170021;
+constexpr int kIdBack = ui_id_ranges::kAudioEditor.control(0);
+constexpr int kIdUndo = ui_id_ranges::kAudioEditor.control(1);
+constexpr int kIdRedo = ui_id_ranges::kAudioEditor.control(2);
+constexpr int kIdStart = ui_id_ranges::kAudioEditor.control(10);
+constexpr int kIdEnd = ui_id_ranges::kAudioEditor.control(11);
+constexpr int kIdSelectAll = ui_id_ranges::kAudioEditor.control(12);
+constexpr int kIdGain = ui_id_ranges::kAudioEditor.control(13);
+constexpr int kIdFadeIn = ui_id_ranges::kAudioEditor.control(14);
+constexpr int kIdFadeOut = ui_id_ranges::kAudioEditor.control(15);
+constexpr int kIdNormalize = ui_id_ranges::kAudioEditor.control(16);
+constexpr int kIdPreview = ui_id_ranges::kAudioEditor.control(17);
+constexpr int kIdLoop = ui_id_ranges::kAudioEditor.control(18);
+constexpr int kIdRestoreOriginal = ui_id_ranges::kAudioEditor.control(21);
 
 double niceTimeStep(double duration) {
     const double steps[] = {0.1, 0.25, 0.5, 1.0, 2.0, 5.0, 10.0, 15.0, 30.0, 60.0, 120.0, 300.0, 600.0};
@@ -43,7 +45,7 @@ double niceTimeStep(double duration) {
 }  // namespace detail_audio_views
 using namespace detail_audio_views;
 
-AudioEditorHeaderView::AudioEditorHeaderView(EditorContext& ctx, const AudioEditorSession& session,
+AudioEditorHeaderView::AudioEditorHeaderView(EditorViewContext ctx, const AudioEditorSession& session,
                                              std::function<void()> on_cancel, std::function<void()> on_undo,
                                              std::function<void()> on_redo)
     : ctx_(ctx),
@@ -97,7 +99,7 @@ void AudioEditorHeaderView::drawSelf(core::Ui& ui) {
     }
 }
 
-AudioEditorSideView::AudioEditorSideView(EditorContext& ctx, AudioEditorSession& session)
+AudioEditorSideView::AudioEditorSideView(EditorViewContext ctx, AudioEditorSession& session)
     : ctx_(ctx), session_(session) {}
 
 void AudioEditorSideView::drawSelf(core::Ui& ui) {
@@ -211,7 +213,7 @@ void AudioEditorSideView::drawSelf(core::Ui& ui) {
     (void)cy;
 }
 
-AudioEditorMainView::AudioEditorMainView(EditorContext& ctx, AudioEditorSession& session)
+AudioEditorMainView::AudioEditorMainView(EditorViewContext ctx, AudioEditorSession& session)
     : ctx_(ctx), session_(session) {}
 
 void AudioEditorMainView::drawWaveform(core::Ui& ui, const WorkbenchRect& box) {

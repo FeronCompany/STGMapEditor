@@ -11,6 +11,7 @@ namespace cec {
 namespace editor {
 
 struct EditorContext;
+struct EditorViewContext;
 
 constexpr float kAudioMinSelectionSeconds = 0.05f;
 
@@ -26,11 +27,11 @@ struct AudioEditorSession {
     };
 
     // 打开指定相对路径的音频资产；成功返回 0。
-    int openForAudio(EditorContext& ctx, const std::string& relative_path);
+    int openForAudio(const EditorViewContext& ctx, const std::string& relative_path);
     // 磁盘上的音频内容变化后重新加载。
-    void reloadFromDisk(EditorContext& ctx);
+    void reloadFromDisk(const EditorViewContext& ctx);
     // 读取源音频与已应用剪辑设置。
-    bool loadEditorState(EditorContext& ctx, core::AudioAssetData* source_out, AudioEditState* applied_out);
+    bool loadEditorState(const EditorViewContext& ctx, core::AudioAssetData* source_out, AudioEditState* applied_out);
     // 当前参数是否与已应用设置不同。
     bool modified() const;
 
@@ -51,15 +52,15 @@ struct AudioEditorSession {
                                      int sample_rate) const;
     core::AudioEditInfo editInfoFromState(const AudioEditState& state) const;
     bool renderState(const AudioEditState& state, core::AudioAssetData* out, std::size_t* clipped_frames) const;
-    bool writeState(EditorContext& ctx, const AudioEditState& state, std::string* error,
+    bool writeState(const EditorViewContext& ctx, const AudioEditState& state, std::string* error,
                     std::size_t* clipped_samples = nullptr);
-    bool applyChanges(EditorContext& ctx);
-    bool save(EditorContext& ctx);
-    bool restoreOriginalAudio(EditorContext& ctx);
-    void cancelAndReturn(EditorContext& ctx);
+    bool applyChanges(const EditorViewContext& ctx);
+    bool save(const EditorViewContext& ctx);
+    bool restoreOriginalAudio(const EditorViewContext& ctx);
+    void cancelAndReturn(const EditorViewContext& ctx);
     void pushHistory(std::vector<AudioEditState>* stack, const AudioEditState& state);
-    bool undo(EditorContext& ctx);
-    bool redo(EditorContext& ctx);
+    bool undo(const EditorViewContext& ctx);
+    bool redo(const EditorViewContext& ctx);
     bool canUndo() const { return !undo_stack_.empty(); }
     bool canRedo() const { return !redo_stack_.empty(); }
     std::string formatTime(double seconds) const;

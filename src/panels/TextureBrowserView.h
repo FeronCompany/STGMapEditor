@@ -5,6 +5,7 @@
 #include <vector>
 
 #include "editor/AssetThumbnailService.h"
+#include "editor/EditorViewContext.h"
 #include "ui/UiNode.h"
 
 namespace cec {
@@ -13,12 +14,11 @@ class UiScrollView;
 }
 namespace editor {
 
-struct EditorContext;
 
 // 纹理浏览器视图：显示纹理列表，处理缩略图、滚动、打开与删除。
 class TextureBrowserView : public core::UiClipNode {
 public:
-    explicit TextureBrowserView(EditorContext& ctx);
+    TextureBrowserView(EditorViewContext ctx);
     // 关闭可能展开的右键菜单。
     void clearMenu() { menu_key_.clear(); }
 
@@ -38,7 +38,7 @@ private:
     void drawDeleteMenu(core::Ui& ui, int cx, int top, int cw, int bottom);
     void requestDelete(const std::string& relative_path);
 
-    EditorContext& ctx_;
+    EditorViewContext ctx_;
     std::vector<TextureRow> rows_;
     unsigned long long seen_revision_ = 0;
     std::string seen_root_;

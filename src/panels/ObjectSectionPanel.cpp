@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "editor/EditorContext.h"
+#include "editor/EditorUiIds.h"
 #include "editor/EditorDocument.h"
 #include "editor/EditorPreferences.h"
 #include "editor/EditorStatus.h"
@@ -28,8 +29,8 @@ namespace editor {
 
 namespace {
 
-constexpr int kIdClassMenuEdit = 2070000;
-constexpr int kIdClassMenuDelete = 2070001;
+constexpr int kIdClassMenuEdit = ui_id_ranges::kObjectSectionMenu.control(0);
+constexpr int kIdClassMenuDelete = ui_id_ranges::kObjectSectionMenu.control(1);
 
 }  // namespace
 

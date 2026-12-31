@@ -6,7 +6,9 @@
 #include <string>
 #include <vector>
 
-#include "editor/EditorContext.h"
+#include "editor/EditorPorts.h"
+#include "editor/EditorViewContext.h"
+#include "editor/EditorUiIds.h"
 #include "editor/EditorDocument.h"
 #include "editor/EditorPreferences.h"
 #include "editor/EditorStatus.h"
@@ -153,7 +155,7 @@ void ClassEditorGraphView::drawSelf(core::Ui& ui) {
             const core::MouseState& mouse = ctx_.input.mouse;
             const bool root_hovered =
                 mouse.x >= cx && mouse.y >= cy && mouse.x < cx + cw && mouse.y < cy + root_row_h;
-            if (mouse.right_pressed) {
+            if (ui.isInputPhase() && mouse.right_pressed) {
                 if (root_hovered && !workbench_.classReadOnly() && !ctx_.ui.popupOpen()) {
                     session_.selected_component_ = nullptr;
                     session_.context_component_ = nullptr;
@@ -221,6 +223,7 @@ void ClassEditorGraphView::drawSelf(core::Ui& ui) {
         cy += row_h + 3;
     }
 
+    if (session_.context_menu_open_ || !session_.drag_active_ || !session_.drag_source_) return;
     const core::MouseState& mouse = ctx_.input.mouse;
     core::Component* hovered = nullptr;
     RowHit hovered_hit;
@@ -231,9 +234,37 @@ void ClassEditorGraphView::drawSelf(core::Ui& ui) {
             break;
         }
     }
+    if (hovered) {
+        const bool valid_target = hovered != session_.drag_source_ && !workbench_.isComponentLocked(hovered) &&
+                                  !workbench_.isSameOrDescendant(session_.drag_source_, hovered);
+        ui.stroke(hovered_hit.x - 1, hovered_hit.y - 1, hovered_hit.w + 2, hovered_hit.h + 2,
+                  valid_target ? theme::palette().accent : theme::palette().warning);
+    }
+    char drag_label[160];
+    componentLabel(session_.drag_source_, drag_label, sizeof(drag_label));
+    const int label_w = ui.textWidth(drag_label, 12);
+    const int gx = mouse.x + 12;
+    const int gy = mouse.y + 10;
+    ui.fill(gx - 6, gy - 3, label_w + 16, 22, theme::palette().canvas_badge_bg);
+    ui.stroke(gx - 6, gy - 3, label_w + 16, 22, theme::palette().accent);
+    ui.text(gx + 2, gy, drag_label, theme::palette().canvas_badge_text, 12);
+}
 
-    // 右键组件弹出上下文菜单：只读类不弹菜单；脚本类继承的父组件允许打开菜单并添加子组件，
-    // 但不提供删除/修改父组件本身的选项。
+void ClassEditorGraphView::inputSelf(core::Ui& ui) {
+    drawSelf(ui);
+    handleGraphInput(ui);
+}
+
+void ClassEditorGraphView::handleGraphInput(core::Ui& ui) {
+    if (!session_.template_actor_ || session_.template_actor_->components().empty()) return;
+    const core::MouseState& mouse = ctx_.input.mouse;
+    core::Component* hovered = nullptr;
+    for (const RowHit& hit : session_.row_hits_) {
+        if (mouse.x >= hit.x && mouse.y >= hit.y && mouse.x < hit.x + hit.w && mouse.y < hit.y + hit.h) {
+            hovered = hit.component;
+            break;
+        }
+    }
     if (mouse.right_pressed) {
         if (hovered && !ctx_.ui.popupOpen()) {
             if (session_.selected_component_ != hovered) {
@@ -260,55 +291,34 @@ void ClassEditorGraphView::drawSelf(core::Ui& ui) {
             session_.context_component_ = nullptr;
         }
     }
-
-    if (!session_.context_menu_open_) {
-        // 左键按下记录拖拽起点；按住并移动超过阈值后视为拖拽组件（只读组件不可拖拽）。
-        if (mouse.left_pressed) {
-            session_.drag_source_ = hovered;
-            session_.drag_start_x_ = mouse.x;
-            session_.drag_start_y_ = mouse.y;
-            session_.drag_active_ = false;
+    if (session_.context_menu_open_) return;
+    if (mouse.left_pressed) {
+        session_.drag_source_ = hovered;
+        session_.drag_start_x_ = mouse.x;
+        session_.drag_start_y_ = mouse.y;
+        session_.drag_active_ = false;
+    }
+    if (mouse.left && session_.drag_source_ && !workbench_.isComponentLocked(session_.drag_source_)) {
+        if (std::abs(mouse.x - session_.drag_start_x_) > 5 || std::abs(mouse.y - session_.drag_start_y_) > 5) {
+            session_.drag_active_ = true;
         }
-        if (mouse.left && session_.drag_source_ && !workbench_.isComponentLocked(session_.drag_source_)) {
-            if (std::abs(mouse.x - session_.drag_start_x_) > 5 || std::abs(mouse.y - session_.drag_start_y_) > 5) {
-                session_.drag_active_ = true;
-            }
-        }
-        if (session_.drag_active_ && session_.drag_source_ && hovered) {
-            const bool valid_target = hovered != session_.drag_source_ && !workbench_.isComponentLocked(hovered) &&
-                                      !workbench_.isSameOrDescendant(session_.drag_source_, hovered);
-            ui.stroke(hovered_hit.x - 1, hovered_hit.y - 1, hovered_hit.w + 2, hovered_hit.h + 2,
-                      valid_target ? theme::palette().accent : theme::palette().warning);
-        }
-        if (mouse.left_released && session_.drag_source_) {
-            core::Component* source = session_.drag_source_;
-            if (session_.drag_active_) {
-                if (hovered && hovered != source && session_.template_actor_ && !workbench_.isComponentLocked(source) &&
-                    !workbench_.isComponentLocked(hovered)) {
-                    if (!workbench_.isSameOrDescendant(source, hovered)) {
-                        workbench_.pushUndo(Str::UndoClassReParent);
-                        // 只有直系子组件拖到父组件上才倒转父子关系；
-                        // 孙节点/更深后代拖到祖先上只成为该祖先的直接子组件。
-                        const bool invert = source->parent() == hovered;
-                        workbench_.reparentComponentPreservingWorld(source, hovered, invert);
-                    }
+    }
+    if (mouse.left_released && session_.drag_source_) {
+        core::Component* source = session_.drag_source_;
+        if (session_.drag_active_) {
+            if (hovered && hovered != source && session_.template_actor_ && !workbench_.isComponentLocked(source) &&
+                !workbench_.isComponentLocked(hovered)) {
+                if (!workbench_.isSameOrDescendant(source, hovered)) {
+                    workbench_.pushUndo(Str::UndoClassReParent);
+                    const bool invert = source->parent() == hovered;
+                    workbench_.reparentComponentPreservingWorld(source, hovered, invert);
                 }
-            } else if (hovered == source) {
-                workbench_.selectComponent(source);
             }
-            session_.drag_source_ = nullptr;
-            session_.drag_active_ = false;
+        } else if (hovered == source) {
+            workbench_.selectComponent(source);
         }
-        if (session_.drag_active_ && session_.drag_source_) {
-            char drag_label[160];
-            componentLabel(session_.drag_source_, drag_label, sizeof(drag_label));
-            const int label_w = ui.textWidth(drag_label, 12);
-            const int gx = mouse.x + 12;
-            const int gy = mouse.y + 10;
-            ui.fill(gx - 6, gy - 3, label_w + 16, 22, theme::palette().canvas_badge_bg);
-            ui.stroke(gx - 6, gy - 3, label_w + 16, 22, theme::palette().accent);
-            ui.text(gx + 2, gy, drag_label, theme::palette().canvas_badge_text, 12);
-        }
+        session_.drag_source_ = nullptr;
+        session_.drag_active_ = false;
     }
 }
 
@@ -517,7 +527,7 @@ void ClassEditorContextMenuView::drawSelf(core::Ui& ui) {
     const int add_row_y = iy;
     const WorkbenchRect add_row{menu.x + 6, iy, menu.w - 12, 24};
     const bool add_hovered = pointInside(add_row, mouse.x, mouse.y);
-    if (!ctx_.input.ui_draw_phase && add_hovered) session_.context_submenu_open_ = true;
+    if (ui.isInputPhase() && add_hovered) session_.context_submenu_open_ = true;
     if (ui.button(kIdCtxAddMenu, add_row.x, add_row.y, add_row.w, add_row.h,
                   tr(Str::ClassEditorAddComponent), session_.context_submenu_open_)) {
         session_.context_submenu_open_ = true;
@@ -532,7 +542,7 @@ void ClassEditorContextMenuView::drawSelf(core::Ui& ui) {
             action = 1;
         }
         const WorkbenchRect delete_row{menu.x + 6, iy, menu.w - 12, 24};
-        if (!ctx_.input.ui_draw_phase && pointInside(delete_row, mouse.x, mouse.y)) session_.context_submenu_open_ = false;
+        if (ui.isInputPhase() && pointInside(delete_row, mouse.x, mouse.y)) session_.context_submenu_open_ = false;
         iy += kContextMenuItemHeight;
     }
 
@@ -577,7 +587,7 @@ void ClassEditorContextMenuView::drawSelf(core::Ui& ui) {
 
 
 
-ClassEditorBasicParamsView::ClassEditorBasicParamsView(EditorContext& ctx, ClassEditorSession& session,
+ClassEditorBasicParamsView::ClassEditorBasicParamsView(EditorViewContext ctx, ClassEditorSession& session,
                                                        ClassEditorWorkbench& workbench)
     : ctx_(ctx), session_(session), workbench_(workbench) {
     scroll_view_ = static_cast<core::UiScrollView*>(addChild(std::make_unique<core::UiScrollView>()));
@@ -591,7 +601,7 @@ void ClassEditorBasicParamsView::resetScroll() {
     if (scroll_view_) scroll_view_->resetScroll();
 }
 
-ClassEditorComponentParamsView::ClassEditorComponentParamsView(EditorContext& ctx, ClassEditorSession& session,
+ClassEditorComponentParamsView::ClassEditorComponentParamsView(EditorViewContext ctx, ClassEditorSession& session,
                                                                ClassEditorWorkbench& workbench)
     : ctx_(ctx), session_(session), workbench_(workbench) {
     scroll_view_ = static_cast<core::UiScrollView*>(addChild(std::make_unique<core::UiScrollView>()));
@@ -1135,8 +1145,8 @@ void ClassEditorComponentParamsView::drawContent(core::Ui& ui, int viewport_x, i
         }
         if (visible(cy, 24)) {
             const std::string current_label = ctx_.audios.audioAssetLabel(sound->audioAsset());
-            EditorContext* preview_ctx = &ctx_;
-            ui.searchableDropdown(2035600, cx, cy, inner_w, 24, current_label.c_str(), choice_labels,
+            EditorViewContext* preview_ctx = &ctx_;
+            ui.searchableDropdown(ui_id_ranges::kClassBasic.control(5600), cx, cy, inner_w, 24, current_label.c_str(), choice_labels,
                                   &session_.sound_audio_index_, &session_.sound_audio_search_, pick("搜索音频...", "Search audio..."),
                                   [preview_ctx](int index) {
                                       if (index < 0) {
@@ -1162,14 +1172,14 @@ void ClassEditorComponentParamsView::drawContent(core::Ui& ui, int viewport_x, i
         cy += 16;
         if (visible(cy, 24)) {
             const int half = (inner_w - 6) / 2;
-            if (ui.button(2035601, cx, cy, half, 24, pick("全局", "Global"),
+            if (ui.button(ui_id_ranges::kClassBasic.control(5601), cx, cy, half, 24, pick("全局", "Global"),
                           sound->playbackMode() == core::SoundPlaybackMode::Global)) {
                 if (sound->playbackMode() != core::SoundPlaybackMode::Global) {
                     workbench_.pushUndo(Str::UndoClassComponentParam);
                     sound->setPlaybackMode(core::SoundPlaybackMode::Global);
                 }
             }
-            if (ui.button(2035602, cx + half + 6, cy, inner_w - half - 6, 24, pick("范围", "Range"),
+            if (ui.button(ui_id_ranges::kClassBasic.control(5602), cx + half + 6, cy, inner_w - half - 6, 24, pick("范围", "Range"),
                           sound->playbackMode() == core::SoundPlaybackMode::Range)) {
                 if (sound->playbackMode() != core::SoundPlaybackMode::Range) {
                     workbench_.pushUndo(Str::UndoClassComponentParam);
@@ -1191,20 +1201,20 @@ void ClassEditorComponentParamsView::drawContent(core::Ui& ui, int viewport_x, i
             }
             cy += 28;
         };
-        slider_row(2035603, pick("音量", "Volume"), 0.0f, 1.0f, sound->volume(),
+        slider_row(ui_id_ranges::kClassBasic.control(5603), pick("音量", "Volume"), 0.0f, 1.0f, sound->volume(),
                    [&](float value) { sound->setVolume(value); });
-        slider_row(2035604, pick("起始偏移（秒）", "Start Offset (s)"), 0.0f, 600.0f, sound->startOffset(),
+        slider_row(ui_id_ranges::kClassBasic.control(5604), pick("起始偏移（秒）", "Start Offset (s)"), 0.0f, 600.0f, sound->startOffset(),
                    [&](float value) { sound->setStartOffset(value); });
-        slider_row(2035605, pick("启动延迟（秒）", "Start Delay (s)"), 0.0f, 60.0f, sound->startDelay(),
+        slider_row(ui_id_ranges::kClassBasic.control(5605), pick("启动延迟（秒）", "Start Delay (s)"), 0.0f, 60.0f, sound->startDelay(),
                    [&](float value) { sound->setStartDelay(value); });
-        slider_row(2035606, pick("频率倍率", "Pitch"), 0.25f, 4.0f, sound->pitch(),
+        slider_row(ui_id_ranges::kClassBasic.control(5606), pick("频率倍率", "Pitch"), 0.25f, 4.0f, sound->pitch(),
                    [&](float value) { sound->setPitch(value); });
         if (sound->playbackMode() == core::SoundPlaybackMode::Range) {
-            slider_row(2035607, pick("衰减起点（米）", "Range Start (m)"), 0.0f, 200.0f, sound->minDistance(),
+            slider_row(ui_id_ranges::kClassBasic.control(5607), pick("衰减起点（米）", "Range Start (m)"), 0.0f, 200.0f, sound->minDistance(),
                        [&](float value) { sound->setMinDistance(value); });
-            slider_row(2035608, pick("最大距离（米）", "Max Distance (m)"), 1.0f, 1000.0f, sound->maxDistance(),
+            slider_row(ui_id_ranges::kClassBasic.control(5608), pick("最大距离（米）", "Max Distance (m)"), 1.0f, 1000.0f, sound->maxDistance(),
                        [&](float value) { sound->setMaxDistance(value); });
-            slider_row(2035609, pick("衰减指数", "Attenuation"), 0.1f, 8.0f, sound->attenuationExponent(),
+            slider_row(ui_id_ranges::kClassBasic.control(5609), pick("衰减指数", "Attenuation"), 0.1f, 8.0f, sound->attenuationExponent(),
                        [&](float value) { sound->setAttenuationExponent(value); });
         }
         if (visible(cy, 18)) {

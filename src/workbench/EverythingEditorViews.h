@@ -5,6 +5,7 @@
 #include <vector>
 
 #include "render/ProceduralObject.h"
+#include "editor/EditorViewContext.h"
 #include "ui/UiNode.h"
 
 namespace cec {
@@ -13,20 +14,19 @@ class UiScrollView;
 }
 namespace editor {
 
-struct EditorContext;
 struct EverythingEditorSession;
 
 // 万物编辑器页签栏节点。
 class EverythingEditorHeaderView : public core::UiNode {
 public:
-    EverythingEditorHeaderView(EditorContext& ctx, const EverythingEditorSession& session, std::function<void()> on_save,
+    EverythingEditorHeaderView(EditorViewContext ctx, const EverythingEditorSession& session, std::function<void()> on_save,
                                std::function<void()> on_back);
 
 protected:
     void drawSelf(core::Ui& ui) override;
 
 private:
-    EditorContext& ctx_;
+    EditorViewContext ctx_;
     const EverythingEditorSession& session_;
     std::function<void()> on_save_;
     std::function<void()> on_back_;
@@ -52,20 +52,20 @@ private:
 // 万物编辑器预览浮层节点。
 class EverythingEditorPreviewOverlayView : public core::UiNode {
 public:
-    EverythingEditorPreviewOverlayView(EditorContext& ctx, const EverythingEditorSession& session);
+    EverythingEditorPreviewOverlayView(EditorViewContext ctx, const EverythingEditorSession& session);
 
 protected:
     void drawSelf(core::Ui& ui) override;
 
 private:
-    EditorContext& ctx_;
+    EditorViewContext ctx_;
     const EverythingEditorSession& session_;
 };
 
 // 万物编辑器属性面板节点。
 class EverythingEditorPropertiesView : public core::UiNode {
 public:
-    EverythingEditorPropertiesView(EditorContext& ctx, EverythingEditorSession& session, std::function<void()> on_reset,
+    EverythingEditorPropertiesView(EditorViewContext ctx, EverythingEditorSession& session, std::function<void()> on_reset,
                                    std::function<void()> on_export);
 
     // 切换预设或重新载入设置后回到属性顶部。
@@ -82,7 +82,7 @@ private:
     void refreshMaterialChoices();
     int findMaterialIndex(const std::string& material_id) const;
 
-    EditorContext& ctx_;
+    EditorViewContext ctx_;
     EverythingEditorSession& session_;
     std::function<void()> on_reset_;
     std::function<void()> on_export_;

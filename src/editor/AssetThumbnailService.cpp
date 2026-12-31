@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "editor/EditorContext.h"
+#include "editor/EditorViewContext.h"
 #include "editor/EditorDocument.h"
 #include "editor/MaterialService.h"
 #include "editor/TextureService.h"

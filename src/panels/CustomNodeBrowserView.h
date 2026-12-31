@@ -3,6 +3,7 @@
 #include <string>
 #include <vector>
 
+#include "editor/EditorViewContext.h"
 #include "ui/UiNode.h"
 
 namespace cec {
@@ -11,12 +12,11 @@ class UiScrollView;
 }
 namespace editor {
 
-struct EditorContext;
 
 // 自定义材质节点浏览器视图：负责新建表单、节点列表、详情面板、右键删除与确认。
 class CustomNodeBrowserView : public core::UiClipNode {
 public:
-    explicit CustomNodeBrowserView(EditorContext& ctx);
+    CustomNodeBrowserView(EditorViewContext ctx);
 
     // 关闭可能展开的右键菜单。
     void clearMenu() { menu_asset_key_.clear(); }
@@ -32,7 +32,7 @@ private:
     void drawDeleteMenu(core::Ui& ui, int cx, int top, int cw, int bottom);
     void requestDelete(const std::string& type_key);
 
-    EditorContext& ctx_;
+    EditorViewContext ctx_;
     bool form_open_ = false;
     std::string name_edit_;
     std::string display_edit_;

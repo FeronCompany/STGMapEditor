@@ -230,6 +230,66 @@ void AudioPlayerDialogPanel::handleModalInput() {
     if (ctx_.input.key_pressed[VK_ESCAPE] && !ctx_.ui.isEditingText()) ctx_.dialogs.closeActive();
 }
 
+void AudioPlayerDialogPanel::inputSelf(core::Ui& ui) {
+    const int bx = (ui.screenWidth() - frameWidth()) / 2;
+    const int by = (ui.screenHeight() - frameHeight()) / 2;
+    const int bw = frameWidth();
+    const int bar_x = bx + 20;
+    const int bar_y = by + 88;
+    const int bar_w = bw - 40;
+    const int bar_h = 6;
+    const bool has_audio = player_.isOpen() && player_.durationSeconds() > 0.0;
+    const double duration = std::max(0.001, player_.durationSeconds());
+    const core::MouseState& mouse = ctx_.input.mouse;
+    const bool over_bar = has_audio && mouse.x >= bar_x - 6 && mouse.x < bar_x + bar_w + 6 &&
+                          mouse.y >= bar_y - 14 && mouse.y < bar_y + bar_h + 14;
+    if (mouse.left_pressed && over_bar) {
+        dragging_ = true;
+        resume_after_drag_ = player_.isPlaying();
+        if (resume_after_drag_) {
+            std::string ignored;
+            player_.pause(&ignored);
+        }
+        const float t = std::clamp(static_cast<float>(mouse.x - bar_x) / static_cast<float>(std::max(1, bar_w)),
+                                   0.0f, 1.0f);
+        drag_position_ = static_cast<double>(t) * duration;
+    }
+    if (dragging_) {
+        if (mouse.left && has_audio) {
+            const float t = std::clamp(static_cast<float>(mouse.x - bar_x) / static_cast<float>(std::max(1, bar_w)),
+                                       0.0f, 1.0f);
+            drag_position_ = static_cast<double>(t) * duration;
+        } else {
+            dragging_ = false;
+            std::string error;
+            if (!player_.seek(drag_position_, &error)) {
+                error_ = error;
+            } else if (resume_after_drag_ && drag_position_ < duration - 0.05) {
+                if (!player_.play(&error)) error_ = error;
+            }
+            resume_after_drag_ = false;
+        }
+    }
+    const int volume_center_y = by + 142;
+    const int vol_x = bar_x + 80;
+    const int vol_y = volume_center_y - 2;
+    const int vol_w = 210;
+    const int vol_h = 4;
+    const bool over_volume = mouse.x >= vol_x - 6 && mouse.x < vol_x + vol_w + 6 &&
+                             mouse.y >= vol_y - 12 && mouse.y < vol_y + vol_h + 12;
+    if (mouse.left_pressed && over_volume) volume_dragging_ = true;
+    if (volume_dragging_) {
+        if (mouse.left) {
+            const float t = std::clamp(static_cast<float>(mouse.x - vol_x) / static_cast<float>(std::max(1, vol_w)),
+                                       0.0f, 1.0f);
+            std::string ignored;
+            player_.setVolume(t, &ignored);
+        } else {
+            volume_dragging_ = false;
+        }
+    }
+}
+
 void AudioPlayerDialogPanel::drawSelf(core::Ui& ui) {
     beginModalFrame(ui);
     const int bx = frameX();
@@ -248,38 +308,10 @@ void AudioPlayerDialogPanel::drawSelf(core::Ui& ui) {
     const int bar_h = 6;
     const bool has_audio = player_.isOpen() && player_.durationSeconds() > 0.0;
     const double duration = std::max(0.001, player_.durationSeconds());
-    const bool input_phase = !ctx_.input.ui_draw_phase;
     const core::MouseState& mouse = ctx_.input.mouse;
     const bool over_bar = has_audio && mouse.x >= bar_x - 6 && mouse.x < bar_x + bar_w + 6 &&
                           mouse.y >= bar_y - 14 && mouse.y < bar_y + bar_h + 14;
     if (over_bar || dragging_) ui.setCursorHand(true);
-    if (input_phase && mouse.left_pressed && over_bar) {
-        dragging_ = true;
-        resume_after_drag_ = player_.isPlaying();
-        if (resume_after_drag_) {
-            std::string ignored;
-            player_.pause(&ignored);
-        }
-        const float t = std::clamp(static_cast<float>(mouse.x - bar_x) / static_cast<float>(std::max(1, bar_w)),
-                                   0.0f, 1.0f);
-        drag_position_ = static_cast<double>(t) * duration;
-    }
-    if (input_phase && dragging_) {
-        if (mouse.left && has_audio) {
-            const float t = std::clamp(static_cast<float>(mouse.x - bar_x) / static_cast<float>(std::max(1, bar_w)),
-                                       0.0f, 1.0f);
-            drag_position_ = static_cast<double>(t) * duration;
-        } else {
-            dragging_ = false;
-            std::string error;
-            if (!player_.seek(drag_position_, &error)) {
-                error_ = error;
-            } else if (resume_after_drag_ && drag_position_ < duration - 0.05) {
-                if (!player_.play(&error)) error_ = error;
-            }
-            resume_after_drag_ = false;
-        }
-    }
 
     const bool playing = player_.isPlaying();
     const double position = dragging_ ? drag_position_ : (player_.isOpen() ? player_.positionSeconds() : 0.0);
@@ -314,17 +346,6 @@ void AudioPlayerDialogPanel::drawSelf(core::Ui& ui) {
     const bool over_volume = mouse.x >= vol_x - 6 && mouse.x < vol_x + vol_w + 6 &&
                              mouse.y >= vol_y - 12 && mouse.y < vol_y + vol_h + 12;
     if (over_volume || volume_dragging_) ui.setCursorHand(true);
-    if (input_phase && mouse.left_pressed && over_volume) volume_dragging_ = true;
-    if (input_phase && volume_dragging_) {
-        if (mouse.left) {
-            const float t = std::clamp(static_cast<float>(mouse.x - vol_x) / static_cast<float>(std::max(1, vol_w)),
-                                       0.0f, 1.0f);
-            std::string ignored;
-            player_.setVolume(t, &ignored);
-        } else {
-            volume_dragging_ = false;
-        }
-    }
     const float volume = std::clamp(player_.volume(), 0.0f, 1.0f);
     ui.fill(vol_x, vol_y, vol_w, vol_h, theme::palette().track_bg);
     const int vol_fill = static_cast<int>(volume * static_cast<float>(vol_w));

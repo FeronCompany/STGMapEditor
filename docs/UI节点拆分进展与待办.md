@@ -1,8 +1,8 @@
 # STGMapEditor UI 节点职责拆分：进展与待办
 
 > 文档用途：记录 UI 节点职责拆分的已完成成果、验证证据与剩余事项，供后续会话直接接着推进。
-> 当前仓库状态：分支 `everything-creator`，HEAD `ca1bd0a`（UI重构-4，前序 `inputSelf` 与材质节点图 input/draw 拆分已提交）；本轮完成 P0「`WorkbenchHost` 面向抽象工作台」与 P1 全部六个工作台的会话/视图迁移（全部工作台视图 `friend` 为 0），下一步进入 P2，改动尚未提交。
-> 最近完整验证：`build.bat Release` 成功，CTest 5/5 通过，`stg_ui_node_check` 与 `cec_selftest` 均 0 失败，`git diff --check` 通过。
+> 当前仓库状态：分支 `everything-creator`，HEAD `fac9c07`（去耦合P0-P1，已同步远端）；P2 复合节点输入阶段收口、P3 依赖收窄与遗留清理的后续改动（含 LeftDockPanel 标签条迁移、EditorContext 收窄、全量 UI ID 统一、WorkbenchHost 抽象接口测试与双遍 UI 遍历耗时测量）已在工作区完成并验证，尚未提交。
+> 最近完整验证：`build.bat Release` 成功，CTest 6/6 通过（新增 `workbench_host`），`stg_ui_node_check`、`cec_selftest`、`stg_workbench_host_check` 均 0 失败，`git diff --check` 通过。
 
 ---
 
@@ -280,6 +280,20 @@
 4. 做一次 UI 帧耗时测量，确认双遍 `drawSelf` 的成本；必要时保留输入帧只处理交互控件、绘制帧只负责渲染的拆分。
 5. 验收：复合节点绘制函数不再修改交互状态；输入/绘制帧单元测试和实际交互回归通过。
 
+实施结果（✅ 本轮已完成）：
+
+- 业务代码中的 `ctx_.input.ui_draw_phase` 与局部 `input_phase` 判断已清零：阶段判断统一走 `Ui::isInputPhase()`，`core` 之外的 `src` 已不再直接读取 `ui_draw_phase`。
+- `AudioPlayerDialogPanel` 新增 `inputSelf`：进度条与音量的按下/拖动/释放状态机从 `drawSelf` 迁出，绘制阶段只读状态绘制。
+- `ClassEditorContextMenuView` 的子菜单悬停展开/收起改用 `ui.isInputPhase()`；`TerrainSectionPanel` 的纹理打乱拖动重置同样改用 `ui.isInputPhase()`。
+- `ClassEditorGraphView` 新增 `inputSelf` 与 `handleGraphInput`：右键上下文菜单、组件拖拽起点/移动、松手重挂等交互状态全部离开 `drawSelf`；`drawSelf` 只保留文本输入框、列表行等立即模式控件与拖拽高亮/标签绘制，`postDraw` 仅负责覆盖层绘制。
+- `MaterialEditorNodeGraphCanvasView::handleNodeGraphInput` 只在 `inputSelf` 中调用，函数内恒真的 `input_phase` 局部常量已移除；右键平移、连线拖动、框选等判断直接按输入帧语义执行。
+- `UiNodeCheck.cpp` 新增 `SplitProbeNode` / `FallbackProbeNode`：验证输入帧调用 `inputSelf` 而绘制帧只调用 `drawSelf`，以及未覆写 `inputSelf` 的节点在输入帧回退复用 `drawSelf`。
+- 验证：`build.bat Release` 成功；CTest **5/5** 通过；`stg_ui_node_check` **0 failure**；`cec_selftest` **0 failure**。
+
+剩余（未在本轮完成）：`CanvasOverlayPanel` 等仍以立即模式控件和悬停读取为主的复合节点尚未逐一 `inputSelf` 化；`InputState::ui_draw_phase` 已收敛到 `Ui` 内部写入，可考虑后续删除该字段或改为 `Ui` 私有阶段。双遍遍历的 UI 帧耗时专项测量已在 6.5 补做。
+
+补充说明：本节验证在本机工作区完成（`D:\github-clone\STGMapEditor`），文档前文提到的 `build/ui_refactor_baseline.png` 与 `E:\WorldCreator\...` 路径属于上次会话环境，本工作区不存在该基线文件；本轮改用 `--shot build/ui_after_closeout.png --tool 2` 生成主界面截图人工核对（1440×860，界面正常、无报错）。截图哈希与旧基线不同是项目路径与启动项目状态不同所致，非本次改动引起的回归。
+
 ### 6.5 P3：依赖收窄、稳定身份与遗留清理
 
 1. **EditorContext 收窄**：按领域为视图提供窄接口/服务集合，减少 89 处全量 `EditorContext&` 依赖；先处理新拆出的资产视图和工作台视图。
@@ -287,3 +301,19 @@
 3. **遗留滚动与布局**：`LeftDockPanel` 标签条迁到 `UiScrollView`；继续减少父节点手工计算滚动内容高度/子控件 bounds。
 4. **依赖与代码清理**：清理 `MaterialBrowserPanel.cpp` 等遗留的未使用领域 include；补充节点级测试，覆盖视图独立行为和 `WorkbenchHost` 的抽象接口调用。
 5. 验收：关键依赖计数下降，无功能回退，自动化与截图/交互验证通过。
+
+实施结果（本轮已完成）：
+
+- **统一 UI ID 分配器**：新增 `src/editor/EditorUiIds.h`，定义 `UiIdRange`（`control/row/secondaryRow/grid`）与 `ui_id_ranges::...`；`src/panels/AssetBrowserIds.h` 的 `AssetBrowserIdRange` 改为 `using AssetBrowserIdRange = UiIdRange;`，原 `asset_id_ranges::...` 用法不变。`LeftDockPanel`（2300000）、`WorkbenchTabBarPanel`（2500000）、`ComponentParamView`（2190000）、`CanvasOverlayPanel`（2400000）、`ObjectSectionPanel`（2070000）、`DialogPanels`（2670000），以及 `AudioEditorViews`、`ClassEditorHelpers`、`EverythingEditorViews`、`MaterialEditorNodeGraphHelpers`、`StaticMeshEditorViews`、`TextureEditorViews`、`ClassEditorViews` 和 `AudioBrowserView` 中的硬编码 UI ID 全部迁到分配器；同步修复原来的区间冲突（`2160000` 曾同时被静态网格体编辑器与组件参数面板使用，拆为 `kStaticMeshEditor` 与 `kComponentParam`；材质暴露参数 `2140000` 与资产页签冲突，拆为 `kMaterialExposedParam`；纹理预览 `2160000` 拆为 `kTextureEditorPreview`）。`git grep` 复核 `src/` 中已无遗留的六/七位硬编码 UI ID 常量。
+- **EditorContext 收窄**：新增 `src/editor/EditorViewContext.h/.cpp`，从 37 个成员的 `EditorContext` 中抽出资产视图与工作台视图实际使用的 15 个服务/状态引用（`ui/input/window/document/materials/textures/meshes/audios/history/preferences/status/selection/view/workbenches/dialogs`），保留 `EditorContext&` 可隐式转换为窄上下文的构造与 `from(ctx)`。8 个资产视图（`Audio/Texture/Mesh/SkeletalMesh/Animation/Material/MaterialInstance/CustomNode`）与 6 个工作台视图文件（`Audio/Class/Everything/Material/StaticMesh/TextureEditorViews`）的构造参数和成员改为 `EditorViewContext`，`AssetThumbnailService::bindContext` 改为绑定窄上下文；`MaterialBrowserPanel` 持有 `view_ctx_` 并统一下发给 8 个子视图；6 个工作台构造内创建 `EditorViewContext view_ctx` 后传给子视图；`AudioEditorSession`/`TextureEditorSession` 的上下文参数也统一为 `const EditorViewContext&`。`grep "EditorContext&"` 在这些收窄后的视图/会话文件中为 0；`Workbench` 基类、`MainWorkbench`、`ComponentParamView` 等未迁移面板仍保留完整上下文，作为下一阶段事项。
+- **LeftDockPanel 标签条迁移**：删除自绘 `tab_scroll_`、`tab_track_*`、`tab_strip_*`、`tab_max_scroll_`、`dragging_tab_scrollbar_` 与 `updateSelf`，页签栏改由 `UiScrollView` 子节点承载（`setHorizontal(true)`、`setRowStep(46)`、`setHorizontalBarThickness(4)`、内容绘制回调 `drawTabs`）；滚轮、视口裁剪、横向滚动条绘制与命中均归通用滚动视图。页签 ID 使用 `ui_id_ranges::kLeftDockTabs.control(index)`；`drawSelf` 只负责布局、内容宽度/滚动定位与分隔线。`UiScrollView` 新增 `setHorizontalBarThickness`、`draggingScrollBar()`、`Ui::mouseState()`，并将横向滚动条命中/按下/拖动/释放状态机放在 `inputSelf`（输入帧）——修正了初版落在 `drawSelf` 导致绘制期改状态的问题；`UiNodeCheck.cpp` 新增 `testHorizontalScrollBar`，覆盖输入帧抓取滑块、绘制两次不改状态、拖动越界钳制、点击轨道居中、移出视口继续拖动、视口外释放结束、隐藏滚动条不可抓取。
+- **WorkbenchHost 抽象接口测试**：新增 `tests/WorkbenchHostCheck.cpp` 与 `stg_workbench_host_check`；根 `CMakeLists.txt` 把编辑器主体源码（除 `main.cpp` 与 `app.rc`）拆成静态库 `stg_editor_core`，供 `STGMapEditor` 与测试目标共用。测试在无窗口环境中构造真实 `EditorContext`（各服务默认构造）和 `UiGroupNode` 层，经 `IWorkbenchHost*`/`IWorkbenchRuntime*` 接口覆盖：主工作台注册/页签信息/主页签不可关闭、空或缺失资产请求的 no-op、`openMaterialBrowser` 转 dock、`layoutWorkbenches`、`persistClassEditorData`/`persistWorkbenchDataBeforeSave`/`syncWorkbenchTabsToProject`/`resetClassEditorTemplate`/`restoreWorkbenchTabs`/`closeClassEditorTabs`、相机速度透传；万物编辑器页签的创建/复用/激活/关闭/挂载与卸载、`returnToMainWorkbench`/`switchToPreviousWorkbench`/`switchWorkbench`/`activateWorkbenchTab`、`handleActiveWorkbenchSave/Undo/Input`、`renderActiveWorkbenchViewport`、`splitterHot`；以及零页签、`registerMainWorkbench(nullptr)` 与未 `bindContext` 宿主的空安全调用。实际运行 **65 项检查、0 失败**，并纳入 CTest `workbench_host`。
+- **双遍 UI 遍历耗时测量**：`EditorApp` 在 `--bench` 模式为 `updateUi()` 增加独立计时（`bench_ms_ui_input_`），`drawFrame()` 原有 `drawUi()` 计时保留（`bench_ms_ui_`）；`reportBenchIfDone()` 与日志新增 `[bench] ui traversal: input=...ms draw=...ms total=...ms`。本机 Release、1440×860、主工作台默认场景 `--bench 3` 实测：`frames=555 avg=5.41ms p50=5.98 p95=7.40 max=69.71 avg fps≈184.7`，`scene=0.85ms`、`ui(input)=0.235ms`、`ui(draw)=0.397ms`、两遍合计 `0.632ms`、`present=3.87ms`（同次运行 `--bench 2` 复核为 input 0.249ms + draw 0.389ms = 0.638ms）。说明：`ui(draw)` 目前包含 `drawUi()` 内的 `beginDrawPass + 背景/弹窗节点树 draw + endFrame`，`ui(input)` 包含 `updateUi()` 的节点 update/inputSelf；数值为软件光栅默认场景，仅作回归参照，未纳入正式断言。
+- **回归与验证**：`build.bat Release` 成功；CTest **6/6** 通过（原 5 项 + `workbench_host`）；`stg_ui_node_check`、`cec_selftest`、`stg_workbench_host_check` 均 0 失败；`git diff --check` 通过；`--shot build/ui_after_closeout.png --tool 2` 生成 1440×860 主界面截图，人工核对界面完整、左 dock 对象页签与内容正常、无报错。
+
+仍待后续：
+
+1. `EditorContext` 未整体收窄：`Workbench` 基类、`MainWorkbench`、`ComponentParamView`、`ObjectBaseParamView`、`ObjectParamView`、`ObjectPhysicsParamView`、`RegionParamView`、`AudioPlayerDialogPanel` 等仍持有完整 `EditorContext&`；可作为下一阶段按“面板/参数区/工作台壳层”分批迁移到窄接口。
+2. `WorkbenchHost` 测试覆盖的是主工作台与万物编辑器经抽象接口的行为；具体资产编辑器（材质/纹理/音频/静态网格体/类编辑器）的创建分支依赖真实资产与 GPU/项目上下文，本轮未在无窗口测试中逐一实例化，仅由构建、CTest 既有 GPU/逻辑测试与主界面截图覆盖。
+3. 部分旧业务复合节点（如 `CanvasOverlayPanel` 等）仍保留立即模式控件与绘制期悬停读取，`inputSelf` 化可按 6.4 的后续清单继续；`InputState::ui_draw_phase` 可考虑后续移除。
+4. 页签栏/左 dock 的拖动滚动条行为已由 `UiNodeCheck.cpp` 的内核级测试覆盖，但真实窗口中的鼠标拖动、右键关闭、溢出滚动与 tooltip 属于图形交互，本机自动化未做合成鼠标逐项回归；已通过主界面截图核对静态显示。

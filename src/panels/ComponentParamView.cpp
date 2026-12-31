@@ -9,6 +9,7 @@
 #include <string>
 
 #include "editor/EditorContext.h"
+#include "editor/EditorUiIds.h"
 #include "editor/EditorDocument.h"
 #include "editor/EditorHistory.h"
 #include "editor/MaterialService.h"
@@ -35,7 +36,7 @@ namespace cec {
 namespace editor {
 namespace detail_componentparamview {
 // 参数面板组件树立即模式控件 id 段（与 UiNode 控件 id、类编辑器段错开）。
-constexpr int kIdCompTreeBase = 2160000;
+constexpr int kIdCompTreeBase = ui_id_ranges::kComponentParam.base;
 constexpr int kCompIdStride = 48;
 constexpr int kCompCollapse = 0;
 constexpr int kCompOffset = 1;

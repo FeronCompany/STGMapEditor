@@ -1,4 +1,5 @@
-#include "panels/CustomNodeBrowserView.h"
+﻿#include "panels/CustomNodeBrowserView.h"
+#include "panels/AssetBrowserIds.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -6,7 +7,7 @@
 #include <fstream>
 #include <memory>
 
-#include "editor/EditorContext.h"
+#include "editor/EditorViewContext.h"
 #include "editor/EditorDocument.h"
 #include "editor/EditorPorts.h"
 #include "editor/EditorStatus.h"
@@ -23,14 +24,6 @@ namespace cec {
 namespace editor {
 
 namespace detail_custom_node_browser {
-constexpr int kIdNewNode = 2140020;
-constexpr int kIdNodeNameField = 2140021;
-constexpr int kIdNodeDisplayField = 2140022;
-constexpr int kIdNodeBaseDropdown = 2140023;
-constexpr int kIdNodeCreate = 2140024;
-constexpr int kIdNodeCancel = 2140025;
-constexpr int kIdAssetDelete = 2140030;
-constexpr int kNodeRowIdBase = 2140200;
 
 std::string trimText(const std::string& text) {
     const size_t first = text.find_first_not_of(" \t\r\n");
@@ -100,7 +93,7 @@ std::string propertyKindLabel(core::MaterialNodePropertyKind kind) {
 }  // namespace detail_custom_node_browser
 using namespace detail_custom_node_browser;
 
-CustomNodeBrowserView::CustomNodeBrowserView(EditorContext& ctx) : ctx_(ctx) {
+CustomNodeBrowserView::CustomNodeBrowserView(EditorViewContext ctx) : ctx_(ctx) {
     scroll_view_ = static_cast<core::UiScrollView*>(addChild(std::make_unique<core::UiScrollView>()));
     scroll_view_->setRowStep(29.0f);
     scroll_view_->setContentPainter(
@@ -199,7 +192,7 @@ void CustomNodeBrowserView::drawSelf(core::Ui& ui) {
     const int cw = width();
     int cy = y();
     const int bottom = y() + height();
-    if (ui.button(kIdNewNode, cx, cy, cw, 24, pick("+ 新建材质节点", "+ New Material Node"), form_open_)) {
+    if (ui.button(asset_id_ranges::kCustomNode.control(20), cx, cy, cw, 24, pick("+ 新建材质节点", "+ New Material Node"), form_open_)) {
         form_open_ = !form_open_;
         status_.clear();
         if (form_open_) {
@@ -212,23 +205,23 @@ void CustomNodeBrowserView::drawSelf(core::Ui& ui) {
     if (form_open_) {
         ui.text(cx, cy, pick("节点类名（标识符）", "Node class name (identifier)"), theme::palette().text_dim, 11);
         cy += 16;
-        ui.textField(kIdNodeNameField, cx, cy, cw, 20, &name_edit_);
+        ui.textField(asset_id_ranges::kCustomNode.control(21), cx, cy, cw, 20, &name_edit_);
         cy += 24;
         ui.text(cx, cy, pick("显示名", "Display name"), theme::palette().text_dim, 11);
         cy += 16;
-        ui.textField(kIdNodeDisplayField, cx, cy, cw, 20, &display_edit_);
+        ui.textField(asset_id_ranges::kCustomNode.control(22), cx, cy, cw, 20, &display_edit_);
         cy += 24;
         ui.text(cx, cy, pick("继承父节点类", "Base node class"), theme::palette().text_dim, 11);
         cy += 16;
         if (!base_ptrs_.empty()) {
             base_index_ = std::clamp(base_index_, 0, static_cast<int>(base_ptrs_.size()) - 1);
-            ui.dropdown(kIdNodeBaseDropdown, cx, cy, cw, 22, base_ptrs_.data(),
+            ui.dropdown(asset_id_ranges::kCustomNode.control(23), cx, cy, cw, 22, base_ptrs_.data(),
                         static_cast<int>(base_ptrs_.size()), &base_index_);
         }
         cy += 27;
         const int bw = (cw - 6) / 2;
-        if (ui.button(kIdNodeCreate, cx, cy, bw, 22, pick("创建节点类", "Create"), false)) createScript();
-        if (ui.button(kIdNodeCancel, cx + bw + 6, cy, cw - bw - 6, 22, pick("取消", "Cancel"), false)) {
+        if (ui.button(asset_id_ranges::kCustomNode.control(24), cx, cy, bw, 22, pick("创建节点类", "Create"), false)) createScript();
+        if (ui.button(asset_id_ranges::kCustomNode.control(25), cx + bw + 6, cy, cw - bw - 6, 22, pick("取消", "Cancel"), false)) {
             form_open_ = false;
             status_.clear();
         }
@@ -326,7 +319,7 @@ void CustomNodeBrowserView::drawList(core::Ui& ui, int cx, int cy, int cw, int c
         const int ry = cy + i * row_step - static_cast<int>(scroll);
         if (ry + row_h <= cy || ry >= cy + ch) continue;
         const bool active = info.type_key == selected_type_;
-        if (drawAssetBrowserRow(ctx_, row_pressed_id_, ui, kNodeRowIdBase + i, cx, ry, cw, row_h, info.display_name,
+        if (drawAssetBrowserRow(ctx_, row_pressed_id_, ui, asset_id_ranges::kCustomNode.row(i), cx, ry, cw, row_h, info.display_name,
                                 sourceLabel(info.source), true, active) &&
             menu_asset_key_.empty()) {
             selected_type_ = info.type_key;

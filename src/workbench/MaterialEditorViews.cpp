@@ -8,7 +8,8 @@
 #include <utility>
 #include <vector>
 
-#include "editor/EditorContext.h"
+#include "editor/EditorPorts.h"
+#include "editor/EditorViewContext.h"
 #include "editor/EditorPreferences.h"
 #include "editor/EditorStatus.h"
 #include "editor/MaterialService.h"
@@ -33,7 +34,7 @@ using RerouteHit = MaterialEditorSession::RerouteHit;
 using SpacingGuideLine = MaterialEditorSession::SpacingGuideLine;
 using NodeTexturePreview = MaterialEditorSession::NodeTexturePreview;
 
-MaterialEditorHeaderView::MaterialEditorHeaderView(EditorContext& ctx, const MaterialEditorSession& session,
+MaterialEditorHeaderView::MaterialEditorHeaderView(EditorViewContext ctx, const MaterialEditorSession& session,
                                                    std::function<void()> on_back)
     : ctx_(ctx), session_(session), on_back_(std::move(on_back)) {}
 
@@ -198,11 +199,11 @@ void MaterialEditorPropertiesView::drawSelf(core::Ui& ui) {
 
 
 
-MaterialEditorNodeGraphView::MaterialEditorNodeGraphView(EditorContext& ctx, MaterialEditorSession& session,
+MaterialEditorNodeGraphView::MaterialEditorNodeGraphView(EditorViewContext ctx, MaterialEditorSession& session,
                                                              MaterialEditorWorkbench& workbench)
     : ctx_(ctx), session_(session), workbench_(workbench) {
     canvas_view_ = static_cast<MaterialEditorNodeGraphCanvasView*>(
-        addChild(std::make_unique<MaterialEditorNodeGraphCanvasView>(ctx, session, workbench)));
+        addChild(std::make_unique<MaterialEditorNodeGraphCanvasView>(ctx_, session_, workbench_)));
 }
 
 void MaterialEditorNodeGraphView::drawSelf(core::Ui& ui) {
@@ -1145,11 +1146,10 @@ void MaterialEditorNodeGraphCanvasView::handleNodeGraphInput(core::Ui& ui) {
     if (canvas_w <= 10 || canvas_h <= 10) return;
 
     const core::MouseState& mouse = ctx_.input.mouse;
-    const bool input_phase = !ctx_.input.ui_draw_phase;
     const bool over_canvas = mouse.x >= canvas_x && mouse.y >= canvas_y && mouse.x < canvas_x + canvas_w &&
                              mouse.y < canvas_y + canvas_h && !ctx_.ui.popupOpen();
     // 右键：按住拖动画布平移，按下后未移动便松手则弹出节点图右键菜单。
-    if (input_phase && mouse.right_pressed) {
+    if (mouse.right_pressed) {
         if (session_.context_menu_open_) {
             session_.context_menu_open_ = false;
             session_.context_submenu_open_ = false;
@@ -1163,7 +1163,7 @@ void MaterialEditorNodeGraphCanvasView::handleNodeGraphInput(core::Ui& ui) {
         session_.right_press_x_ = mouse.x;
         session_.right_press_y_ = mouse.y;
     }
-    if (input_phase && session_.right_pan_candidate_ && mouse.right) {
+    if (session_.right_pan_candidate_ && mouse.right) {
         if (!session_.right_pan_dragging_ &&
             (std::abs(mouse.x - session_.right_press_x_) > 4 || std::abs(mouse.y - session_.right_press_y_) > 4)) {
             session_.right_pan_dragging_ = true;
@@ -1173,7 +1173,7 @@ void MaterialEditorNodeGraphCanvasView::handleNodeGraphInput(core::Ui& ui) {
             session_.pan_y_ += static_cast<float>(mouse.delta_y);
         }
     }
-    if (input_phase && session_.right_pan_candidate_ && !mouse.right) {
+    if (session_.right_pan_candidate_ && !mouse.right) {
         if (!session_.right_pan_dragging_ && over_canvas && workbench_.canEditGraph()) session_.right_menu_pending_ = true;
         session_.right_pan_candidate_ = false;
         session_.right_pan_dragging_ = false;
@@ -1364,7 +1364,6 @@ void MaterialEditorNodeGraphCanvasView::handleNodeGraphInput(core::Ui& ui) {
         }
     }
     const bool hover_active = over_canvas && !session_.read_only_;
-    const bool active_input = input_phase && hover_active;
     const int type_tag_extra = std::max(14, static_cast<int>(18.0f * session_.zoom_));
     PinHit* hover_pin = nullptr;
     RerouteHit* hover_reroute = nullptr;
@@ -1399,13 +1398,13 @@ void MaterialEditorNodeGraphCanvasView::handleNodeGraphInput(core::Ui& ui) {
         }
     }
     if (hover_active && (hover_pin || hover_reroute)) ui.setCursorHand(true);
-    if (input_phase && session_.linking_ && session_.link_press_active_ && mouse.left) {
+    if (session_.linking_ && session_.link_press_active_ && mouse.left) {
         const float dx = static_cast<float>(mouse.x) - session_.link_press_x_;
         const float dy = static_cast<float>(mouse.y) - session_.link_press_y_;
         if (dx * dx + dy * dy > 36.0f) session_.link_dragging_ = true;
     }
     // 拖动接口松手：落在相反类型接口上直接连线；落在空白处弹出可选节点类型菜单。
-    if (input_phase && session_.link_press_active_ && !session_.link_menu_open_ && (mouse.left_released || !mouse.left)) {
+    if (session_.link_press_active_ && !session_.link_menu_open_ && (mouse.left_released || !mouse.left)) {
         const bool was_dragging = session_.link_dragging_;
         session_.link_press_active_ = false;
         session_.link_dragging_ = false;
@@ -1432,7 +1431,7 @@ void MaterialEditorNodeGraphCanvasView::handleNodeGraphInput(core::Ui& ui) {
     }
 
     std::vector<core::Vec2> anchors;
-    if (active_input) {
+    if (hover_active) {
         if (session_.context_menu_open_) {
             // 右键菜单打开时屏蔽画布拖动/连线交互，菜单项在下方绘制阶段响应。
             session_.drag_node_ = -1;
@@ -1967,7 +1966,7 @@ void MaterialEditorSplitterView::drawSelf(core::Ui& ui) {
     ui.fill(x() + 2, y(), 3, height(), splitter_hot ? theme::palette().accent : theme::palette().accent_soft);
 }
 
-MaterialEditorPropertiesView::MaterialEditorPropertiesView(EditorContext& ctx, MaterialEditorSession& session,
+MaterialEditorPropertiesView::MaterialEditorPropertiesView(EditorViewContext ctx, MaterialEditorSession& session,
                                                                 MaterialEditorWorkbench& workbench)
     : ctx_(ctx), session_(session), workbench_(workbench) {
     scroll_view_ = static_cast<core::UiScrollView*>(addChild(std::make_unique<core::UiScrollView>()));

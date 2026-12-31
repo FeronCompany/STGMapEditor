@@ -1,4 +1,5 @@
-#include "panels/TextureBrowserView.h"
+﻿#include "panels/TextureBrowserView.h"
+#include "panels/AssetBrowserIds.h"
 
 #include <algorithm>
 #include <memory>
@@ -6,7 +7,8 @@
 #include <string>
 #include <vector>
 
-#include "editor/EditorContext.h"
+#include "editor/EditorPorts.h"
+#include "editor/EditorViewContext.h"
 #include "editor/EditorStatus.h"
 #include "editor/TextureService.h"
 #include "i18n/I18n.h"
@@ -17,12 +19,7 @@
 namespace cec {
 namespace editor {
 
-namespace detail_texturebrowserview {
-constexpr int kRowIdBase = 2140400;
-}  // namespace detail_texturebrowserview
-using namespace detail_texturebrowserview;
-
-TextureBrowserView::TextureBrowserView(EditorContext& ctx) : ctx_(ctx) {
+TextureBrowserView::TextureBrowserView(EditorViewContext ctx) : ctx_(ctx) {
     thumbnails_ = std::make_unique<AssetThumbnailService>();
     thumbnails_->bindContext(ctx_);
     scroll_view_ = static_cast<core::UiScrollView*>(addChild(std::make_unique<core::UiScrollView>()));
@@ -96,7 +93,7 @@ void TextureBrowserView::drawList(core::Ui& ui, int cx, int cy, int cw, int ch, 
         const bool active = editing == row.relative_path;
         const AssetThumbnailService::Cache* thumbnail = thumbnails_->textureThumbnail(
             row.relative_path, ctx_.textures.absolutePath(row.relative_path).u8string(), &thumbnail_budget);
-        if (drawAssetBrowserRow(ctx_, row_pressed_id_, ui, kRowIdBase + i, cx, ry, cw, row_h, row.label, row.tag,
+        if (drawAssetBrowserRow(ctx_, row_pressed_id_, ui, asset_id_ranges::kTexture.row(i), cx, ry, cw, row_h, row.label, row.tag,
                                 true, active, true, thumbnail) &&
             menu_key_.empty()) {
             ctx_.workbenches.openTextureEditor(row.relative_path);

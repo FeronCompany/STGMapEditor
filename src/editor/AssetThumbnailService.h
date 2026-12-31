@@ -13,7 +13,7 @@ struct Mesh;
 }
 namespace editor {
 
-struct EditorContext;
+struct EditorViewContext;
 
 // 内容浏览器缩略图缓存：生成并保存材质、纹理的小图，控制每帧生成预算。
 class AssetThumbnailService {
@@ -25,7 +25,7 @@ public:
         std::vector<unsigned char> bgra;
     };
 
-    void bindContext(EditorContext& ctx) { ctx_ = &ctx; }
+    void bindContext(const EditorViewContext& ctx) { ctx_ = &ctx; }
 
     // 按每帧预算取得材质缩略图；首次或内容变化时生成，预算不足时返回空。
     const Cache* materialThumbnail(const std::string& material_id, int* budget);
@@ -39,7 +39,7 @@ public:
 private:
     bool renderMaterial(const std::string& material_id, std::vector<unsigned char>* out_bgra);
 
-    EditorContext* ctx_ = nullptr;
+    const EditorViewContext* ctx_ = nullptr;
     std::map<std::string, Cache> material_caches_;
     std::map<std::string, int> material_image_ids_;
     int next_material_image_id_ = 1;

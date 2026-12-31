@@ -7,20 +7,22 @@
 
 #include "workbench/TextureEditorViews.h"
 #include "editor/EditorContext.h"
+#include "editor/EditorViewContext.h"
 #include "ui/Theme.h"
 
 namespace cec {
 namespace editor {
 
 TextureEditorWorkbench::TextureEditorWorkbench(EditorContext& ctx) : Workbench(ctx) {
+    EditorViewContext view_ctx = EditorViewContext::from(ctx);
     header_view_ = static_cast<TextureEditorHeaderView*>(addChild(std::make_unique<TextureEditorHeaderView>(
-        ctx, session_, [this]() { ctx_.workbenches.returnToMainWorkbench(); },
+        view_ctx, session_, [this]() { ctx_.workbenches.returnToMainWorkbench(); },
         [this]() { ctx_.dialogs.openTextureReimport(session_.relative_path_); }, [this]() { undo(); },
         [this]() { redo(); })));
     side_view_ = static_cast<TextureEditorSideView*>(
-        addChild(std::make_unique<TextureEditorSideView>(ctx, session_)));
+        addChild(std::make_unique<TextureEditorSideView>(view_ctx, session_)));
     preview_view_ = static_cast<TextureEditorPreviewView*>(
-        addChild(std::make_unique<TextureEditorPreviewView>(ctx, session_)));
+        addChild(std::make_unique<TextureEditorPreviewView>(view_ctx, session_)));
 }
 
 int TextureEditorWorkbench::openForTexture(const std::string& relative_path) {

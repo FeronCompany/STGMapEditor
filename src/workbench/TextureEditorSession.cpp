@@ -6,7 +6,8 @@
 #include <utility>
 
 #include "diagnostics/Log.h"
-#include "editor/EditorContext.h"
+#include "editor/EditorPorts.h"
+#include "editor/EditorViewContext.h"
 #include "editor/EditorStatus.h"
 #include "editor/TextureService.h"
 #include "i18n/I18n.h"
@@ -62,7 +63,7 @@ std::string textureStem(const std::string& relative_path) {
 }  // namespace detail_texture_session
 using namespace detail_texture_session;
 
-int TextureEditorSession::openForTexture(EditorContext& ctx, const std::string& relative_path) {
+int TextureEditorSession::openForTexture(const EditorViewContext& ctx, const std::string& relative_path) {
     relative_path_ = relative_path;
     display_name_ = textureStem(relative_path);
     name_edit_ = display_name_;
@@ -92,7 +93,7 @@ void TextureEditorSession::openForPendingTexture(const std::string& relative_pat
     resetCropSelection();
 }
 
-void TextureEditorSession::reloadFromDisk(EditorContext& ctx) {
+void TextureEditorSession::reloadFromDisk(const EditorViewContext& ctx) {
     if (relative_path_.empty() || !ctx.textures.exists(relative_path_)) return;
     pushUndoSnapshot();
     pending_save_ = false;
@@ -101,7 +102,7 @@ void TextureEditorSession::reloadFromDisk(EditorContext& ctx) {
     resetCropSelection();
 }
 
-void TextureEditorSession::reloadAsset(EditorContext& ctx) {
+void TextureEditorSession::reloadAsset(const EditorViewContext& ctx) {
     data_ = core::TextureAssetData();
     load_ok_ = ctx.textures.loadAsset(relative_path_, &data_, &error_);
     rebuildPreviews();
@@ -144,7 +145,7 @@ bool TextureEditorSession::cropSelectionChanged() const {
            crop_y1_ < static_cast<float>(data_.height) - 0.5f;
 }
 
-bool TextureEditorSession::commitCurrent(EditorContext& ctx, const std::string& success_status) {
+bool TextureEditorSession::commitCurrent(const EditorViewContext& ctx, const std::string& success_status) {
     if (!canSaveSquare()) {
         error_ = pick("当前纹理不是正方形，请先手动裁剪为正方形后再保存",
                       "Texture is not square; crop to square before saving");
@@ -201,7 +202,7 @@ void TextureEditorSession::pushRedoSnapshot(EditorSnapshot snapshot) {
     trimHistory(&redo_stack_);
 }
 
-bool TextureEditorSession::restoreSnapshot(EditorContext& ctx, const EditorSnapshot& snapshot) {
+bool TextureEditorSession::restoreSnapshot(const EditorViewContext& ctx, const EditorSnapshot& snapshot) {
     std::string error;
     const bool path_changed = snapshot.relative_path != relative_path_;
     if (path_changed && !snapshot.pending_save && !pending_save_) {
@@ -231,7 +232,7 @@ bool TextureEditorSession::restoreSnapshot(EditorContext& ctx, const EditorSnaps
     return true;
 }
 
-bool TextureEditorSession::undo(EditorContext& ctx) {
+bool TextureEditorSession::undo(const EditorViewContext& ctx) {
     if (undo_stack_.empty()) {
         status_ = pick("没有可撤回的操作", "Nothing to undo");
         return false;
@@ -246,7 +247,7 @@ bool TextureEditorSession::undo(EditorContext& ctx) {
     return true;
 }
 
-bool TextureEditorSession::redo(EditorContext& ctx) {
+bool TextureEditorSession::redo(const EditorViewContext& ctx) {
     if (redo_stack_.empty()) {
         status_ = pick("没有可重做的操作", "Nothing to redo");
         return false;

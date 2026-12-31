@@ -14,6 +14,7 @@
 #include <set>
 
 #include "editor/EditorContext.h"
+#include "editor/EditorViewContext.h"
 #include "editor/EditorDocument.h"
 #include "editor/MaterialService.h"
 #include "editor/TextureService.h"
@@ -34,6 +35,7 @@ namespace editor {
 using namespace detail_material_editor;
 
 MaterialEditorWorkbench::MaterialEditorWorkbench(EditorContext& ctx) : Workbench(ctx) {
+    EditorViewContext view_ctx = EditorViewContext::from(ctx);
     preview_rasterizer_.setSharedDevice(ctx.window.d3dDevice(), ctx.window.d3dContext());
     preview_rasterizer_.setMaterialAutoQuality(true);
     for (int i = 0; i < 3; ++i) preview_meshes_[i] = &sharedPreviewMesh(i);
@@ -42,18 +44,18 @@ MaterialEditorWorkbench::MaterialEditorWorkbench(EditorContext& ctx) : Workbench
         if (std::isfinite(saved)) graph_ratio_ = std::clamp(saved, 0.50f, 0.80f);
     }
     header_view_ = static_cast<MaterialEditorHeaderView*>(addChild(std::make_unique<MaterialEditorHeaderView>(
-        ctx, session_, [this]() {
+        view_ctx, session_, [this]() {
             viewport_camera_.reset();
             ctx_.workbenches.returnToMainWorkbench();
         })));
     properties_view_ = static_cast<MaterialEditorPropertiesView*>(
-        addChild(std::make_unique<MaterialEditorPropertiesView>(ctx, session_, *this)));
+        addChild(std::make_unique<MaterialEditorPropertiesView>(view_ctx, session_, *this)));
     node_graph_view_ = static_cast<MaterialEditorNodeGraphView*>(
-        addChild(std::make_unique<MaterialEditorNodeGraphView>(ctx, session_, *this)));
+        addChild(std::make_unique<MaterialEditorNodeGraphView>(view_ctx, session_, *this)));
     viewport_overlay_view_ = static_cast<MaterialEditorViewportOverlayView*>(
         addChild(std::make_unique<MaterialEditorViewportOverlayView>(session_)));
     splitter_view_ = static_cast<MaterialEditorSplitterView*>(
-        addChild(std::make_unique<MaterialEditorSplitterView>(ctx, session_)));
+        addChild(std::make_unique<MaterialEditorSplitterView>(view_ctx, session_)));
 }
 
 bool MaterialEditorWorkbench::splitterHot() const {

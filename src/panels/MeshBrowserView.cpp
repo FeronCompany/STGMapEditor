@@ -1,9 +1,10 @@
-#include "panels/MeshBrowserView.h"
+﻿#include "panels/MeshBrowserView.h"
+#include "panels/AssetBrowserIds.h"
 
 #include <algorithm>
 #include <memory>
 
-#include "editor/EditorContext.h"
+#include "editor/EditorViewContext.h"
 #include "editor/EditorDocument.h"
 #include "editor/EditorHistory.h"
 #include "editor/EditorPorts.h"
@@ -22,16 +23,7 @@
 namespace cec {
 namespace editor {
 
-namespace detail_mesh_browser {
-constexpr int kMeshRowIdBase = 2140500;
-constexpr int kIdMeshProjectHeader = 2140702;
-constexpr int kIdMeshBuiltinHeader = 2140703;
-constexpr int kIdMeshMenuEdit = 2140710;
-constexpr int kIdAssetDelete = 2140030;
-}  // namespace detail_mesh_browser
-using namespace detail_mesh_browser;
-
-MeshBrowserView::MeshBrowserView(EditorContext& ctx) : ctx_(ctx) {
+MeshBrowserView::MeshBrowserView(EditorViewContext ctx) : ctx_(ctx) {
     project_scroll_view_ = static_cast<core::UiScrollView*>(addChild(std::make_unique<core::UiScrollView>()));
     builtin_scroll_view_ = static_cast<core::UiScrollView*>(addChild(std::make_unique<core::UiScrollView>()));
     for (core::UiScrollView* view : {project_scroll_view_, builtin_scroll_view_}) {
@@ -133,18 +125,18 @@ void MeshBrowserView::drawSelf(core::Ui& ui) {
         }
         cy += view_h + section_gap;
     };
-    layoutSection(pick("项目网格体", "Project Meshes"), project_rows_, &project_expanded_, kIdMeshProjectHeader,
+    layoutSection(pick("项目网格体", "Project Meshes"), project_rows_, &project_expanded_, asset_id_ranges::kMesh.control(2),
                   project_scroll_view_, project_height,
                   pick("暂无项目网格体。通过“文件 → 导入 → 导入静态网格体”添加。",
                        "No project meshes. Use File > Import > Import Static Mesh."));
-    layoutSection(pick("内置网格体", "Built-in Meshes"), builtin_rows_, &builtin_expanded_, kIdMeshBuiltinHeader,
+    layoutSection(pick("内置网格体", "Built-in Meshes"), builtin_rows_, &builtin_expanded_, asset_id_ranges::kMesh.control(3),
                   builtin_scroll_view_, builtin_height, pick("暂无内置网格体", "No built-in meshes"));
 }
 
 void MeshBrowserView::drawSectionList(core::Ui& ui, int cx, int cy, int cw, int ch, float scroll,
                                       bool project_section) {
     const std::vector<MeshRow>& rows = project_section ? project_rows_ : builtin_rows_;
-    const int id_base = project_section ? kMeshRowIdBase : kMeshRowIdBase + 10000;
+    const int id_base = project_section ? asset_id_ranges::kMesh.row(0) : asset_id_ranges::kMesh.secondaryRow(0);
     const int row_h = 30;
     const int row_step = row_h + 4;
     const int total = static_cast<int>(rows.size());
@@ -229,13 +221,13 @@ void MeshBrowserView::drawMeshMenu(core::Ui& ui, int cx, int top, int cw, int bo
     ui.stroke(mx, my, menu_w, menu_h, theme::palette().panel_border);
     ui.blockRect(mx, my, menu_w, menu_h);
     int item_y = my + 4;
-    if (ui.button(kIdMeshMenuEdit, mx + 4, item_y, menu_w - 8, 24, pick("编辑", "Edit"), false)) {
+    if (ui.button(asset_id_ranges::kMesh.control(10), mx + 4, item_y, menu_w - 8, 24, pick("编辑", "Edit"), false)) {
         const std::string target = menu_asset_key_;
         menu_asset_key_.clear();
         ctx_.workbenches.openStaticMeshEditor(target);
     }
     item_y += item_h;
-    if (ui.button(kIdAssetDelete, mx + 4, item_y, menu_w - 8, 24, pick("删除网格体", "Delete Mesh"), false)) {
+    if (ui.button(asset_id_ranges::kSharedDeleteMenuId, mx + 4, item_y, menu_w - 8, 24, pick("删除网格体", "Delete Mesh"), false)) {
         const std::string target = menu_asset_key_;
         menu_asset_key_.clear();
         requestDeleteMesh(target);

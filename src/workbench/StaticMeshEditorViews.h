@@ -4,6 +4,7 @@
 #include <string>
 #include <vector>
 
+#include "editor/EditorViewContext.h"
 #include "ui/UiNode.h"
 
 namespace cec {
@@ -12,20 +13,19 @@ class UiScrollView;
 }
 namespace editor {
 
-struct EditorContext;
 struct StaticMeshEditorSession;
 
 // 静态网格体编辑器页签栏节点。
 class StaticMeshEditorHeaderView : public core::UiNode {
 public:
-    StaticMeshEditorHeaderView(EditorContext& ctx, const StaticMeshEditorSession& session, std::function<void()> on_save,
+    StaticMeshEditorHeaderView(EditorViewContext ctx, const StaticMeshEditorSession& session, std::function<void()> on_save,
                                std::function<void()> on_back);
 
 protected:
     void drawSelf(core::Ui& ui) override;
 
 private:
-    EditorContext& ctx_;
+    EditorViewContext ctx_;
     const StaticMeshEditorSession& session_;
     std::function<void()> on_save_;
     std::function<void()> on_back_;
@@ -34,20 +34,20 @@ private:
 // 静态网格体编辑器预览浮层节点。
 class StaticMeshEditorPreviewOverlayView : public core::UiNode {
 public:
-    StaticMeshEditorPreviewOverlayView(EditorContext& ctx, const StaticMeshEditorSession& session);
+    StaticMeshEditorPreviewOverlayView(EditorViewContext ctx, const StaticMeshEditorSession& session);
 
 protected:
     void drawSelf(core::Ui& ui) override;
 
 private:
-    EditorContext& ctx_;
+    EditorViewContext ctx_;
     const StaticMeshEditorSession& session_;
 };
 
 // 静态网格体编辑器属性面板节点。
 class StaticMeshEditorPropertiesView : public core::UiNode {
 public:
-    StaticMeshEditorPropertiesView(EditorContext& ctx, StaticMeshEditorSession& session);
+    StaticMeshEditorPropertiesView(EditorViewContext ctx, StaticMeshEditorSession& session);
 
     // 切换资产后重置滚动位置与材质选择缓存。
     void reset();
@@ -62,7 +62,7 @@ private:
     void refreshMaterialChoices();
     int findMaterialIndex(const std::string& material_id) const;
 
-    EditorContext& ctx_;
+    EditorViewContext ctx_;
     StaticMeshEditorSession& session_;
     core::UiScrollView* scroll_view_ = nullptr;
     std::vector<std::string> material_labels_;

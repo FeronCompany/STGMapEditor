@@ -601,7 +601,10 @@ bool EditorApp::stepFrame(bool screenshot_mode, bool bench_mode) {
     if (session_ && session_->run_mode_ == RunMode::Play && !screenshot_mode && !bench_mode) return true;
     updateWindowState();
     layoutViewportFrame();
+    auto t_ui_input = std::chrono::steady_clock::now();
     updateUi();
+    // UI 输入帧遍历（含节点 update 与 inputSelf）单独计时，供评估双遍遍历成本。
+    if (bench_mode) bench_ms_ui_input_.push_back(static_cast<float>(elapsedMs(t_ui_input)));
     const bool first_frame = frames_drawn_ == 0;
     auto t_stage = std::chrono::steady_clock::now();
     handleInput();
@@ -747,8 +750,14 @@ bool EditorApp::reportBenchIfDone() {
                 static_cast<double>(worst), static_cast<double>(1000.0f / std::max(0.001f, avg)));
     std::printf("[bench] stage: scene=%.2fms ui=%.2fms present=%.2fms\n", averageMs(bench_ms_render_),
                 averageMs(bench_ms_ui_), averageMs(bench_ms_present_));
+    const double ui_input_ms = averageMs(bench_ms_ui_input_);
+    const double ui_draw_ms = averageMs(bench_ms_ui_);
+    std::printf("[bench] ui traversal: input=%.2fms draw=%.2fms total=%.2fms\n", ui_input_ms, ui_draw_ms,
+                ui_input_ms + ui_draw_ms);
     LOG_FILE_INFO("bench: frames={} avg={}ms p50={} p95={} max={} scene={}ms ui={}ms present={}ms", n, avg, p50, p95,
                   worst, averageMs(bench_ms_render_), averageMs(bench_ms_ui_), averageMs(bench_ms_present_));
+    LOG_FILE_INFO("bench ui traversal: input={}ms draw={}ms total={}ms", ui_input_ms, ui_draw_ms,
+                  ui_input_ms + ui_draw_ms);
     return true;
 }
 

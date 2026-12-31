@@ -56,6 +56,34 @@ protected:
     }
 };
 
+class SplitProbeNode : public UiNode {
+public:
+    int input_hits = 0;
+    int draw_hits = 0;
+    int fallback_draw_hits = 0;
+
+protected:
+    void drawSelf(Ui& ui) override {
+        (void)ui;
+        ++draw_hits;
+    }
+    void inputSelf(Ui& ui) override {
+        (void)ui;
+        ++input_hits;
+    }
+};
+
+class FallbackProbeNode : public UiNode {
+public:
+    int draw_hits = 0;
+
+protected:
+    void drawSelf(Ui& ui) override {
+        (void)ui;
+        ++draw_hits;
+    }
+};
+
 void testClipAndHit(Ui& ui, InputState& input) {
     unsigned char pixels[64 * 64 * 4] = {};
     input.mouse.x = 40;
@@ -159,6 +187,94 @@ void testScrollView(InputState& input) {
     check(!input.wheel_consumed, "scroll view ignores empty wheel events");
 }
 
+void testHorizontalScrollBar(Ui& ui) {
+    unsigned char pixels[128 * 64 * 4] = {};
+    InputState input;
+    UiScrollView view;
+    view.setHorizontal(true);
+    view.setHorizontalBarThickness(4);
+    view.setBounds(8, 10, 80, 22);
+    view.setContentWidth(200.0f);
+    view.setContentHeight(20.0f);
+    const auto beginInput = [&](bool left, bool pressed, int x, int y) {
+        input.mouse.x = x;
+        input.mouse.y = y;
+        input.mouse.left = left;
+        input.mouse.left_pressed = pressed;
+        input.mouse.left_released = false;
+        ui.beginInputFrame(pixels, 128, 64, input, nullptr);
+    };
+    // 轨道 x=8..83, y=28..31；内容宽度 200、视口 80 ⇒ 滑块宽 30、行程 46、最大滚动 120。
+    beginInput(true, true, 30, 30);  // 落在起点滑块 x=8..37 内，抓取偏移 22
+    view.input(ui);
+    check(view.draggingScrollBar(), "horizontal bar press grabs the thumb in input phase");
+    check(ui.wantsHandCursor(), "horizontal bar press sets hand cursor in input phase");
+    check(view.scroll() == 0.0f, "pressing the thumb at rest keeps the scroll position");
+    ui.beginDrawPass();
+    view.draw(ui);
+    view.draw(ui);
+    ui.endFrame();
+    check(view.scroll() == 0.0f && view.draggingScrollBar(), "draw passes do not mutate drag state");
+
+    beginInput(true, false, 100, 30);  // 向右拖过头，钳制到行程末端
+    view.input(ui);
+    check(view.draggingScrollBar(), "hold-drag continues in input phase");
+    check(view.scroll() == 120.0f, "dragging past the track clamps to maximum scroll");
+    ui.beginDrawPass();
+    view.draw(ui);
+    view.draw(ui);
+    ui.endFrame();
+    check(view.scroll() == 120.0f && view.draggingScrollBar(), "draw passes keep the dragged scroll position");
+
+    beginInput(false, false, 100, 30);
+    view.input(ui);
+    check(!view.draggingScrollBar(), "releasing the mouse ends the bar drag in input phase");
+    check(view.scroll() == 120.0f, "release keeps the scroll position");
+    ui.endFrame();
+
+    beginInput(true, true, 30, 30);  // 末端滑块在 x=54..83，点击轨道空白处
+    view.input(ui);
+    check(view.draggingScrollBar(), "clicking the track starts a drag");
+    const float centered = view.scroll();
+    check(centered > 0.0f && centered < 120.0f, "clicking the track centers the thumb at the cursor");
+    ui.beginDrawPass();
+    view.draw(ui);
+    ui.endFrame();
+
+    beginInput(false, false, 30, 30);  // 先释放上一个拖动
+    view.input(ui);
+    check(!view.draggingScrollBar(), "releasing the track click ends that drag");
+    beginInput(true, true, 2, 2);  // 视口外
+    view.input(ui);
+    check(!view.draggingScrollBar(), "pressing outside the viewport does not grab the bar");
+    ui.endFrame();
+
+    beginInput(true, true, 20, 30);  // 命中滑块后拖出视口
+    view.input(ui);
+    check(view.draggingScrollBar(), "pressing the thumb again grabs it");
+    beginInput(true, false, 120, 30);
+    view.input(ui);
+    check(view.draggingScrollBar(), "dragging continues after the pointer leaves the viewport");
+    check(view.scroll() == 120.0f, "leaving the viewport clamps the dragged thumb to the end");
+    beginInput(false, false, 120, 30);
+    view.input(ui);
+    check(!view.draggingScrollBar(), "release outside the viewport still ends the drag");
+    ui.endFrame();
+
+    InputState no_bar_input;
+    UiScrollView short_view;
+    short_view.setHorizontal(true);
+    short_view.setBounds(8, 10, 80, 22);
+    short_view.setContentWidth(40.0f);
+    no_bar_input.mouse.x = 30;
+    no_bar_input.mouse.y = 30;
+    no_bar_input.mouse.left = true;
+    no_bar_input.mouse.left_pressed = true;
+    ui.beginInputFrame(pixels, 128, 64, no_bar_input, nullptr);
+    short_view.input(ui);
+    check(!short_view.draggingScrollBar(), "hidden horizontal bar cannot be grabbed");
+    ui.endFrame();
+}
 void testInputDrawPhases(Ui& ui) {
     unsigned char pixels[64 * 64 * 4] = {};
     InputState input;
@@ -200,6 +316,30 @@ void testInputDrawPhases(Ui& ui) {
     ui.endFrame();
 }
 
+void testInputSelfDispatch(Ui& ui) {
+    unsigned char pixels[32 * 32 * 4] = {};
+    InputState input;
+    SplitProbeNode split;
+    split.setBounds(0, 0, 32, 32);
+    ui.beginInputFrame(pixels, 32, 32, input, nullptr);
+    split.input(ui);
+    check(split.input_hits == 1 && split.draw_hits == 0, "input frame calls inputSelf instead of drawSelf");
+    ui.beginDrawPass();
+    split.draw(ui);
+    check(split.input_hits == 1 && split.draw_hits == 1, "draw pass calls drawSelf only");
+    ui.endFrame();
+
+    FallbackProbeNode fallback;
+    fallback.setBounds(0, 0, 32, 32);
+    ui.beginInputFrame(pixels, 32, 32, input, nullptr);
+    fallback.input(ui);
+    check(fallback.draw_hits == 1, "nodes without inputSelf reuse drawSelf for input");
+    ui.beginDrawPass();
+    fallback.draw(ui);
+    check(fallback.draw_hits == 2, "fallback node draws again in draw pass");
+    ui.endFrame();
+}
+
 }  // namespace
 
 int main() {
@@ -209,7 +349,9 @@ int main() {
     testEmptyClipStillBlocks(ui, input);
     testLayoutTraversal(ui);
     testScrollView(input);
+    testHorizontalScrollBar(ui);
     testInputDrawPhases(ui);
+    testInputSelfDispatch(ui);
     std::printf("ui node check: %d failure(s)\n", failures);
     return failures == 0 ? 0 : 1;
 }

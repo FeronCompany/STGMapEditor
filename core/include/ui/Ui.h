@@ -45,6 +45,8 @@ public:
     // 当前帧 UI 表面尺寸（像素），供 core 内的通用面板/对话框做居中布局。
     int screenWidth() const { return width_; }
     int screenHeight() const { return height_; }
+    // 当前帧鼠标状态：输入帧为原始输入，绘制帧为净化后的悬停位置（不含按下/滚轮）。
+    const MouseState& mouseState() const { return mouse_; }
 
     // 注入当前样式；传 nullptr 使用内置默认样式。
     void setStyle(const UiStyle* style) { style_ = style; }

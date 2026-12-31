@@ -3,6 +3,7 @@
 #include <string>
 #include <vector>
 
+#include "editor/EditorViewContext.h"
 #include "ui/UiNode.h"
 
 namespace cec {
@@ -11,12 +12,11 @@ class UiScrollView;
 }
 namespace editor {
 
-struct EditorContext;
 
 // 骨骼网格体浏览器视图：列出骨骼网格体，处理应用、滚动、右键删除与确认。
 class SkeletalMeshBrowserView : public core::UiClipNode {
 public:
-    explicit SkeletalMeshBrowserView(EditorContext& ctx);
+    SkeletalMeshBrowserView(EditorViewContext ctx);
 
     // 关闭可能展开的右键菜单。
     void clearMenu() { menu_asset_key_.clear(); }
@@ -37,7 +37,7 @@ private:
     void drawDeleteMenu(core::Ui& ui, int cx, int top, int cw, int bottom);
     void requestDelete(const std::string& relative_path);
 
-    EditorContext& ctx_;
+    EditorViewContext ctx_;
     std::vector<SkeletalMeshRow> rows_;
     unsigned long long seen_revision_ = 0;
     std::string seen_root_;

@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "editor/EditorContext.h"
+#include "editor/EditorUiIds.h"
 #include "ui/Theme.h"
 #include "ui/UiScrollView.h"
 
@@ -13,7 +14,7 @@ namespace cec {
 namespace editor {
 
 namespace detail_workbenchtabbar {
-constexpr int kTabIdBase = 2500000;
+constexpr int kTabIdBase = ui_id_ranges::kWorkbenchTabBar.base;
 constexpr int kTabIdStride = 4;
 constexpr int kPadX = 6;
 constexpr int kTabGap = 2;

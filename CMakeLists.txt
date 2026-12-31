@@ -39,10 +39,8 @@ add_custom_target(cec_sdk ALL
     COMMENT "Exporting core SDK to ${CEC_SDK_OUTPUT_DIR}"
 )
 
-# WIN32 ⇒ /SUBSYSTEM:WINDOWS + wWinMain：双击启动不弹控制台窗口，
-# 命令行模式（--shot/--bench/--selftest）在 main.cpp 里按需挂接控制台。
-add_executable(STGMapEditor WIN32
-    src/app/main.cpp
+# 编辑器主体源码：除入口与资源外，供主程序与无窗口编辑器测试共用。
+set(STG_EDITOR_CORE_SOURCES
     src/app/EditorApp.cpp
     src/app/EditorFormat.cpp
     src/app/KeyBindings.cpp
@@ -71,6 +69,7 @@ add_executable(STGMapEditor WIN32
     src/editor/SunSkyController.cpp
     src/editor/TransformGizmo.cpp
     src/editor/EditorContext.cpp
+    src/editor/EditorViewContext.cpp
     src/editor/EditorDiagnostics.cpp
     src/editor/PlacementController.cpp
     src/editor/ScenePicker.cpp
@@ -134,16 +133,29 @@ src/workbench/StaticMeshEditorViews.cpp
     src/ui/Logo.cpp
     src/ui/ViewportWidgets.cpp
     src/i18n/I18n.cpp
+)
+
+add_library(stg_editor_core STATIC ${STG_EDITOR_CORE_SOURCES})
+target_include_directories(stg_editor_core PUBLIC src)
+target_link_libraries(stg_editor_core PUBLIC cec::core comdlg32 shell32 ole32 uuid xaudio2)
+if(MSVC)
+    target_compile_options(stg_editor_core PRIVATE /utf-8 /W3 /MP /EHsc)
+    target_compile_definitions(stg_editor_core PRIVATE _CRT_SECURE_NO_WARNINGS STG_VERSION="${PROJECT_VERSION}")
+endif()
+
+# WIN32 ⇒ /SUBSYSTEM:WINDOWS + wWinMain：双击启动不弹控制台窗口，
+# 命令行模式（--shot/--bench/--selftest）在 main.cpp 里按需挂接控制台。
+add_executable(STGMapEditor WIN32
+    src/app/main.cpp
     assets/app.rc
 )
 
 target_include_directories(STGMapEditor PRIVATE src assets)
-target_link_libraries(STGMapEditor PRIVATE cec::core comdlg32 shell32 ole32 uuid xaudio2)
+target_link_libraries(STGMapEditor PRIVATE stg_editor_core)
 add_dependencies(STGMapEditor cec_sdk)
 
 if(MSVC)
     target_compile_options(STGMapEditor PRIVATE /utf-8 /W3 /MP /EHsc)
-    target_compile_definitions(STGMapEditor PRIVATE _CRT_SECURE_NO_WARNINGS STG_VERSION="${PROJECT_VERSION}")
 endif()
 
 # Ninja/NMake 单配置：产物在 build\STGMapEditor.exe（run.bat 与文档沿用此路径）。
@@ -216,6 +228,11 @@ if(BUILD_TESTING)
     target_link_libraries(stg_ui_node_check PRIVATE cec::core)
     set_target_properties(stg_ui_node_check PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
     add_test(NAME ui_node COMMAND stg_ui_node_check)
+    # 工作台宿主抽象接口验证：经 IWorkbenchHost / IWorkbenchRuntime 调用宿主行为。
+    add_executable(stg_workbench_host_check tests/WorkbenchHostCheck.cpp)
+    target_link_libraries(stg_workbench_host_check PRIVATE stg_editor_core)
+    set_target_properties(stg_workbench_host_check PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
+    add_test(NAME workbench_host COMMAND stg_workbench_host_check)
     # 统一资产格式验证：.pdmesh / .pdaudio 读写、GLB 转换与 WAV 解码。
     add_executable(stg_asset_format_check tests/AssetFormatCheck.cpp)
     target_link_libraries(stg_asset_format_check PRIVATE cec::core)

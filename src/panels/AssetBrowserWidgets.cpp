@@ -1,20 +1,16 @@
-#include "panels/AssetBrowserWidgets.h"
+﻿#include "panels/AssetBrowserWidgets.h"
+#include "panels/AssetBrowserIds.h"
 
 #include <algorithm>
 
-#include "editor/EditorContext.h"
+#include "editor/EditorViewContext.h"
 #include "ui/Theme.h"
 #include "ui/Ui.h"
 
 namespace cec {
 namespace editor {
 
-namespace detail_asset_browser_widgets {
-constexpr int kIdAssetDelete = 2140030;
-}  // namespace detail_asset_browser_widgets
-using namespace detail_asset_browser_widgets;
-
-bool drawAssetBrowserRow(EditorContext& ctx, int& pressed_id, core::Ui& ui, int id, int x, int y, int w, int h,
+bool drawAssetBrowserRow(EditorViewContext& ctx, int& pressed_id, core::Ui& ui, int id, int x, int y, int w, int h,
                          const std::string& label, const std::string& tag, bool custom, bool active,
                          bool reserve_thumb, const AssetThumbnailService::Cache* thumbnail, int label_max_width,
                          bool marquee) {
@@ -78,7 +74,7 @@ bool drawAssetBrowserRow(EditorContext& ctx, int& pressed_id, core::Ui& ui, int 
     return clicked;
 }
 
-bool drawAssetDeleteMenu(EditorContext& ctx, core::Ui& ui, int cx, int top, int cw, int bottom, int menu_x,
+bool drawAssetDeleteMenu(EditorViewContext& ctx, core::Ui& ui, int cx, int top, int cw, int bottom, int menu_x,
                          int menu_y, std::string& asset_key, const char* label, std::string* out_key) {
     if (asset_key.empty()) return false;
     const core::MouseState& mouse = ctx.input.mouse;
@@ -90,7 +86,7 @@ bool drawAssetDeleteMenu(EditorContext& ctx, core::Ui& ui, int cx, int top, int 
     ui.stroke(mx, my, menu_w, menu_h, theme::palette().panel_border);
     ui.blockRect(mx, my, menu_w, menu_h);
     bool clicked = false;
-    if (ui.button(kIdAssetDelete, mx + 4, my + 4, menu_w - 8, 24, label, false)) {
+    if (ui.button(asset_id_ranges::kSharedDeleteMenuId, mx + 4, my + 4, menu_w - 8, 24, label, false)) {
         if (out_key) *out_key = asset_key;
         asset_key.clear();
         clicked = true;

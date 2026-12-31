@@ -5,6 +5,7 @@
 #include <vector>
 
 #include "editor/AssetThumbnailService.h"
+#include "editor/EditorViewContext.h"
 #include "ui/UiNode.h"
 
 namespace cec {
@@ -13,7 +14,6 @@ class UiScrollView;
 }
 namespace editor {
 
-struct EditorContext;
 
 // 材质浏览器视图：显示内置与项目材质，处理新建、复制、创建实例、打开编辑器和删除。
 class MaterialBrowserView : public core::UiClipNode {
@@ -21,7 +21,7 @@ public:
     // 页签切换回调：切换失败时忽略传入值。
     using TabSwitch = std::function<void(int)>;
 
-    MaterialBrowserView(EditorContext& ctx, TabSwitch tab_switch);
+    MaterialBrowserView(EditorViewContext ctx, TabSwitch tab_switch);
 
     // 关闭可能展开的右键菜单。
     void clearMenu() { menu_material_id_.clear(); }
@@ -43,7 +43,7 @@ private:
     void drawMenu(core::Ui& ui);
     void requestDelete(const std::string& material_id);
 
-    EditorContext& ctx_;
+    EditorViewContext ctx_;
     TabSwitch tab_switch_;
     std::vector<Row> rows_;
     unsigned long long seen_revision_ = 0;

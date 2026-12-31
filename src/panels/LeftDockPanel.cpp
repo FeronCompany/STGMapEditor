@@ -1,14 +1,17 @@
 #include "panels/LeftDockPanel.h"
 
 #include <algorithm>
+#include <cstddef>
 #include <memory>
 #include <string>
 #include <vector>
 
 #include "editor/EditorContext.h"
+#include "editor/EditorUiIds.h"
 #include "editor/EditorTypes.h"
 #include "editor/DockState.h"
 #include "ui/Theme.h"
+#include "ui/UiScrollView.h"
 #include "workbench/MainWorkbench.h"
 
 namespace cec {
@@ -18,7 +21,6 @@ namespace detail_leftdock {
 // 页签视觉顺序：对象 -> 地形 -> 行政区 -> 参数面板 -> 内容浏览器（注意 ToolMode 枚举值为 地形0/行政区1/对象2）。
 constexpr int kTabOrder[5] = {static_cast<int>(ToolMode::Object), static_cast<int>(ToolMode::Terrain),
                               static_cast<int>(ToolMode::Region), 3, 4};
-constexpr int kTabIdBase = 2300000;
 constexpr int kTabGap = 2;
 constexpr int kTabIconWidth = 46;
 constexpr int kTabCloseReserve = 22;
@@ -171,6 +173,13 @@ using namespace detail_leftdock;
 LeftDockPanel::LeftDockPanel(EditorContext& ctx) : ctx_(ctx) {
     separator_ = static_cast<core::UiSeparator*>(addChild(std::make_unique<core::UiSeparator>()));
     empty_label_ = static_cast<core::UiLabel*>(addChild(std::make_unique<core::UiLabel>("", 12)));
+    tab_scroll_view_ = static_cast<core::UiScrollView*>(addChild(std::make_unique<core::UiScrollView>()));
+    tab_scroll_view_->setHorizontal(true);
+    tab_scroll_view_->setRowStep(46.0f);
+    tab_scroll_view_->setHorizontalBarThickness(kScrollBarHeight);
+    tab_scroll_view_->setContentPainter([this](core::Ui& ui, int tx, int ty, int tw, int th, float scroll) {
+        drawTabs(ui, tx, ty, tw, th, scroll);
+    });
 }
 
 void LeftDockPanel::addContent(int id, std::unique_ptr<core::UiNode> content) {
@@ -231,210 +240,191 @@ void LeftDockPanel::drawSelf(core::Ui& ui) {
     const int row_y = y + 8;
     tab_tooltip_.clear();
 
-    struct TabEntry {
-        int index = 0;
-        std::string label;
-        int width = 0;
-        int offset = 0;
-    };
-    std::vector<TabEntry> tabs;
+    int count = 0;
+    int natural_total = 0;
     for (int i = 0; i < 5; ++i) {
-        const int index = kTabOrder[i];
-        if (!ctx_.dock.dock_open_[index]) continue;
-        TabEntry entry;
-        entry.index = index;
-        if (index == 3) {
-            entry.label = tr(Str::ParamPanelTitle);
-        } else if (index == 4) {
-            entry.label = pick("内容浏览器", "Content Browser");
-        } else {
-            entry.label = toolLabel(static_cast<ToolMode>(index));
-        }
-        entry.width = kTabIconWidth;
-        tabs.push_back(std::move(entry));
+        if (!ctx_.dock.dock_open_[kTabOrder[i]]) continue;
+        ++count;
+        natural_total += kTabIconWidth;
+        if (count > 1) natural_total += kTabGap;
     }
 
-    if (tabs.empty()) {
+    if (count == 0) {
         separator_->visible = false;
         empty_label_->visible = true;
         empty_label_->setBounds(cx, y + 16, cw, 0);
         empty_label_->setText(tr(Str::DockEmptyHint));
         empty_label_->setColorOverride(true, theme::palette().text_dim);
-        tab_scroll_ = 0.0f;
-        tab_max_scroll_ = 0.0f;
-        tab_content_width_ = 0.0f;
+        if (tab_scroll_view_) {
+            tab_scroll_view_->visible = false;
+            tab_scroll_view_->setContentWidth(0.0f);
+            tab_scroll_view_->resetScroll();
+        }
         last_active_tab_ = -1;
-        dragging_tab_scrollbar_ = false;
         return;
     }
 
     empty_label_->visible = false;
     separator_->visible = true;
 
-    int natural_total = 0;
-    for (const TabEntry& entry : tabs) natural_total += entry.width;
-    natural_total += kTabGap * (static_cast<int>(tabs.size()) - 1);
-    // 宽度足够时显示关闭按钮；空间紧张时隐藏关闭按钮，把空间全部让给页签图标。
-    const int close_extra_per_tab = kTabCloseReserve;
-    const bool show_close = natural_total + close_extra_per_tab * static_cast<int>(tabs.size()) <= cw;
-    if (show_close) {
-        for (TabEntry& entry : tabs) entry.width += close_extra_per_tab;
-    }
-    int content_w = 0;
-    for (size_t i = 0; i < tabs.size(); ++i) {
-        tabs[i].offset = content_w;
-        content_w += tabs[i].width;
-        if (i + 1 < tabs.size()) content_w += kTabGap;
-    }
+    const bool show_close = natural_total + kTabCloseReserve * count <= cw;
+    const int content_w = natural_total + (show_close ? kTabCloseReserve * count : 0);
     const bool overflow = content_w > cw;
-    if (!overflow) {
-        // 空间足够时把剩余宽度均分给页签，避免右侧留白。
-        const int extra = (cw - content_w) / static_cast<int>(tabs.size());
-        for (TabEntry& entry : tabs) entry.width += extra;
-        content_w = 0;
-        for (size_t i = 0; i < tabs.size(); ++i) {
-            tabs[i].offset = content_w;
-            content_w += tabs[i].width;
-            if (i + 1 < tabs.size()) content_w += kTabGap;
+    if (tab_scroll_view_) {
+        tab_scroll_view_->visible = true;
+        tab_scroll_view_->setBounds(cx, row_y, cw, tab_h + (overflow ? kScrollBarHeight + 5 : 0));
+        tab_scroll_view_->setContentWidth(overflow ? static_cast<float>(content_w) : static_cast<float>(cw));
+        if (!overflow) {
+            tab_scroll_view_->resetScroll();
         }
     }
-    const float max_scroll = static_cast<float>(std::max(0, content_w - cw));
-    tab_max_scroll_ = overflow ? max_scroll : 0.0f;
-    tab_content_width_ = overflow ? static_cast<float>(std::max(1, content_w)) : 0.0f;
-    tab_track_x_ = cx;
-    tab_track_y_ = row_y + tab_h + 3;
-    tab_track_w_ = cw;
-    tab_strip_y_ = row_y;
-    tab_strip_h_ = tab_h + kScrollBarHeight + 8;
-    if (!overflow) {
-        tab_scroll_ = 0.0f;
-        dragging_tab_scrollbar_ = false;
-    } else {
-        tab_scroll_ = std::clamp(tab_scroll_, 0.0f, max_scroll);
-    }
-
-    const int bar_y = row_y + tab_h + 3;
-
-    // 切到其它页签时自动把当前页签滚入可视区（拖动滑条时不强行拉回）。
-    if (!overflow) {
+    if (last_active_tab_ != ctx_.dock.active_dock_panel_) {
         last_active_tab_ = ctx_.dock.active_dock_panel_;
-    } else if (!dragging_tab_scrollbar_ && last_active_tab_ != ctx_.dock.active_dock_panel_) {
-        last_active_tab_ = ctx_.dock.active_dock_panel_;
-        for (const TabEntry& entry : tabs) {
-            if (entry.index != ctx_.dock.active_dock_panel_) continue;
-            const float start = static_cast<float>(entry.offset);
-            const float end = start + static_cast<float>(entry.width);
-            if (start < tab_scroll_) tab_scroll_ = start;
-            else if (end > tab_scroll_ + static_cast<float>(cw)) tab_scroll_ = end - static_cast<float>(cw);
-            tab_scroll_ = std::clamp(tab_scroll_, 0.0f, max_scroll);
-            break;
+        if (overflow && tab_scroll_view_ && !tab_scroll_view_->draggingScrollBar()) {
+            int offset = 0;
+            int active_offset = -1;
+            int active_width = 0;
+            for (int i = 0; i < 5; ++i) {
+                const int index = kTabOrder[i];
+                if (!ctx_.dock.dock_open_[index]) continue;
+                const int width_i = kTabIconWidth + (show_close ? kTabCloseReserve : 0);
+                if (index == ctx_.dock.active_dock_panel_) {
+                    active_offset = offset;
+                    active_width = width_i;
+                    break;
+                }
+                offset += width_i + kTabGap;
+            }
+            if (active_offset >= 0) {
+                float scroll = tab_scroll_view_->scroll();
+                if (static_cast<float>(active_offset) < scroll) scroll = static_cast<float>(active_offset);
+                else if (static_cast<float>(active_offset + active_width) > scroll + static_cast<float>(cw)) {
+                    scroll = static_cast<float>(active_offset + active_width - cw);
+                }
+                tab_scroll_view_->setScroll(scroll);
+            }
         }
-    }
-
-    const int scroll_int = static_cast<int>(tab_scroll_ + 0.5f);
-    const core::MouseState& mouse = ctx_.input.mouse;
-    for (const TabEntry& entry : tabs) {
-        const int tx = cx + entry.offset - scroll_int;
-        bool closed = false;
-        const int tab_id = kTabIdBase + entry.index;
-        const bool active = ctx_.dock.active_dock_panel_ == entry.index;
-        const int icon_area = entry.width - (show_close ? kTabCloseReserve : 0);
-        const int icon_cx = tx + icon_area / 2;
-        const int icon_cy = row_y + tab_h / 2;
-        const int visible_left = std::max(tx, cx);
-        const int visible_right = std::min(tx + entry.width, cx + cw);
-        const bool hovered = mouse.x >= visible_left && mouse.x < visible_right && mouse.y >= row_y &&
-                             mouse.y < row_y + tab_h;
-        const bool icon_visible =
-            icon_cx - kTabIconSize / 2 >= cx && icon_cx + kTabIconSize / 2 <= cx + cw;
-        const bool clicked = ui.dockTabClipped(tab_id, tx, row_y, entry.width, tab_h, "", active,
-                                               show_close ? &closed : nullptr, cx, cw);
-        if (icon_visible) {
-            const core::Rgba icon_color = active ? theme::palette().accent
-                                                 : (hovered ? theme::palette().text_bright
-                                                            : theme::palette().text_dim);
-            drawDockTabIcon(ui, entry.index, icon_cx, icon_cy, icon_color);
-        }
-        if (hovered) {
-            tab_tooltip_ = entry.label;
-            tab_tooltip_x_ = std::clamp(icon_cx, cx, cx + cw);
-            tab_tooltip_y_ = row_y + tab_h + 6;
-        }
-        const bool right_clicked = !show_close && mouse.right_pressed && mouse.x >= std::max(tx, cx) &&
-                                   mouse.x < std::min(tx + entry.width, cx + cw) && mouse.y >= row_y &&
-                                   mouse.y < row_y + tab_h;
-        if (closed || right_clicked) {
-            ctx_.dock.closeDockPanelAt(entry.index);
-        } else if (clicked) {
-            if (entry.index == 3) ctx_.dock.openParamPanel();
-            else if (entry.index == 4) ctx_.workbenches.openMaterialBrowser();
-            else ctx_.dock.openDockPanel(static_cast<ToolMode>(entry.index));
-        }
-    }
-
-    if (overflow) {
-        const int track_x = cx;
-        const int track_w = cw;
-        const int thumb_w = std::max(24, static_cast<int>(static_cast<float>(track_w) * cw /
-                                                          static_cast<float>(std::max(1, content_w))));
-        const int travel = std::max(1, track_w - thumb_w);
-        const int thumb_x = track_x + static_cast<int>(static_cast<float>(travel) * (tab_scroll_ / max_scroll));
-        const bool over_bar = ctx_.input.mouse.x >= track_x && ctx_.input.mouse.x < track_x + track_w &&
-                              ctx_.input.mouse.y >= bar_y - 3 &&
-                              ctx_.input.mouse.y < bar_y + kScrollBarHeight + 3;
-        if (over_bar || dragging_tab_scrollbar_) ui.setCursorHand(true);
-        if (over_bar) ui.blockRect(track_x, bar_y - 3, track_w, kScrollBarHeight + 6);
-        const bool hot = dragging_tab_scrollbar_ ||
-                         (ctx_.input.mouse.x >= thumb_x && ctx_.input.mouse.x < thumb_x + thumb_w &&
-                          ctx_.input.mouse.y >= bar_y - 3 && ctx_.input.mouse.y < bar_y + kScrollBarHeight + 3);
-        ui.fill(track_x, bar_y, track_w, kScrollBarHeight, theme::palette().panel_bg_soft);
-        ui.fill(thumb_x, bar_y, thumb_w, kScrollBarHeight,
-                hot ? theme::palette().accent : theme::palette().accent_soft);
     }
 
     const int content_y = row_y + tab_h + (overflow ? 18 : 12);
     separator_->setBounds(cx, content_y - 7, cw, 1);
 }
 
-void LeftDockPanel::updateSelf(core::InputState& input, float dt) {
-    (void)dt;
-    const core::MouseState& mouse = input.mouse;
-    if (tab_max_scroll_ <= 0.0f || tab_track_w_ <= 0) {
-        dragging_tab_scrollbar_ = false;
+void LeftDockPanel::drawTabs(core::Ui& ui, int x, int y, int w, int h, float scroll) {
+    (void)h;
+    tab_tooltip_.clear();
+    const int tab_h = 32;
+    int count = 0;
+    int natural_total = 0;
+    for (int i = 0; i < 5; ++i) {
+        if (!ctx_.dock.dock_open_[kTabOrder[i]]) continue;
+        ++count;
+        natural_total += kTabIconWidth;
+        if (count > 1) natural_total += kTabGap;
+    }
+    if (count == 0) return;
+    const bool show_close = natural_total + kTabCloseReserve * count <= w;
+    const int content_w = natural_total + (show_close ? kTabCloseReserve * count : 0);
+    if (content_w <= w) {
+        // 非溢出时页面把剩余宽度均分给各页签，右缘贴合可视区。
+        const int entry_width = (w - kTabGap * (count - 1)) / count;
+        const int extra = w - (entry_width * count + kTabGap * (count - 1));
+        int offset = 0;
+        int cursor = 0;
+        const core::MouseState& mouse = ctx_.input.mouse;
+        for (int i = 0; i < 5; ++i) {
+            const int index = kTabOrder[i];
+            if (!ctx_.dock.dock_open_[index]) continue;
+            const int entry_width_i = entry_width + (cursor == count - 1 ? extra : 0);
+            ++cursor;
+            const int tx = x + offset;
+            const int tab_id = ui_id_ranges::kLeftDockTabs.control(index);
+            const bool active = ctx_.dock.active_dock_panel_ == index;
+            const int icon_area = entry_width_i - (show_close ? kTabCloseReserve : 0);
+            const int icon_cx = tx + icon_area / 2;
+            const int icon_cy = y + tab_h / 2;
+            bool closed = false;
+            const bool hovered = mouse.x >= tx && mouse.x < tx + entry_width_i && mouse.y >= y && mouse.y < y + tab_h;
+            const bool clicked = ui.dockTabClipped(tab_id, tx, y, entry_width_i, tab_h, "", active,
+                                                   show_close ? &closed : nullptr, x, w);
+            if (hovered) {
+                const int label_index = index;
+                if (label_index == 3) {
+                    tab_tooltip_ = tr(Str::ParamPanelTitle);
+                } else if (label_index == 4) {
+                    tab_tooltip_ = pick("内容浏览器", "Content Browser");
+                } else {
+                    tab_tooltip_ = toolLabel(static_cast<ToolMode>(label_index));
+                }
+                tab_tooltip_x_ = std::clamp(icon_cx, x, x + w);
+                tab_tooltip_y_ = y + tab_h + 6;
+            }
+            const core::Rgba icon_color = active ? theme::palette().accent
+                                                 : (hovered ? theme::palette().text_bright
+                                                            : theme::palette().text_dim);
+            drawDockTabIcon(ui, index, icon_cx, icon_cy, icon_color);
+            const bool right_clicked = !show_close && mouse.right_pressed && hovered;
+            if (closed || right_clicked) {
+                ctx_.dock.closeDockPanelAt(index);
+            } else if (clicked) {
+                if (index == 3) ctx_.dock.openParamPanel();
+                else if (index == 4) ctx_.workbenches.openMaterialBrowser();
+                else ctx_.dock.openDockPanel(static_cast<ToolMode>(index));
+            }
+            offset += entry_width_i + kTabGap;
+        }
         return;
     }
-    const int thumb_w = std::max(24, static_cast<int>(static_cast<float>(tab_track_w_) * tab_track_w_ /
-                                                      tab_content_width_));
-    const int travel = std::max(1, tab_track_w_ - thumb_w);
-    const int thumb_x = tab_track_x_ +
-                        static_cast<int>(static_cast<float>(travel) * (tab_scroll_ / tab_max_scroll_));
-    const int hit_y = tab_track_y_ - 3;
-    const int hit_h = kScrollBarHeight + 6;
-    const bool over_bar = mouse.x >= tab_track_x_ && mouse.x < tab_track_x_ + tab_track_w_ && mouse.y >= hit_y &&
-                          mouse.y < hit_y + hit_h;
-    const bool over_strip = mouse.x >= tab_track_x_ && mouse.x < tab_track_x_ + tab_track_w_ &&
-                            mouse.y >= tab_strip_y_ && mouse.y < tab_strip_y_ + tab_strip_h_;
-    if (mouse.wheel != 0 && over_strip) {
-        tab_scroll_ = std::clamp(tab_scroll_ - static_cast<float>(mouse.wheel) * 46.0f, 0.0f, tab_max_scroll_);
-        input.wheel_consumed = true;
-    }
-    if (dragging_tab_scrollbar_) {
-        if (!mouse.left) {
-            dragging_tab_scrollbar_ = false;
+
+    const int scroll_int = static_cast<int>(scroll + 0.5f);
+    int offset = 0;
+    const core::MouseState& mouse = ctx_.input.mouse;
+    for (int i = 0; i < 5; ++i) {
+        const int index = kTabOrder[i];
+        if (!ctx_.dock.dock_open_[index]) continue;
+        const int entry_width = kTabIconWidth + (show_close ? kTabCloseReserve : 0);
+        const int tx = x + offset - scroll_int;
+        std::string label;
+        if (index == 3) {
+            label = tr(Str::ParamPanelTitle);
+        } else if (index == 4) {
+            label = pick("内容浏览器", "Content Browser");
         } else {
-            const int nx = std::clamp(mouse.x - static_cast<int>(tab_scroll_drag_offset_ + 0.5f), tab_track_x_,
-                                      tab_track_x_ + travel);
-            const float ratio = static_cast<float>(nx - tab_track_x_) / static_cast<float>(travel);
-            tab_scroll_ = std::clamp(ratio * tab_max_scroll_, 0.0f, tab_max_scroll_);
+            label = toolLabel(static_cast<ToolMode>(index));
         }
-    } else if (mouse.left_pressed && over_bar) {
-        const bool on_thumb = mouse.x >= thumb_x && mouse.x < thumb_x + thumb_w;
-        const int offset = on_thumb ? mouse.x - thumb_x : thumb_w / 2;
-        tab_scroll_drag_offset_ = static_cast<float>(offset);
-        dragging_tab_scrollbar_ = true;
-        const int nx = std::clamp(mouse.x - offset, tab_track_x_, tab_track_x_ + travel);
-        const float ratio = static_cast<float>(nx - tab_track_x_) / static_cast<float>(travel);
-        tab_scroll_ = std::clamp(ratio * tab_max_scroll_, 0.0f, tab_max_scroll_);
+        const int tab_id = ui_id_ranges::kLeftDockTabs.control(index);
+        const bool active = ctx_.dock.active_dock_panel_ == index;
+        const int icon_area = entry_width - (show_close ? kTabCloseReserve : 0);
+        const int icon_cx = tx + icon_area / 2;
+        const int icon_cy = y + tab_h / 2;
+        const int visible_left = std::max(tx, x);
+        const int visible_right = std::min(tx + entry_width, x + w);
+        const bool hovered = mouse.x >= visible_left && mouse.x < visible_right && mouse.y >= y &&
+                             mouse.y < y + tab_h;
+        const bool icon_visible = icon_cx - kTabIconSize / 2 >= x && icon_cx + kTabIconSize / 2 <= x + w;
+        bool closed = false;
+        const bool clicked = ui.dockTabClipped(tab_id, tx, y, entry_width, tab_h, "", active,
+                                               show_close ? &closed : nullptr, x, w);
+        if (icon_visible) {
+            const core::Rgba icon_color = active ? theme::palette().accent
+                                                 : (hovered ? theme::palette().text_bright
+                                                            : theme::palette().text_dim);
+            drawDockTabIcon(ui, index, icon_cx, icon_cy, icon_color);
+        }
+        if (hovered) {
+            tab_tooltip_ = label;
+            tab_tooltip_x_ = std::clamp(icon_cx, x, x + w);
+            tab_tooltip_y_ = y + tab_h + 6;
+        }
+        const bool right_clicked = !show_close && mouse.right_pressed && hovered;
+        if (closed || right_clicked) {
+            ctx_.dock.closeDockPanelAt(index);
+        } else if (clicked) {
+            if (index == 3) ctx_.dock.openParamPanel();
+            else if (index == 4) ctx_.workbenches.openMaterialBrowser();
+            else ctx_.dock.openDockPanel(static_cast<ToolMode>(index));
+        }
+        offset += entry_width + kTabGap;
     }
 }
 

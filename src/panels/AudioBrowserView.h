@@ -3,6 +3,7 @@
 #include <string>
 #include <vector>
 
+#include "editor/EditorViewContext.h"
 #include "ui/UiNode.h"
 
 namespace cec {
@@ -11,12 +12,11 @@ class UiScrollView;
 }
 namespace editor {
 
-struct EditorContext;
 
 // 音频浏览器视图：列出项目音频与内置音频，负责滚动、播放、右键菜单与删除确认。
 class AudioBrowserView : public core::UiClipNode {
 public:
-    explicit AudioBrowserView(EditorContext& ctx);
+    AudioBrowserView(EditorViewContext ctx);
 
     // 关闭可能展开的右键菜单。
     void clearMenu() { menu_audio_path_.clear(); }
@@ -38,7 +38,7 @@ private:
     void drawAudioMenu(core::Ui& ui, int cx, int top, int cw, int bottom);
     void requestDeleteAudio(const std::string& relative_path);
 
-    EditorContext& ctx_;
+    EditorViewContext ctx_;
     std::vector<AudioRow> project_audio_rows_;
     std::vector<AudioRow> builtin_audio_rows_;
     unsigned long long seen_audio_revision_ = 0;

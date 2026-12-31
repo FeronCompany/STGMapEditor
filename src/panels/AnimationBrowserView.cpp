@@ -1,10 +1,11 @@
-#include "panels/AnimationBrowserView.h"
+﻿#include "panels/AnimationBrowserView.h"
+#include "panels/AssetBrowserIds.h"
 
 #include <algorithm>
 #include <cstdio>
 #include <memory>
 
-#include "editor/EditorContext.h"
+#include "editor/EditorViewContext.h"
 #include "editor/EditorDocument.h"
 #include "editor/EditorHistory.h"
 #include "editor/EditorPorts.h"
@@ -21,13 +22,7 @@
 namespace cec {
 namespace editor {
 
-namespace detail_animation_browser {
-constexpr int kAnimationRowIdBase = 2140900;
-constexpr int kIdAssetDelete = 2140030;
-}  // namespace detail_animation_browser
-using namespace detail_animation_browser;
-
-AnimationBrowserView::AnimationBrowserView(EditorContext& ctx) : ctx_(ctx) {
+AnimationBrowserView::AnimationBrowserView(EditorViewContext ctx) : ctx_(ctx) {
     scroll_view_ = static_cast<core::UiScrollView*>(addChild(std::make_unique<core::UiScrollView>()));
     scroll_view_->setRowStep(34.0f);
     scroll_view_->setContentPainter(
@@ -86,7 +81,7 @@ void AnimationBrowserView::drawList(core::Ui& ui, int cx, int cy, int cw, int ch
         const int ry = cy + i * row_step - static_cast<int>(scroll);
         if (ry + row_h <= cy || ry >= cy + ch) continue;
         const bool active = skeletal && skeletal->animationAssetId() == row.relative_path;
-        if (drawAssetBrowserRow(ctx_, row_pressed_id_, ui, kAnimationRowIdBase + i, cx, ry, cw, row_h, row.label,
+        if (drawAssetBrowserRow(ctx_, row_pressed_id_, ui, asset_id_ranges::kAnimation.row(i), cx, ry, cw, row_h, row.label,
                                 row.tag, true, active) &&
             menu_asset_key_.empty()) {
             if (!skeletal) {

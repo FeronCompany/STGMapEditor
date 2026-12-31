@@ -1,5 +1,6 @@
 #pragma once
 
+#include "editor/EditorViewContext.h"
 #include "ui/UiNode.h"
 
 namespace cec {
@@ -37,6 +38,7 @@ private:
     void clearMenus();
 
     EditorContext& ctx_;
+    EditorViewContext view_ctx_;
     TextureBrowserView* texture_view_ = nullptr;
     AudioBrowserView* audio_view_ = nullptr;
     MeshBrowserView* mesh_view_ = nullptr;

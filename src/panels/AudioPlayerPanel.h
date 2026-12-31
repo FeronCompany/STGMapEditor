@@ -23,6 +23,7 @@ public:
 
 protected:
     void drawSelf(core::Ui& ui) override;
+    void inputSelf(core::Ui& ui) override;
 
 private:
     std::string formatTime(double seconds) const;

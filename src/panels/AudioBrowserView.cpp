@@ -1,4 +1,5 @@
-#include "panels/AudioBrowserView.h"
+﻿#include "panels/AudioBrowserView.h"
+#include "panels/AssetBrowserIds.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -7,7 +8,7 @@
 #include <vector>
 
 #include "editor/AudioService.h"
-#include "editor/EditorContext.h"
+#include "editor/EditorViewContext.h"
 #include "editor/EditorStatus.h"
 #include "editor/EditorPorts.h"
 #include "i18n/I18n.h"
@@ -19,15 +20,11 @@ namespace cec {
 namespace editor {
 
 namespace detail_audio_browser {
-constexpr int kAudioRowIdBase = 2140600;
 constexpr int kAudioNameMaxWidth = 146;
-constexpr int kIdAudioMenuPlay = 2140610;
-constexpr int kIdAudioMenuDelete = 2140611;
-constexpr int kIdAudioMenuEdit = 2140612;
 }  // namespace detail_audio_browser
 using namespace detail_audio_browser;
 
-AudioBrowserView::AudioBrowserView(EditorContext& ctx) : ctx_(ctx) {
+AudioBrowserView::AudioBrowserView(EditorViewContext ctx) : ctx_(ctx) {
     project_scroll_view_ = static_cast<core::UiScrollView*>(addChild(std::make_unique<core::UiScrollView>()));
     builtin_scroll_view_ = static_cast<core::UiScrollView*>(addChild(std::make_unique<core::UiScrollView>()));
     for (core::UiScrollView* view : {project_scroll_view_, builtin_scroll_view_}) {
@@ -133,11 +130,11 @@ void AudioBrowserView::drawSelf(core::Ui& ui) {
         }
         cy += view_h + section_gap;
     };
-    layoutSection(pick("项目音频", "Project Audio"), project_audio_rows_, &audio_project_expanded_, 2140700,
+    layoutSection(pick("项目音频", "Project Audio"), project_audio_rows_, &audio_project_expanded_, asset_id_ranges::kAudio.control(2),
                   project_scroll_view_, project_height,
                   pick("暂无项目音频。通过“文件 → 导入 → 导入音频”添加。",
                        "No project audio. Use File > Import > Import Audio."));
-    layoutSection(pick("内置音频", "Built-in Audio"), builtin_audio_rows_, &audio_builtin_expanded_, 2140701,
+    layoutSection(pick("内置音频", "Built-in Audio"), builtin_audio_rows_, &audio_builtin_expanded_, asset_id_ranges::kAudio.control(3),
                   builtin_scroll_view_, builtin_height,
                   pick("暂无系统内置音频", "No built-in system audio"));
 }
@@ -145,7 +142,7 @@ void AudioBrowserView::drawSelf(core::Ui& ui) {
 void AudioBrowserView::drawSectionList(core::Ui& ui, int cx, int cy, int cw, int ch, float scroll,
                                        bool project_section) {
     const std::vector<AudioRow>& rows = project_section ? project_audio_rows_ : builtin_audio_rows_;
-    const int id_base = project_section ? kAudioRowIdBase : kAudioRowIdBase + 10000;
+    const int id_base = project_section ? asset_id_ranges::kAudio.row(0) : asset_id_ranges::kAudio.secondaryRow(0);
     const std::string editing = ctx_.workbenches.editingAudioPath();
     const int row_h = 30;
     const int row_step = row_h + 4;
@@ -191,19 +188,19 @@ void AudioBrowserView::drawAudioMenu(core::Ui& ui, int cx, int top, int cw, int 
     ui.stroke(mx, my, menu_w, menu_h, theme::palette().panel_border);
     ui.blockRect(mx, my, menu_w, menu_h);
     int item_y = my + 4;
-    if (ui.button(kIdAudioMenuPlay, mx + 4, item_y, menu_w - 8, 24, pick("播放（弹出播放）", "Play (Popup)"), false)) {
+    if (ui.button(asset_id_ranges::kAudio.control(10), mx + 4, item_y, menu_w - 8, 24, pick("播放（弹出播放）", "Play (Popup)"), false)) {
         const std::string target = menu_audio_path_;
         menu_audio_path_.clear();
         ctx_.dialogs.openAudioPlayer(target);
     }
     item_y += item_h;
-    if (ui.button(kIdAudioMenuDelete, mx + 4, item_y, menu_w - 8, 24, pick("删除", "Delete"), false)) {
+    if (ui.button(asset_id_ranges::kAudio.control(11), mx + 4, item_y, menu_w - 8, 24, pick("删除", "Delete"), false)) {
         const std::string target = menu_audio_path_;
         menu_audio_path_.clear();
         requestDeleteAudio(target);
     }
     item_y += item_h;
-    if (ui.button(kIdAudioMenuEdit, mx + 4, item_y, menu_w - 8, 24, pick("音频编辑器", "Audio Editor"), false)) {
+    if (ui.button(asset_id_ranges::kAudio.control(12), mx + 4, item_y, menu_w - 8, 24, pick("音频编辑器", "Audio Editor"), false)) {
         const std::string target = menu_audio_path_;
         menu_audio_path_.clear();
         ctx_.workbenches.openAudioEditor(target);

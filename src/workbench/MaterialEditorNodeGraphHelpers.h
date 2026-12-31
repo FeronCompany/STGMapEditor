@@ -10,6 +10,7 @@
 #include <string>
 #include <vector>
 
+#include "editor/EditorUiIds.h"
 #include "i18n/I18n.h"
 #include "render/MaterialNodeClass.h"
 #include "render/Mesh.h"
@@ -19,39 +20,39 @@ namespace cec {
 namespace editor {
 
 namespace detail_material_editor {
-constexpr int kIdBack = 2130000;
-constexpr int kIdAddNode = 2130010;
-constexpr int kIdDeleteNode = 2130011;
-constexpr int kIdBlendOpaque = 2130020;
-constexpr int kIdBlendCutout = 2130021;
-constexpr int kIdShadingLit = 2130022;
-constexpr int kIdShadingUnlit = 2130023;
-constexpr int kIdTwoSided = 2130024;
-constexpr int kIdSave = 2130025;
-constexpr int kIdCopyBuiltin = 2130026;
-constexpr int kIdShape = 2130030;
-constexpr int kIdFitGraph = 2130035;
-constexpr int kIdRename = 2130040;
-constexpr int kIdNameField = 2130041;
-constexpr int kIdNodeField = 2130050;
-constexpr int kIdAddItem = 2130060;
-constexpr int kIdNodeNameField = 2130100;
-constexpr int kIdTextureField = 2130101;
-constexpr int kIdSrgb = 2130102;
-constexpr int kIdNormalMap = 2130103;
-constexpr int kIdDisconnect = 2130104;
-constexpr int kIdInlineField = 2130120;
-constexpr int kIdExposedParamField = 2140000;
-constexpr int kIdTextureSlotDropdown = 2130160;
-constexpr int kIdTextureSlotReset = 2130180;
-constexpr int kIdInlineColor = 2130130;
-constexpr int kIdNodePalette = 2130131;
-constexpr int kIdLinkMenuItem = 2130200;
-constexpr int kIdContextSearch = 2130310;
-constexpr int kIdContextAdd = 2130300;
-constexpr int kIdContextNodeItem = 2130320;
-constexpr int kIdContextDelete = 2130400;
-constexpr int kIdContextRemoveLinks = 2130401;
+constexpr int kIdBack = ui_id_ranges::kMaterialEditor.control(0);
+constexpr int kIdAddNode = ui_id_ranges::kMaterialEditor.control(10);
+constexpr int kIdDeleteNode = ui_id_ranges::kMaterialEditor.control(11);
+constexpr int kIdBlendOpaque = ui_id_ranges::kMaterialEditor.control(20);
+constexpr int kIdBlendCutout = ui_id_ranges::kMaterialEditor.control(21);
+constexpr int kIdShadingLit = ui_id_ranges::kMaterialEditor.control(22);
+constexpr int kIdShadingUnlit = ui_id_ranges::kMaterialEditor.control(23);
+constexpr int kIdTwoSided = ui_id_ranges::kMaterialEditor.control(24);
+constexpr int kIdSave = ui_id_ranges::kMaterialEditor.control(25);
+constexpr int kIdCopyBuiltin = ui_id_ranges::kMaterialEditor.control(26);
+constexpr int kIdShape = ui_id_ranges::kMaterialEditor.control(30);
+constexpr int kIdFitGraph = ui_id_ranges::kMaterialEditor.control(35);
+constexpr int kIdRename = ui_id_ranges::kMaterialEditor.control(40);
+constexpr int kIdNameField = ui_id_ranges::kMaterialEditor.control(41);
+constexpr int kIdNodeField = ui_id_ranges::kMaterialEditor.control(50);
+constexpr int kIdAddItem = ui_id_ranges::kMaterialEditor.control(60);
+constexpr int kIdNodeNameField = ui_id_ranges::kMaterialEditor.control(100);
+constexpr int kIdTextureField = ui_id_ranges::kMaterialEditor.control(101);
+constexpr int kIdSrgb = ui_id_ranges::kMaterialEditor.control(102);
+constexpr int kIdNormalMap = ui_id_ranges::kMaterialEditor.control(103);
+constexpr int kIdDisconnect = ui_id_ranges::kMaterialEditor.control(104);
+constexpr int kIdInlineField = ui_id_ranges::kMaterialEditor.control(120);
+constexpr int kIdExposedParamField = ui_id_ranges::kMaterialExposedParam.control(0);
+constexpr int kIdTextureSlotDropdown = ui_id_ranges::kMaterialEditor.control(160);
+constexpr int kIdTextureSlotReset = ui_id_ranges::kMaterialEditor.control(180);
+constexpr int kIdInlineColor = ui_id_ranges::kMaterialEditor.control(130);
+constexpr int kIdNodePalette = ui_id_ranges::kMaterialEditor.control(131);
+constexpr int kIdLinkMenuItem = ui_id_ranges::kMaterialEditor.control(200);
+constexpr int kIdContextSearch = ui_id_ranges::kMaterialEditor.control(310);
+constexpr int kIdContextAdd = ui_id_ranges::kMaterialEditor.control(300);
+constexpr int kIdContextNodeItem = ui_id_ranges::kMaterialEditor.control(320);
+constexpr int kIdContextDelete = ui_id_ranges::kMaterialEditor.control(400);
+constexpr int kIdContextRemoveLinks = ui_id_ranges::kMaterialEditor.control(401);
 
 const char* const kBuiltinAddableOrder[] = {"const_color",  "const_float",  "param_color",   "param_float",
                                             "texcoord",     "vertex_color", "actor_color",   "texture_sample",

@@ -1,0 +1,402 @@
+// WorkbenchHost abstract port checks: every navigation/runtime call goes through
+// IWorkbenchHost / IWorkbenchRuntime, with a real headless EditorContext.
+
+#include <cstdio>
+#include <cstdlib>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "editor/AudioService.h"
+#include "editor/DockState.h"
+#include "editor/EditorContext.h"
+#include "editor/EditorDiagnostics.h"
+#include "editor/EditorDocument.h"
+#include "editor/EditorHistory.h"
+#include "editor/EditorPreferences.h"
+#include "editor/EditorSession.h"
+#include "editor/EditorStatus.h"
+#include "editor/EditorViewState.h"
+#include "editor/InteractionController.h"
+#include "editor/MaterialService.h"
+#include "editor/MeshService.h"
+#include "editor/PlacementController.h"
+#include "editor/ProjectWorkflow.h"
+#include "editor/ScenePicker.h"
+#include "editor/SelectionState.h"
+#include "editor/SunSkyController.h"
+#include "editor/TextureService.h"
+#include "editor/ToolState.h"
+#include "editor/ViewportGizmoOverlay.h"
+#include "editor/ViewportOverlayRenderer.h"
+#include "platform/Window.h"
+#include "render/Rasterizer.h"
+#include "ui/Ui.h"
+#include "ui/UiNode.h"
+#include "workbench/DialogRouter.h"
+#include "workbench/MainWorkbench.h"
+#include "workbench/WorkbenchHost.h"
+
+namespace detail_workbench_host_check {
+
+using cec::core::FrameBuffer;
+using cec::core::InputState;
+using cec::core::Rasterizer;
+using cec::core::Ui;
+using cec::core::UiGroupNode;
+using cec::core::Win32Window;
+using cec::editor::AppOptions;
+using cec::editor::AudioService;
+using cec::editor::DialogRouter;
+using cec::editor::DockState;
+using cec::editor::EditorContext;
+using cec::editor::EditorDiagnostics;
+using cec::editor::EditorDocument;
+using cec::editor::EditorHistory;
+using cec::editor::EditorLayout;
+using cec::editor::EditorPreferences;
+using cec::editor::EditorSession;
+using cec::editor::EditorStatus;
+using cec::editor::EditorViewState;
+using cec::editor::FrameStats;
+using cec::editor::InteractionController;
+using cec::editor::IWorkbenchHost;
+using cec::editor::IWorkbenchRuntime;
+using cec::editor::MainWorkbench;
+using cec::editor::MaterialService;
+using cec::editor::MeshService;
+using cec::editor::PlacementController;
+using cec::editor::ProjectWorkflow;
+using cec::editor::ScenePicker;
+using cec::editor::SelectionState;
+using cec::editor::SunSkyController;
+using cec::editor::TextureService;
+using cec::editor::ToolState;
+using cec::editor::ViewportGizmoOverlay;
+using cec::editor::ViewportOverlayRenderer;
+using cec::editor::WorkbenchHost;
+using cec::editor::WorkbenchKind;
+using cec::editor::WorkbenchTabInfo;
+
+int checks = 0;
+int failures = 0;
+
+void expect(bool condition, const char* message) {
+    ++checks;
+    if (condition) {
+        std::printf("[ ok ] %s\n", message);
+        return;
+    }
+    ++failures;
+    std::printf("[FAIL] %s\n", message);
+}
+
+// All editor services default-construct without a window or GPU device.
+struct TestEnv {
+    AppOptions options;
+    Ui ui;
+    InputState input;
+    Win32Window window;
+    FrameBuffer frame;
+    Rasterizer rasterizer;
+    EditorLayout layout;
+    FrameStats stats;
+    EditorDocument document;
+    ProjectWorkflow project_workflow;
+    MaterialService materials;
+    TextureService textures;
+    MeshService meshes;
+    AudioService audios;
+    EditorHistory history;
+    EditorPreferences preferences;
+    EditorStatus status;
+    SelectionState selection;
+    ToolState tool;
+    PlacementController placement;
+    EditorViewState view;
+    SunSkyController sun_sky;
+    InteractionController interaction;
+    DockState dock;
+    EditorSession session;
+    ScenePicker picker;
+    ViewportGizmoOverlay gizmo;
+    ViewportOverlayRenderer overlay;
+    EditorDiagnostics diagnostics;
+    WorkbenchHost host;
+    DialogRouter dialogs;
+    EditorContext ctx;
+
+    TestEnv()
+        : options(),
+          ui(),
+          input(),
+          window(),
+          frame(),
+          rasterizer(),
+          layout(),
+          stats(),
+          document(),
+          project_workflow(),
+          materials(),
+          textures(),
+          meshes(),
+          audios(),
+          history(),
+          preferences(),
+          status(),
+          selection(),
+          tool(),
+          placement(),
+          view(),
+          sun_sky(),
+          interaction(),
+          dock(),
+          session(),
+          picker(),
+          gizmo(),
+          overlay(),
+          diagnostics(),
+          host(),
+          dialogs(),
+          ctx(options, ui, input, window, frame, rasterizer, layout, stats, document, project_workflow, materials,
+              textures, meshes, audios, history, preferences, status, selection, tool, placement, view, sun_sky,
+              interaction, dock, session, picker, gizmo, overlay, diagnostics, host, host, dialogs) {
+        host.bindContext(ctx);
+        dialogs.bindContext(ctx);
+    }
+};
+
+void testMainThroughPorts(TestEnv& env, MainWorkbench& main, UiGroupNode& layer) {
+    IWorkbenchHost* host = &env.host;
+    IWorkbenchRuntime* runtime = &env.host;
+    env.host.setLayer(&layer);
+    env.host.registerMainWorkbench(&main);
+
+    expect(host->workbenchTabCount() == 1, "main registration exposes one tab");
+    const WorkbenchTabInfo main_tab = host->workbenchTabAt(0);
+    expect(main_tab.id == "main" && main_tab.kind == WorkbenchKind::Main, "main tab id and kind are stable");
+    expect(main_tab.active && !main_tab.closable, "main tab is active and not closable");
+    expect(!main_tab.title.empty(), "main tab has a title through WorkbenchHost");
+    expect(host->activeWorkbench() == WorkbenchKind::Main, "active workbench starts at main");
+    expect(env.host.previousWorkbench() == WorkbenchKind::Main, "previous workbench defaults to main");
+    expect(host->workbenchTabAt(-1).id.empty() && host->workbenchTabAt(1).id.empty(),
+           "out-of-range tab query returns empty info");
+    expect(host->editingMaterialId().empty() && host->editingTexturePath().empty() && host->editingAudioPath().empty(),
+           "main tab has no editing asset identity");
+    expect(runtime->classEditorWorkbench() == nullptr && runtime->classEditorWorkbenchForClass("BuiltinActor") == nullptr,
+           "main tab exposes no class editor");
+
+    host->openMaterialEditor("");
+    host->openTextureEditor("");
+    host->openAudioEditor("");
+    host->openStaticMeshEditor("");
+    host->openPendingTextureEditor("", cec::core::TextureAssetData{});
+    host->openClassEditorForSelectedActor();
+    host->openClassEditorForClass("");
+    host->notifyTexturePathRenamed("", "x");
+    host->notifyTexturePathRenamed("x", "x");
+    host->notifyMaterialEditorIdChanged("", "x");
+    host->resetMaterialEditorForDeletedMaterial("missing");
+    host->resetAudioEditorForDeletedAudio("missing");
+    host->resetTextureEditorForDeletedTexture("missing");
+    host->resetStaticMeshEditorForDeletedMesh("missing");
+    expect(host->workbenchTabCount() == 1, "empty or missing asset requests do not create tabs");
+
+    host->openMaterialBrowser();
+    expect(env.dock.dock_open_[4] && env.dock.active_dock_panel_ == 4, "openMaterialBrowser opens the content browser dock");
+    host->returnToMainWorkbench();
+    host->switchToPreviousWorkbench();
+    host->activateWorkbenchTab("missing");
+    host->closeWorkbenchTab("main");
+    expect(host->workbenchTabCount() == 1 && host->activeWorkbench() == WorkbenchKind::Main,
+           "main tab cannot be closed and navigation stays on main");
+
+    runtime->handleActiveWorkbenchInput();
+    expect(!runtime->handleActiveWorkbenchSave(), "main workbench save is not consumed");
+    expect(!runtime->handleActiveWorkbenchUndo(), "main workbench undo is not consumed");
+    expect(!runtime->renderActiveWorkbenchViewport(), "main workbench does not take over viewport rendering");
+    expect(!runtime->splitterHot(), "main workbench splitter is cold");
+    runtime->layoutWorkbenches(1280, 760);
+    expect(main.visible && main.width() >= 0 && main.height() >= 0, "layoutWorkbenches reaches the main workbench");
+
+    runtime->persistClassEditorData();
+    runtime->persistWorkbenchDataBeforeSave();
+    expect(env.document.project_.openedTabs().size() == 1 && env.document.project_.openedTabs()[0] == "main",
+           "runtime persistence syncs main tab to project");
+    expect(env.document.project_.focusedTab() == "main", "runtime persistence syncs focused tab to project");
+    runtime->syncWorkbenchTabsToProject();
+    runtime->resetClassEditorTemplate();
+    runtime->restoreWorkbenchTabs({"main", "bogus:key"}, "main");
+    runtime->closeClassEditorTabs({"NoSuchClass"});
+    runtime->setClassEditorCameraSpeed(2.5f);
+    expect(runtime->classEditorCameraSpeed() == 2.5f, "camera speed round-trips through runtime port");
+    expect(host->workbenchTabCount() == 1 && host->activeWorkbench() == WorkbenchKind::Main,
+           "restore and reset keep main-only host stable");
+}
+
+void testEverythingThroughPorts(TestEnv& env, UiGroupNode& layer) {
+    IWorkbenchHost* host = &env.host;
+    IWorkbenchRuntime* runtime = &env.host;
+
+    host->openEverythingEditor();
+    expect(host->workbenchTabCount() == 2, "opening Everything editor adds one tab");
+    const WorkbenchTabInfo tab = host->workbenchTabAt(1);
+    expect(tab.id == "everything:workspace" && tab.kind == WorkbenchKind::EverythingEditor,
+           "Everything tab has stable id, kind and index");
+    expect(tab.active && tab.closable && !tab.title.empty(), "Everything tab is active, closable and titled");
+    expect(!tab.dirty, "fresh Everything tab is not dirty");
+    expect(host->activeWorkbench() == WorkbenchKind::EverythingEditor, "active workbench follows new tab");
+    expect(env.host.previousWorkbench() == WorkbenchKind::Main, "previous workbench is main after first open");
+    expect(!host->workbenchTabAt(0).active, "opening Everything deactivates the main tab");
+    expect(layer.children().size() == 1, "Everything workbench is mounted on the layer");
+    expect(host->editingMaterialId().empty() && host->editingTexturePath().empty() && host->editingAudioPath().empty(),
+           "Everything tab exposes no editing asset identity");
+    expect(runtime->classEditorWorkbench() == nullptr, "Everything tab exposes no class editor");
+    host->notifyMaterialEditorIdChanged("missing", "renamed");
+    host->notifyTexturePathRenamed("missing.png", "renamed.png");
+    expect(host->workbenchTabCount() == 2, "rename bridges keep unrelated tabs intact");
+
+    host->openEverythingEditor();
+    expect(host->workbenchTabCount() == 2 && host->activeWorkbench() == WorkbenchKind::EverythingEditor,
+           "reopening Everything reuses the existing tab");
+
+    runtime->layoutWorkbenches(1280, 760);
+    runtime->handleActiveWorkbenchInput();
+    expect(runtime->handleActiveWorkbenchSave(), "Everything workbench consumes save through base interface");
+    expect(!runtime->handleActiveWorkbenchUndo(), "Everything workbench declines undo through base interface");
+    expect(!runtime->splitterHot(), "Everything splitter is cold through base interface");
+
+    host->returnToMainWorkbench();
+    expect(host->activeWorkbench() == WorkbenchKind::Main && !host->workbenchTabAt(1).active,
+           "returnToMainWorkbench switches active tab");
+    expect(env.host.previousWorkbench() == WorkbenchKind::EverythingEditor, "previous workbench records Everything");
+    host->switchToPreviousWorkbench();
+    expect(host->activeWorkbench() == WorkbenchKind::EverythingEditor && host->workbenchTabAt(1).active,
+           "switchToPreviousWorkbench restores Everything");
+    env.host.switchWorkbench(WorkbenchKind::Main);
+    expect(host->activeWorkbench() == WorkbenchKind::Main, "switchWorkbench(Main) selects main");
+    env.host.switchWorkbench(WorkbenchKind::EverythingEditor);
+    expect(host->activeWorkbench() == WorkbenchKind::EverythingEditor, "switchWorkbench selects existing Everything tab");
+    env.host.activateWorkbenchTab("everything:workspace");
+    expect(host->activeWorkbench() == WorkbenchKind::EverythingEditor, "activateWorkbenchTab selects by stable id");
+
+    host->closeWorkbenchTab("everything:workspace");
+    expect(host->workbenchTabCount() == 1 && host->activeWorkbench() == WorkbenchKind::Main,
+           "closing active Everything tab falls back to main");
+    expect(host->workbenchTabAt(1).id.empty(), "closed tab is removed from the tab list");
+    expect(layer.children().empty(), "closed Everything workbench is detached from the layer");
+    host->closeWorkbenchTab("missing");
+    expect(host->workbenchTabCount() == 1, "closing an unknown tab is a no-op");
+
+    host->openEverythingEditor();
+    expect(host->workbenchTabCount() == 2, "Everything can be reopened after closing");
+    runtime->resetClassEditorTemplate();
+    expect(host->workbenchTabCount() == 1 && host->activeWorkbench() == WorkbenchKind::Main,
+           "resetClassEditorTemplate clears non-main tabs");
+    expect(layer.children().empty(), "reset detaches non-main workbenches from the layer");
+}
+
+void testZeroContextSafety(TestEnv& env) {
+    IWorkbenchHost* host = &env.host;
+    IWorkbenchRuntime* runtime = &env.host;
+    env.host.releaseWorkbenches();
+    env.host.registerMainWorkbench(nullptr);
+    expect(host->workbenchTabCount() == 0, "registering a null main workbench yields zero tabs");
+    expect(host->activeWorkbench() == WorkbenchKind::Main && env.host.previousWorkbench() == WorkbenchKind::Main,
+           "zero-tab host reports main");
+    expect(host->workbenchTabAt(0).id.empty(), "zero-tab host returns empty info");
+    expect(runtime->classEditorWorkbench() == nullptr && runtime->classEditorWorkbenchForClass("x") == nullptr,
+           "zero-tab host returns no class editor");
+    host->returnToMainWorkbench();
+    host->switchToPreviousWorkbench();
+    host->activateWorkbenchTab("main");
+    host->closeWorkbenchTab("main");
+    host->openMaterialEditor("x");
+    host->openTextureEditor("x");
+    host->openAudioEditor("x");
+    host->openStaticMeshEditor("x");
+    host->openClassEditorForSelectedActor();
+    host->openClassEditorForClass("x");
+    expect(host->workbenchTabCount() == 0 && host->activeWorkbench() == WorkbenchKind::Main,
+           "navigation with no tabs is a no-op");
+    runtime->handleActiveWorkbenchInput();
+    expect(!runtime->handleActiveWorkbenchSave() && !runtime->handleActiveWorkbenchUndo(),
+           "save and undo with no tabs return false");
+    expect(!runtime->renderActiveWorkbenchViewport() && !runtime->splitterHot(),
+           "render and splitter queries with no tabs are safe");
+    runtime->layoutWorkbenches(100, 100);
+    runtime->persistClassEditorData();
+    runtime->persistWorkbenchDataBeforeSave();
+    runtime->syncWorkbenchTabsToProject();
+    expect(env.document.project_.openedTabs().empty() && env.document.project_.focusedTab() == "main",
+           "syncing zero tabs clears opened tabs and focuses main");
+    runtime->resetClassEditorTemplate();
+    runtime->restoreWorkbenchTabs({"bogus:key", "class:NoSuchClass"}, "everything:workspace");
+    runtime->closeClassEditorTabs({"x"});
+    expect(host->workbenchTabCount() == 0, "restoring with an empty host stays stable");
+    runtime->setClassEditorCameraSpeed(1.25f);
+    expect(runtime->classEditorCameraSpeed() == 1.25f, "camera speed works without tabs");
+
+    WorkbenchHost unbound;
+    IWorkbenchHost* unbound_host = &unbound;
+    IWorkbenchRuntime* unbound_runtime = &unbound;
+    unbound_host->openEverythingEditor();
+    unbound_host->openMaterialEditor("id");
+    unbound_host->openTextureEditor("path");
+    unbound_host->openAudioEditor("path");
+    unbound_host->openStaticMeshEditor("path");
+    unbound_host->openClassEditorForSelectedActor();
+    unbound_host->openClassEditorForClass("key");
+    unbound_host->openClassEditorForActor(cec::core::Actor());
+    unbound_host->openPendingTextureEditor("path", cec::core::TextureAssetData{});
+    unbound_host->notifyTexturePathRenamed("a", "b");
+    unbound_host->notifyMaterialEditorIdChanged("a", "b");
+    unbound_host->resetMaterialEditorForDeletedMaterial("a");
+    unbound_host->resetAudioEditorForDeletedAudio("a");
+    unbound_host->resetTextureEditorForDeletedTexture("a");
+    unbound_host->resetStaticMeshEditorForDeletedMesh("a");
+    unbound_host->openMaterialBrowser();
+    unbound_host->returnToMainWorkbench();
+    unbound_host->switchToPreviousWorkbench();
+    unbound_host->activateWorkbenchTab("main");
+    unbound_host->closeWorkbenchTab("main");
+    expect(unbound_host->workbenchTabCount() == 0 && unbound_host->activeWorkbench() == WorkbenchKind::Main,
+           "unbound host ignores navigation ports");
+    expect(unbound_host->editingMaterialId().empty() && unbound_host->editingTexturePath().empty() &&
+               unbound_host->editingAudioPath().empty(),
+           "unbound host reports empty asset identity");
+    unbound_runtime->handleActiveWorkbenchInput();
+    expect(!unbound_runtime->handleActiveWorkbenchSave() && !unbound_runtime->handleActiveWorkbenchUndo(),
+           "unbound host save/undo return false");
+    expect(!unbound_runtime->renderActiveWorkbenchViewport() && !unbound_runtime->splitterHot(),
+           "unbound host render/splitter return false");
+    unbound_runtime->layoutWorkbenches(100, 100);
+    unbound_runtime->persistClassEditorData();
+    unbound_runtime->persistWorkbenchDataBeforeSave();
+    unbound_runtime->syncWorkbenchTabsToProject();
+    unbound_runtime->resetClassEditorTemplate();
+    unbound_runtime->restoreWorkbenchTabs({"everything:workspace"}, "everything:workspace");
+    unbound_runtime->closeClassEditorTabs({"x"});
+    expect(unbound_host->workbenchTabCount() == 0, "unbound runtime calls are no-ops");
+    unbound_runtime->setClassEditorCameraSpeed(0.75f);
+    expect(unbound_runtime->classEditorCameraSpeed() == 0.75f, "unbound host still stores camera speed");
+}
+
+}  // namespace detail_workbench_host_check
+
+using namespace detail_workbench_host_check;
+
+int main() {
+    std::setvbuf(stdout, nullptr, _IONBF, 0);
+    TestEnv env;
+    UiGroupNode layer;
+    std::unique_ptr<MainWorkbench> main = std::make_unique<MainWorkbench>(env.ctx);
+
+    testMainThroughPorts(env, *main, layer);
+    testEverythingThroughPorts(env, layer);
+    testZeroContextSafety(env);
+
+    main.reset();
+    std::printf("workbench host check: %d check(s), %d failure(s)\n", checks, failures);
+    return failures == 0 ? 0 : 1;
+}

@@ -7,7 +7,9 @@
 #include <string>
 #include <utility>
 
-#include "editor/EditorContext.h"
+#include "editor/EditorPorts.h"
+#include "editor/EditorViewContext.h"
+#include "editor/EditorUiIds.h"
 #include "editor/EditorPreferences.h"
 #include "editor/EditorViewState.h"
 #include "editor/MaterialService.h"
@@ -22,17 +24,17 @@ namespace editor {
 
 namespace detail_static_mesh_views {
 
-constexpr int kIdBack = 2160000;
-constexpr int kIdSave = 2160001;
-constexpr int kIdCollisionBase = 2160010;
-constexpr int kIdMaterialBase = 2160020;
-constexpr int kIdPreviewMeshWireframe = 2160100;
-constexpr int kIdPreviewXray = 2160101;
-constexpr int kIdPreviewColliders = 2160102;
-constexpr int kIdGenerateLods = 2160110;
-constexpr int kIdLodPreviewBase = 2160120;
-constexpr int kIdLodCountSlider = 2160130;
-constexpr int kIdRemoveLods = 2160131;
+constexpr int kIdBack = ui_id_ranges::kStaticMeshEditor.control(0);
+constexpr int kIdSave = ui_id_ranges::kStaticMeshEditor.control(1);
+constexpr int kIdCollisionBase = ui_id_ranges::kStaticMeshEditor.control(10);
+constexpr int kIdMaterialBase = ui_id_ranges::kStaticMeshEditor.control(20);
+constexpr int kIdPreviewMeshWireframe = ui_id_ranges::kStaticMeshEditor.control(100);
+constexpr int kIdPreviewXray = ui_id_ranges::kStaticMeshEditor.control(101);
+constexpr int kIdPreviewColliders = ui_id_ranges::kStaticMeshEditor.control(102);
+constexpr int kIdGenerateLods = ui_id_ranges::kStaticMeshEditor.control(110);
+constexpr int kIdLodPreviewBase = ui_id_ranges::kStaticMeshEditor.control(120);
+constexpr int kIdLodCountSlider = ui_id_ranges::kStaticMeshEditor.control(130);
+constexpr int kIdRemoveLods = ui_id_ranges::kStaticMeshEditor.control(131);
 constexpr int kRowStep = 52;
 
 const char* collisionLabel(core::MeshDefaultCollision collision) {
@@ -48,7 +50,7 @@ const char* collisionLabel(core::MeshDefaultCollision collision) {
 }  // namespace detail_static_mesh_views
 using namespace detail_static_mesh_views;
 
-StaticMeshEditorHeaderView::StaticMeshEditorHeaderView(EditorContext& ctx, const StaticMeshEditorSession& session,
+StaticMeshEditorHeaderView::StaticMeshEditorHeaderView(EditorViewContext ctx, const StaticMeshEditorSession& session,
                                                        std::function<void()> on_save, std::function<void()> on_back)
     : ctx_(ctx), session_(session), on_save_(std::move(on_save)), on_back_(std::move(on_back)) {}
 
@@ -88,7 +90,7 @@ void StaticMeshEditorHeaderView::drawSelf(core::Ui& ui) {
     if (ui.button(kIdBack, back_x, ry + (rh - 28) / 2, bw, 28, back_label.c_str(), false) && on_back_) on_back_();
 }
 
-StaticMeshEditorPreviewOverlayView::StaticMeshEditorPreviewOverlayView(EditorContext& ctx,
+StaticMeshEditorPreviewOverlayView::StaticMeshEditorPreviewOverlayView(EditorViewContext ctx,
                                                                        const StaticMeshEditorSession& session)
     : ctx_(ctx), session_(session) {}
 
@@ -164,7 +166,7 @@ void StaticMeshEditorPreviewOverlayView::drawSelf(core::Ui& ui) {
     ui.stroke(rx, ry, rw, rh, theme::palette().panel_border);
 }
 
-StaticMeshEditorPropertiesView::StaticMeshEditorPropertiesView(EditorContext& ctx, StaticMeshEditorSession& session)
+StaticMeshEditorPropertiesView::StaticMeshEditorPropertiesView(EditorViewContext ctx, StaticMeshEditorSession& session)
     : ctx_(ctx), session_(session) {
     scroll_view_ = static_cast<core::UiScrollView*>(addChild(std::make_unique<core::UiScrollView>()));
     scroll_view_->setRowStep(32.0f);

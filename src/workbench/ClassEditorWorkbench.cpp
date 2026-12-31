@@ -2,6 +2,7 @@
 #include "workbench/ClassEditorViews.h"
 #include "workbench/ClassEditorHelpers.h"
 #include "editor/EditorContext.h"
+#include "editor/EditorViewContext.h"
 #include "editor/EditorDocument.h"
 #include "editor/MaterialService.h"
 #include "editor/MeshService.h"
@@ -52,21 +53,22 @@ namespace editor {
 using namespace detail_classeditor;
 
 ClassEditorWorkbench::ClassEditorWorkbench(EditorContext& ctx) : Workbench(ctx) {
+    EditorViewContext view_ctx = EditorViewContext::from(ctx);
     preview_rasterizer_.setSharedDevice(ctx.window.d3dDevice(), ctx.window.d3dContext());
     refreshMeshItems();
     initPreviewMeshes();
     header_view_ = static_cast<ClassEditorHeaderView*>(
-        addChild(std::make_unique<ClassEditorHeaderView>(ctx, session_, *this)));
+        addChild(std::make_unique<ClassEditorHeaderView>(view_ctx, session_, *this)));
     graph_view_ = static_cast<ClassEditorGraphView*>(
-        addChild(std::make_unique<ClassEditorGraphView>(ctx, session_, *this)));
+        addChild(std::make_unique<ClassEditorGraphView>(view_ctx, session_, *this)));
     basic_view_ = static_cast<ClassEditorBasicParamsView*>(
-        addChild(std::make_unique<ClassEditorBasicParamsView>(ctx, session_, *this)));
+        addChild(std::make_unique<ClassEditorBasicParamsView>(view_ctx, session_, *this)));
     component_params_view_ = static_cast<ClassEditorComponentParamsView*>(
-        addChild(std::make_unique<ClassEditorComponentParamsView>(ctx, session_, *this)));
+        addChild(std::make_unique<ClassEditorComponentParamsView>(view_ctx, session_, *this)));
     viewport_frame_view_ = static_cast<ClassEditorViewportFrameView*>(
-        addChild(std::make_unique<ClassEditorViewportFrameView>(ctx, session_, *this)));
+        addChild(std::make_unique<ClassEditorViewportFrameView>(view_ctx, session_, *this)));
     context_menu_view_ = static_cast<ClassEditorContextMenuView*>(
-        addChild(std::make_unique<ClassEditorContextMenuView>(ctx, session_, *this)));
+        addChild(std::make_unique<ClassEditorContextMenuView>(view_ctx, session_, *this)));
 }
 
 ClassEditorWorkbench::~ClassEditorWorkbench() = default;

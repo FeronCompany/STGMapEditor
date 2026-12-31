@@ -14,6 +14,7 @@
 
 #include "diagnostics/Log.h"
 #include "editor/EditorContext.h"
+#include "editor/EditorUiIds.h"
 #include "editor/EditorDocument.h"
 #include "editor/EditorStatus.h"
 #include "editor/ProjectWorkflow.h"
@@ -99,7 +100,7 @@ std::string formatImportFileSize(unsigned long long bytes) {
     return buffer;
 }
 
-constexpr int kImportPreviewImageId = 2670001;
+constexpr int kImportPreviewImageId = ui_id_ranges::kDialogPanels.control(1);
 constexpr int kImportPreviewCanvas = 256;
 
 void buildImportPreviewBgra(const std::vector<unsigned char>& rgba, int width, int height, core::Rgba background,

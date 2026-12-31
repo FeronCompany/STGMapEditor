@@ -3,19 +3,19 @@
 #include <functional>
 #include <vector>
 
+#include "editor/EditorViewContext.h"
 #include "ui/UiNode.h"
 #include "workbench/Workbench.h"
 
 namespace cec {
 namespace editor {
 
-struct EditorContext;
 struct TextureEditorSession;
 
 // 纹理编辑器页签栏节点。
 class TextureEditorHeaderView : public core::UiNode {
 public:
-    TextureEditorHeaderView(EditorContext& ctx, const TextureEditorSession& session, std::function<void()> on_back,
+    TextureEditorHeaderView(EditorViewContext ctx, const TextureEditorSession& session, std::function<void()> on_back,
                             std::function<void()> on_reimport, std::function<void()> on_undo,
                             std::function<void()> on_redo);
 
@@ -23,7 +23,7 @@ protected:
     void drawSelf(core::Ui& ui) override;
 
 private:
-    EditorContext& ctx_;
+    EditorViewContext ctx_;
     const TextureEditorSession& session_;
     std::function<void()> on_back_;
     std::function<void()> on_reimport_;
@@ -34,20 +34,20 @@ private:
 // 纹理编辑器参数侧栏节点。
 class TextureEditorSideView : public core::UiNode {
 public:
-    TextureEditorSideView(EditorContext& ctx, TextureEditorSession& session);
+    TextureEditorSideView(EditorViewContext ctx, TextureEditorSession& session);
 
 protected:
     void drawSelf(core::Ui& ui) override;
 
 private:
-    EditorContext& ctx_;
+    EditorViewContext ctx_;
     TextureEditorSession& session_;
 };
 
 // 纹理编辑器预览区节点。
 class TextureEditorPreviewView : public core::UiNode {
 public:
-    TextureEditorPreviewView(EditorContext& ctx, TextureEditorSession& session);
+    TextureEditorPreviewView(EditorViewContext ctx, TextureEditorSession& session);
 
     // 处理基础颜色裁剪框的输入阶段交互。
     void handleCropInput();
@@ -61,7 +61,7 @@ private:
                          const char* empty_text, WorkbenchRect* out_canvas_rect = nullptr);
     void drawBaseCropOverlay(core::Ui& ui, const WorkbenchRect& content_rect);
 
-    EditorContext& ctx_;
+    EditorViewContext ctx_;
     TextureEditorSession& session_;
     WorkbenchRect base_crop_content_;
 };

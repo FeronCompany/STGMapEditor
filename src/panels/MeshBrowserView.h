@@ -3,6 +3,7 @@
 #include <string>
 #include <vector>
 
+#include "editor/EditorViewContext.h"
 #include "ui/UiNode.h"
 
 namespace cec {
@@ -11,12 +12,11 @@ class UiScrollView;
 }
 namespace editor {
 
-struct EditorContext;
 
 // 网格体浏览器视图：显示项目网格体与内置图元，处理折叠、独立滚动、应用、编辑和删除。
 class MeshBrowserView : public core::UiClipNode {
 public:
-    explicit MeshBrowserView(EditorContext& ctx);
+    MeshBrowserView(EditorViewContext ctx);
 
     // 关闭可能展开的右键菜单。
     void clearMenu() { menu_asset_key_.clear(); }
@@ -39,7 +39,7 @@ private:
     void drawMeshMenu(core::Ui& ui, int cx, int top, int cw, int bottom);
     void requestDeleteMesh(const std::string& relative_path);
 
-    EditorContext& ctx_;
+    EditorViewContext ctx_;
     std::vector<MeshRow> project_rows_;
     std::vector<MeshRow> builtin_rows_;
     unsigned long long seen_revision_ = 0;

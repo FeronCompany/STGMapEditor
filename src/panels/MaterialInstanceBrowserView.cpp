@@ -1,9 +1,10 @@
-#include "panels/MaterialInstanceBrowserView.h"
+﻿#include "panels/MaterialInstanceBrowserView.h"
+#include "panels/AssetBrowserIds.h"
 
 #include <algorithm>
 #include <memory>
 
-#include "editor/EditorContext.h"
+#include "editor/EditorViewContext.h"
 #include "editor/EditorPorts.h"
 #include "editor/EditorStatus.h"
 #include "editor/MaterialService.h"
@@ -16,13 +17,7 @@
 namespace cec {
 namespace editor {
 
-namespace detail_material_instance_browser_view {
-constexpr int kIdDeleteInstance = 2140004;
-constexpr int kRowIdBase = 2140100 + 1000;
-}  // namespace detail_material_instance_browser_view
-using namespace detail_material_instance_browser_view;
-
-MaterialInstanceBrowserView::MaterialInstanceBrowserView(EditorContext& ctx) : ctx_(ctx) {
+MaterialInstanceBrowserView::MaterialInstanceBrowserView(EditorViewContext ctx) : ctx_(ctx) {
     thumbnails_.bindContext(ctx_);
     scroll_view_ = static_cast<core::UiScrollView*>(addChild(std::make_unique<core::UiScrollView>()));
     scroll_view_->setRowStep(29.0f);
@@ -81,7 +76,7 @@ void MaterialInstanceBrowserView::drawList(core::Ui& ui, int cx, int cy, int cw,
         if (ry + row_h <= cy || ry >= cy + ch) continue;
         const bool active = ctx_.workbenches.editingMaterialId() == row.id;
         const AssetThumbnailService::Cache* thumbnail = thumbnails_.materialThumbnail(row.id, &thumbnail_budget);
-        if (drawAssetBrowserRow(ctx_, row_pressed_id_, ui, kRowIdBase + i, cx, ry, cw, row_h, row.label, row.tag,
+        if (drawAssetBrowserRow(ctx_, row_pressed_id_, ui, asset_id_ranges::kMaterialInstance.row(i), cx, ry, cw, row_h, row.label, row.tag,
                                 true, active, true, thumbnail) &&
             menu_material_id_.empty()) {
             ctx_.workbenches.openMaterialEditor(row.id);
@@ -113,7 +108,7 @@ void MaterialInstanceBrowserView::drawMenu(core::Ui& ui) {
     ui.fill(mx, my, menu_w, menu_h, theme::palette().panel_bg_soft);
     ui.stroke(mx, my, menu_w, menu_h, theme::palette().panel_border);
     ui.blockRect(mx, my, menu_w, menu_h);
-    if (ui.button(kIdDeleteInstance, mx + 4, my + 4, menu_w - 8, 24, pick("删除实例", "Delete Instance"), false)) {
+    if (ui.button(asset_id_ranges::kMaterialInstance.control(4), mx + 4, my + 4, menu_w - 8, 24, pick("删除实例", "Delete Instance"), false)) {
         const std::string target = menu_material_id_;
         menu_material_id_.clear();
         requestDelete(target);

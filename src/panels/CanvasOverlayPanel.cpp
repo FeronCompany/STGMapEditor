@@ -5,6 +5,7 @@
 #include <string>
 
 #include "editor/EditorContext.h"
+#include "editor/EditorUiIds.h"
 #include "editor/ProjectWorkflow.h"
 #include "editor/EditorDocument.h"
 #include "editor/EditorPreferences.h"
@@ -31,7 +32,7 @@ namespace cec {
 namespace editor {
 
 namespace detail_canvasoverlay {
-constexpr int kCameraSpeedSliderId = 1500001;
+constexpr int kCameraSpeedSliderId = ui_id_ranges::kCanvasOverlay.control(1);
 
 constexpr float kSunIconScale = 4.0f;
 constexpr float kSunIconHitRadius = 60.0f;

@@ -1,26 +1,12 @@
 #include "panels/MaterialBrowserPanel.h"
 
 #include <algorithm>
-#include <cctype>
-#include <cmath>
-#include <cstdio>
-#include <cstring>
-#include <filesystem>
-#include <fstream>
 #include <memory>
-#include <set>
 
 #include "editor/EditorContext.h"
-#include "editor/EditorDocument.h"
-#include "editor/MaterialService.h"
-#include "editor/MeshService.h"
-#include "editor/EditorHistory.h"
-#include "editor/EditorStatus.h"
-#include "editor/EditorTypes.h"
-#include "editor/DockState.h"
-#include "editor/ProjectModule.h"
-#include "editor/SelectionState.h"
+#include "editor/EditorViewContext.h"
 #include "i18n/I18n.h"
+#include "panels/AssetBrowserIds.h"
 #include "panels/AudioBrowserView.h"
 #include "panels/AnimationBrowserView.h"
 #include "panels/CustomNodeBrowserView.h"
@@ -29,50 +15,40 @@
 #include "panels/MeshBrowserView.h"
 #include "panels/SkeletalMeshBrowserView.h"
 #include "panels/TextureBrowserView.h"
-#include "render/Camera.h"
-#include "render/MaterialLibrary.h"
-#include "render/MaterialNodeClass.h"
-#include "render/Mesh.h"
-#include "render/TextureAsset.h"
-#include "scene/Actor.h"
-#include "scene/StaticMeshComponent.h"
-#include "scene/SkeletalMeshComponent.h"
-#include "script/ScriptInterpreter.h"
 #include "ui/Theme.h"
-#include "ui/UiScroll.h"
 
 namespace cec {
 namespace editor {
 
 namespace detail_material_browser {
-constexpr int kIdTabMaterials = 2140010;
-constexpr int kIdTabInstances = 2140012;
-constexpr int kIdTabNodes = 2140011;
-constexpr int kIdTabTextures = 2140013;
-constexpr int kIdTabMeshes = 2140014;
-constexpr int kIdTabAudios = 2140015;
-constexpr int kIdTabSkeletalMeshes = 2140016;
-constexpr int kIdTabAnimations = 2140017;
+constexpr int kIdTabMaterials = asset_id_ranges::kTabShell.control(10);
+constexpr int kIdTabInstances = asset_id_ranges::kTabShell.control(12);
+constexpr int kIdTabNodes = asset_id_ranges::kTabShell.control(11);
+constexpr int kIdTabTextures = asset_id_ranges::kTabShell.control(13);
+constexpr int kIdTabMeshes = asset_id_ranges::kTabShell.control(14);
+constexpr int kIdTabAudios = asset_id_ranges::kTabShell.control(15);
+constexpr int kIdTabSkeletalMeshes = asset_id_ranges::kTabShell.control(16);
+constexpr int kIdTabAnimations = asset_id_ranges::kTabShell.control(17);
 }  // namespace detail_material_browser
 using namespace detail_material_browser;
 
-MaterialBrowserPanel::MaterialBrowserPanel(EditorContext& ctx) : ctx_(ctx) {
+MaterialBrowserPanel::MaterialBrowserPanel(EditorContext& ctx) : ctx_(ctx), view_ctx_(EditorViewContext::from(ctx)) {
     material_view_ = static_cast<MaterialBrowserView*>(addChild(std::make_unique<MaterialBrowserView>(
-        ctx_, [this](int tab) {
+        view_ctx_, [this](int tab) {
             active_tab_ = tab;
             clearMenus();
         })));
     instance_view_ = static_cast<MaterialInstanceBrowserView*>(
-        addChild(std::make_unique<MaterialInstanceBrowserView>(ctx_)));
-    texture_view_ = static_cast<TextureBrowserView*>(addChild(std::make_unique<TextureBrowserView>(ctx_)));
-    audio_view_ = static_cast<AudioBrowserView*>(addChild(std::make_unique<AudioBrowserView>(ctx_)));
-    mesh_view_ = static_cast<MeshBrowserView*>(addChild(std::make_unique<MeshBrowserView>(ctx_)));
+        addChild(std::make_unique<MaterialInstanceBrowserView>(view_ctx_)));
+    texture_view_ = static_cast<TextureBrowserView*>(addChild(std::make_unique<TextureBrowserView>(view_ctx_)));
+    audio_view_ = static_cast<AudioBrowserView*>(addChild(std::make_unique<AudioBrowserView>(view_ctx_)));
+    mesh_view_ = static_cast<MeshBrowserView*>(addChild(std::make_unique<MeshBrowserView>(view_ctx_)));
     skeletal_mesh_view_ = static_cast<SkeletalMeshBrowserView*>(
-        addChild(std::make_unique<SkeletalMeshBrowserView>(ctx_)));
+        addChild(std::make_unique<SkeletalMeshBrowserView>(view_ctx_)));
     animation_view_ = static_cast<AnimationBrowserView*>(
-        addChild(std::make_unique<AnimationBrowserView>(ctx_)));
+        addChild(std::make_unique<AnimationBrowserView>(view_ctx_)));
     custom_node_view_ = static_cast<CustomNodeBrowserView*>(
-        addChild(std::make_unique<CustomNodeBrowserView>(ctx_)));
+        addChild(std::make_unique<CustomNodeBrowserView>(view_ctx_)));
 }
 
 void MaterialBrowserPanel::clearMenus() {

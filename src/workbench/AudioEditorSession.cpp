@@ -8,7 +8,8 @@
 #include <utility>
 
 #include "editor/AudioService.h"
-#include "editor/EditorContext.h"
+#include "editor/EditorPorts.h"
+#include "editor/EditorViewContext.h"
 #include "editor/EditorStatus.h"
 #include "i18n/I18n.h"
 
@@ -23,7 +24,7 @@ constexpr std::size_t kMaxHistorySteps = 24;
 }  // namespace detail_audio_session
 using namespace detail_audio_session;
 
-int AudioEditorSession::openForAudio(EditorContext& ctx, const std::string& relative_path) {
+int AudioEditorSession::openForAudio(const EditorViewContext& ctx, const std::string& relative_path) {
     relative_path_ = relative_path;
     display_name_ = std::filesystem::u8path(relative_path).stem().u8string();
     error_.clear();
@@ -56,7 +57,7 @@ int AudioEditorSession::openForAudio(EditorContext& ctx, const std::string& rela
     return 0;
 }
 
-void AudioEditorSession::reloadFromDisk(EditorContext& ctx) {
+void AudioEditorSession::reloadFromDisk(const EditorViewContext& ctx) {
     if (relative_path_.empty()) return;
     core::AudioAssetData source;
     AudioEditState applied;
@@ -77,7 +78,7 @@ void AudioEditorSession::reloadFromDisk(EditorContext& ctx) {
     status_ = pick("已重新载入磁盘音频", "Reloaded from disk");
 }
 
-bool AudioEditorSession::loadEditorState(EditorContext& ctx, core::AudioAssetData* source_out,
+bool AudioEditorSession::loadEditorState(const EditorViewContext& ctx, core::AudioAssetData* source_out,
                                          AudioEditState* applied_out) {
     if (!source_out || !applied_out) return false;
     core::AudioAssetData source;
@@ -267,7 +268,7 @@ bool AudioEditorSession::renderState(const AudioEditState& state, core::AudioAss
     return core::applyAudioEdit(source_data_, info, out, &apply_error);
 }
 
-bool AudioEditorSession::writeState(EditorContext& ctx, const AudioEditState& state, std::string* error,
+bool AudioEditorSession::writeState(const EditorViewContext& ctx, const AudioEditState& state, std::string* error,
                                     std::size_t* clipped_samples) {
     if (error) error->clear();
     if (clipped_samples) *clipped_samples = 0;
@@ -285,7 +286,7 @@ bool AudioEditorSession::writeState(EditorContext& ctx, const AudioEditState& st
     return true;
 }
 
-bool AudioEditorSession::applyChanges(EditorContext& ctx) {
+bool AudioEditorSession::applyChanges(const EditorViewContext& ctx) {
     if (!load_ok_) return false;
     sanitizeParameters();
     if (!modified()) {
@@ -309,9 +310,9 @@ bool AudioEditorSession::applyChanges(EditorContext& ctx) {
     return true;
 }
 
-bool AudioEditorSession::save(EditorContext& ctx) { return applyChanges(ctx); }
+bool AudioEditorSession::save(const EditorViewContext& ctx) { return applyChanges(ctx); }
 
-bool AudioEditorSession::restoreOriginalAudio(EditorContext& ctx) {
+bool AudioEditorSession::restoreOriginalAudio(const EditorViewContext& ctx) {
     if (!load_ok_ || stateIsNeutral(applied_)) {
         status_ = pick("当前已是原始音频", "Already using the original audio");
         return false;
@@ -333,7 +334,7 @@ bool AudioEditorSession::restoreOriginalAudio(EditorContext& ctx) {
     return true;
 }
 
-void AudioEditorSession::cancelAndReturn(EditorContext& ctx) {
+void AudioEditorSession::cancelAndReturn(const EditorViewContext& ctx) {
     stopPreview();
     if (modified()) {
         applyStateToWorking(applied_);
@@ -349,7 +350,7 @@ void AudioEditorSession::pushHistory(std::vector<AudioEditState>* stack, const A
     if (stack->size() > kMaxHistorySteps) stack->erase(stack->begin());
 }
 
-bool AudioEditorSession::undo(EditorContext& ctx) {
+bool AudioEditorSession::undo(const EditorViewContext& ctx) {
     if (!load_ok_ || undo_stack_.empty()) {
         status_ = pick("没有可撤销的操作", "Nothing to undo");
         return false;
@@ -371,7 +372,7 @@ bool AudioEditorSession::undo(EditorContext& ctx) {
     return true;
 }
 
-bool AudioEditorSession::redo(EditorContext& ctx) {
+bool AudioEditorSession::redo(const EditorViewContext& ctx) {
     if (!load_ok_ || redo_stack_.empty()) {
         status_ = pick("没有可重做的操作", "Nothing to redo");
         return false;

@@ -7,7 +7,9 @@
 #include <string>
 #include <utility>
 
-#include "editor/EditorContext.h"
+#include "editor/EditorPorts.h"
+#include "editor/EditorViewContext.h"
+#include "editor/EditorUiIds.h"
 #include "editor/EditorPreferences.h"
 #include "editor/EditorViewState.h"
 #include "editor/MaterialService.h"
@@ -22,19 +24,19 @@ namespace editor {
 
 namespace detail_everything_views {
 
-constexpr int kIdBack = 2150000;
-constexpr int kIdPresetBase = 2150010;
-constexpr int kIdNameField = 2150030;
-constexpr int kIdSeedField = 2150031;
-constexpr int kIdSliderBase = 2150040;
-constexpr int kIdReset = 2150060;
-constexpr int kIdCreate = 2150061;
-constexpr int kIdMaterialDropdownBase = 2150070;
-constexpr int kIdSectionCountBase = 2150080;
-constexpr int kIdSaveSettings = 2150090;
-constexpr int kIdPreviewMeshWireframe = 2150100;
-constexpr int kIdPreviewXray = 2150101;
-constexpr int kIdLeafStyleBase = 2150102;
+constexpr int kIdBack = ui_id_ranges::kEverythingEditor.control(0);
+constexpr int kIdPresetBase = ui_id_ranges::kEverythingEditor.control(10);
+constexpr int kIdNameField = ui_id_ranges::kEverythingEditor.control(30);
+constexpr int kIdSeedField = ui_id_ranges::kEverythingEditor.control(31);
+constexpr int kIdSliderBase = ui_id_ranges::kEverythingEditor.control(40);
+constexpr int kIdReset = ui_id_ranges::kEverythingEditor.control(60);
+constexpr int kIdCreate = ui_id_ranges::kEverythingEditor.control(61);
+constexpr int kIdMaterialDropdownBase = ui_id_ranges::kEverythingEditor.control(70);
+constexpr int kIdSectionCountBase = ui_id_ranges::kEverythingEditor.control(80);
+constexpr int kIdSaveSettings = ui_id_ranges::kEverythingEditor.control(90);
+constexpr int kIdPreviewMeshWireframe = ui_id_ranges::kEverythingEditor.control(100);
+constexpr int kIdPreviewXray = ui_id_ranges::kEverythingEditor.control(101);
+constexpr int kIdLeafStyleBase = ui_id_ranges::kEverythingEditor.control(102);
 
 constexpr int kPresetHeaderH = 24;
 constexpr int kPresetRowH = 30;
@@ -90,7 +92,7 @@ int presetsContentHeight() {
 }  // namespace detail_everything_views
 using namespace detail_everything_views;
 
-EverythingEditorHeaderView::EverythingEditorHeaderView(EditorContext& ctx, const EverythingEditorSession& session,
+EverythingEditorHeaderView::EverythingEditorHeaderView(EditorViewContext ctx, const EverythingEditorSession& session,
                                                        std::function<void()> on_save, std::function<void()> on_back)
     : ctx_(ctx), session_(session), on_save_(std::move(on_save)), on_back_(std::move(on_back)) {}
 
@@ -204,7 +206,7 @@ void EverythingEditorPresetView::drawContent(core::Ui& ui, int viewport_x, int v
     }
 }
 
-EverythingEditorPreviewOverlayView::EverythingEditorPreviewOverlayView(EditorContext& ctx,
+EverythingEditorPreviewOverlayView::EverythingEditorPreviewOverlayView(EditorViewContext ctx,
                                                                        const EverythingEditorSession& session)
     : ctx_(ctx), session_(session) {}
 
@@ -263,7 +265,7 @@ void EverythingEditorPreviewOverlayView::drawSelf(core::Ui& ui) {
     ui.stroke(rx, ry, rw, rh, theme::palette().panel_border);
 }
 
-EverythingEditorPropertiesView::EverythingEditorPropertiesView(EditorContext& ctx, EverythingEditorSession& session,
+EverythingEditorPropertiesView::EverythingEditorPropertiesView(EditorViewContext ctx, EverythingEditorSession& session,
                                                                std::function<void()> on_reset,
                                                                std::function<void()> on_export)
     : ctx_(ctx), session_(session), on_reset_(std::move(on_reset)), on_export_(std::move(on_export)) {

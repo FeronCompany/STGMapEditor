@@ -1,9 +1,10 @@
-#include "panels/SkeletalMeshBrowserView.h"
+﻿#include "panels/SkeletalMeshBrowserView.h"
+#include "panels/AssetBrowserIds.h"
 
 #include <algorithm>
 #include <memory>
 
-#include "editor/EditorContext.h"
+#include "editor/EditorViewContext.h"
 #include "editor/EditorDocument.h"
 #include "editor/EditorHistory.h"
 #include "editor/EditorPorts.h"
@@ -20,13 +21,7 @@
 namespace cec {
 namespace editor {
 
-namespace detail_skeletal_mesh_browser {
-constexpr int kSkeletalMeshRowIdBase = 2140800;
-constexpr int kIdAssetDelete = 2140030;
-}  // namespace detail_skeletal_mesh_browser
-using namespace detail_skeletal_mesh_browser;
-
-SkeletalMeshBrowserView::SkeletalMeshBrowserView(EditorContext& ctx) : ctx_(ctx) {
+SkeletalMeshBrowserView::SkeletalMeshBrowserView(EditorViewContext ctx) : ctx_(ctx) {
     scroll_view_ = static_cast<core::UiScrollView*>(addChild(std::make_unique<core::UiScrollView>()));
     scroll_view_->setRowStep(34.0f);
     scroll_view_->setContentPainter(
@@ -83,7 +78,7 @@ void SkeletalMeshBrowserView::drawList(core::Ui& ui, int cx, int cy, int cw, int
         const int ry = cy + i * row_step - static_cast<int>(scroll);
         if (ry + row_h <= cy || ry >= cy + ch) continue;
         const bool active = skeletal && skeletal->meshAssetId() == row.relative_path;
-        if (drawAssetBrowserRow(ctx_, row_pressed_id_, ui, kSkeletalMeshRowIdBase + i, cx, ry, cw, row_h, row.label,
+        if (drawAssetBrowserRow(ctx_, row_pressed_id_, ui, asset_id_ranges::kSkeletalMesh.row(i), cx, ry, cw, row_h, row.label,
                                 row.tag, true, active) &&
             menu_asset_key_.empty()) {
             if (!actor) {
