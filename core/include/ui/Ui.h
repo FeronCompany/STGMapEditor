@@ -113,9 +113,10 @@ public:
              bool keep_open_on_select = false);
     // 垂直列表行；active 表示当前选中项。
     bool listRow(int id, int x, int y, int w, int h, const char* label, bool active = false);
-    // 滑条；log_scale 为 true 时按指数曲线映射（越靠右增量越大，要求 lo > 0 且 hi > lo）。
+    // 滑条；log_scale 为 true 时按指数曲线映射（越靠右增量越大，要求 lo > 0 且 hi > lo）；
+    // number_field_width 控制右上角数值输入框的宽度，便于紧凑排列多个滑条。
     bool slider(int id, int x, int y, int w, int h, const char* label, float* value, float lo, float hi,
-                const char* suffix = "", bool log_scale = false);
+                const char* suffix = "", bool log_scale = false, int number_field_width = 66);
     bool checkbox(int id, int x, int y, int w, const char* label, bool* value);
     bool colorSwatch(int id, int x, int y, int w, int h, Vec3* color, bool active = false);
 

@@ -17,7 +17,7 @@ struct MeshAsset;
 struct CEC_CORE_API ColliderBuildSettings {
     int lod = -1;                  // -1 自动，0 精确，1 简化，2 粗化
     int hull_vertex_budget = 64;   // 单个凸包顶点预算
-    int max_parts = 16;            // 复合体默认最大部件数（复杂多面体按网格最多 48 个局部簇）
+    int max_parts = 48;            // 复合体默认最大部件数（复杂多面体按网格最多 48 个局部簇）
 };
 
 // 由基础物体类型生成碰撞体：返回的部件已烘焙 Actor 缩放与碰撞体局部变换，位于 Actor 局部空间。

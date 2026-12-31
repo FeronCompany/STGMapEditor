@@ -296,11 +296,11 @@ bool Ui::collapseHeader(int id, int x, int y, int w, const char* label, bool exp
 }
 
 bool Ui::slider(int id, int x, int y, int w, int h, const char* label, float* value, float lo, float hi,
-                const char* suffix, bool log_scale) {
+                const char* suffix, bool log_scale, int number_field_width) {
     // 整行（含标签、数值框与滑动轨道）登记为 UI 拦截区域：指针在其上时不得穿透到画布工具。
     blockRect(x, y - 4, w, h + 4);
     // 右上角是可直接输入数值的输入框（自动夹到 [lo, hi]），左下是滑动条。
-    const int field_w = 66;
+    const int field_w = std::max(32, std::min(number_field_width, std::max(32, w - 8)));
     const int field_x = x + w - field_w;
     const int field_y = y - 4;
     const bool inside_field = mouseOver(field_x, field_y, field_w, 18);

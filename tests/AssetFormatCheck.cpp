@@ -82,6 +82,116 @@ double colliderVolumeOf(const cec::core::ColliderShape& shape) {
     return volume;
 }
 
+bool colliderHullVerticesOnSourceMesh(const cec::core::ColliderShape& shape, const cec::core::Mesh& mesh) {
+    const cec::core::Aabb bounds = mesh.bounds();
+    const float tolerance = std::max(1e-4f, cec::core::length(bounds.max - bounds.min) * 1e-4f);
+    for (const cec::core::ConvexPart& part : shape.parts) {
+        if (part.kind != cec::core::ColliderShapeKind::ConvexHull) continue;
+        for (const cec::core::Vec3& vertex : part.verts) {
+            float nearest = 1e30f;
+            for (const cec::core::Vertex& source : mesh.vertices) {
+                nearest = std::min(nearest, cec::core::length(vertex - source.position));
+            }
+            if (nearest > tolerance) return false;
+        }
+    }
+    return true;
+}
+
+bool convexPartsIntersect(const cec::core::ConvexPart& a, const cec::core::ConvexPart& b) {
+    using namespace cec::core;
+    std::vector<Vec3> av;
+    std::vector<Vec3> bv;
+    std::vector<unsigned> at;
+    std::vector<unsigned> bt;
+    if (!buildConvexHullMesh(a.verts, &av, &at) || !buildConvexHullMesh(b.verts, &bv, &bt) || at.empty() ||
+        bt.empty()) {
+        return false;
+    }
+    std::vector<Vec3> axes;
+    auto addAxis = [&](const Vec3& axis) {
+        const float length_squared = dot(axis, axis);
+        if (length_squared <= 1e-12f) return;
+        axes.push_back(axis / std::sqrt(length_squared));
+    };
+    auto addHullAxes = [&](const std::vector<Vec3>& vertices, const std::vector<unsigned>& triangles,
+                           std::vector<Vec3>* edges) {
+        for (size_t i = 0; i + 2 < triangles.size(); i += 3) {
+            const Vec3& p0 = vertices[triangles[i]];
+            const Vec3& p1 = vertices[triangles[i + 1]];
+            const Vec3& p2 = vertices[triangles[i + 2]];
+            addAxis(cross(p1 - p0, p2 - p0));
+            const Vec3 tri_edges[3] = {p1 - p0, p2 - p1, p0 - p2};
+            for (const Vec3& edge : tri_edges) {
+                if (dot(edge, edge) <= 1e-12f) continue;
+                const Vec3 direction = edge / std::sqrt(dot(edge, edge));
+                bool duplicate = false;
+                for (const Vec3& existing : *edges) {
+                    if (std::fabs(dot(existing, direction)) > 0.999f) {
+                        duplicate = true;
+                        break;
+                    }
+                }
+                if (!duplicate) edges->push_back(direction);
+            }
+        }
+    };
+    std::vector<Vec3> ae;
+    std::vector<Vec3> be;
+    addHullAxes(av, at, &ae);
+    addHullAxes(bv, bt, &be);
+    for (const Vec3& ea : ae) {
+        for (const Vec3& eb : be) addAxis(cross(ea, eb));
+    }
+    auto project = [](const std::vector<Vec3>& vertices, const Vec3& axis, float* out_min, float* out_max) {
+        float minimum = dot(vertices[0], axis);
+        float maximum = minimum;
+        for (size_t i = 1; i < vertices.size(); ++i) {
+            const float value = dot(vertices[i], axis);
+            minimum = std::min(minimum, value);
+            maximum = std::max(maximum, value);
+        }
+        *out_min = minimum;
+        *out_max = maximum;
+    };
+    for (const Vec3& axis : axes) {
+        float amin = 0.0f, amax = 0.0f, bmin = 0.0f, bmax = 0.0f;
+        project(av, axis, &amin, &amax);
+        project(bv, axis, &bmin, &bmax);
+        if (amax < bmin - 1e-4f || bmax < amin - 1e-4f) return false;
+    }
+    return true;
+}
+
+bool convexShapeConnected(const cec::core::ColliderShape& shape) {
+    const int count = static_cast<int>(shape.parts.size());
+    if (count <= 1) return count == 1;
+    std::vector<std::vector<int>> adjacency(static_cast<size_t>(count));
+    for (int i = 0; i < count; ++i) {
+        for (int j = i + 1; j < count; ++j) {
+            if (!convexPartsIntersect(shape.parts[static_cast<size_t>(i)], shape.parts[static_cast<size_t>(j)])) continue;
+            adjacency[static_cast<size_t>(i)].push_back(j);
+            adjacency[static_cast<size_t>(j)].push_back(i);
+        }
+    }
+    std::vector<bool> visited(static_cast<size_t>(count), false);
+    std::vector<int> stack{0};
+    visited[0] = true;
+    while (!stack.empty()) {
+        const int current = stack.back();
+        stack.pop_back();
+        for (int next : adjacency[static_cast<size_t>(current)]) {
+            if (visited[static_cast<size_t>(next)]) continue;
+            visited[static_cast<size_t>(next)] = true;
+            stack.push_back(next);
+        }
+    }
+    for (bool item : visited) {
+        if (!item) return false;
+    }
+    return true;
+}
+
 void writeU32(std::vector<unsigned char>* out, std::uint32_t value) {
     out->push_back(static_cast<unsigned char>(value & 0xFFu));
     out->push_back(static_cast<unsigned char>((value >> 8) & 0xFFu));
@@ -393,6 +503,20 @@ void testMeshAssetRoundTrip(const std::filesystem::path& dir) {
             std::max(4, static_cast<int>(std::floor(static_cast<float>(hull_asset.mesh.vertices.size()) * 0.6f)));
         expect(hull_shape.totalVertexCount() <= hull_point_cap,
                "complex polyhedron collider stays within 60 percent of source vertices");
+        expect(convexShapeConnected(hull_shape),
+               "complex polyhedron collider parts connect into one solid");
+        expect(colliderHullVerticesOnSourceMesh(hull_shape, hull_asset.mesh),
+               "complex polyhedron collider vertices stay on the source mesh surface");
+        std::vector<cec::core::Vec3> full_wire;
+        cec::core::buildColliderShapeWireSegments(hull_shape, &full_wire);
+        std::vector<cec::core::Vec3> visible_wire;
+        const cec::core::Aabb preview_bounds = hull_asset.mesh.bounds();
+        const cec::core::Vec3 hull_center = (preview_bounds.min + preview_bounds.max) * 0.5f;
+        const cec::core::Vec3 hull_extent = preview_bounds.max - preview_bounds.min;
+        const cec::core::Vec3 hull_eye = hull_center + hull_extent;
+        cec::core::buildColliderShapeVisibleWireSegments(hull_shape, hull_eye, &visible_wire);
+        expect(!visible_wire.empty() && visible_wire.size() < full_wire.size(),
+               "complex polyhedron preview hides back faces and internal seams");
         const cec::core::Aabb hull_source_bounds = hull_asset.mesh.bounds();
         expect(hull_shape.local_bounds.min.x >= hull_source_bounds.min.x - 1e-3f &&
                    hull_shape.local_bounds.min.y >= hull_source_bounds.min.y - 1e-3f &&
@@ -415,6 +539,9 @@ void testMeshAssetRoundTrip(const std::filesystem::path& dir) {
         std::max(4, static_cast<int>(std::floor(static_cast<float>(torus_mesh.vertices.size()) * 0.6f)));
     expect(torus_shape.totalVertexCount() <= torus_point_cap,
            "torus complex collider stays within 60 percent of source vertices");
+    expect(convexShapeConnected(torus_shape), "torus complex collider parts connect into one solid");
+    expect(colliderHullVerticesOnSourceMesh(torus_shape, torus_mesh),
+           "torus collider vertices stay on the source mesh surface");
     {
         const cec::core::Mesh low_torus = cec::core::MeshBuilder::torus(8, 4);
         const cec::core::ColliderShape low_shape = cec::core::buildComplexPolyhedronColliderShape(
@@ -424,6 +551,7 @@ void testMeshAssetRoundTrip(const std::filesystem::path& dir) {
             std::max(4, static_cast<int>(std::floor(static_cast<float>(low_torus.vertices.size()) * 0.6f)));
         expect(low_shape.totalVertexCount() <= low_point_cap,
                "low-poly complex collider reduces parts to stay within 60 percent of source vertices");
+        expect(convexShapeConnected(low_shape), "low-poly complex collider parts connect into one solid");
     }
     {
         const double torus_source_volume = meshVolumeOf(torus_mesh);
@@ -520,19 +648,34 @@ void testMeshAssetRoundTrip(const std::filesystem::path& dir) {
         with_lods.mesh = lod_source.mesh;
         with_lods.parts = lod_source.parts;
         with_lods.lods = generated;
+        with_lods.auto_lod_enabled = true;
         with_lods.default_collision = cec::core::MeshDefaultCollision::Box;
         const auto lods_path = (dir / "lods.pdmesh").u8string();
-        expect(cec::core::saveStaticMeshAsset(lods_path, with_lods, &error), "save pdmesh v5 with LODs");
+        expect(cec::core::saveStaticMeshAsset(lods_path, with_lods, &error), "save pdmesh v7 with enabled LODs");
         cec::core::MeshAsset lods_loaded;
         expect(cec::core::loadStaticMeshAsset(lods_path, &lods_loaded, &error) &&
                    lods_loaded.lods.size() == generated.size() &&
                    lods_loaded.lods.front().mesh.indices.size() == generated.front().mesh.indices.size() &&
-                   lods_loaded.lods.front().screen_size == generated.front().screen_size,
-               "pdmesh v5 LODs round trip");
+                   lods_loaded.lods.front().screen_size == generated.front().screen_size &&
+                   std::fabs(lods_loaded.lods.front().triangle_ratio - generated.front().triangle_ratio) < 1e-6f &&
+                   lods_loaded.auto_lod_enabled,
+               "pdmesh v7 LODs, simplification ratios and automatic LOD switch round trip");
         const auto lods_prepared = cec::core::makeMeshAsset(lods_loaded, &error);
         expect(lods_prepared && lods_prepared->lods.size() == generated.size() &&
                    cec::core::selectMeshLod(*lods_prepared, 0.01f) == static_cast<int>(generated.size()),
                "published mesh LODs validate and select the farthest LOD");
+        cec::core::MeshAsset disabled_lods = with_lods;
+        disabled_lods.auto_lod_enabled = false;
+        const auto disabled_path = (dir / "disabled_lods.pdmesh").u8string();
+        expect(cec::core::saveStaticMeshAsset(disabled_path, disabled_lods, &error),
+               "save pdmesh with disabled automatic LODs");
+        cec::core::MeshAsset disabled_loaded;
+        expect(cec::core::loadStaticMeshAsset(disabled_path, &disabled_loaded, &error) &&
+                   disabled_loaded.lods.size() == generated.size() && !disabled_loaded.auto_lod_enabled,
+               "disabled automatic LOD switch keeps configured levels");
+        const auto disabled_prepared = cec::core::makeMeshAsset(disabled_loaded, &error);
+        expect(disabled_prepared && cec::core::selectMeshLod(*disabled_prepared, 0.01f) == 0,
+               "disabled automatic LOD always selects LOD0 at runtime");
 
         std::vector<cec::core::Vec3> hull_vertices;
         std::vector<unsigned> hull_triangles;

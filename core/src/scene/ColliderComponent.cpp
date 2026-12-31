@@ -25,6 +25,7 @@ const char* colliderShapePresetKey(ColliderShapePreset preset) {
         case ColliderShapePreset::Box: return "box";
         case ColliderShapePreset::Capsule: return "capsule";
         case ColliderShapePreset::Sphere: return "sphere";
+        case ColliderShapePreset::Cylinder: return "cylinder";
         case ColliderShapePreset::Auto: break;
     }
     return "auto";
@@ -34,6 +35,7 @@ ColliderShapePreset colliderShapePresetFromKey(const std::string& key) {
     if (key == "box") return ColliderShapePreset::Box;
     if (key == "capsule") return ColliderShapePreset::Capsule;
     if (key == "sphere") return ColliderShapePreset::Sphere;
+    if (key == "cylinder") return ColliderShapePreset::Cylinder;
     return ColliderShapePreset::Auto;
 }
 
@@ -89,6 +91,7 @@ void ColliderComponent::setShapePreset(ColliderShapePreset preset) {
     if (preset == ColliderShapePreset::Box) shape_kind_ = ColliderShapeKind::Box;
     else if (preset == ColliderShapePreset::Capsule) shape_kind_ = ColliderShapeKind::Capsule;
     else if (preset == ColliderShapePreset::Sphere) shape_kind_ = ColliderShapeKind::Sphere;
+    else if (preset == ColliderShapePreset::Cylinder) shape_kind_ = ColliderShapeKind::Cylinder;
     markDirty();
     ++revision_;
 }
@@ -283,7 +286,7 @@ const ColliderShape& ColliderComponent::ensureShape(const Vec3& actor_scale) {
         } else if (shape_preset_ == ColliderShapePreset::Sphere) {
             built = buildPrimitiveColliderShape(PrimitiveKind::Sphere, settings, actor_scale, localOffset(),
                                                 localRotation(), localScale());
-        } else {
+        } else if (shape_preset_ == ColliderShapePreset::Capsule) {
             const Vec3 scale(actor_scale.x * localScale().x, actor_scale.y * localScale().y,
                              actor_scale.z * localScale().z);
             ConvexPart part;
@@ -293,6 +296,18 @@ const ColliderShape& ColliderComponent::ensureShape(const Vec3& actor_scale) {
             part.offset = localOffset();
             part.rotation = quatFromEuler(localRotation());
             built.kind = ColliderShapeKind::Capsule;
+            built.parts.push_back(part);
+            built.recomputeBounds();
+        } else {
+            const Vec3 scale(actor_scale.x * localScale().x, actor_scale.y * localScale().y,
+                             actor_scale.z * localScale().z);
+            ConvexPart part;
+            part.kind = ColliderShapeKind::Cylinder;
+            part.radius = std::max(1e-3f, 0.5f * std::min(std::fabs(scale.x), std::fabs(scale.z)));
+            part.half_height = std::max(1e-3f, 0.5f * std::fabs(scale.y));
+            part.offset = localOffset();
+            part.rotation = quatFromEuler(localRotation());
+            built.kind = ColliderShapeKind::Cylinder;
             built.parts.push_back(part);
             built.recomputeBounds();
         }

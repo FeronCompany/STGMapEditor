@@ -861,21 +861,32 @@ int ComponentParamView::draw(core::Ui& ui, core::Actor* actor, int cx, int& cy, 
                 ui.text(row_x, cy + 1, pick("基础形状", "Base Shape"), theme::palette().text_dim, 10, false, row_w);
             }
             cy += 18;
+            const core::ColliderShapePreset presets[5] = {
+                core::ColliderShapePreset::Auto, core::ColliderShapePreset::Box, core::ColliderShapePreset::Capsule,
+                core::ColliderShapePreset::Sphere, core::ColliderShapePreset::Cylinder};
+            const Str shape_labels[5] = {Str::ColliderShapeAuto, Str::ColliderShapeBox, Str::ColliderShapeCapsule,
+                                         Str::ColliderShapeSphere, Str::ColliderShapeCylinder};
+            for (int i = 0; i < 5; ++i) state.collider_shape_items[i] = tr(shape_labels[i]);
+            int current_shape_index = 0;
+            for (int i = 0; i < 5; ++i) {
+                if (presets[i] == collider->shapePreset()) {
+                    current_shape_index = i;
+                    break;
+                }
+            }
+            const int preset_value = static_cast<int>(collider->shapePreset());
+            if (state.collider_shape_synced != preset_value) {
+                state.collider_shape_index = current_shape_index;
+                state.collider_shape_synced = preset_value;
+            }
             if (visible(cy, 24)) {
-                const core::ColliderShapePreset presets[3] = {core::ColliderShapePreset::Box,
-                                                              core::ColliderShapePreset::Capsule,
-                                                              core::ColliderShapePreset::Sphere};
-                const Str shape_labels[3] = {Str::ColliderShapeBox, Str::ColliderShapeCapsule,
-                                             Str::ColliderShapeSphere};
-                const int gap = 4;
-                const int button_w = (row_w - gap * 2) / 3;
-                for (int i = 0; i < 3; ++i) {
-                    if (ui.button(id_base + kCompShapeBox + i, row_x + i * (button_w + gap), cy, button_w, 24,
-                                  tr(shape_labels[i]), collider->shapePreset() == presets[i]) &&
-                        collider->shapePreset() != presets[i]) {
-                        ctx_.history.pushUndo(Str::UndoClassComponentParam);
-                        collider->setShapePreset(presets[i]);
-                    }
+                ui.dropdown(id_base + kCompShapeBox, row_x, cy, row_w, 24, state.collider_shape_items, 5,
+                            &state.collider_shape_index);
+                const int chosen = state.collider_shape_index;
+                if (chosen >= 0 && chosen < 5 && presets[chosen] != collider->shapePreset()) {
+                    ctx_.history.pushUndo(Str::UndoClassComponentParam);
+                    collider->setShapePreset(presets[chosen]);
+                    state.collider_shape_synced = static_cast<int>(presets[chosen]);
                 }
             }
             cy += 30;

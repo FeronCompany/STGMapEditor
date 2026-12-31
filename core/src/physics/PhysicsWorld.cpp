@@ -163,6 +163,12 @@ ProxyPart makeProxy(const ConvexPart& part) {
         proxy.half = part.half;
         return proxy;
     }
+    if (part.kind == ColliderShapeKind::Cylinder) {
+        proxy.kind = ColliderShapeKind::Box;
+        proxy.half = Vec3(std::max(1e-4f, part.radius), std::max(1e-4f, part.half_height),
+                          std::max(1e-4f, part.radius));
+        return proxy;
+    }
     if (part.kind == ColliderShapeKind::ConvexHull && part.verts.size() >= 4) {
         Vec3 center;
         std::array<Vec3, 3> axes;

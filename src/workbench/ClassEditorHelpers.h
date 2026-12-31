@@ -81,14 +81,10 @@ struct SearchCatalogEntry {
 const SearchCatalogEntry kSearchCatalog[] = {
     {0, Str::ClassEditorComponentMesh,
      "static mesh component|staticmesh|mesh|geometry|model|网格体组件|网格体|网格|几何体|模型"},
-    {1, Str::ClassEditorComponentColliderBox,
-     "box collider|collider component|collision|cube|box|trigger|盒体碰撞体|碰撞体|碰撞|触发器|盒体|长方体"},
+    {1, Str::ClassEditorComponentCollider,
+     "collider component|collision|collider|box|capsule|sphere|cylinder|trigger|碰撞体组件|碰撞体|碰撞|触发器|盒体|胶囊体|球体|圆柱体"},
     {2, Str::ClassEditorComponentSound,
      "sound source component|sound|audio|speaker|音源组件|音源|音频|声音"},
-    {3, Str::ClassEditorComponentColliderCapsule,
-     "capsule collider|collider component|collision|capsule|pill|trigger|胶囊体碰撞体|碰撞体|碰撞|胶囊体|胶囊|触发器"},
-    {4, Str::ClassEditorComponentColliderSphere,
-     "sphere collider|collider component|collision|sphere|ball|trigger|球体碰撞体|碰撞体|碰撞|球体|球|触发器"},
 };
 constexpr int kSearchCatalogCount = static_cast<int>(sizeof(kSearchCatalog) / sizeof(kSearchCatalog[0]));
 
@@ -337,15 +333,15 @@ inline WorkbenchRect contextMenuRect(int screen_w, int screen_h, int x, int y, i
     return rect;
 }
 
-// “添加组件”子菜单矩形：优先显示在主菜单右侧，空间不足时翻到左侧。
+// “添加组件”子菜单矩形：与主菜单边缘轻微重叠，空间不足时翻到左侧。
 inline WorkbenchRect contextSubmenuRect(int screen_w, int screen_h, const WorkbenchRect& menu, int add_row_y,
                                  int item_count) {
     const int h = item_count * kContextMenuItemHeight + 12;
     WorkbenchRect rect;
     rect.w = kContextSubmenuWidth;
     rect.h = h;
-    int x = menu.x + menu.w + 2;
-    if (x + rect.w > screen_w - 4) x = std::max(4, menu.x - rect.w - 2);
+    int x = menu.x + menu.w - 1;
+    if (x + rect.w > screen_w - 4) x = std::max(4, menu.x - rect.w + 1);
     rect.x = x;
     rect.y = std::clamp(add_row_y - 6, 4, std::max(4, screen_h - rect.h - 4));
     return rect;

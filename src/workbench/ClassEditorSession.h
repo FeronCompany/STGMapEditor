@@ -81,6 +81,10 @@ struct ClassEditorSession {
     int sound_audio_index_ = -1;
     std::string sound_audio_synced_ref_;
     std::string sound_audio_search_;
+    core::Component* collider_shape_component_ = nullptr;
+    int collider_shape_index_ = 0;
+    int collider_shape_synced_preset_ = -1;
+    const char* collider_shape_items_[5] = {nullptr, nullptr, nullptr, nullptr, nullptr};
     int component_content_height_ = 0;
     int basic_content_height_ = 0;
 };

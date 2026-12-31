@@ -463,6 +463,7 @@ bool generateMeshLods(const MeshAsset& source, const MeshLodGenerationSettings& 
         if (screen_size < 0.004f) break;
         MeshLod item;
         item.screen_size = screen_size;
+        item.triangle_ratio = ratio;
         item.mesh = source.mesh;
         item.mesh.vertices.clear();
         item.mesh.indices.clear();

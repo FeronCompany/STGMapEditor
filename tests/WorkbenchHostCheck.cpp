@@ -57,7 +57,10 @@
 #include "panels/TerrainSectionPanel.h"
 #include "panels/WorkbenchTabBarPanel.h"
 #include "workbench/DialogRouter.h"
+#include "workbench/ClassEditorHelpers.h"
 #include "workbench/MainWorkbench.h"
+#include "workbench/StaticMeshEditorSession.h"
+#include "render/Mesh.h"
 #include "workbench/WorkbenchHost.h"
 
 namespace detail_workbench_host_check {
@@ -607,6 +610,77 @@ void testDialogContexts(TestEnv& env) {
            "dialog panels construct from the full context through EditorDialogContext");
 }
 
+void testClassEditorComponentCatalogAndSubmenu() {
+    using namespace cec::editor;
+    using namespace cec::editor::detail_classeditor;
+    expect(kSearchCatalogCount == 3, "class editor add-component catalog keeps one generic collider entry");
+    expect(kSearchCatalog[0].kind == 0 && kSearchCatalog[1].kind == 1 && kSearchCatalog[2].kind == 2,
+           "class editor add-component catalog has mesh, collider and sound kinds only");
+    expect(kSearchCatalog[1].label == Str::ClassEditorComponentCollider,
+           "class editor add-component collider entry uses the generic collider label");
+    const WorkbenchRect menu = contextMenuRect(1440, 900, 100, 100, 2);
+    const WorkbenchRect submenu = contextSubmenuRect(1440, 900, menu, menu.y + 6, 3);
+    expect(submenu.x <= menu.x + menu.w && submenu.x + submenu.w > menu.x + menu.w,
+           "class editor submenu overlaps the right edge of the context menu");
+    const WorkbenchRect right_menu = contextMenuRect(1440, 900, 1200, 100, 2);
+    const WorkbenchRect left_submenu = contextSubmenuRect(1440, 900, right_menu, right_menu.y + 6, 3);
+    expect(left_submenu.x < right_menu.x && left_submenu.x + left_submenu.w > right_menu.x,
+           "class editor submenu overlaps the left edge when it flips sides");
+}
+
+void testStaticMeshLodEditing() {
+    using namespace cec::editor;
+    StaticMeshEditorSession session;
+    session.loaded = true;
+    session.mesh.mesh = cec::core::MeshBuilder::sphere(24, 16);
+    session.mesh.parts.push_back({0, static_cast<unsigned>(session.mesh.mesh.indices.size()), 0});
+    expect(!session.mesh.auto_lod_enabled, "automatic LOD is disabled by default");
+    expect(session.addLodLevel() && session.mesh.lods.size() == 1,
+           "add button appends the first simplified LOD level");
+    const float first_threshold = session.mesh.lods[0].screen_size;
+    expect(session.addLodLevel() && session.mesh.lods.size() == 2 &&
+               session.mesh.lods[1].screen_size < first_threshold,
+           "adding another LOD keeps trigger thresholds strictly decreasing");
+    const float second_threshold = session.mesh.lods[1].screen_size;
+    expect(session.setLodScreenSize(0, second_threshold) &&
+               session.mesh.lods[0].screen_size > session.mesh.lods[1].screen_size,
+           "editing a trigger threshold is clamped to keep preceding level ordering");
+    float upper_min = 0.0f;
+    float upper_max = 0.0f;
+    float lower_min = 0.0f;
+    float lower_max = 0.0f;
+    expect(session.lodScreenSizeBounds(0, &upper_min, &upper_max) &&
+               session.lodScreenSizeBounds(1, &lower_min, &lower_max) &&
+               upper_min > session.mesh.lods[1].screen_size &&
+               lower_max < session.mesh.lods[0].screen_size,
+           "each LOD threshold bounds the adjustable ranges of its upper and lower sliders");
+    expect(session.mesh.lods[0].triangle_ratio > session.mesh.lods[1].triangle_ratio &&
+               session.mesh.lods[1].triangle_ratio > 0.0f,
+           "added LOD levels have strictly decreasing simplification ratios");
+    expect(session.setLodTriangleRatio(0, 0.6f) &&
+               std::fabs(session.mesh.lods[0].triangle_ratio - 0.6f) < 1e-4f &&
+               session.mesh.lods[0].triangle_ratio > session.mesh.lods[1].triangle_ratio,
+           "editing a simplification ratio regenerates the LOD chain and keeps level ordering");
+    expect(session.setLodTriangleRatio(0, 0.99f) &&
+               session.mesh.lods[0].triangle_ratio <= 0.95f + 1e-5f &&
+               session.mesh.lods[0].triangle_ratio > session.mesh.lods[1].triangle_ratio,
+           "simplification ratio edits are clamped to the legal per-level bounds");
+    session.lod_preview = 1;
+    expect(session.previewMesh() == &session.mesh.mesh, "disabled automatic LOD previews the source mesh");
+    session.mesh.auto_lod_enabled = true;
+    expect(session.previewMesh() == &session.mesh.lods[0].mesh, "enabled automatic LOD previews the selected level");
+    expect(session.removeLodLevel(0) && session.mesh.lods.size() == 1 && session.lod_preview == 0,
+           "deleting the previewed LOD falls back to LOD0");
+    StaticMeshEditorSession cap_session;
+    cap_session.loaded = true;
+    cap_session.mesh.mesh = cec::core::MeshBuilder::sphere(24, 16);
+    cap_session.mesh.parts.push_back({0, static_cast<unsigned>(cap_session.mesh.mesh.indices.size()), 0});
+    while (cap_session.mesh.lods.size() < 5 && cap_session.addLodLevel()) {
+    }
+    expect(cap_session.mesh.lods.size() == 5 && !cap_session.addLodLevel(),
+           "automatic LOD editing caps the chain at five additional levels");
+}
+
 void testColliderPresetTemplatePersistence() {
     std::error_code ec;
     const std::filesystem::path new_syntax_path =
@@ -652,6 +726,25 @@ void testColliderPresetTemplatePersistence() {
                    cec::core::ColliderShapePreset::Capsule &&
                std::fabs(restored.getComponent<cec::core::ColliderComponent>()->localScale().y - 2.0f) < 1e-5f,
            "class template applies collider shape preset to an actor");
+    cec::core::Actor cylinder_actor;
+    auto cylinder = std::make_shared<cec::core::ColliderComponent>();
+    cylinder->setName("cylinder_collider_1");
+    cylinder->setShapePreset(cec::core::ColliderShapePreset::Cylinder);
+    cylinder_actor.addComponent(cylinder);
+    expect(cec::editor::savePdClassToScript(script_path, "ShapeCheck", cylinder_actor),
+           "pdclass template with cylinder collider saves to script");
+    cec::editor::PdClassData cylinder_data;
+    const bool cylinder_read = cec::editor::readPdScriptClassData(script_path, "ShapeCheck", &cylinder_data);
+    expect(cylinder_read && cylinder_data.components.size() == 1 &&
+               cylinder_data.components[0].shape_preset ==
+                   static_cast<int>(cec::core::ColliderShapePreset::Cylinder),
+           "class template stores the cylinder collider shape preset");
+    cec::core::Actor cylinder_restored;
+    cec::editor::applyPdClassToActor(cylinder_restored, cylinder_data);
+    expect(cylinder_restored.getComponent<cec::core::ColliderComponent>() != nullptr &&
+               cylinder_restored.getComponent<cec::core::ColliderComponent>()->shapePreset() ==
+                   cec::core::ColliderShapePreset::Cylinder,
+           "class template applies the cylinder collider shape preset");
     std::filesystem::remove(script_path, ec);
 }
 
@@ -681,6 +774,8 @@ int main() {
     testAssetEditorFileBranches(env, layer);
     testZeroContextSafety(env);
     testDialogContexts(env);
+    testClassEditorComponentCatalogAndSubmenu();
+    testStaticMeshLodEditing();
     testColliderPresetTemplatePersistence();
 
     main.reset();

@@ -25,6 +25,8 @@ struct MeshLod {
     MeshTopology topology;
     // 屏幕投影半径占比低于该值时切换到本 LOD；LOD0 隐式为 1.0。
     float screen_size = 0.5f;
+    // 生成该级时使用的目标三角形精简比例（相对源网格）；0 表示旧数据，按实际三角面占比推导。
+    float triangle_ratio = 0.0f;
 };
 
 // 静态网格体的默认碰撞体：None 不生成内置碰撞体，Box 使用包围盒，ComplexPolyhedron 按自适应凸分解生成可凹可凸的复合碰撞体；
@@ -45,6 +47,7 @@ struct MeshAsset {
     unsigned long long version = 0;
     unsigned long long content_id = 0;
     MeshDefaultCollision default_collision = MeshDefaultCollision::None;
+    bool auto_lod_enabled = false;
 };
 
 // 校验并发布只读静态网格，失败时返回空指针。

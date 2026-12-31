@@ -39,6 +39,9 @@ private:
         int sound_audio_index = -1;
         std::string sound_audio_synced_ref;
         std::string sound_audio_search;
+        int collider_shape_index = 0;
+        int collider_shape_synced = -1;
+        const char* collider_shape_items[5] = {nullptr, nullptr, nullptr, nullptr, nullptr};
     };
 
     void syncSelection();

@@ -226,6 +226,74 @@ void sampleExtremePoints(const std::vector<Vec3>& points, int budget, std::vecto
     }
 }
 
+void sampleExtremePointsWithRequired(const std::vector<Vec3>& points, int budget,
+                                     const std::vector<Vec3>& required, std::vector<Vec3>* out) {
+    if (!out) return;
+    out->clear();
+    std::vector<Vec3> all = points;
+    all.insert(all.end(), required.begin(), required.end());
+    if (all.empty()) return;
+    const int target = std::max({4, budget, static_cast<int>(required.size())});
+    Vec3 bounds_min = all[0];
+    Vec3 bounds_max = all[0];
+    for (const Vec3& point : all) {
+        bounds_min.x = std::min(bounds_min.x, point.x);
+        bounds_min.y = std::min(bounds_min.y, point.y);
+        bounds_min.z = std::min(bounds_min.z, point.z);
+        bounds_max.x = std::max(bounds_max.x, point.x);
+        bounds_max.y = std::max(bounds_max.y, point.y);
+        bounds_max.z = std::max(bounds_max.z, point.z);
+    }
+    const float tolerance = std::max(1e-6f, length(bounds_max - bounds_min) * 1e-5f);
+    auto addUnique = [&](const Vec3& candidate) {
+        if (static_cast<int>(out->size()) >= target) return;
+        for (const Vec3& existing : *out) {
+            if (std::fabs(existing.x - candidate.x) <= tolerance &&
+                std::fabs(existing.y - candidate.y) <= tolerance &&
+                std::fabs(existing.z - candidate.z) <= tolerance) {
+                return;
+            }
+        }
+        out->push_back(candidate);
+    };
+    for (const Vec3& point : required) {
+        if (static_cast<int>(out->size()) >= target) break;
+        bool exists = false;
+        for (const Vec3& existing : *out) {
+            if (std::fabs(existing.x - point.x) <= tolerance && std::fabs(existing.y - point.y) <= tolerance &&
+                std::fabs(existing.z - point.z) <= tolerance) {
+                exists = true;
+                break;
+            }
+        }
+        if (!exists) out->push_back(point);
+    }
+    if (points.empty()) return;
+    auto addExtreme = [&](const Vec3& direction) {
+        if (static_cast<int>(out->size()) >= target) return;
+        size_t best = 0;
+        float best_dot = dot(points[0], direction);
+        for (size_t i = 1; i < points.size(); ++i) {
+            const float value = dot(points[i], direction);
+            if (value > best_dot) {
+                best_dot = value;
+                best = i;
+            }
+        }
+        addUnique(points[best]);
+    };
+    const Vec3 axes[6] = {Vec3(1, 0, 0),  Vec3(-1, 0, 0), Vec3(0, 1, 0),
+                          Vec3(0, -1, 0), Vec3(0, 0, 1),  Vec3(0, 0, -1)};
+    for (const Vec3& axis : axes) addExtreme(axis);
+    const int direction_count = std::max(64, target * 4);
+    for (int i = 0; i < direction_count && static_cast<int>(out->size()) < target; ++i) {
+        const float y = 1.0f - (static_cast<float>(i) + 0.5f) / static_cast<float>(direction_count) * 2.0f;
+        const float radius = std::sqrt(std::max(0.0f, 1.0f - y * y));
+        const float theta = 2.39996323f * static_cast<float>(i);
+        addExtreme(normalize(Vec3(std::cos(theta) * radius, y, std::sin(theta) * radius)));
+    }
+}
+
 float hullMeshVolume(const std::vector<Vec3>& points) {
     std::vector<Vec3> vertices;
     std::vector<unsigned> triangles;
@@ -570,36 +638,153 @@ bool decomposeMeshToConvexHulls(const Mesh& mesh, const ColliderDecompositionSet
                        total_vertex_cap - minimum_part_vertices * std::max(0, leaf_count - 1))
             : 0;
     const float coverage_target = total_vertex_cap > 0 ? 0.95f : 0.88f;
+    std::vector<int> leaf_of(static_cast<size_t>(total), -1);
+    for (int i = 0; i < leaf_count; ++i) {
+        for (int id : leaves[static_cast<size_t>(i)].voxels) leaf_of[static_cast<size_t>(id)] = i;
+    }
+    std::vector<std::vector<Vec3>> region_points(static_cast<size_t>(leaf_count));
+    for (int i = 0; i < leaf_count; ++i) {
+        for (int id : leaves[static_cast<size_t>(i)].voxels) {
+            const std::vector<Vec3>& points = cell_points[static_cast<size_t>(id)];
+            region_points[static_cast<size_t>(i)].insert(region_points[static_cast<size_t>(i)].end(), points.begin(),
+                                                        points.end());
+        }
+    }
+    std::vector<std::vector<Vec3>> required(static_cast<size_t>(leaf_count));
+    const float dedup_tolerance = std::max(1e-6f, length(mesh.bounds().max - mesh.bounds().min) * 1e-5f);
+    auto addUniquePoint = [&](std::vector<Vec3>* list, const Vec3& point) {
+        for (const Vec3& existing : *list) {
+            if (std::fabs(existing.x - point.x) <= dedup_tolerance &&
+                std::fabs(existing.y - point.y) <= dedup_tolerance &&
+                std::fabs(existing.z - point.z) <= dedup_tolerance) {
+                return;
+            }
+        }
+        list->push_back(point);
+    };
+    if (total_vertex_cap > 0) {
+        const int offsets[3][3] = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
+        const size_t pair_count = static_cast<size_t>(leaf_count) * static_cast<size_t>(leaf_count);
+        std::vector<float> best_pair_distance(pair_count, 1e30f);
+        std::vector<Vec3> best_pair_a(pair_count);
+        std::vector<Vec3> best_pair_b(pair_count);
+        std::vector<Vec3> fallback_center(pair_count);
+        std::vector<unsigned char> fallback_available(pair_count, 0);
+        for (int z = 0; z < grid.nz; ++z) {
+            for (int y = 0; y < grid.ny; ++y) {
+                for (int x = 0; x < grid.nx; ++x) {
+                    const int id = grid.index(x, y, z);
+                    if (!occupied[static_cast<size_t>(id)]) continue;
+                    const int a = leaf_of[static_cast<size_t>(id)];
+                    if (a < 0) continue;
+                    for (int axis = 0; axis < 3; ++axis) {
+                        const int nx = x + offsets[axis][0];
+                        const int ny = y + offsets[axis][1];
+                        const int nz = z + offsets[axis][2];
+                        if (nx < 0 || nx >= grid.nx || ny < 0 || ny >= grid.ny || nz < 0 || nz >= grid.nz) continue;
+                        const int neighbor = grid.index(nx, ny, nz);
+                        if (!occupied[static_cast<size_t>(neighbor)]) continue;
+                        const int b = leaf_of[static_cast<size_t>(neighbor)];
+                        if (b < 0 || b == a) continue;
+                        const Vec3 face_center = (grid.center(x, y, z) + grid.center(nx, ny, nz)) * 0.5f;
+                        const Vec3* nearest_a = nullptr;
+                        const Vec3* nearest_b = nullptr;
+                        float distance_a = 1e30f;
+                        float distance_b = 1e30f;
+                        for (const Vec3& point : region_points[static_cast<size_t>(a)]) {
+                            const float d = length(point - face_center);
+                            if (d < distance_a) {
+                                distance_a = d;
+                                nearest_a = &point;
+                            }
+                        }
+                        for (const Vec3& point : region_points[static_cast<size_t>(b)]) {
+                            const float d = length(point - face_center);
+                            if (d < distance_b) {
+                                distance_b = d;
+                                nearest_b = &point;
+                            }
+                        }
+                        const int first = std::min(a, b);
+                        const int second = std::max(a, b);
+                        const size_t pair_key = static_cast<size_t>(first) * static_cast<size_t>(leaf_count) +
+                                                static_cast<size_t>(second);
+                        if (nearest_a && nearest_b) {
+                            const float pair_distance = length(*nearest_a - *nearest_b);
+                            if (pair_distance < best_pair_distance[pair_key]) {
+                                best_pair_distance[pair_key] = pair_distance;
+                                best_pair_a[pair_key] = *nearest_a;
+                                best_pair_b[pair_key] = *nearest_b;
+                            }
+                        } else if (nearest_a) {
+                            if (best_pair_distance[pair_key] > 0.0f) {
+                                best_pair_distance[pair_key] = 0.0f;
+                                best_pair_a[pair_key] = *nearest_a;
+                                best_pair_b[pair_key] = *nearest_a;
+                            }
+                        } else if (nearest_b) {
+                            if (best_pair_distance[pair_key] > 0.0f) {
+                                best_pair_distance[pair_key] = 0.0f;
+                                best_pair_a[pair_key] = *nearest_b;
+                                best_pair_b[pair_key] = *nearest_b;
+                            }
+                        } else {
+                            fallback_center[pair_key] = face_center;
+                            fallback_available[pair_key] = 1;
+                        }
+                    }
+                }
+            }
+        }
+        for (int first = 0; first < leaf_count; ++first) {
+            for (int second = first + 1; second < leaf_count; ++second) {
+                const size_t pair_key = static_cast<size_t>(first) * static_cast<size_t>(leaf_count) +
+                                        static_cast<size_t>(second);
+                if (best_pair_distance[pair_key] < 1e30f) {
+                    addUniquePoint(&required[static_cast<size_t>(first)], best_pair_a[pair_key]);
+                    addUniquePoint(&required[static_cast<size_t>(first)], best_pair_b[pair_key]);
+                    addUniquePoint(&required[static_cast<size_t>(second)], best_pair_a[pair_key]);
+                    addUniquePoint(&required[static_cast<size_t>(second)], best_pair_b[pair_key]);
+                } else if (fallback_available[pair_key]) {
+                    addUniquePoint(&required[static_cast<size_t>(first)], fallback_center[pair_key]);
+                    addUniquePoint(&required[static_cast<size_t>(second)], fallback_center[pair_key]);
+                }
+            }
+        }
+    }
     std::vector<std::vector<Vec3>> final_samples(static_cast<size_t>(leaf_count));
+    std::vector<std::vector<Vec3>> final_required(static_cast<size_t>(leaf_count));
     std::vector<std::vector<Vec3>> final_hulls(static_cast<size_t>(leaf_count));
     for (size_t leaf_index = 0; leaf_index < leaves.size(); ++leaf_index) {
         const Region& region = leaves[leaf_index];
         std::vector<Vec3> samples;
+        std::vector<Vec3> leaf_required;
         if (total_vertex_cap > 0) {
-            for (int id : region.voxels) {
-                const std::vector<Vec3>& points = cell_points[static_cast<size_t>(id)];
-                samples.insert(samples.end(), points.begin(), points.end());
-            }
+            samples = region_points[leaf_index];
+            leaf_required = required[leaf_index];
+            samples.insert(samples.end(), leaf_required.begin(), leaf_required.end());
             if (samples.size() < 4) samples = region.hull_points;
         } else {
             samples = region.hull_points;
         }
         final_samples[leaf_index] = std::move(samples);
+        final_required[leaf_index] = std::move(leaf_required);
+        const std::vector<Vec3>& leaf_required_points = final_required[leaf_index];
         const std::vector<Vec3>& source_points = final_samples[leaf_index];
         int budget = std::max(4, settings.hull_vertex_budget);
         if (part_limit > 0) budget = std::min(budget, part_limit);
         budget = std::max(4, budget);
         std::vector<Vec3> hull;
-        if (!source_points.empty()) sampleExtremePoints(source_points, budget, &hull);
+        if (!source_points.empty()) sampleExtremePointsWithRequired(source_points, budget, leaf_required_points, &hull);
         if (region.hull_volume > 1e-12f && hull.size() >= 4 && !source_points.empty()) {
             if (total_vertex_cap > 0) {
                 const int adaptive_limit = std::min(part_limit, static_cast<int>(source_points.size()));
                 while (budget < adaptive_limit && hullMeshVolume(hull) < region.hull_volume * coverage_target) {
                     budget = std::min(adaptive_limit, budget * 2);
-                    sampleExtremePoints(source_points, budget, &hull);
+                    sampleExtremePointsWithRequired(source_points, budget, leaf_required_points, &hull);
                 }
             } else if (hullMeshVolume(hull) < region.hull_volume * coverage_target) {
-                sampleExtremePoints(source_points, std::max(128, budget), &hull);
+                sampleExtremePointsWithRequired(source_points, std::max(128, budget), leaf_required_points, &hull);
             }
         }
         if (hull.size() < 4) {
@@ -623,6 +808,7 @@ bool decomposeMeshToConvexHulls(const Mesh& mesh, const ColliderDecompositionSet
                 int index = 0;
                 int target = 0;
                 int original = 0;
+                int required = 0;
                 long long remainder = 0;
             };
             const int minimum_total = leaf_count * minimum_part_vertices;
@@ -636,6 +822,8 @@ bool decomposeMeshToConvexHulls(const Mesh& mesh, const ColliderDecompositionSet
                 PartBudget part;
                 part.index = i;
                 part.original = original;
+                part.required = std::max(minimum_part_vertices,
+                                         static_cast<int>(final_required[static_cast<size_t>(i)].size()));
                 part.target = minimum_part_vertices;
                 if (original > minimum_part_vertices) {
                     const long long numerator =
@@ -643,9 +831,29 @@ bool decomposeMeshToConvexHulls(const Mesh& mesh, const ColliderDecompositionSet
                     part.target += static_cast<int>(numerator / current_extra);
                     part.remainder = numerator % current_extra;
                 }
-                part.target = std::clamp(part.target, minimum_part_vertices, original);
+                part.target = std::max(part.target, part.required);
+                part.target = std::min(part.target, original);
                 used += part.target;
                 budgets.push_back(part);
+            }
+            if (used > total_vertex_cap) {
+                int overflow = used - total_vertex_cap;
+                std::vector<size_t> order(budgets.size());
+                for (size_t i = 0; i < order.size(); ++i) order[i] = i;
+                std::sort(order.begin(), order.end(), [&](size_t left, size_t right) {
+                    const int left_slack = budgets[left].target - budgets[left].required;
+                    const int right_slack = budgets[right].target - budgets[right].required;
+                    if (left_slack != right_slack) return left_slack > right_slack;
+                    return budgets[left].target > budgets[right].target;
+                });
+                for (size_t position : order) {
+                    if (overflow <= 0) break;
+                    PartBudget& part = budgets[position];
+                    const int reduce = std::min(overflow, part.target - part.required);
+                    part.target -= reduce;
+                    overflow -= reduce;
+                }
+                used = total_vertex_cap + overflow;
             }
             int remaining = total_vertex_cap - used;
             std::sort(budgets.begin(), budgets.end(), [](const PartBudget& left, const PartBudget& right) {
@@ -661,11 +869,14 @@ bool decomposeMeshToConvexHulls(const Mesh& mesh, const ColliderDecompositionSet
             }
             for (const PartBudget& part : budgets) {
                 if (part.target >= static_cast<int>(final_hulls[static_cast<size_t>(part.index)].size())) continue;
+                const std::vector<Vec3>& part_required = final_required[static_cast<size_t>(part.index)];
                 std::vector<Vec3> limited;
-                sampleExtremePoints(final_samples[static_cast<size_t>(part.index)], part.target, &limited);
+                sampleExtremePointsWithRequired(final_samples[static_cast<size_t>(part.index)], part.target,
+                                                part_required, &limited);
                 if (limited.size() < static_cast<size_t>(part.target)) {
                     std::vector<Vec3> fallback;
-                    sampleExtremePoints(final_hulls[static_cast<size_t>(part.index)], part.target, &fallback);
+                    sampleExtremePointsWithRequired(final_hulls[static_cast<size_t>(part.index)], part.target,
+                                                    part_required, &fallback);
                     if (fallback.size() > limited.size()) limited = std::move(fallback);
                 }
                 if (limited.size() < static_cast<size_t>(minimum_part_vertices)) {

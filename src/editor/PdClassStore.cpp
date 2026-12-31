@@ -1774,7 +1774,7 @@ void applyPdClassToActor(core::Actor& actor, const PdClassData& data, core::Worl
             auto collider = std::make_shared<core::ColliderComponent>();
             collider->setGenerationMode(static_cast<core::ColliderGenerationMode>(comp_data.generation_mode));
             collider->setShapePreset(static_cast<core::ColliderShapePreset>(
-                std::clamp(comp_data.shape_preset, 0, static_cast<int>(core::ColliderShapePreset::Sphere))));
+                std::clamp(comp_data.shape_preset, 0, static_cast<int>(core::ColliderShapePreset::Cylinder))));
             if (comp_data.has_source_primitive) {
                 collider->setSourcePrimitive(static_cast<core::PrimitiveKind>(
                     std::clamp(comp_data.source_primitive, 0, core::primitiveKindCount() - 1)));

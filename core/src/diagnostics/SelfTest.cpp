@@ -1636,6 +1636,16 @@ void stop_lambda_timers() { ::cancelTimer(lambda_periodic_id); }
         check(preset_col->shape().kind == ColliderShapeKind::Sphere &&
                   preset_col->shape().parts[0].radius > 0.49f && preset_col->wireSegments().size() >= 24,
               "explicit sphere preset builds a sphere with curved wireframe");
+        preset_col->setLocalScale(Vec3(1.0f, 2.0f, 1.0f));
+        preset_col->setShapePreset(ColliderShapePreset::Cylinder);
+        preset_col->ensureShape(preset_actor.scale());
+        check(preset_col->shape().kind == ColliderShapeKind::Cylinder &&
+                  preset_col->shape().parts[0].radius > 0.49f &&
+                  preset_col->shape().parts[0].half_height > 0.99f && preset_col->wireSegments().size() >= 48,
+              "explicit cylinder preset builds a cylinder with curved wireframe");
+        check(std::string(colliderShapePresetKey(ColliderShapePreset::Cylinder)) == "cylinder" &&
+                  colliderShapePresetFromKey("cylinder") == ColliderShapePreset::Cylinder,
+              "cylinder collider preset key round trips");
         World capsule_world;
         capsule_world.init(8, 8, 4.0f);
         Actor& capsule_actor = capsule_world.spawnPrimitive(PrimitiveKind::Cube, Vec3(0.0f, 5.0f, 0.0f));

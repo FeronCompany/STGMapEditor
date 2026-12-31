@@ -71,6 +71,8 @@ private:
     unsigned long long material_choices_revision_ = 0;
     std::vector<int> material_indices_;
     std::vector<std::string> material_synced_ids_;
+    int lod_ratio_drag_index_ = -1;
+    float lod_ratio_drag_value_ = 0.0f;
 };
 
 }  // namespace editor

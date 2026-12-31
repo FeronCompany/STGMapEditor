@@ -234,10 +234,12 @@ void StaticMeshEditorWorkbench::renderPreviewFrame() {
         }
         if (ctx_.view.show_colliders_ && session_.collider_preview_valid) {
             const core::Vec3 collider_color(0.25f, 0.85f, 0.95f);
-            for (size_t i = 0; i + 1 < session_.collider_preview_segments.size(); i += 2) {
-                preview_rasterizer_.drawLine(session_.collider_preview_segments[i],
-                                             session_.collider_preview_segments[i + 1], collider_color, 0.92f, false,
-                                             0.0f, 0.0f, 0.0f, 1);
+            std::vector<core::Vec3> visible_segments;
+            core::buildColliderShapeVisibleWireSegments(session_.collider_preview_shape,
+                                                        preview_camera_.position(), &visible_segments);
+            for (size_t i = 0; i + 1 < visible_segments.size(); i += 2) {
+                preview_rasterizer_.drawLine(visible_segments[i], visible_segments[i + 1], collider_color, 0.92f,
+                                             false, 0.0f, 0.0f, 0.0f, 1);
             }
         }
     }

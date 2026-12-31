@@ -728,7 +728,7 @@ void applyScriptComponentParams(const core::ScriptInterpreter& interpreter, cons
             double number = 0.0;
             if (readScriptNumberComponentField(interpreter, instance, name, "shape_preset", &number)) {
                 collider->setShapePreset(static_cast<core::ColliderShapePreset>(
-                    std::clamp(static_cast<int>(number), 0, static_cast<int>(core::ColliderShapePreset::Sphere))));
+                    std::clamp(static_cast<int>(number), 0, static_cast<int>(core::ColliderShapePreset::Cylinder))));
             }
             if (readScriptNumberComponentField(interpreter, instance, name, "generation_mode", &number)) {
                 collider->setGenerationMode(static_cast<core::ColliderGenerationMode>(std::clamp(static_cast<int>(number), 0, 1)));

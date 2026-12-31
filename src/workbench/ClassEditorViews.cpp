@@ -513,7 +513,6 @@ void ClassEditorContextMenuView::drawSelf(core::Ui& ui) {
     const int item_count = root_target ? 1 : (target_locked ? 1 : kContextMenuItems);
     const WorkbenchRect menu = contextMenuRect(screen_w, screen_h, session_.context_menu_x_, session_.context_menu_y_, item_count);
     const core::MouseState& mouse = ctx_.input.mouse;
-    const bool menu_hovered = pointInside(menu, mouse.x, mouse.y);
 
     ui.fill(menu.x + 2, menu.y + 2, menu.w, menu.h, theme::palette().popup_shadow);
     ui.fill(menu.x, menu.y, menu.w, menu.h, theme::palette().panel_bg_soft);
@@ -541,30 +540,23 @@ void ClassEditorContextMenuView::drawSelf(core::Ui& ui) {
         if (ui.button(kIdCtxDelete, menu.x + 6, iy, menu.w - 12, 24, tr(Str::ClassEditorRemoveComponent))) {
             action = 1;
         }
-        const WorkbenchRect delete_row{menu.x + 6, iy, menu.w - 12, 24};
-        if (ui.isInputPhase() && pointInside(delete_row, mouse.x, mouse.y)) session_.context_submenu_open_ = false;
         iy += kContextMenuItemHeight;
     }
 
     if (session_.context_submenu_open_) {
         const WorkbenchRect submenu =
             contextSubmenuRect(screen_w, screen_h, menu, add_row_y, kSearchCatalogCount);
-        const bool submenu_hovered = pointInside(submenu, mouse.x, mouse.y);
-        if (!add_hovered && !submenu_hovered && menu_hovered) {
-            session_.context_submenu_open_ = false;
-        } else {
-            ui.fill(submenu.x + 2, submenu.y + 2, submenu.w, submenu.h, theme::palette().popup_shadow);
-            ui.fill(submenu.x, submenu.y, submenu.w, submenu.h, theme::palette().panel_bg_soft);
-            ui.stroke(submenu.x, submenu.y, submenu.w, submenu.h, theme::palette().panel_border);
-            ui.blockRect(submenu.x, submenu.y, submenu.w, submenu.h);
-            int sy = submenu.y + 6;
-            for (int i = 0; i < kSearchCatalogCount; ++i) {
-                if (ui.button(kIdCtxAddSubItemBase + i, submenu.x + 6, sy, submenu.w - 12, 24,
-                              searchEntryLabel(kSearchCatalog[i]))) {
-                    action = 100 + i;
-                }
-                sy += kContextMenuItemHeight;
+        ui.fill(submenu.x + 2, submenu.y + 2, submenu.w, submenu.h, theme::palette().popup_shadow);
+        ui.fill(submenu.x, submenu.y, submenu.w, submenu.h, theme::palette().panel_bg_soft);
+        ui.stroke(submenu.x, submenu.y, submenu.w, submenu.h, theme::palette().panel_border);
+        ui.blockRect(submenu.x, submenu.y, submenu.w, submenu.h);
+        int sy = submenu.y + 6;
+        for (int i = 0; i < kSearchCatalogCount; ++i) {
+            if (ui.button(kIdCtxAddSubItemBase + i, submenu.x + 6, sy, submenu.w - 12, 24,
+                          searchEntryLabel(kSearchCatalog[i]))) {
+                action = 100 + i;
             }
+            sy += kContextMenuItemHeight;
         }
     }
 
@@ -1089,20 +1081,34 @@ void ClassEditorComponentParamsView::drawContent(core::Ui& ui, int viewport_x, i
         cy += 24;
         label(cy + 2, pick("基础形状", "Base Shape"));
         cy += 18;
+        const core::ColliderShapePreset presets[5] = {
+            core::ColliderShapePreset::Auto, core::ColliderShapePreset::Box, core::ColliderShapePreset::Capsule,
+            core::ColliderShapePreset::Sphere, core::ColliderShapePreset::Cylinder};
+        const Str shape_labels[5] = {Str::ColliderShapeAuto, Str::ColliderShapeBox, Str::ColliderShapeCapsule,
+                                     Str::ColliderShapeSphere, Str::ColliderShapeCylinder};
+        for (int i = 0; i < 5; ++i) session_.collider_shape_items_[i] = tr(shape_labels[i]);
+        int current_shape_index = 0;
+        for (int i = 0; i < 5; ++i) {
+            if (presets[i] == collider->shapePreset()) {
+                current_shape_index = i;
+                break;
+            }
+        }
+        const int preset_value = static_cast<int>(collider->shapePreset());
+        if (session_.collider_shape_component_ != collider ||
+            session_.collider_shape_synced_preset_ != preset_value) {
+            session_.collider_shape_component_ = collider;
+            session_.collider_shape_index_ = current_shape_index;
+            session_.collider_shape_synced_preset_ = preset_value;
+        }
         if (visible(cy, 24)) {
-            const core::ColliderShapePreset presets[3] = {core::ColliderShapePreset::Box,
-                                                          core::ColliderShapePreset::Capsule,
-                                                          core::ColliderShapePreset::Sphere};
-            const Str shape_labels[3] = {Str::ColliderShapeBox, Str::ColliderShapeCapsule, Str::ColliderShapeSphere};
-            const int gap = 4;
-            const int button_w = (inner_w - gap * 2) / 3;
-            for (int i = 0; i < 3; ++i) {
-                if (ui.button(kIdColShapeBase + i, cx + i * (button_w + gap), cy, button_w, 24, tr(shape_labels[i]),
-                              collider->shapePreset() == presets[i]) &&
-                    collider->shapePreset() != presets[i]) {
-                    workbench_.pushUndo(Str::UndoClassComponentParam);
-                    collider->setShapePreset(presets[i]);
-                }
+            ui.dropdown(kIdColShapeBase, cx, cy, inner_w, 24, session_.collider_shape_items_, 5,
+                        &session_.collider_shape_index_);
+            const int chosen = session_.collider_shape_index_;
+            if (chosen >= 0 && chosen < 5 && presets[chosen] != collider->shapePreset()) {
+                workbench_.pushUndo(Str::UndoClassComponentParam);
+                collider->setShapePreset(presets[chosen]);
+                session_.collider_shape_synced_preset_ = static_cast<int>(presets[chosen]);
             }
         }
         cy += 30;

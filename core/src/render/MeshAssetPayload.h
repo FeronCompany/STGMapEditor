@@ -10,7 +10,7 @@ namespace core {
 namespace detail_mesh_file {
 
 inline constexpr unsigned char kMagic[4] = {'P', 'D', 'M', 'S'};
-inline constexpr unsigned int kVersion = 5;
+inline constexpr unsigned int kVersion = 7;
 inline constexpr size_t kMaxImageBytes = 128ull * 1024ull * 1024ull;
 
 void setError(std::string* error, const std::string& message);

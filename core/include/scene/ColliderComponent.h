@@ -20,7 +20,7 @@ class Actor;
 enum class ColliderGenerationMode { Auto = 0, Override };
 
 // 碰撞体基础形状：Auto 由源网格或图元推导；其余为显式形状，不受网格默认碰撞设置影响。
-enum class ColliderShapePreset { Auto = 0, Box, Capsule, Sphere };
+enum class ColliderShapePreset { Auto = 0, Box, Capsule, Sphere, Cylinder };
 
 CEC_CORE_API const char* colliderGenerationModeKey(ColliderGenerationMode mode);
 CEC_CORE_API ColliderGenerationMode colliderGenerationModeFromKey(const std::string& key);

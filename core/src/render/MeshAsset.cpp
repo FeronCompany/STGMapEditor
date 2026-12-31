@@ -130,6 +130,12 @@ std::shared_ptr<const MeshAsset> makeMeshAsset(MeshAsset input, std::string* err
             return {};
         }
         if (lod.parts.empty()) lod.parts.push_back({0, static_cast<unsigned>(lod.mesh.indices.size()), 0});
+        if (!(lod.triangle_ratio > 0.0f)) {
+            lod.triangle_ratio = !input.mesh.indices.empty()
+                                     ? static_cast<float>(lod.mesh.indices.size()) /
+                                           static_cast<float>(input.mesh.indices.size())
+                                     : 0.0f;
+        }
         size_t lod_offset = 0;
         for (const SubMesh& part : lod.parts) {
             if (part.first_index != lod_offset || !part.index_count || part.index_count % 3 ||
@@ -178,7 +184,9 @@ std::shared_ptr<const MeshAsset> makeMeshAsset(MeshAsset input, std::string* err
         add(lod.mesh.indices.data(), lod.mesh.indices.size() * sizeof(unsigned));
         add(lod.parts.data(), lod.parts.size() * sizeof(SubMesh));
         add(&lod.screen_size, sizeof(lod.screen_size));
+        add(&lod.triangle_ratio, sizeof(lod.triangle_ratio));
     }
+    add(&input.auto_lod_enabled, sizeof(input.auto_lod_enabled));
     for (const auto& image : input.images) {
         const size_t bytes = image.size();
         add(&bytes, sizeof(bytes));
@@ -188,6 +196,7 @@ std::shared_ptr<const MeshAsset> makeMeshAsset(MeshAsset input, std::string* err
 }
 
 int selectMeshLod(const MeshAsset& asset, float screen_radius) {
+    if (!asset.auto_lod_enabled) return 0;
     int selected = 0;
     for (size_t i = 0; i < asset.lods.size(); ++i) {
         if (screen_radius < asset.lods[i].screen_size) selected = static_cast<int>(i) + 1;
