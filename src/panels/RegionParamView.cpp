@@ -4,7 +4,8 @@
 #include <string>
 
 #include "app/EditorFormat.h"
-#include "editor/EditorContext.h"
+#include "editor/EditorParamContext.h"
+#include "editor/EditorPorts.h"
 #include "editor/EditorDocument.h"
 #include "editor/EditorStatus.h"
 #include "editor/ToolState.h"
@@ -14,7 +15,7 @@
 namespace cec {
 namespace editor {
 
-RegionParamView::RegionParamView(EditorContext& ctx) : ctx_(ctx), commands_(ctx) {
+RegionParamView::RegionParamView(EditorParamContext ctx) : ctx_(ctx), commands_(ctx_) {
     header_region_name_ = static_cast<core::UiHeader*>(addChild(std::make_unique<core::UiHeader>("")));
     region_name_field_ =
         static_cast<core::UiTextField*>(addChild(std::make_unique<core::UiTextField>(&name_edit_)));

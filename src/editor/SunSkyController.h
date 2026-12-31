@@ -1,9 +1,22 @@
 #pragma once
 
+namespace cec {
+namespace core {
+  struct InputState;
+  class Ui;
+}
+}
+
+#include <optional>
 #include "scene/World.h"
 
 namespace cec {
 namespace editor {
+  class EditorDocument;
+  class EditorHistory;
+  class InteractionController;
+  class SelectionState;
+  class EditorStatus;
 
 struct EditorContext;
 
@@ -27,7 +40,7 @@ public:
     float sun_drag_start_angle_ = 0.0f;
     bool sun_drag_angle_valid_ = false;
 
-    void bindContext(EditorContext& ctx) { ctx_ = &ctx; }
+    void bindContext(EditorContext& ctx);
     void syncSunAngles();
     void applySolarDirection();
     void syncSolarFromDirection();
@@ -43,7 +56,17 @@ public:
     void deleteSky();
 
 private:
-    EditorContext* ctx_ = nullptr;
+    struct Context {
+        EditorDocument& document;
+        EditorHistory& history;
+        core::InputState& input;
+        InteractionController& interaction;
+        SelectionState& selection;
+        EditorStatus& status;
+        core::Ui& ui;
+        explicit Context(EditorContext& ctx);
+    };
+    std::optional<Context> ctx_;
 };
 
 }  // namespace editor

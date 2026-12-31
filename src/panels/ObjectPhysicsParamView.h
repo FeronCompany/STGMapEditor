@@ -3,18 +3,18 @@
 #include "editor/ObjectEditCommands.h"
 #include "ui/UiNode.h"
 
+#include "editor/EditorParamContext.h"
 namespace cec {
 namespace core {
 class Actor;
 }
 namespace editor {
 
-struct EditorContext;
 
 // 对象物理参数视图：Actor 级物理开关与运动参数。
 class ObjectPhysicsParamView {
 public:
-    ObjectPhysicsParamView(EditorContext& ctx, core::UiNode& owner);
+    ObjectPhysicsParamView(EditorParamContext ctx, core::UiNode& owner);
 
     // 排布并绘制物理参数，cy 为当前纵向位置，返回绘制后的位置。
     void draw(core::Ui& ui, core::Actor* actor, int cx, int& cy, int cw, int scroll_top, int panel_bottom);
@@ -23,7 +23,7 @@ public:
 private:
     core::Actor* selectedActor() const;
 
-    EditorContext& ctx_;
+    EditorParamContext ctx_;
     ObjectEditCommands commands_;
     core::UiHeader* header_physics_ = nullptr;
     core::UiCheckbox* phys_enable_ = nullptr;

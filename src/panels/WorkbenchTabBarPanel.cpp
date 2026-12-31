@@ -1,11 +1,13 @@
 #include "panels/WorkbenchTabBarPanel.h"
+#include "editor/EditorPorts.h"
+#include "editor/EditorLayout.h"
 
 #include <algorithm>
 #include <memory>
 #include <string>
 #include <vector>
 
-#include "editor/EditorContext.h"
+#include "editor/EditorDockContext.h"
 #include "editor/EditorUiIds.h"
 #include "ui/Theme.h"
 #include "ui/UiScrollView.h"
@@ -22,7 +24,7 @@ constexpr int kTabHeight = 22;
 }  // namespace detail_workbenchtabbar
 using namespace detail_workbenchtabbar;
 
-WorkbenchTabBarPanel::WorkbenchTabBarPanel(EditorContext& ctx) : ctx_(ctx) {
+WorkbenchTabBarPanel::WorkbenchTabBarPanel(EditorDockContext ctx) : ctx_(ctx) {
     scroll_view_ = static_cast<core::UiScrollView*>(addChild(std::make_unique<core::UiScrollView>()));
     scroll_view_->setHorizontal(true);
     scroll_view_->setRowStep(80.0f);

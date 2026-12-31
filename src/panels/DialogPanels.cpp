@@ -13,7 +13,7 @@
 #include <string>
 
 #include "diagnostics/Log.h"
-#include "editor/EditorContext.h"
+#include "editor/EditorDialogContext.h"
 #include "editor/EditorUiIds.h"
 #include "editor/EditorDocument.h"
 #include "editor/EditorStatus.h"
@@ -142,7 +142,7 @@ using namespace detail_dialogpanels;
 
 // ---------------------------------------------------------------- Confirm --
 
-ConfirmDialogPanel::ConfirmDialogPanel(EditorContext& ctx) : ctx_(ctx) {
+ConfirmDialogPanel::ConfirmDialogPanel(EditorDialogContext ctx) : ctx_(ctx) {
     setDialogSize(460, 190);
     title_label_ = static_cast<core::UiLabel*>(addChild(std::make_unique<core::UiLabel>("", 15, true)));
     message_label_ = static_cast<core::UiLabel*>(addChild(std::make_unique<core::UiLabel>("", 13)));
@@ -242,7 +242,7 @@ void ConfirmDialogPanel::drawSelf(core::Ui& ui) {
 }
 // ------------------------------------------------------------------ Error --
 
-ErrorDialogPanel::ErrorDialogPanel(EditorContext& ctx) : ctx_(ctx) {
+ErrorDialogPanel::ErrorDialogPanel(EditorDialogContext ctx) : ctx_(ctx) {
     setDialogSize(520, 204);
     title_label_ = static_cast<core::UiLabel*>(addChild(std::make_unique<core::UiLabel>("", 15, true)));
     path_label_ = static_cast<core::UiLabel*>(addChild(std::make_unique<core::UiLabel>("", 13)));
@@ -313,7 +313,7 @@ void ErrorDialogPanel::drawSelf(core::Ui& ui) {
 }
 // ------------------------------------------------------------------ About --
 
-AboutDialogPanel::AboutDialogPanel(EditorContext& ctx) : ctx_(ctx) {
+AboutDialogPanel::AboutDialogPanel(EditorDialogContext ctx) : ctx_(ctx) {
     setDialogSize(500, 310);
     logo_paint_ = static_cast<core::UiPaint*>(addChild(std::make_unique<core::UiPaint>([this](core::Ui& ui) {
         drawLogoIcon(ui, logo_x_, logo_y_, 52);
@@ -371,7 +371,7 @@ void AboutDialogPanel::drawSelf(core::Ui& ui) {
 
 // --------------------------------------------------------------- Settings --
 
-SettingsDialogPanel::SettingsDialogPanel(EditorContext& ctx) : ctx_(ctx) {
+SettingsDialogPanel::SettingsDialogPanel(EditorDialogContext ctx) : ctx_(ctx) {
     setDialogSize(760, 560);
     title_label_ = static_cast<core::UiLabel*>(addChild(std::make_unique<core::UiLabel>("", 16, true)));
     sep_ = static_cast<core::UiSeparator*>(addChild(std::make_unique<core::UiSeparator>()));
@@ -1057,7 +1057,7 @@ void SettingsDialogPanel::drawSelf(core::Ui& ui) {
 
 // ------------------------------------------------------------------ Project --
 
-ProjectDialogPanel::ProjectDialogPanel(EditorContext& ctx) : ctx_(ctx) {
+ProjectDialogPanel::ProjectDialogPanel(EditorDialogContext ctx) : ctx_(ctx) {
     setDialogSize(680, 560);
     title_label_ = static_cast<core::UiLabel*>(addChild(std::make_unique<core::UiLabel>("", 16, true)));
     sep_ = static_cast<core::UiSeparator*>(addChild(std::make_unique<core::UiSeparator>()));
@@ -1268,7 +1268,7 @@ void ProjectDialogPanel::drawSelf(core::Ui& ui) {
 
 // ---------------------------------------------------------------- TextureImport --
 
-TextureImportDialogPanel::TextureImportDialogPanel(EditorContext& ctx) : ctx_(ctx) {
+TextureImportDialogPanel::TextureImportDialogPanel(EditorDialogContext ctx) : ctx_(ctx) {
     setDialogSize(980, 640);
     title_label_ = static_cast<core::UiLabel*>(addChild(std::make_unique<core::UiLabel>("", 16, true)));
     sep_ = static_cast<core::UiSeparator*>(addChild(std::make_unique<core::UiSeparator>()));
@@ -1651,7 +1651,7 @@ void TextureImportDialogPanel::drawSelf(core::Ui& ui) {
 
 // ---------------------------------------------------------------- AssetImport --
 
-AssetImportDialogPanel::AssetImportDialogPanel(EditorContext& ctx) : ctx_(ctx) {
+AssetImportDialogPanel::AssetImportDialogPanel(EditorDialogContext ctx) : ctx_(ctx) {
     setDialogSize(980, 640);
     title_label_ = static_cast<core::UiLabel*>(addChild(std::make_unique<core::UiLabel>("", 16, true)));
     sep_ = static_cast<core::UiSeparator*>(addChild(std::make_unique<core::UiSeparator>()));

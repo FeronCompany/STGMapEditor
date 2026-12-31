@@ -2,21 +2,23 @@
 
 #include "ui/UiNode.h"
 
+#include "editor/EditorCanvasContext.h"
+
 namespace cec {
 namespace editor {
 
-struct EditorContext;
 
 // 画布浮层节点（对象化）：工具提示徽标、光标坐标、提示文案，以及光源手柄与坐标轴指示器。
 class CanvasOverlayPanel : public core::UiNode {
 public:
-    explicit CanvasOverlayPanel(EditorContext& ctx);
+    explicit CanvasOverlayPanel(EditorCanvasContext ctx);
 
 protected:
+    void inputSelf(core::Ui& ui) override;
     void drawSelf(core::Ui& ui) override;
 
 private:
-    EditorContext& ctx_;
+    EditorCanvasContext ctx_;
     core::UiPaint* screen_log_paint_ = nullptr;
     core::UiPaint* hint_badge_ = nullptr;
     core::UiLabel* hint_label_ = nullptr;

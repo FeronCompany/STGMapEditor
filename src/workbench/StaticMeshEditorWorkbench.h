@@ -14,7 +14,6 @@
 namespace cec {
 namespace editor {
 
-struct EditorContext;
 class StaticMeshEditorHeaderView;
 class StaticMeshEditorPreviewOverlayView;
 class StaticMeshEditorPropertiesView;
@@ -22,7 +21,7 @@ class StaticMeshEditorPropertiesView;
 // 静态网格体编辑器工作台：预览项目 .pdmesh，并编辑资产级默认碰撞体与各材质槽默认材质。
 class StaticMeshEditorWorkbench : public Workbench {
 public:
-    explicit StaticMeshEditorWorkbench(EditorContext& ctx);
+    explicit StaticMeshEditorWorkbench(EditorViewContext ctx);
     ~StaticMeshEditorWorkbench() override = default;
 
     WorkbenchKind kind() const override { return WorkbenchKind::StaticMeshEditor; }

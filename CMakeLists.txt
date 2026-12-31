@@ -70,6 +70,13 @@ set(STG_EDITOR_CORE_SOURCES
     src/editor/TransformGizmo.cpp
     src/editor/EditorContext.cpp
     src/editor/EditorViewContext.cpp
+    src/editor/EditorParamContext.cpp
+    src/editor/EditorDialogContext.cpp
+    src/editor/EditorLeftSectionContext.cpp
+    src/editor/EditorShellContext.cpp
+    src/editor/EditorSidebarContext.cpp
+    src/editor/EditorDockContext.cpp
+    src/editor/EditorCanvasContext.cpp
     src/editor/EditorDiagnostics.cpp
     src/editor/PlacementController.cpp
     src/editor/ScenePicker.cpp

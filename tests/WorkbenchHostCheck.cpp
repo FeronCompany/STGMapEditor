@@ -2,11 +2,14 @@
 // IWorkbenchHost / IWorkbenchRuntime, with a real headless EditorContext.
 
 #include <cstdio>
+#include <filesystem>
+#include <system_error>
 #include <cstdlib>
 #include <memory>
 #include <string>
 #include <vector>
 
+#include "audio/AudioAsset.h"
 #include "editor/AudioService.h"
 #include "editor/DockState.h"
 #include "editor/EditorContext.h"
@@ -30,9 +33,23 @@
 #include "editor/ViewportGizmoOverlay.h"
 #include "editor/ViewportOverlayRenderer.h"
 #include "platform/Window.h"
+#include "render/Mesh.h"
+#include "render/MeshAsset.h"
+#include "render/StaticMeshAsset.h"
 #include "render/Rasterizer.h"
 #include "ui/Ui.h"
 #include "ui/UiNode.h"
+#include "panels/AudioPlayerPanel.h"
+#include "panels/CreateClassPanel.h"
+#include "panels/DialogPanels.h"
+#include "panels/CanvasOverlayPanel.h"
+#include "panels/LeftDockPanel.h"
+#include "panels/MaterialBrowserPanel.h"
+#include "panels/ObjectSectionPanel.h"
+#include "panels/ParamPanel.h"
+#include "panels/RegionSectionPanel.h"
+#include "panels/RightPanelPanel.h"
+#include "panels/TerrainSectionPanel.h"
 #include "workbench/DialogRouter.h"
 #include "workbench/MainWorkbench.h"
 #include "workbench/WorkbenchHost.h"
@@ -46,6 +63,18 @@ using cec::core::Ui;
 using cec::core::UiGroupNode;
 using cec::core::Win32Window;
 using cec::editor::AppOptions;
+using cec::editor::CanvasOverlayPanel;
+using cec::editor::LeftDockPanel;
+using cec::editor::MaterialBrowserPanel;
+using cec::editor::ObjectSectionPanel;
+using cec::editor::ParamPanel;
+using cec::editor::RegionSectionPanel;
+using cec::editor::RightPanelPanel;
+using cec::editor::TerrainSectionPanel;
+using cec::editor::ToolMode;
+using cec::editor::AudioPlayerDialogPanel;
+using cec::editor::ConfirmDialogPanel;
+using cec::editor::CreateClassDialogPanel;
 using cec::editor::AudioService;
 using cec::editor::DialogRouter;
 using cec::editor::DockState;
@@ -161,6 +190,22 @@ struct TestEnv {
           ctx(options, ui, input, window, frame, rasterizer, layout, stats, document, project_workflow, materials,
               textures, meshes, audios, history, preferences, status, selection, tool, placement, view, sun_sky,
               interaction, dock, session, picker, gizmo, overlay, diagnostics, host, host, dialogs) {
+        document.bindContext(ctx);
+        project_workflow.bindContext(ctx);
+        materials.bindContext(ctx);
+        textures.bindContext(ctx);
+        meshes.bindContext(ctx);
+        audios.bindContext(ctx);
+        history.bindContext(ctx);
+        preferences.bindContext(ctx);
+        sun_sky.bindContext(ctx);
+        placement.bindContext(ctx);
+        interaction.bindContext(ctx);
+        session.bindContext(ctx);
+        picker.bindContext(ctx);
+        gizmo.bindContext(ctx);
+        overlay.bindContext(ctx);
+        diagnostics.bindContext(ctx);
         host.bindContext(ctx);
         dialogs.bindContext(ctx);
     }
@@ -382,6 +427,79 @@ void testZeroContextSafety(TestEnv& env) {
     expect(unbound_runtime->classEditorCameraSpeed() == 0.75f, "unbound host still stores camera speed");
 }
 
+void testAssetEditorFileBranches(TestEnv& env, UiGroupNode& layer) {
+    IWorkbenchHost* host = &env.host;
+    env.host.setLayer(&layer);
+    const std::filesystem::path root = std::filesystem::temp_directory_path() / "stg_ui_refactor_check";
+    std::error_code ec;
+    std::filesystem::create_directories(root / "data" / "audio", ec);
+    std::filesystem::create_directories(root / "data" / "meshes", ec);
+    const std::string project_path = (root / "check.pdproject").u8string();
+    env.document.projectPath() = project_path;
+    cec::core::AudioAssetData audio;
+    audio.channels = 1;
+    audio.sample_rate = 8000;
+    audio.bits_per_sample = 16;
+    audio.samples = {0, 100, -100, 0, 50, -50, 0, 0};
+    std::string error;
+    const bool audio_saved = cec::core::saveAudioAsset((root / "data" / "audio" / "check.pdaudio").u8string(), audio, &error);
+    cec::core::MeshAsset mesh_asset;
+    mesh_asset.mesh = cec::core::MeshBuilder::cube();
+    const bool mesh_saved = cec::core::saveStaticMeshAsset((root / "data" / "meshes" / "check.pdmesh").u8string(), mesh_asset, &error);
+
+    host->openAudioEditor("data/audio/check.pdaudio");
+    expect(audio_saved && host->activeWorkbench() == WorkbenchKind::AudioEditor && host->editingAudioPath() == "data/audio/check.pdaudio",
+           "audio editor tab opens for an audio asset");
+    host->returnToMainWorkbench();
+    host->openStaticMeshEditor("data/meshes/check.pdmesh");
+    expect(mesh_saved && host->activeWorkbench() == WorkbenchKind::StaticMeshEditor,
+           "static mesh editor tab opens for a mesh asset");
+    host->returnToMainWorkbench();
+    env.document.projectPath().clear();
+    std::filesystem::remove_all(root, ec);
+}
+std::string classTabIdForTest(IWorkbenchHost* host) {
+    for (int i = 0; i < host->workbenchTabCount(); ++i) {
+        const WorkbenchTabInfo info = host->workbenchTabAt(i);
+        if (info.kind == WorkbenchKind::ClassEditor) return info.id;
+    }
+    return std::string();
+}
+void testAssetEditorBranches(TestEnv& env, UiGroupNode& layer) {
+    IWorkbenchHost* host = &env.host;
+    IWorkbenchRuntime* runtime = &env.host;
+    env.host.setLayer(&layer);
+
+    host->openClassEditorForClass("actor");
+    expect(host->workbenchTabCount() >= 2 && host->activeWorkbench() == WorkbenchKind::ClassEditor,
+           "class editor tab opens for builtin actor class");
+    host->openClassEditorForClass("actor");
+    const int class_tabs = host->workbenchTabCount();
+    host->closeWorkbenchTab(classTabIdForTest(host));
+    expect(host->workbenchTabCount() == class_tabs - 1, "class editor tab closes");
+    host->returnToMainWorkbench();
+
+    host->openMaterialEditor("builtin:default");
+    expect(host->workbenchTabCount() >= 2 && host->activeWorkbench() == WorkbenchKind::MaterialEditor &&
+               !host->editingMaterialId().empty(),
+           "material editor tab opens for builtin material");
+    host->returnToMainWorkbench();
+
+    host->openPendingTextureEditor("pending_texture", cec::core::TextureAssetData{});
+    expect(host->workbenchTabCount() >= 3 && host->activeWorkbench() == WorkbenchKind::TextureEditor &&
+               !host->editingTexturePath().empty(),
+           "texture editor tab opens for pending texture data");
+    host->returnToMainWorkbench();
+    runtime->handleActiveWorkbenchInput();
+}
+void testDialogContexts(TestEnv& env) {
+    ConfirmDialogPanel confirm(env.ctx);
+    AudioPlayerDialogPanel audio(env.ctx);
+    CreateClassDialogPanel create(env.ctx);
+    expect(!confirm.children().empty() && !audio.children().empty() && !create.children().empty(),
+           "dialog panels construct from the full context through EditorDialogContext");
+}
+
 }  // namespace detail_workbench_host_check
 
 using namespace detail_workbench_host_check;
@@ -390,11 +508,22 @@ int main() {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     TestEnv env;
     UiGroupNode layer;
-    std::unique_ptr<MainWorkbench> main = std::make_unique<MainWorkbench>(env.ctx);
+    std::unique_ptr<LeftDockPanel> left_dock = std::make_unique<LeftDockPanel>(env.ctx);
+    left_dock->addContent(static_cast<int>(ToolMode::Terrain), std::make_unique<TerrainSectionPanel>(env.ctx));
+    left_dock->addContent(static_cast<int>(ToolMode::Region), std::make_unique<RegionSectionPanel>(env.ctx));
+    left_dock->addContent(static_cast<int>(ToolMode::Object), std::make_unique<ObjectSectionPanel>(env.ctx));
+    left_dock->addContent(3, std::make_unique<ParamPanel>(env.ctx));
+    left_dock->addContent(4, std::make_unique<MaterialBrowserPanel>(env.ctx));
+    std::unique_ptr<MainWorkbench> main = std::make_unique<MainWorkbench>(
+        env.ctx, std::make_unique<CanvasOverlayPanel>(env.ctx), std::move(left_dock),
+        std::make_unique<RightPanelPanel>(env.ctx));
 
     testMainThroughPorts(env, *main, layer);
     testEverythingThroughPorts(env, layer);
+    testAssetEditorBranches(env, layer);
+    testAssetEditorFileBranches(env, layer);
     testZeroContextSafety(env);
+    testDialogContexts(env);
 
     main.reset();
     std::printf("workbench host check: %d check(s), %d failure(s)\n", checks, failures);

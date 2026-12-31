@@ -45,6 +45,24 @@
 namespace cec {
 namespace editor {
 
+ProjectWorkflow::Context::Context(EditorContext& ctx)
+    :       dialogs(ctx.dialogs),
+      document(ctx.document),
+      history(ctx.history),
+      interaction(ctx.interaction),
+      materials(ctx.materials),
+      placement(ctx.placement),
+      selection(ctx.selection),
+      session(ctx.session),
+      status(ctx.status),
+      sun_sky(ctx.sun_sky),
+      tool(ctx.tool),
+      view(ctx.view),
+      workbench_runtime(ctx.workbench_runtime),
+      workbenches(ctx.workbenches) {}
+
+void ProjectWorkflow::bindContext(EditorContext& ctx) { ctx_.emplace(ctx); }
+
 namespace detail_editorproject {
 std::string trimText(const std::string& text);
 std::string toPascalCase(const std::string& name);
@@ -63,21 +81,21 @@ using namespace detail_editorproject;
 
 namespace detail_editorproject {
 
-void applyProjectViewStateToEditor(EditorContext& ctx) {
-    const core::ProjectViewState& view_state = ctx.document.project_.viewState();
-    ctx.view.show_regions_ = view_state.show_regions;
-    ctx.view.show_light_gizmos_ = view_state.show_light_gizmos;
+void applyProjectViewStateToEditor(EditorDocument& document, EditorViewState& view) {
+    const core::ProjectViewState& view_state = document.project_.viewState();
+    view.show_regions_ = view_state.show_regions;
+    view.show_light_gizmos_ = view_state.show_light_gizmos;
 }
 
-void applyActiveMapCameraToEditor(EditorContext& ctx) {
-    if (ctx.document.project_.maps().empty()) return;
-    int active = ctx.document.project_.activeMap();
+void applyActiveMapCameraToEditor(EditorDocument& document, EditorViewState& view) {
+    if (document.project_.maps().empty()) return;
+    int active = document.project_.activeMap();
     if (active < 0) active = 0;
-    if (active >= static_cast<int>(ctx.document.project_.maps().size())) {
-        active = static_cast<int>(ctx.document.project_.maps().size()) - 1;
+    if (active >= static_cast<int>(document.project_.maps().size())) {
+        active = static_cast<int>(document.project_.maps().size()) - 1;
     }
-    const core::ProjectMap& map = ctx.document.project_.maps()[static_cast<size_t>(active)];
-    core::OrbitCamera& camera = ctx.view.camera_;
+    const core::ProjectMap& map = document.project_.maps()[static_cast<size_t>(active)];
+    core::OrbitCamera& camera = view.camera_;
     camera.target = core::Vec3(map.camera_x, map.camera_y, map.camera_z);
     camera.distance = std::clamp(map.camera_distance, 1.0f, 20000.0f);
     camera.yaw = map.camera_yaw;
@@ -324,8 +342,8 @@ void ProjectWorkflow::resetAfterWorldLoaded() {
     ctx_->sun_sky.sun_hover_ring_ = -1;
     ctx_->sun_sky.sun_drag_angle_valid_ = false;
     ctx_->placement.cancelPlacement();
-    applyProjectViewStateToEditor(*ctx_);
-    applyActiveMapCameraToEditor(*ctx_);
+    applyProjectViewStateToEditor(ctx_->document, ctx_->view);
+    applyActiveMapCameraToEditor(ctx_->document, ctx_->view);
 }
 
 void ProjectWorkflow::saveProject() {

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <optional>
 #include <filesystem>
 #include <string>
 #include <vector>
@@ -9,6 +10,7 @@
 
 namespace cec {
 namespace editor {
+  class EditorDocument;
 
 struct EditorContext;
 
@@ -34,7 +36,7 @@ struct AudioAssetChoice {
 // 音频资产服务：导入多种音频源为统一 PCM16 的固定 .pdaudio、枚举音频并读取数据。
 class AudioService {
 public:
-    void bindContext(EditorContext& ctx) { ctx_ = &ctx; }
+    void bindContext(EditorContext& ctx);
 
     // 音频目录（相对工程根目录，如 data/audio）与绝对目录。
     std::string audioRelativeDir() const;
@@ -82,7 +84,11 @@ private:
     std::string projectRoot() const;
     std::string resourceDirName() const;
 
-    EditorContext* ctx_ = nullptr;
+    struct Context {
+        EditorDocument& document;
+        explicit Context(EditorContext& ctx);
+    };
+    std::optional<Context> ctx_;
     unsigned long long revision_ = 1;
     AudioPlayer preview_player_;
     mutable std::vector<std::string> builtin_files_cache_;

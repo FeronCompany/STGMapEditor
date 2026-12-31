@@ -5,15 +5,15 @@
 
 #include "ui/UiNode.h"
 
+#include "editor/EditorLeftSectionContext.h"
 namespace cec {
 namespace editor {
 
-struct EditorContext;
 
 // 地形面板（对象化控件树）：标题、雕刻模式按钮、笔刷滑块、操作按钮、显示开关、材质槽与涂抹、状态文本。
 class TerrainSectionPanel : public core::UiNode {
 public:
-    explicit TerrainSectionPanel(EditorContext& ctx);
+    explicit TerrainSectionPanel(EditorLeftSectionContext ctx);
 
 protected:
     void drawSelf(core::Ui& ui) override;
@@ -30,7 +30,7 @@ private:
     // 当前选中的有效材质槽下标；未选中（-1）或越界时返回 -1。
     int selectedMaterialSlot() const;
 
-    EditorContext& ctx_;
+    EditorLeftSectionContext ctx_;
     core::UiHeader* header_ = nullptr;
     core::UiButton* sculpt_buttons_[5] = {};
     core::UiSlider* radius_slider_ = nullptr;

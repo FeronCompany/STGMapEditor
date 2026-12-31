@@ -6,25 +6,25 @@
 #include "math/Math.h"
 #include "ui/UiNode.h"
 
+#include "editor/EditorParamContext.h"
 namespace cec {
 namespace core {
 class Actor;
 }
 namespace editor {
 
-struct EditorContext;
 
 // 对象基础参数视图：选中 Actor 的标识、名称与变换。
 class ObjectBaseParamView {
 public:
-    ObjectBaseParamView(EditorContext& ctx, core::UiNode& owner);
+    ObjectBaseParamView(EditorParamContext ctx, core::UiNode& owner);
 
     // 排布并绘制基础参数，cy 为当前纵向位置，返回绘制后的位置。
     void draw(core::Ui& ui, core::Actor* actor, int cx, int& cy, int cw);
     void hide();
 
 private:
-    EditorContext& ctx_;
+    EditorParamContext ctx_;
     ObjectEditCommands commands_;
     core::UiHeader* header_selected_ = nullptr;
     core::UiHeader* header_obj_name_ = nullptr;

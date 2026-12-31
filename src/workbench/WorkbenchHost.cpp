@@ -7,9 +7,10 @@
 
 #include "app/EditorFormat.h"
 #include "diagnostics/Log.h"
+#include "editor/EditorLayout.h"
+#include "editor/EditorViewContext.h"
 #include "editor/DockState.h"
 #include "editor/AudioService.h"
-#include "editor/EditorContext.h"
 #include "editor/EditorDocument.h"
 #include "editor/EditorStatus.h"
 #include "editor/EditorTypes.h"

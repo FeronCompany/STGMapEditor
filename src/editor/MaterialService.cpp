@@ -14,6 +14,13 @@
 namespace cec {
 namespace editor {
 
+MaterialService::Context::Context(EditorContext& ctx)
+    :       document(ctx.document),
+      status(ctx.status),
+      workbenches(ctx.workbenches) {}
+
+void MaterialService::bindContext(EditorContext& ctx) { ctx_.emplace(ctx); }
+
 std::string MaterialService::materialResourceDir() const {
     if (ctx_->document.project_path_.empty()) return std::string();
     const std::filesystem::path project_dir = std::filesystem::u8path(ctx_->document.project_path_).parent_path();

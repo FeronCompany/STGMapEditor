@@ -30,6 +30,20 @@
 namespace cec {
 namespace editor {
 
+EditorPreferences::Context::Context(EditorContext& ctx)
+    :       dock(ctx.dock),
+      document(ctx.document),
+      options(ctx.options),
+      session(ctx.session),
+      status(ctx.status),
+      tool(ctx.tool),
+      ui(ctx.ui),
+      view(ctx.view),
+      window(ctx.window),
+      workbench_runtime(ctx.workbench_runtime) {}
+
+void EditorPreferences::bindContext(EditorContext& ctx) { ctx_.emplace(ctx); }
+
 namespace detail_editorsettings {
 
 std::string wideToUtf8(const wchar_t* text) {

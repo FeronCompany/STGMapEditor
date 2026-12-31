@@ -1,32 +1,25 @@
 #include "workbench/MainWorkbench.h"
 
 #include <memory>
+#include <utility>
 
-#include "editor/EditorContext.h"
+#include "editor/EditorLayout.h"
 #include "i18n/I18n.h"
 #include "panels/CanvasOverlayPanel.h"
 #include "panels/LeftDockPanel.h"
-#include "panels/MaterialBrowserPanel.h"
-#include "panels/ObjectSectionPanel.h"
-#include "panels/ParamPanel.h"
-#include "panels/RegionSectionPanel.h"
 #include "panels/RightPanelPanel.h"
-#include "panels/TerrainSectionPanel.h"
 
 namespace cec {
 namespace editor {
 
-MainWorkbench::MainWorkbench(EditorContext& ctx) : Workbench(ctx) {
+MainWorkbench::MainWorkbench(EditorViewContext view_ctx, std::unique_ptr<CanvasOverlayPanel> overlay,
+                             std::unique_ptr<LeftDockPanel> left_dock,
+                             std::unique_ptr<RightPanelPanel> right_panel)
+    : Workbench(view_ctx) {
     // 子节点顺序与原背景层绘制顺序一致：画布浮标 → 左面板 → 右面板。
-    overlay_panel_ = static_cast<CanvasOverlayPanel*>(addChild(std::make_unique<CanvasOverlayPanel>(ctx)));
-    left_dock_panel_ = static_cast<LeftDockPanel*>(addChild(std::make_unique<LeftDockPanel>(ctx)));
-    right_panel_panel_ = static_cast<RightPanelPanel*>(addChild(std::make_unique<RightPanelPanel>(ctx)));
-    left_dock_panel_->addContent(static_cast<int>(ToolMode::Terrain),
-                                 std::make_unique<TerrainSectionPanel>(ctx));
-    left_dock_panel_->addContent(static_cast<int>(ToolMode::Region), std::make_unique<RegionSectionPanel>(ctx));
-    left_dock_panel_->addContent(static_cast<int>(ToolMode::Object), std::make_unique<ObjectSectionPanel>(ctx));
-    left_dock_panel_->addContent(3, std::make_unique<ParamPanel>(ctx));
-    left_dock_panel_->addContent(4, std::make_unique<MaterialBrowserPanel>(ctx));
+    overlay_panel_ = static_cast<CanvasOverlayPanel*>(addChild(std::move(overlay)));
+    left_dock_panel_ = static_cast<LeftDockPanel*>(addChild(std::move(left_dock)));
+    right_panel_panel_ = static_cast<RightPanelPanel*>(addChild(std::move(right_panel)));
 }
 
 MainWorkbench::~MainWorkbench() = default;

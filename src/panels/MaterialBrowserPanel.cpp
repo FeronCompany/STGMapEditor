@@ -32,7 +32,7 @@ constexpr int kIdTabAnimations = asset_id_ranges::kTabShell.control(17);
 }  // namespace detail_material_browser
 using namespace detail_material_browser;
 
-MaterialBrowserPanel::MaterialBrowserPanel(EditorContext& ctx) : ctx_(ctx), view_ctx_(EditorViewContext::from(ctx)) {
+MaterialBrowserPanel::MaterialBrowserPanel(EditorViewContext view_ctx) : view_ctx_(view_ctx) {
     material_view_ = static_cast<MaterialBrowserView*>(addChild(std::make_unique<MaterialBrowserView>(
         view_ctx_, [this](int tab) {
             active_tab_ = tab;

@@ -3,7 +3,7 @@
 #include <algorithm>
 #include <memory>
 
-#include "editor/EditorContext.h"
+#include "editor/EditorParamContext.h"
 #include "editor/EditorDocument.h"
 #include "editor/EditorHistory.h"
 #include "editor/EditorStatus.h"

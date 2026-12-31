@@ -3,12 +3,11 @@
 #include <string>
 
 #include "editor/EditorTypes.h"
+#include "editor/EditorViewContext.h"
 #include "ui/UiNode.h"
 
 namespace cec {
 namespace editor {
-
-struct EditorContext;
 
 // 工作台内部区域矩形（窗口像素坐标）。
 struct WorkbenchRect {
@@ -21,7 +20,7 @@ struct WorkbenchRect {
 // 工作台基类：顶栏以下可整体切换的界面区域。
 class Workbench : public core::UiNode {
 public:
-    explicit Workbench(EditorContext& ctx) : ctx_(ctx) {}
+    explicit Workbench(EditorViewContext ctx) : ctx_(ctx) {}
     ~Workbench() override = default;
 
     virtual WorkbenchKind kind() const = 0;
@@ -56,7 +55,8 @@ public:
     virtual bool splitterHot() const { return false; }
 
 protected:
-    EditorContext& ctx_;
+    // 工作台只依赖窄视图上下文：界面、布局、偏好与工作所需的领域服务。
+    EditorViewContext ctx_;
 };
 
 }  // namespace editor

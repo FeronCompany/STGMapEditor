@@ -19,6 +19,14 @@
 
 namespace cec {
 namespace editor {
+
+EditorDiagnostics::Context::Context(EditorContext& ctx)
+    :       session(ctx.session),
+      status(ctx.status),
+      view(ctx.view),
+      window(ctx.window) {}
+
+void EditorDiagnostics::bindContext(EditorContext& ctx) { ctx_.emplace(ctx); }
 void EditorDiagnostics::exportRenderStats() {
     const auto now = std::chrono::system_clock::now().time_since_epoch();
     const std::string path =

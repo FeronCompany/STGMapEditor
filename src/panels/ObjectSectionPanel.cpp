@@ -1,4 +1,6 @@
 #include "panels/ObjectSectionPanel.h"
+#include "editor/EditorPorts.h"
+#include "editor/EditorLayout.h"
 
 #include <algorithm>
 #include <cmath>
@@ -6,7 +8,7 @@
 #include <string>
 #include <vector>
 
-#include "editor/EditorContext.h"
+#include "editor/EditorLeftSectionContext.h"
 #include "editor/EditorUiIds.h"
 #include "editor/EditorDocument.h"
 #include "editor/EditorPreferences.h"
@@ -34,7 +36,7 @@ constexpr int kIdClassMenuDelete = ui_id_ranges::kObjectSectionMenu.control(1);
 
 }  // namespace
 
-ObjectSectionPanel::ObjectSectionPanel(EditorContext& ctx) : ctx_(ctx) {
+ObjectSectionPanel::ObjectSectionPanel(EditorLeftSectionContext ctx) : ctx_(ctx) {
     const Str tab_labels[2] = {Str::HeaderPrimitives, Str::CategoryCustom};
     for (int i = 0; i < 2; ++i) {
         core::UiTab* tab = static_cast<core::UiTab*>(addChild(std::make_unique<core::UiTab>("")));
@@ -418,8 +420,9 @@ void ObjectSectionPanel::drawSelf(core::Ui& ui) {
         create_class_btn_->setLabel(tr(Str::CreateCustomClass));
         cy += 30;
 
+        const bool input_phase = ctx_.ui.isInputPhase();
         const core::MouseState& mouse = ctx_.input.mouse;
-        if (mouse.right_pressed) class_menu_open_ = false;
+        if (input_phase && mouse.right_pressed) class_menu_open_ = false;
 
         core::ensureBuiltinActorClasses();
         std::vector<core::ActorClassInfo> classes;
@@ -478,7 +481,7 @@ void ObjectSectionPanel::drawSelf(core::Ui& ui) {
             custom_rows_[i]->setLabel(label);
             custom_rows_[i]->setActive(active);
             // 右键点击可放置物体类条目：弹出菜单（编辑 / 删除类）。
-            if (mouse.right_pressed && mouse.x >= cx && mouse.y >= ry && mouse.x < cx + cw &&
+            if (input_phase && mouse.right_pressed && mouse.x >= cx && mouse.y >= ry && mouse.x < cx + cw &&
                 mouse.y < ry + row_h && mouse.x < x() + width()) {
                 class_menu_open_ = true;
                 class_menu_key_ = info.type_key;
@@ -683,7 +686,7 @@ void ObjectSectionPanel::drawClassMenu(core::Ui& ui) {
         class_menu_open_ = false;
         class_menu_key_.clear();
         ctx_.dialogs.requestDeleteClass(key);
-    } else if (mouse.left_pressed && !inside) {
+    } else if (ui.isInputPhase() && mouse.left_pressed && !inside) {
         class_menu_open_ = false;
         class_menu_key_.clear();
     }

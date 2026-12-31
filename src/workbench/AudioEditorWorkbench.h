@@ -9,7 +9,6 @@
 namespace cec {
 namespace editor {
 
-struct EditorContext;
 class AudioEditorHeaderView;
 class AudioEditorSideView;
 class AudioEditorMainView;
@@ -18,7 +17,7 @@ class AudioEditorMainView;
 // 原始音频与当前剪辑状态保存在 .pdaudio 旁边，应用后仍可重新选择任意片段。
 class AudioEditorWorkbench : public Workbench {
 public:
-    explicit AudioEditorWorkbench(EditorContext& ctx);
+    explicit AudioEditorWorkbench(EditorViewContext ctx);
     ~AudioEditorWorkbench() override = default;
 
     WorkbenchKind kind() const override { return WorkbenchKind::AudioEditor; }

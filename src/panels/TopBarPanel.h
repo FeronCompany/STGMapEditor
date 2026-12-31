@@ -5,21 +5,21 @@
 
 #include "ui/UiNode.h"
 
+#include "editor/EditorShellContext.h"
 namespace cec {
 namespace editor {
 
-struct EditorContext;
 
 // 顶栏面板（对象化控件树）：标题/副标题、文件/窗口菜单、设置齿轮、截图/关于、帧率。
 class TopBarPanel : public core::UiNode {
 public:
-    explicit TopBarPanel(EditorContext& ctx);
+    explicit TopBarPanel(EditorShellContext ctx);
 
 protected:
     void drawSelf(core::Ui& ui) override;
 
 private:
-    EditorContext& ctx_;
+    EditorShellContext ctx_;
     core::UiLabel* title_label_ = nullptr;
     core::UiLabel* subtitle_label_ = nullptr;
     core::UiMenu* file_menu_ = nullptr;

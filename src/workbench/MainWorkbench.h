@@ -24,7 +24,7 @@ class TerrainSectionPanel;
 // 打包为一个整体，由 EditorApp 统一控制显示与切换；底部状态栏独立于工作台存在。
 class MainWorkbench : public Workbench {
 public:
-    explicit MainWorkbench(EditorContext& ctx);
+    MainWorkbench(EditorViewContext view_ctx, std::unique_ptr<CanvasOverlayPanel> overlay, std::unique_ptr<LeftDockPanel> left_dock, std::unique_ptr<RightPanelPanel> right_panel);
     ~MainWorkbench() override;
 
     WorkbenchKind kind() const override { return WorkbenchKind::Main; }

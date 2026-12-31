@@ -8,7 +8,8 @@
 #include <set>
 #include <string>
 
-#include "editor/EditorContext.h"
+#include "editor/EditorParamContext.h"
+#include "editor/EditorPorts.h"
 #include "editor/EditorUiIds.h"
 #include "editor/EditorDocument.h"
 #include "editor/EditorHistory.h"
@@ -87,7 +88,7 @@ constexpr int kCompSkeletalPlaying = 17;
 }  // namespace detail_componentparamview
 using namespace detail_componentparamview;
 
-ComponentParamView::ComponentParamView(EditorContext& ctx) : ctx_(ctx) {}
+ComponentParamView::ComponentParamView(EditorParamContext ctx) : ctx_(ctx) {}
 
 void ComponentParamView::syncSelection() {
     if (component_state_actor_id_ != ctx_.selection.selected_object_id_ && !ctx_.ui.popupOpen()) {
@@ -712,7 +713,7 @@ int ComponentParamView::draw(core::Ui& ui, core::Actor* actor, int cx, int& cy, 
             if (visible(cy, 22)) {
                 ui.text(row_x, cy + 4, pick("音频", "Audio"), theme::palette().text_dim, 10, false, label_w - 4);
                 const std::string current_label = ctx_.audios.audioAssetLabel(sound->audioAsset());
-                EditorContext* preview_ctx = &ctx_;
+                EditorParamContext* preview_ctx = &ctx_;
                 ui.searchableDropdown(id_base + kCompSoundChoose, field_x, cy, fields_w, 22, current_label.c_str(),
                                       choice_labels, &state.sound_audio_index, &state.sound_audio_search,
                                       pick("搜索音频...", "Search audio..."), [preview_ctx](int index) {

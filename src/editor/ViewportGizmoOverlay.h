@@ -1,5 +1,6 @@
 #pragma once
 
+#include <optional>
 #include "math/Math.h"
 #include "editor/TransformGizmo.h"
 #include "render/Rasterizer.h"
@@ -10,6 +11,16 @@ class Actor;
 class CameraComponent;
 }
 namespace editor {
+  class EditorDocument;
+  class EditorHistory;
+  class InteractionController;
+  struct EditorLayout;
+  class ScenePicker;
+  class SelectionState;
+  class EditorStatus;
+  class SunSkyController;
+  class ToolState;
+  struct EditorViewState;
 
 struct EditorContext;
 
@@ -27,7 +38,7 @@ struct CameraFovHandleScreen {
 // 视口 gizmo/太阳手柄几何与拖动计算（绘制与命中判定）。
 class ViewportGizmoOverlay {
 public:
-    void bindContext(EditorContext& ctx) { ctx_ = &ctx; }
+    void bindContext(EditorContext& ctx);
     bool lightRangeHandleScreen(float* out_cx, float* out_cy, float* out_hx, float* out_hy, float* out_ppm) const;
     float lightDirectionHandleLength(const core::Vec3& position) const;
     bool lightDirectionHandleScreen(float* out_hx, float* out_hy) const;
@@ -72,7 +83,22 @@ private:
     // disabled
 
 private:
-    EditorContext* ctx_ = nullptr;
+    struct Context {
+        EditorDocument& document;
+        EditorHistory& history;
+        core::InputState& input;
+        InteractionController& interaction;
+        EditorLayout& layout;
+        ScenePicker& picker;
+        core::Rasterizer& rasterizer;
+        SelectionState& selection;
+        EditorStatus& status;
+        SunSkyController& sun_sky;
+        ToolState& tool;
+        EditorViewState& view;
+        explicit Context(EditorContext& ctx);
+    };
+    std::optional<Context> ctx_;
 };
 
 }  // namespace editor

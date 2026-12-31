@@ -6,15 +6,15 @@
 #include "scene/World.h"
 #include "ui/UiNode.h"
 
+#include "editor/EditorParamContext.h"
 namespace cec {
 namespace editor {
 
-struct EditorContext;
 
 // 光源面板（对象化控件树）：太阳方向/强度/色温、光源列表、选中光源属性编辑。
 class LightSectionPanel : public core::UiNode {
 public:
-    explicit LightSectionPanel(EditorContext& ctx);
+    explicit LightSectionPanel(EditorParamContext ctx);
 
 protected:
     void drawSelf(core::Ui& ui) override;
@@ -24,7 +24,7 @@ private:
     void applyLightName(const std::string& value);
     void applyDirection();
 
-    EditorContext& ctx_;
+    EditorParamContext ctx_;
     core::UiHeader* header_sun_ = nullptr;
     core::UiButton* delete_sun_button_ = nullptr;
     core::UiSlider* latitude_slider_ = nullptr;

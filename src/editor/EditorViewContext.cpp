@@ -9,6 +9,8 @@ EditorViewContext::EditorViewContext(EditorContext& ctx)
     : ui(ctx.ui),
       input(ctx.input),
       window(ctx.window),
+      layout(ctx.layout),
+      dock(ctx.dock),
       document(ctx.document),
       materials(ctx.materials),
       textures(ctx.textures),

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <optional>
 #include <filesystem>
 #include <string>
 #include <vector>
@@ -10,6 +11,7 @@
 
 namespace cec {
 namespace editor {
+  class EditorDocument;
 
 struct EditorContext;
 
@@ -53,7 +55,7 @@ struct ModelImportResult {
 // 网格体资产服务：把 GLB / FBX 导入为统一的静态网格体、骨骼网格体与骨骼动作资产并枚举。
 class MeshService {
 public:
-    void bindContext(EditorContext& ctx) { ctx_ = &ctx; }
+    void bindContext(EditorContext& ctx);
 
     // 网格体目录（相对工程根目录，如 data/meshes）与绝对目录。
     std::string meshRelativeDir() const;
@@ -108,7 +110,11 @@ private:
     std::string makeUniquePath(const std::string& relative_dir, const std::string& resource_dir,
                                const std::string& extension, const std::string& source_stem) const;
 
-    EditorContext* ctx_ = nullptr;
+    struct Context {
+        EditorDocument& document;
+        explicit Context(EditorContext& ctx);
+    };
+    std::optional<Context> ctx_;
     unsigned long long revision_ = 1;
 };
 

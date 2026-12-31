@@ -2,7 +2,7 @@
 
 #include <string>
 
-#include "editor/EditorContext.h"
+#include "editor/EditorParamContext.h"
 #include "editor/EditorDocument.h"
 #include "editor/EditorStatus.h"
 #include "editor/ToolState.h"

@@ -6,18 +6,18 @@
 
 #include "ui/UiNode.h"
 
+#include "editor/EditorDockContext.h"
 namespace cec {
 namespace core {
 class UiScrollView;
 }
 namespace editor {
 
-struct EditorContext;
 
 // 左侧 docker 面板（对象化控件树）：面板背景/拖拽手柄、页签、空提示，并承载当前工具子面板。
 class LeftDockPanel : public core::UiNode {
 public:
-    explicit LeftDockPanel(EditorContext& ctx);
+    explicit LeftDockPanel(EditorDockContext ctx);
     // 挂接一个页签内容节点，id 与 DockState 的页签下标一致。
     void addContent(int id, std::unique_ptr<core::UiNode> content);
 
@@ -33,7 +33,7 @@ private:
     void drawTabs(core::Ui& ui, int x, int y, int w, int h, float scroll);
     void drawTabTooltip(core::Ui& ui);
 
-    EditorContext& ctx_;
+    EditorDockContext ctx_;
     std::map<int, core::UiNode*> content_;
     core::UiSeparator* separator_ = nullptr;
     core::UiLabel* empty_label_ = nullptr;

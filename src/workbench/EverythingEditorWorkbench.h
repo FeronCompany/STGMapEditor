@@ -13,7 +13,6 @@
 namespace cec {
 namespace editor {
 
-struct EditorContext;
 class EverythingEditorHeaderView;
 class EverythingEditorPresetView;
 class EverythingEditorPreviewOverlayView;
@@ -22,7 +21,7 @@ class EverythingEditorPropertiesView;
 // 万物编辑器工作台：左侧选择内置自然物体类型，中间实时 3D 预览，右侧调节参数并创建为项目 .pdmesh。
 class EverythingEditorWorkbench : public Workbench {
 public:
-    explicit EverythingEditorWorkbench(EditorContext& ctx);
+    explicit EverythingEditorWorkbench(EditorViewContext ctx);
     ~EverythingEditorWorkbench() override = default;
 
     WorkbenchKind kind() const override { return WorkbenchKind::EverythingEditor; }

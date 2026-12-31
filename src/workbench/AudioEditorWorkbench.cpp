@@ -6,20 +6,20 @@
 #include <utility>
 
 #include "workbench/AudioEditorViews.h"
-#include "editor/EditorContext.h"
 #include "editor/EditorViewContext.h"
+#include "editor/EditorLayout.h"
+#include "editor/EditorPorts.h"
 #include "editor/EditorPreferences.h"
 #include "ui/Theme.h"
 
 namespace cec {
 namespace editor {
 
-AudioEditorWorkbench::AudioEditorWorkbench(EditorContext& ctx) : Workbench(ctx) {
-    EditorViewContext view_ctx = EditorViewContext::from(ctx);
+AudioEditorWorkbench::AudioEditorWorkbench(EditorViewContext ctx) : Workbench(ctx) {
     header_view_ = static_cast<AudioEditorHeaderView*>(addChild(std::make_unique<AudioEditorHeaderView>(
-        view_ctx, session_, [this]() { cancelAndReturn(); }, [this]() { undo(); }, [this]() { redo(); })));
-    side_view_ = static_cast<AudioEditorSideView*>(addChild(std::make_unique<AudioEditorSideView>(view_ctx, session_)));
-    main_view_ = static_cast<AudioEditorMainView*>(addChild(std::make_unique<AudioEditorMainView>(view_ctx, session_)));
+        ctx, session_, [this]() { cancelAndReturn(); }, [this]() { undo(); }, [this]() { redo(); })));
+    side_view_ = static_cast<AudioEditorSideView*>(addChild(std::make_unique<AudioEditorSideView>(ctx, session_)));
+    main_view_ = static_cast<AudioEditorMainView*>(addChild(std::make_unique<AudioEditorMainView>(ctx, session_)));
 }
 
 int AudioEditorWorkbench::openForAudio(const std::string& relative_path) {

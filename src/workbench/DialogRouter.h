@@ -1,7 +1,9 @@
 #pragma once
 
+#include <optional>
 #include <string>
 
+#include "editor/EditorDialogContext.h"
 #include "editor/EditorPorts.h"
 
 namespace cec {
@@ -21,7 +23,7 @@ class AudioPlayerDialogPanel;
 // 模态对话框路由：唯一的模态来源与确认/错误流程入口。
 class DialogRouter : public IDialogHost {
 public:
-    void bindContext(EditorContext& ctx) { ctx_ = &ctx; }
+    void bindContext(EditorContext& ctx) { ctx_.emplace(ctx); }
     void registerDialogs(ConfirmDialogPanel* confirm, ErrorDialogPanel* error, AboutDialogPanel* about,
                          SettingsDialogPanel* settings, ProjectDialogPanel* project,
                          CreateClassDialogPanel* create_class, TextureImportDialogPanel* texture_import,
@@ -48,7 +50,7 @@ public:
 
 private:
     void setActive(ModalKind kind);
-    EditorContext* ctx_ = nullptr;
+    std::optional<EditorDialogContext> ctx_;
     ModalKind active_modal_ = ModalKind::None;
     ConfirmDialogPanel* confirm_panel_ = nullptr;
     ErrorDialogPanel* error_panel_ = nullptr;

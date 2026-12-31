@@ -18,7 +18,6 @@ class UiScrollView;
 }
 namespace editor {
 
-struct EditorContext;
 class MaterialEditorHeaderView;
 class MaterialEditorPropertiesView;
 class MaterialEditorNodeGraphView;
@@ -30,7 +29,7 @@ class MaterialEditorSplitterView;
 // 右下节点连线图；项目材质可编辑并落盘，内置材质只读（可复制为项目材质）。
 class MaterialEditorWorkbench : public Workbench {
 public:
-    explicit MaterialEditorWorkbench(EditorContext& ctx);
+    explicit MaterialEditorWorkbench(EditorViewContext ctx);
     ~MaterialEditorWorkbench() override;
 
     WorkbenchKind kind() const override { return WorkbenchKind::MaterialEditor; }

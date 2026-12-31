@@ -15,7 +15,8 @@
 #include <sstream>
 #include <system_error>
 
-#include "editor/EditorContext.h"
+#include "editor/EditorDialogContext.h"
+#include "editor/EditorPorts.h"
 #include "editor/EditorDocument.h"
 #include "editor/ProjectWorkflow.h"
 #include "editor/EditorStatus.h"
@@ -108,7 +109,7 @@ std::string readFileTail(const std::filesystem::path& path, size_t max_chars) {
 }  // namespace detail_createclass
 using namespace detail_createclass;
 
-CreateClassDialogPanel::CreateClassDialogPanel(EditorContext& ctx) : ctx_(ctx) {
+CreateClassDialogPanel::CreateClassDialogPanel(EditorDialogContext ctx) : ctx_(ctx) {
     setDialogSize(720, 640);
     title_label_ = static_cast<core::UiLabel*>(addChild(std::make_unique<core::UiLabel>("", 16, true)));
     sep_ = static_cast<core::UiSeparator*>(addChild(std::make_unique<core::UiSeparator>()));

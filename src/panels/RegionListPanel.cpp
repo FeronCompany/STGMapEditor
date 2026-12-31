@@ -2,15 +2,16 @@
 
 #include <memory>
 
-#include "editor/EditorContext.h"
+#include "editor/EditorSidebarContext.h"
 #include "editor/EditorDocument.h"
+#include "i18n/I18n.h"
 #include "app/EditorFormat.h"
 #include "ui/Theme.h"
 
 namespace cec {
 namespace editor {
 
-RegionListPanel::RegionListPanel(EditorContext& ctx) : ctx_(ctx) {
+RegionListPanel::RegionListPanel(EditorSidebarContext ctx) : ctx_(ctx) {
     header_regions_ = static_cast<core::UiHeader*>(addChild(std::make_unique<core::UiHeader>("")));
     for (int i = 0; i < kMaxRegionRows; ++i) {
         core::UiColorBlock* swatch =

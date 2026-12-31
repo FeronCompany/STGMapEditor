@@ -22,6 +22,19 @@
 namespace cec {
 namespace editor {
 
+PlacementController::Context::Context(EditorContext& ctx)
+    :       dock(ctx.dock),
+      document(ctx.document),
+      history(ctx.history),
+      interaction(ctx.interaction),
+      overlay(ctx.overlay),
+      selection(ctx.selection),
+      status(ctx.status),
+      sun_sky(ctx.sun_sky),
+      tool(ctx.tool) {}
+
+void PlacementController::bindContext(EditorContext& ctx) { ctx_.emplace(ctx); }
+
 bool PlacementController::placeAtHover(int hover_object_kind, bool hover_valid) {
     (void)hover_object_kind;
     if (!ctx_ || !place_enabled_ || !hover_valid) return false;

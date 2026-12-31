@@ -30,6 +30,24 @@
 namespace cec {
 namespace editor {
 
+InteractionController::Context::Context(EditorContext& ctx)
+    :       dock(ctx.dock),
+      document(ctx.document),
+      gizmo(ctx.gizmo),
+      history(ctx.history),
+      input(ctx.input),
+      layout(ctx.layout),
+      overlay(ctx.overlay),
+      picker(ctx.picker),
+      placement(ctx.placement),
+      selection(ctx.selection),
+      status(ctx.status),
+      sun_sky(ctx.sun_sky),
+      tool(ctx.tool),
+      view(ctx.view) {}
+
+void InteractionController::bindContext(EditorContext& ctx) { ctx_.emplace(ctx); }
+
 void InteractionController::reset() {
     mode_ = InteractionMode::None;
     gizmo_axis_ = -1;

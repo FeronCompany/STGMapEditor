@@ -1,10 +1,11 @@
 #include "panels/MapOverviewPanel.h"
+#include "editor/EditorPorts.h"
 
 #include <algorithm>
 #include <cmath>
 #include <memory>
 
-#include "editor/EditorContext.h"
+#include "editor/EditorSidebarContext.h"
 #include "editor/EditorDocument.h"
 #include "editor/ProjectWorkflow.h"
 #include "editor/EditorPreferences.h"
@@ -53,7 +54,7 @@ void paintEndIcon(core::Ui& ui, int cx, int cy, core::Rgba color) {
 }  // namespace detail_mapoverview
 using namespace detail_mapoverview;
 
-MapOverviewPanel::MapOverviewPanel(EditorContext& ctx) : ctx_(ctx) {
+MapOverviewPanel::MapOverviewPanel(EditorSidebarContext ctx) : ctx_(ctx) {
     header_maps_ = static_cast<core::UiHeader*>(addChild(std::make_unique<core::UiHeader>("")));
     map_dropdown_ = static_cast<core::UiDropdown*>(addChild(std::make_unique<core::UiDropdown>(nullptr)));
     new_map_btn_ = static_cast<core::UiButton*>(addChild(std::make_unique<core::UiButton>("")));

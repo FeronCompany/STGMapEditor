@@ -1,8 +1,9 @@
 #include "panels/ObjectListPanel.h"
+#include "editor/EditorPorts.h"
 
 #include <memory>
 
-#include "editor/EditorContext.h"
+#include "editor/EditorSidebarContext.h"
 #include "editor/EditorDocument.h"
 #include "editor/EditorStatus.h"
 #include "editor/EditorTypes.h"
@@ -20,7 +21,7 @@
 namespace cec {
 namespace editor {
 
-ObjectListPanel::ObjectListPanel(EditorContext& ctx) : ctx_(ctx) {
+ObjectListPanel::ObjectListPanel(EditorSidebarContext ctx) : ctx_(ctx) {
     header_objects_ = static_cast<core::UiHeader*>(addChild(std::make_unique<core::UiHeader>("")));
     for (int i = 0; i < kMaxEntityRows; ++i) {
         core::UiListRow* row = static_cast<core::UiListRow*>(addChild(std::make_unique<core::UiListRow>("")));

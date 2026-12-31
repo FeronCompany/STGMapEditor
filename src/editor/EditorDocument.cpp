@@ -43,6 +43,16 @@
 namespace cec {
 namespace editor {
 
+EditorDocument::Context::Context(EditorContext& ctx)
+    :       history(ctx.history),
+      project_workflow(ctx.project_workflow),
+      status(ctx.status),
+      view(ctx.view),
+      window(ctx.window),
+      workbench_runtime(ctx.workbench_runtime) {}
+
+void EditorDocument::bindContext(EditorContext& ctx) { ctx_.emplace(ctx); }
+
 namespace detail_editorproject {
 
 std::string trimText(const std::string& text) {

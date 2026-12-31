@@ -1,9 +1,10 @@
 #include "panels/BottomBarPanel.h"
+#include "editor/EditorLayout.h"
 
 #include <memory>
 #include <string>
 
-#include "editor/EditorContext.h"
+#include "editor/EditorShellContext.h"
 #include "editor/EditorStatus.h"
 #include "editor/EditorViewState.h"
 #include "app/EditorFormat.h"
@@ -12,7 +13,7 @@
 namespace cec {
 namespace editor {
 
-BottomBarPanel::BottomBarPanel(EditorContext& ctx) : ctx_(ctx) {
+BottomBarPanel::BottomBarPanel(EditorShellContext ctx) : ctx_(ctx) {
     status_label_ = static_cast<core::UiLabel*>(addChild(std::make_unique<core::UiLabel>("", 12)));
     camera_label_ = static_cast<core::UiLabel*>(addChild(std::make_unique<core::UiLabel>("", 12)));
 }

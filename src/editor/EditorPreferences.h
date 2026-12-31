@@ -1,5 +1,13 @@
 #pragma once
 
+namespace cec {
+namespace core {
+  class Ui;
+  class Win32Window;
+}
+}
+
+#include <optional>
 #include <string>
 
 #include "app/KeyBindings.h"
@@ -8,6 +16,14 @@
 
 namespace cec {
 namespace editor {
+  class DockState;
+  class EditorDocument;
+  struct AppOptions;
+  class EditorSession;
+  class EditorStatus;
+  class ToolState;
+  struct EditorViewState;
+  class IWorkbenchRuntime;
 
 struct EditorContext;
 
@@ -64,7 +80,7 @@ public:
     int window_normal_width_ = 1440;
     int window_normal_height_ = 860;
 
-    void bindContext(EditorContext& ctx) { ctx_ = &ctx; }
+    void bindContext(EditorContext& ctx);
     core::GraphicsSettings effectiveGraphics() const;
     void setAntialiasEnabled(bool enabled);
     void setViewportShowColliders(bool visible);
@@ -79,7 +95,20 @@ public:
     void applyLanguage();
 
 private:
-    EditorContext* ctx_ = nullptr;
+    struct Context {
+        DockState& dock;
+        EditorDocument& document;
+        AppOptions& options;
+        EditorSession& session;
+        EditorStatus& status;
+        ToolState& tool;
+        core::Ui& ui;
+        EditorViewState& view;
+        core::Win32Window& window;
+        IWorkbenchRuntime& workbench_runtime;
+        explicit Context(EditorContext& ctx);
+    };
+    std::optional<Context> ctx_;
 };
 
 }  // namespace editor

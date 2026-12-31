@@ -6,7 +6,6 @@
 namespace cec {
 namespace editor {
 
-struct EditorContext;
 class AudioBrowserView;
 class AnimationBrowserView;
 class CustomNodeBrowserView;
@@ -29,15 +28,13 @@ class TextureBrowserView;
 // 音频浏览器页签：项目音频与内置音频分两个独立、可折叠的列表展示；项目音频右键可播放、删除或打开音频编辑器。
 class MaterialBrowserPanel : public core::UiNode {
 public:
-    explicit MaterialBrowserPanel(EditorContext& ctx);
+    explicit MaterialBrowserPanel(EditorViewContext view_ctx);
 
 protected:
     void drawSelf(core::Ui& ui) override;
 
 private:
     void clearMenus();
-
-    EditorContext& ctx_;
     EditorViewContext view_ctx_;
     TextureBrowserView* texture_view_ = nullptr;
     AudioBrowserView* audio_view_ = nullptr;

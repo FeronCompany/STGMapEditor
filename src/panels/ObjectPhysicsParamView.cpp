@@ -2,7 +2,8 @@
 
 #include <memory>
 
-#include "editor/EditorContext.h"
+#include "editor/EditorParamContext.h"
+#include "editor/EditorPorts.h"
 #include "editor/EditorDocument.h"
 #include "editor/SelectionState.h"
 #include "i18n/I18n.h"
@@ -14,8 +15,8 @@
 namespace cec {
 namespace editor {
 
-ObjectPhysicsParamView::ObjectPhysicsParamView(EditorContext& ctx, core::UiNode& owner)
-    : ctx_(ctx), commands_(ctx) {
+ObjectPhysicsParamView::ObjectPhysicsParamView(EditorParamContext ctx, core::UiNode& owner)
+    : ctx_(ctx), commands_(ctx_) {
     header_physics_ = static_cast<core::UiHeader*>(owner.addChild(std::make_unique<core::UiHeader>("")));
     phys_enable_ = static_cast<core::UiCheckbox*>(owner.addChild(std::make_unique<core::UiCheckbox>("", false)));
     phys_enable_->setOnChange([this](bool value) {

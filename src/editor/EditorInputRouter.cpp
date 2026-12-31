@@ -29,6 +29,32 @@
 namespace cec {
 namespace editor {
 
+EditorInputRouter::Context::Context(EditorContext& ctx)
+    :       dialogs(ctx.dialogs),
+      dock(ctx.dock),
+      document(ctx.document),
+      history(ctx.history),
+      input(ctx.input),
+      interaction(ctx.interaction),
+      layout(ctx.layout),
+      picker(ctx.picker),
+      placement(ctx.placement),
+      preferences(ctx.preferences),
+      project_workflow(ctx.project_workflow),
+      selection(ctx.selection),
+      status(ctx.status),
+      sun_sky(ctx.sun_sky),
+      tool(ctx.tool),
+      ui(ctx.ui),
+      view(ctx.view),
+      window(ctx.window),
+      workbench_runtime(ctx.workbench_runtime),
+      workbenches(ctx.workbenches) {}
+
+void EditorInputRouter::bindContext(EditorContext& ctx) { ctx_.emplace(ctx); }
+
+EditorInputRouter::EditorInputRouter(EditorContext& ctx) { ctx_.emplace(ctx); }
+
 namespace detail_placement {
 constexpr float kWheelRotateStep = 5.0f * core::kDegToRad;
 constexpr float kWheelSizeFactor = 1.05f;

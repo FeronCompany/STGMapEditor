@@ -4,18 +4,18 @@
 #include "ui/UiNode.h"
 #include "editor/RegionEditCommands.h"
 
+#include "editor/EditorParamContext.h"
 namespace cec {
 namespace core {
 class Ui;
 }
 namespace editor {
 
-struct EditorContext;
 
 // 区域参数视图：编辑当前激活行政区的名称、颜色与删除。
 class RegionParamView : public core::UiNode {
 public:
-    explicit RegionParamView(EditorContext& ctx);
+    explicit RegionParamView(EditorParamContext ctx);
 
 protected:
     void drawSelf(core::Ui& ui) override;
@@ -23,7 +23,7 @@ protected:
     void layoutSelf() override;
 
 private:
-    EditorContext& ctx_;
+    EditorParamContext ctx_;
     RegionEditCommands commands_;
     core::UiHeader* header_region_name_ = nullptr;
     core::UiTextField* region_name_field_ = nullptr;

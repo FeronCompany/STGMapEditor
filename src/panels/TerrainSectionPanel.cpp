@@ -1,10 +1,12 @@
 #include "panels/TerrainSectionPanel.h"
+#include "editor/EditorPorts.h"
+#include "editor/EditorLayout.h"
 
 #include <algorithm>
 #include <memory>
 #include <string>
 
-#include "editor/EditorContext.h"
+#include "editor/EditorLeftSectionContext.h"
 #include "editor/EditorDocument.h"
 #include "editor/MaterialService.h"
 #include "editor/EditorHistory.h"
@@ -23,7 +25,7 @@
 namespace cec {
 namespace editor {
 
-TerrainSectionPanel::TerrainSectionPanel(EditorContext& ctx) : ctx_(ctx) {
+TerrainSectionPanel::TerrainSectionPanel(EditorLeftSectionContext ctx) : ctx_(ctx) {
     header_ = static_cast<core::UiHeader*>(addChild(std::make_unique<core::UiHeader>("")));
     for (int i = 0; i < 5; ++i) {
         core::UiButton* button =

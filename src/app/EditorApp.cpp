@@ -48,6 +48,7 @@
 #include "panels/DialogPanels.h"
 #include "panels/AudioPlayerPanel.h"
 #include "panels/LeftDockPanel.h"
+#include "panels/MaterialBrowserPanel.h"
 #include "panels/ObjectSectionPanel.h"
 #include "panels/ParamPanel.h"
 #include "panels/RegionSectionPanel.h"
@@ -818,8 +819,15 @@ void EditorApp::buildUiTree() {
     ui_background_ = std::make_unique<core::UiGroupNode>();
     ui_background_->addChild(std::make_unique<TopBarPanel>(*context_));
     ui_background_->addChild(std::make_unique<WorkbenchTabBarPanel>(*context_));
-    MainWorkbench* main_workbench =
-        static_cast<MainWorkbench*>(ui_background_->addChild(std::make_unique<MainWorkbench>(*context_)));
+    std::unique_ptr<LeftDockPanel> left_dock = std::make_unique<LeftDockPanel>(*context_);
+    left_dock->addContent(static_cast<int>(ToolMode::Terrain), std::make_unique<TerrainSectionPanel>(*context_));
+    left_dock->addContent(static_cast<int>(ToolMode::Region), std::make_unique<RegionSectionPanel>(*context_));
+    left_dock->addContent(static_cast<int>(ToolMode::Object), std::make_unique<ObjectSectionPanel>(*context_));
+    left_dock->addContent(3, std::make_unique<ParamPanel>(*context_));
+    left_dock->addContent(4, std::make_unique<MaterialBrowserPanel>(*context_));
+    MainWorkbench* main_workbench = static_cast<MainWorkbench*>(ui_background_->addChild(std::make_unique<MainWorkbench>(
+        *context_, std::make_unique<CanvasOverlayPanel>(*context_), std::move(left_dock),
+        std::make_unique<RightPanelPanel>(*context_))));
     core::UiGroupNode* workbench_layer =
         static_cast<core::UiGroupNode*>(ui_background_->addChild(std::make_unique<core::UiGroupNode>()));
     workbench_host_->setLayer(workbench_layer);

@@ -7,6 +7,7 @@
 
 #include "ui/Ui.h"
 
+#include "editor/EditorParamContext.h"
 namespace cec {
 namespace core {
 class Actor;
@@ -14,12 +15,11 @@ class Component;
 }
 namespace editor {
 
-struct EditorContext;
 
 // 组件参数视图：按组件树显示参数，持有组件参数缓存与交互状态。
 class ComponentParamView {
 public:
-    explicit ComponentParamView(EditorContext& ctx);
+    explicit ComponentParamView(EditorParamContext ctx);
 
     // 绘制组件参数树，返回绘制结束后的纵向位置。
     int draw(core::Ui& ui, core::Actor* actor, int cx, int& cy, int cw, int scroll_top, int panel_bottom);
@@ -46,7 +46,7 @@ private:
     void refreshMeshItems();
     void refreshClassDefaults(const core::Actor* actor);
 
-    EditorContext& ctx_;
+    EditorParamContext ctx_;
     std::map<const core::Component*, ComponentUiState> component_states_;
     std::map<const core::Component*, int> component_slots_;
     int next_component_slot_ = 0;

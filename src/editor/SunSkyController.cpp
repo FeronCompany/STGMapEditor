@@ -17,6 +17,17 @@
 namespace cec {
 namespace editor {
 
+SunSkyController::Context::Context(EditorContext& ctx)
+    :       document(ctx.document),
+      history(ctx.history),
+      input(ctx.input),
+      interaction(ctx.interaction),
+      selection(ctx.selection),
+      status(ctx.status),
+      ui(ctx.ui) {}
+
+void SunSkyController::bindContext(EditorContext& ctx) { ctx_.emplace(ctx); }
+
 
 
 core::Vec3 SunSkyController::sunDirectionFromAngles(float north_south_deg, float elevation_deg) const {

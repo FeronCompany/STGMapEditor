@@ -178,7 +178,6 @@ void Ui::beginDrawPass() {
     if (!draw_input_saved_) {
         saved_draw_input_ = *input_state_;
         draw_input_saved_ = true;
-        input_state_->ui_draw_phase = true;
         input_state_->mouse.delta_x = 0;
         input_state_->mouse.delta_y = 0;
         input_state_->mouse.wheel = 0;
@@ -297,7 +296,6 @@ void Ui::endFrame() {
     }
     if (draw_input_saved_ && input_state_) {
         *input_state_ = saved_draw_input_;
-        input_state_->ui_draw_phase = false;
         draw_input_saved_ = false;
     }
     draw_enabled_ = true;

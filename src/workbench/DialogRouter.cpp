@@ -6,7 +6,6 @@
 #include <utility>
 #include <vector>
 
-#include "editor/EditorContext.h"
 #include "editor/EditorDocument.h"
 #include "editor/EditorPreferences.h"
 #include "editor/ProjectWorkflow.h"

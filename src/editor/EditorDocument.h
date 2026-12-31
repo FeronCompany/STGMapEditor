@@ -1,5 +1,12 @@
 #pragma once
 
+namespace cec {
+namespace core {
+  class Win32Window;
+}
+}
+
+#include <optional>
 #include <filesystem>
 #include <memory>
 #include <string>
@@ -11,6 +18,11 @@
 
 namespace cec {
 namespace editor {
+  class EditorHistory;
+  class ProjectWorkflow;
+  class EditorStatus;
+  struct EditorViewState;
+  class IWorkbenchRuntime;
 
 struct EditorContext;
 
@@ -23,7 +35,7 @@ public:
     std::string project_path_;
     unsigned long long class_definition_revision_ = 0;
 
-    void bindContext(EditorContext& ctx) { ctx_ = &ctx; }
+    void bindContext(EditorContext& ctx);
     core::World& world() { return world_; }
     const core::World& world() const { return world_; }
     core::Project& project() { return project_; }
@@ -53,7 +65,16 @@ public:
 private:
     void finalizeClassDeletion(bool removed_any, bool removed_project_cpp, const std::string& primary_display,
                                std::string error);
-    EditorContext* ctx_ = nullptr;
+    struct Context {
+        EditorHistory& history;
+        ProjectWorkflow& project_workflow;
+        EditorStatus& status;
+        EditorViewState& view;
+        core::Win32Window& window;
+        IWorkbenchRuntime& workbench_runtime;
+        explicit Context(EditorContext& ctx);
+    };
+    std::optional<Context> ctx_;
 };
 
 }  // namespace editor

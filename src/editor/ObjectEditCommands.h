@@ -10,12 +10,12 @@ class Actor;
 }
 namespace editor {
 
-struct EditorContext;
+struct EditorParamContext;
 
 // 对象编辑命令：校验并应用对象参数修改，供参数视图转发操作。
 class ObjectEditCommands {
 public:
-    explicit ObjectEditCommands(EditorContext& ctx) : ctx_(ctx) {}
+    explicit ObjectEditCommands(EditorParamContext& ctx) : ctx_(ctx) {}
 
     bool renameActor(core::Actor& actor, const std::string& name);
     void setPosition(core::Actor& actor, const core::Vec3& user_position);
@@ -33,7 +33,7 @@ public:
     float computeAutoMass(const core::Actor& actor) const;
 
 private:
-    EditorContext& ctx_;
+    EditorParamContext& ctx_;
 };
 
 }  // namespace editor

@@ -1,11 +1,13 @@
 #include "panels/TopBarPanel.h"
+#include "editor/EditorPorts.h"
+#include "editor/EditorLayout.h"
 
 #include <algorithm>
 #include <cmath>
 #include <memory>
 #include <string>
 
-#include "editor/EditorContext.h"
+#include "editor/EditorShellContext.h"
 #include "editor/EditorDocument.h"
 #include "editor/ProjectWorkflow.h"
 #include "editor/EditorHistory.h"
@@ -20,7 +22,7 @@
 namespace cec {
 namespace editor {
 
-TopBarPanel::TopBarPanel(EditorContext& ctx) : ctx_(ctx) {
+TopBarPanel::TopBarPanel(EditorShellContext ctx) : ctx_(ctx) {
     title_label_ = static_cast<core::UiLabel*>(addChild(std::make_unique<core::UiLabel>("", 19, true)));
     subtitle_label_ = static_cast<core::UiLabel*>(addChild(std::make_unique<core::UiLabel>("", 12)));
 

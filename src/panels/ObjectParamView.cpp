@@ -4,7 +4,8 @@
 #include <memory>
 #include <string>
 
-#include "editor/EditorContext.h"
+#include "editor/EditorParamContext.h"
+#include "editor/EditorPorts.h"
 #include "editor/EditorDocument.h"
 #include "editor/InteractionController.h"
 #include "editor/SelectionState.h"
@@ -18,7 +19,7 @@
 namespace cec {
 namespace editor {
 
-ObjectParamView::ObjectParamView(EditorContext& ctx) : ctx_(ctx) {
+ObjectParamView::ObjectParamView(EditorParamContext ctx) : ctx_(ctx) {
     scroll_view_ = static_cast<core::UiScrollView*>(addChild(std::make_unique<core::UiScrollView>()));
     scroll_view_->setRowStep(48.0f);
     scroll_view_->setContentPainter([this](core::Ui& ui, int x, int y, int w, int h, float scroll) {

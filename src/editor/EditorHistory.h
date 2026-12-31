@@ -1,5 +1,12 @@
 #pragma once
 
+namespace cec {
+namespace core {
+  struct InputState;
+}
+}
+
+#include <optional>
 #include <memory>
 #include <string>
 #include <variant>
@@ -11,6 +18,13 @@
 
 namespace cec {
 namespace editor {
+  class EditorDocument;
+  class InteractionController;
+  class SelectionState;
+  class EditorStatus;
+  class SunSkyController;
+  class IWorkbenchRuntime;
+  class IWorkbenchHost;
 
 struct EditorContext;
 
@@ -47,7 +61,7 @@ class EditorHistory {
 public:
     unsigned long long class_undo_gesture_ = 0;
 
-    void bindContext(EditorContext& ctx) { ctx_ = &ctx; }
+    void bindContext(EditorContext& ctx);
     void pushUndo(Str label);
     bool setMeshAsset(core::StaticMeshComponent& mesh, const std::string& relative_path, std::string* error);
     bool setSkeletalMeshAsset(core::SkeletalMeshComponent& mesh, const std::string& relative_path,
@@ -74,7 +88,18 @@ private:
 
     std::vector<HistorySnapshot> undo_stack_;
     std::vector<HistorySnapshot> redo_stack_;
-    EditorContext* ctx_ = nullptr;
+    struct Context {
+        EditorDocument& document;
+        core::InputState& input;
+        InteractionController& interaction;
+        SelectionState& selection;
+        EditorStatus& status;
+        SunSkyController& sun_sky;
+        IWorkbenchRuntime& workbench_runtime;
+        IWorkbenchHost& workbenches;
+        explicit Context(EditorContext& ctx);
+    };
+    std::optional<Context> ctx_;
 };
 
 }  // namespace editor

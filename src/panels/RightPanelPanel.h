@@ -2,10 +2,10 @@
 
 #include "ui/UiNode.h"
 
+#include "editor/EditorSidebarContext.h"
 namespace cec {
 namespace editor {
 
-struct EditorContext;
 class MapOverviewPanel;
 class ObjectListPanel;
 class RegionListPanel;
@@ -13,14 +13,14 @@ class RegionListPanel;
 // 右侧栏容器（对象化控件树）：固定显示的地图综合面板与操作提示，以及按左侧页签切换显示的对象浏览 / 行政区列表子面板。
 class RightPanelPanel : public core::UiNode {
 public:
-    explicit RightPanelPanel(EditorContext& ctx);
+    explicit RightPanelPanel(EditorSidebarContext ctx);
 
 protected:
     void drawSelf(core::Ui& ui) override;
     void layoutSelf() override;
 
 private:
-    EditorContext& ctx_;
+    EditorSidebarContext ctx_;
 
     core::UiNode* content_group_ = nullptr;
     core::UiArrowButton* expand_btn_ = nullptr;

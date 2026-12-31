@@ -35,6 +35,25 @@
 
 namespace cec {
 namespace editor {
+
+ViewportOverlayRenderer::Context::Context(EditorContext& ctx)
+    :       document(ctx.document),
+      frame(ctx.frame),
+      gizmo(ctx.gizmo),
+      input(ctx.input),
+      interaction(ctx.interaction),
+      layout(ctx.layout),
+      materials(ctx.materials),
+      placement(ctx.placement),
+      preferences(ctx.preferences),
+      rasterizer(ctx.rasterizer),
+      selection(ctx.selection),
+      tool(ctx.tool),
+      ui(ctx.ui),
+      view(ctx.view),
+      window(ctx.window) {}
+
+void ViewportOverlayRenderer::bindContext(EditorContext& ctx) { ctx_.emplace(ctx); }
 namespace detail_editorscene {
 
 // 为方向向量构造一组正交基（camera-independent，用于绘制圆锥/定向箭头）。

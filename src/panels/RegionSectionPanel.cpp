@@ -1,9 +1,11 @@
 #include "panels/RegionSectionPanel.h"
+#include "editor/EditorPorts.h"
+#include "editor/EditorLayout.h"
 
 #include <memory>
 #include <string>
 
-#include "editor/EditorContext.h"
+#include "editor/EditorLeftSectionContext.h"
 #include "editor/EditorDocument.h"
 #include "editor/EditorHistory.h"
 #include "editor/ProjectWorkflow.h"
@@ -19,7 +21,7 @@
 namespace cec {
 namespace editor {
 
-RegionSectionPanel::RegionSectionPanel(EditorContext& ctx) : ctx_(ctx) {
+RegionSectionPanel::RegionSectionPanel(EditorLeftSectionContext ctx) : ctx_(ctx) {
     header_layer_ = static_cast<core::UiHeader*>(addChild(std::make_unique<core::UiHeader>("")));
     new_region_button_ = static_cast<core::UiButton*>(addChild(std::make_unique<core::UiButton>("")));
     new_region_button_->setOnClick([this]() {

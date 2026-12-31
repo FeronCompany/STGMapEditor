@@ -9,8 +9,9 @@
 #include <utility>
 
 #include "workbench/EverythingEditorViews.h"
-#include "editor/EditorContext.h"
 #include "editor/EditorViewContext.h"
+#include "editor/EditorLayout.h"
+#include "editor/EditorPorts.h"
 #include "editor/EditorDocument.h"
 #include "editor/EditorPreferences.h"
 #include "editor/EditorStatus.h"
@@ -39,8 +40,7 @@ std::string trimText(const std::string& text) {
 }  // namespace detail_everything_editor
 using namespace detail_everything_editor;
 
-EverythingEditorWorkbench::EverythingEditorWorkbench(EditorContext& ctx) : Workbench(ctx) {
-    EditorViewContext view_ctx = EditorViewContext::from(ctx);
+EverythingEditorWorkbench::EverythingEditorWorkbench(EditorViewContext ctx) : Workbench(ctx) {
     preview_rasterizer_.setSharedDevice(ctx.window.d3dDevice(), ctx.window.d3dContext());
     preview_rasterizer_.setMaterialAutoQuality(true);
     preview_camera_.fov_y_deg = 38.0f;
@@ -49,13 +49,13 @@ EverythingEditorWorkbench::EverythingEditorWorkbench(EditorContext& ctx) : Workb
     if (!loadWorkingSettings()) selectPreset(core::NaturalObjectType::RockRounded);
     session_.saved_settings_snapshot = core::serializeNaturalObjectSettings(session_.params, session_.name_edit);
     header_view_ = static_cast<EverythingEditorHeaderView*>(addChild(std::make_unique<EverythingEditorHeaderView>(
-        view_ctx, session_, [this]() { saveWorkingSettings(); }, [this]() { returnToMain(); })));
+        ctx, session_, [this]() { saveWorkingSettings(); }, [this]() { returnToMain(); })));
     preset_view_ = static_cast<EverythingEditorPresetView*>(addChild(std::make_unique<EverythingEditorPresetView>(
         session_, [this](core::NaturalObjectType type) { selectPreset(type); })));
     preview_overlay_view_ = static_cast<EverythingEditorPreviewOverlayView*>(
-        addChild(std::make_unique<EverythingEditorPreviewOverlayView>(view_ctx, session_)));
+        addChild(std::make_unique<EverythingEditorPreviewOverlayView>(ctx, session_)));
     properties_view_ = static_cast<EverythingEditorPropertiesView*>(addChild(std::make_unique<EverythingEditorPropertiesView>(
-        view_ctx, session_, [this]() { resetCurrent(); }, [this]() { exportObject(); })));
+        ctx, session_, [this]() { resetCurrent(); }, [this]() { exportObject(); })));
 }
 
 void EverythingEditorWorkbench::selectPreset(core::NaturalObjectType type) {

@@ -3,7 +3,8 @@
 #include <memory>
 #include <string>
 
-#include "editor/EditorContext.h"
+#include "editor/EditorParamContext.h"
+#include "editor/EditorPorts.h"
 #include "editor/ProjectWorkflow.h"
 #include "editor/EditorDocument.h"
 #include "editor/EditorHistory.h"
@@ -35,7 +36,7 @@ core::Vec3 safeLightDirection(const core::Vec3& direction) {
 }  // namespace detail_lightsection
 using namespace detail_lightsection;
 
-LightSectionPanel::LightSectionPanel(EditorContext& ctx) : ctx_(ctx) {
+LightSectionPanel::LightSectionPanel(EditorParamContext ctx) : ctx_(ctx) {
     for (int i = 0; i < 4; ++i) {
         sun_swatch_colors_[i] = kSunPresets[i];
         light_swatch_colors_[i] = kLightPresets[i];

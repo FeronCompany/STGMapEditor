@@ -1,4 +1,6 @@
 #include "panels/LeftDockPanel.h"
+#include "editor/EditorPorts.h"
+#include "editor/EditorLayout.h"
 
 #include <algorithm>
 #include <cstddef>
@@ -6,7 +8,7 @@
 #include <string>
 #include <vector>
 
-#include "editor/EditorContext.h"
+#include "editor/EditorDockContext.h"
 #include "editor/EditorUiIds.h"
 #include "editor/EditorTypes.h"
 #include "editor/DockState.h"
@@ -170,7 +172,7 @@ void drawDockTabIcon(core::Ui& ui, int index, int cx, int cy, const core::Rgba& 
 }  // namespace detail_leftdock
 using namespace detail_leftdock;
 
-LeftDockPanel::LeftDockPanel(EditorContext& ctx) : ctx_(ctx) {
+LeftDockPanel::LeftDockPanel(EditorDockContext ctx) : ctx_(ctx) {
     separator_ = static_cast<core::UiSeparator*>(addChild(std::make_unique<core::UiSeparator>()));
     empty_label_ = static_cast<core::UiLabel*>(addChild(std::make_unique<core::UiLabel>("", 12)));
     tab_scroll_view_ = static_cast<core::UiScrollView*>(addChild(std::make_unique<core::UiScrollView>()));
@@ -238,7 +240,6 @@ void LeftDockPanel::drawSelf(core::Ui& ui) {
     const int cw = w - 24;
     const int tab_h = 32;
     const int row_y = y + 8;
-    tab_tooltip_.clear();
 
     int count = 0;
     int natural_total = 0;
@@ -312,7 +313,8 @@ void LeftDockPanel::drawSelf(core::Ui& ui) {
 
 void LeftDockPanel::drawTabs(core::Ui& ui, int x, int y, int w, int h, float scroll) {
     (void)h;
-    tab_tooltip_.clear();
+    const bool input_phase = ui.isInputPhase();
+    if (input_phase) tab_tooltip_.clear();
     const int tab_h = 32;
     int count = 0;
     int natural_total = 0;
@@ -347,7 +349,7 @@ void LeftDockPanel::drawTabs(core::Ui& ui, int x, int y, int w, int h, float scr
             const bool hovered = mouse.x >= tx && mouse.x < tx + entry_width_i && mouse.y >= y && mouse.y < y + tab_h;
             const bool clicked = ui.dockTabClipped(tab_id, tx, y, entry_width_i, tab_h, "", active,
                                                    show_close ? &closed : nullptr, x, w);
-            if (hovered) {
+            if (hovered && input_phase) {
                 const int label_index = index;
                 if (label_index == 3) {
                     tab_tooltip_ = tr(Str::ParamPanelTitle);
@@ -411,7 +413,7 @@ void LeftDockPanel::drawTabs(core::Ui& ui, int x, int y, int w, int h, float scr
                                                             : theme::palette().text_dim);
             drawDockTabIcon(ui, index, icon_cx, icon_cy, icon_color);
         }
-        if (hovered) {
+        if (hovered && input_phase) {
             tab_tooltip_ = label;
             tab_tooltip_x_ = std::clamp(icon_cx, x, x + w);
             tab_tooltip_y_ = y + tab_h + 6;

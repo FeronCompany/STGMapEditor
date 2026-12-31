@@ -1,10 +1,11 @@
 #include "panels/CanvasOverlayPanel.h"
+#include "editor/EditorLayout.h"
 
 #include <cmath>
 #include <memory>
 #include <string>
 
-#include "editor/EditorContext.h"
+#include "editor/EditorCanvasContext.h"
 #include "editor/EditorUiIds.h"
 #include "editor/ProjectWorkflow.h"
 #include "editor/EditorDocument.h"
@@ -111,7 +112,7 @@ void drawCameraIconBadge(core::Ui& ui, int cx, int cy, bool selected, bool hot, 
 }  // namespace detail_canvasoverlay
 using namespace detail_canvasoverlay;
 
-CanvasOverlayPanel::CanvasOverlayPanel(EditorContext& ctx) : ctx_(ctx) {
+CanvasOverlayPanel::CanvasOverlayPanel(EditorCanvasContext ctx) : ctx_(ctx) {
     hint_badge_ = static_cast<core::UiPaint*>(addChild(std::make_unique<core::UiPaint>([this](core::Ui& ui) {
         ui.fill(badge_x_, badge_y_, badge_w_, badge_h_, theme::palette().canvas_badge_bg);
     })));
@@ -392,6 +393,13 @@ CanvasOverlayPanel::CanvasOverlayPanel(EditorContext& ctx) : ctx_(ctx) {
             ui.fill(sx - 2, sy - 2, 4, 4, theme::palette().accent);
         }
     })));
+}
+
+void CanvasOverlayPanel::inputSelf(core::Ui& ui) {
+    // 输入帧只探测相机速度滑条；其余浮层元素只做绘制，不在此阶段执行。
+    const EditorRect& speed_rect = ctx_.layout.camera_speed_rect_;
+    drawCameraSpeedControl(ui, detail_canvasoverlay::kCameraSpeedSliderId, speed_rect.x, speed_rect.y, speed_rect.w,
+                           speed_rect.h, &ctx_.view.camera_move_speed_, tr(Str::SliderCameraSpeed));
 }
 
 void CanvasOverlayPanel::drawSelf(core::Ui& ui) {

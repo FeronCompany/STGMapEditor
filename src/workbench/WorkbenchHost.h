@@ -1,10 +1,12 @@
 #pragma once
 
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
 #include "editor/EditorPorts.h"
+#include "editor/EditorViewContext.h"
 #include "workbench/Workbench.h"
 
 namespace cec {
@@ -20,7 +22,7 @@ class ClassEditorWorkbench;
 // 工作台宿主：维护工作台页签列表、导航、切换、布局与生命周期钩子。
 class WorkbenchHost : public IWorkbenchHost, public IWorkbenchRuntime {
 public:
-    void bindContext(EditorContext& ctx) { ctx_ = &ctx; }
+    void bindContext(EditorContext& ctx) { ctx_.emplace(ctx); }
     // 设置非主工作台的挂载节点，工作台的创建与销毁由节点树管理。
     void setLayer(core::UiNode* layer) { layer_ = layer; }
     void registerMainWorkbench(MainWorkbench* main_workbench);
@@ -96,7 +98,7 @@ private:
     void syncProjectTabs();
     TabEntry* activeTab();
 
-    EditorContext* ctx_ = nullptr;
+    std::optional<EditorViewContext> ctx_;
     core::UiNode* layer_ = nullptr;
     MainWorkbench* main_workbench_ = nullptr;
     std::vector<TabEntry> tabs_;

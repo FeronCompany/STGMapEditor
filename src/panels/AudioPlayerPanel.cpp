@@ -12,7 +12,8 @@
 #include <string>
 
 #include "editor/AudioService.h"
-#include "editor/EditorContext.h"
+#include "editor/EditorDialogContext.h"
+#include "editor/EditorPorts.h"
 #include "audio/AudioAsset.h"
 #include "i18n/I18n.h"
 #include "ui/Theme.h"
@@ -105,7 +106,7 @@ void drawSmoothPlayTriangle(core::Ui& ui, int cx, int cy, const core::Rgba& colo
 }  // namespace detail_audio_panel
 using namespace detail_audio_panel;
 
-AudioPlayerDialogPanel::AudioPlayerDialogPanel(EditorContext& ctx) : ctx_(ctx) {
+AudioPlayerDialogPanel::AudioPlayerDialogPanel(EditorDialogContext ctx) : ctx_(ctx) {
     setDialogSize(500, 186);
     toggle_btn_ = static_cast<core::UiIconButton*>(addChild(std::make_unique<core::UiIconButton>(
         [this](core::Ui& ui, int gcx, int gcy, int /*gw*/, int /*gh*/) {

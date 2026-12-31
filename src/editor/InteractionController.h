@@ -1,11 +1,31 @@
 #pragma once
 
+namespace cec {
+namespace core {
+  struct InputState;
+}
+}
+
+#include <optional>
 #include "editor/EditorTypes.h"
 #include "editor/TransformGizmo.h"
 #include "math/Math.h"
 
 namespace cec {
 namespace editor {
+  class DockState;
+  class EditorDocument;
+  class ViewportGizmoOverlay;
+  class EditorHistory;
+  struct EditorLayout;
+  class ViewportOverlayRenderer;
+  class ScenePicker;
+  class PlacementController;
+  class SelectionState;
+  class EditorStatus;
+  class SunSkyController;
+  class ToolState;
+  struct EditorViewState;
 
 struct EditorContext;
 
@@ -54,7 +74,7 @@ public:
     bool light_radius_undo_ = false;
     bool light_axes_hidden_ = false;
 
-    void bindContext(EditorContext& ctx) { ctx_ = &ctx; }
+    void bindContext(EditorContext& ctx);
     InteractionMode mode() const { return mode_; }
     bool anyDragActive() const { return mode_ != InteractionMode::None; }
     bool objectDragging() const { return mode_ == InteractionMode::ObjectDrag; }
@@ -96,7 +116,24 @@ private:
     void updateObjectDrag();
     void resetReleaseState();
 
-    EditorContext* ctx_ = nullptr;
+    struct Context {
+        DockState& dock;
+        EditorDocument& document;
+        ViewportGizmoOverlay& gizmo;
+        EditorHistory& history;
+        core::InputState& input;
+        EditorLayout& layout;
+        ViewportOverlayRenderer& overlay;
+        ScenePicker& picker;
+        PlacementController& placement;
+        SelectionState& selection;
+        EditorStatus& status;
+        SunSkyController& sun_sky;
+        ToolState& tool;
+        EditorViewState& view;
+        explicit Context(EditorContext& ctx);
+    };
+    std::optional<Context> ctx_;
     bool camera_fov_undo_ = false;
     float camera_fov_drag_start_tan_ = 1.0f;
     float camera_fov_drag_start_pixels_ = 0.0f;

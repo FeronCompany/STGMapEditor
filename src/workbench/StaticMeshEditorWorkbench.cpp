@@ -8,8 +8,9 @@
 #include <string>
 #include <utility>
 
-#include "editor/EditorContext.h"
 #include "editor/EditorViewContext.h"
+#include "editor/EditorLayout.h"
+#include "editor/EditorPorts.h"
 #include "editor/EditorDocument.h"
 #include "editor/EditorPreferences.h"
 #include "editor/EditorStatus.h"
@@ -27,19 +28,18 @@
 namespace cec {
 namespace editor {
 
-StaticMeshEditorWorkbench::StaticMeshEditorWorkbench(EditorContext& ctx) : Workbench(ctx) {
-    EditorViewContext view_ctx = EditorViewContext::from(ctx);
+StaticMeshEditorWorkbench::StaticMeshEditorWorkbench(EditorViewContext ctx) : Workbench(ctx) {
     preview_rasterizer_.setSharedDevice(ctx.window.d3dDevice(), ctx.window.d3dContext());
     preview_rasterizer_.setMaterialAutoQuality(true);
     preview_camera_.fov_y_deg = 38.0f;
     preview_camera_.near_plane = 0.02f;
     preview_camera_.far_plane = 500.0f;
     header_view_ = static_cast<StaticMeshEditorHeaderView*>(addChild(std::make_unique<StaticMeshEditorHeaderView>(
-        view_ctx, session_, [this]() { saveMesh(); }, [this]() { returnToMain(); })));
+        ctx, session_, [this]() { saveMesh(); }, [this]() { returnToMain(); })));
     preview_overlay_view_ = static_cast<StaticMeshEditorPreviewOverlayView*>(
-        addChild(std::make_unique<StaticMeshEditorPreviewOverlayView>(view_ctx, session_)));
+        addChild(std::make_unique<StaticMeshEditorPreviewOverlayView>(ctx, session_)));
     properties_view_ = static_cast<StaticMeshEditorPropertiesView*>(
-        addChild(std::make_unique<StaticMeshEditorPropertiesView>(view_ctx, session_)));
+        addChild(std::make_unique<StaticMeshEditorPropertiesView>(ctx, session_)));
 }
 
 int StaticMeshEditorWorkbench::openForMesh(const std::string& relative_path) {

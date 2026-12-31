@@ -9,7 +9,6 @@
 namespace cec {
 namespace editor {
 
-struct EditorContext;
 class TextureEditorHeaderView;
 class TextureEditorSideView;
 class TextureEditorPreviewView;
@@ -17,7 +16,7 @@ class TextureEditorPreviewView;
 // 纹理编辑器工作台：预览导入后的 .pdtexture、裁剪/缩放、撤销重做、改名并同步下游引用、生成法线/粗糙度贴图。
 class TextureEditorWorkbench : public Workbench {
 public:
-    explicit TextureEditorWorkbench(EditorContext& ctx);
+    explicit TextureEditorWorkbench(EditorViewContext ctx);
     ~TextureEditorWorkbench() override = default;
 
     WorkbenchKind kind() const override { return WorkbenchKind::TextureEditor; }

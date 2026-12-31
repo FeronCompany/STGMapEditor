@@ -23,6 +23,11 @@
 namespace cec {
 namespace editor {
 
+MeshService::Context::Context(EditorContext& ctx)
+    :       document(ctx.document) {}
+
+void MeshService::bindContext(EditorContext& ctx) { ctx_.emplace(ctx); }
+
 namespace detail_mesh_service {
 
 std::string lowerAscii(std::string text) {

@@ -1,8 +1,9 @@
 #include "panels/RightPanelPanel.h"
+#include "editor/EditorPorts.h"
 
 #include <memory>
 
-#include "editor/EditorContext.h"
+#include "editor/EditorSidebarContext.h"
 #include "editor/EditorTypes.h"
 #include "editor/ToolState.h"
 #include "editor/DockState.h"
@@ -14,7 +15,7 @@
 namespace cec {
 namespace editor {
 
-RightPanelPanel::RightPanelPanel(EditorContext& ctx) : ctx_(ctx) {
+RightPanelPanel::RightPanelPanel(EditorSidebarContext ctx) : ctx_(ctx) {
     expand_btn_ = static_cast<core::UiArrowButton*>(addChild(std::make_unique<core::UiArrowButton>(true)));
     expand_btn_->setOnClick([this]() { ctx_.dock.right_panel_collapsed_ = false; });
     collapse_btn_ = static_cast<core::UiArrowButton*>(addChild(std::make_unique<core::UiArrowButton>(false)));

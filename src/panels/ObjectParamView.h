@@ -4,6 +4,7 @@
 
 #include "ui/UiNode.h"
 
+#include "editor/EditorParamContext.h"
 namespace cec {
 namespace core {
 class Actor;
@@ -11,7 +12,6 @@ class UiScrollView;
 }
 namespace editor {
 
-struct EditorContext;
 class ComponentParamView;
 class ObjectBaseParamView;
 class ObjectPhysicsParamView;
@@ -19,7 +19,7 @@ class ObjectPhysicsParamView;
 // 对象参数视图：管理滚动与子视图组合，具体参数由基础、组件、物理视图呈现。
 class ObjectParamView : public core::UiClipNode {
 public:
-    explicit ObjectParamView(EditorContext& ctx);
+    explicit ObjectParamView(EditorParamContext ctx);
     ~ObjectParamView() override;
 
 protected:
@@ -28,7 +28,7 @@ protected:
 private:
     void drawContent(core::Ui& ui, int viewport_x, int viewport_y, int viewport_w, int viewport_h, float scroll);
 
-    EditorContext& ctx_;
+    EditorParamContext ctx_;
     std::unique_ptr<ObjectBaseParamView> base_view_;
     std::unique_ptr<ComponentParamView> component_view_;
     std::unique_ptr<ObjectPhysicsParamView> physics_view_;

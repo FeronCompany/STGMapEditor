@@ -23,7 +23,6 @@ class UiScrollView;
 }  // namespace core
 namespace editor {
 
-struct EditorContext;
 struct ClassEditorSnapshot;
 class ClassEditorHeaderView;
 class ClassEditorGraphView;
@@ -37,7 +36,7 @@ class ClassEditorContextMenuView;
 // 后续开放给脚本的其它类可以复用同一工作台，只需换用对应的类模版来源。
 class ClassEditorWorkbench : public Workbench {
 public:
-    explicit ClassEditorWorkbench(EditorContext& ctx);
+    explicit ClassEditorWorkbench(EditorViewContext ctx);
     ~ClassEditorWorkbench() override;
 
     WorkbenchKind kind() const override { return WorkbenchKind::ClassEditor; }

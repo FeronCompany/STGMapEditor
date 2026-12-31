@@ -2,7 +2,8 @@
 
 #include <memory>
 
-#include "editor/EditorContext.h"
+#include "editor/EditorParamContext.h"
+#include "editor/EditorPorts.h"
 #include "editor/EditorDocument.h"
 #include "editor/SelectionState.h"
 #include "editor/ToolState.h"
@@ -14,7 +15,7 @@
 namespace cec {
 namespace editor {
 
-ParamPanel::ParamPanel(EditorContext& ctx) : ctx_(ctx) {
+ParamPanel::ParamPanel(EditorParamContext ctx) : ctx_(ctx) {
     empty_hint_ = static_cast<core::UiLabel*>(addChild(std::make_unique<core::UiLabel>("", 12)));
     light_panel_ = static_cast<LightSectionPanel*>(addChild(std::make_unique<LightSectionPanel>(ctx_)));
     object_view_ = static_cast<ObjectParamView*>(addChild(std::make_unique<ObjectParamView>(ctx_)));

@@ -1,11 +1,15 @@
 #pragma once
 
+#include <optional>
 #include <string>
 
 #include "render/MaterialLibrary.h"
 
 namespace cec {
 namespace editor {
+  class EditorDocument;
+  class EditorStatus;
+  class IWorkbenchHost;
 
 struct EditorContext;
 
@@ -14,7 +18,7 @@ class MaterialService {
 public:
     core::MaterialLibrary materials_;
 
-    void bindContext(EditorContext& ctx) { ctx_ = &ctx; }
+    void bindContext(EditorContext& ctx);
     core::MaterialLibrary& library() { return materials_; }
     const core::MaterialLibrary& library() const { return materials_; }
 
@@ -30,7 +34,13 @@ public:
     void renameMaterialReferences(const std::string& old_id, const std::string& new_id);
 
 private:
-    EditorContext* ctx_ = nullptr;
+    struct Context {
+        EditorDocument& document;
+        EditorStatus& status;
+        IWorkbenchHost& workbenches;
+        explicit Context(EditorContext& ctx);
+    };
+    std::optional<Context> ctx_;
 };
 
 }  // namespace editor

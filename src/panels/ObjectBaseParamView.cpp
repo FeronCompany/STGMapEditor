@@ -2,7 +2,8 @@
 
 #include <memory>
 
-#include "editor/EditorContext.h"
+#include "editor/EditorParamContext.h"
+#include "editor/EditorPorts.h"
 #include "editor/EditorDocument.h"
 #include "editor/SelectionState.h"
 #include "editor/ToolState.h"
@@ -21,8 +22,8 @@
 namespace cec {
 namespace editor {
 
-ObjectBaseParamView::ObjectBaseParamView(EditorContext& ctx, core::UiNode& owner)
-    : ctx_(ctx), commands_(ctx) {
+ObjectBaseParamView::ObjectBaseParamView(EditorParamContext ctx, core::UiNode& owner)
+    : ctx_(ctx), commands_(ctx_) {
     header_selected_ = static_cast<core::UiHeader*>(owner.addChild(std::make_unique<core::UiHeader>("")));
     header_obj_name_ = static_cast<core::UiHeader*>(owner.addChild(std::make_unique<core::UiHeader>("")));
     obj_name_field_ = static_cast<core::UiTextField*>(
