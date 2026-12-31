@@ -1,5 +1,6 @@
 #include "scene/ColliderComponent.h"
 
+#include <algorithm>
 #include <cmath>
 #include <string>
 
@@ -19,6 +20,23 @@ ColliderGenerationMode colliderGenerationModeFromKey(const std::string& key) {
     return (key == "override") ? ColliderGenerationMode::Override : ColliderGenerationMode::Auto;
 }
 
+const char* colliderShapePresetKey(ColliderShapePreset preset) {
+    switch (preset) {
+        case ColliderShapePreset::Box: return "box";
+        case ColliderShapePreset::Capsule: return "capsule";
+        case ColliderShapePreset::Sphere: return "sphere";
+        case ColliderShapePreset::Auto: break;
+    }
+    return "auto";
+}
+
+ColliderShapePreset colliderShapePresetFromKey(const std::string& key) {
+    if (key == "box") return ColliderShapePreset::Box;
+    if (key == "capsule") return ColliderShapePreset::Capsule;
+    if (key == "sphere") return ColliderShapePreset::Sphere;
+    return ColliderShapePreset::Auto;
+}
+
 ColliderComponent::ColliderComponent() = default;
 
 ColliderComponent::ColliderComponent(PrimitiveKind source) : has_source_primitive_(true), source_primitive_(source) {}
@@ -30,6 +48,7 @@ std::shared_ptr<Component> ColliderComponent::clone() const {
     copyBaseInto(*copy);
     copy->generation_mode_ = generation_mode_;
     copy->shape_kind_ = shape_kind_;
+    copy->shape_preset_ = shape_preset_;
     copy->has_source_primitive_ = has_source_primitive_;
     copy->source_primitive_ = source_primitive_;
     copy->lod_level_ = lod_level_;
@@ -60,6 +79,16 @@ void ColliderComponent::markDirty() { shape_dirty_ = true; }
 void ColliderComponent::setGenerationMode(ColliderGenerationMode mode) {
     if (generation_mode_ == mode) return;
     generation_mode_ = mode;
+    markDirty();
+    ++revision_;
+}
+
+void ColliderComponent::setShapePreset(ColliderShapePreset preset) {
+    if (shape_preset_ == preset) return;
+    shape_preset_ = preset;
+    if (preset == ColliderShapePreset::Box) shape_kind_ = ColliderShapeKind::Box;
+    else if (preset == ColliderShapePreset::Capsule) shape_kind_ = ColliderShapeKind::Capsule;
+    else if (preset == ColliderShapePreset::Sphere) shape_kind_ = ColliderShapeKind::Sphere;
     markDirty();
     ++revision_;
 }
@@ -247,6 +276,26 @@ const ColliderShape& ColliderComponent::ensureShape(const Vec3& actor_scale) {
         mesh.vertices.reserve(override_vertices_.size());
         for (const Vec3& p : override_vertices_) mesh.vertices.push_back(Vertex(p, Vec3(0.0f, 1.0f, 0.0f)));
         built = buildMeshColliderShape(mesh, settings, actor_scale, localOffset(), localRotation(), localScale());
+    } else if (shape_preset_ != ColliderShapePreset::Auto) {
+        if (shape_preset_ == ColliderShapePreset::Box) {
+            built = buildPrimitiveColliderShape(PrimitiveKind::Cube, settings, actor_scale, localOffset(), localRotation(),
+                                                localScale());
+        } else if (shape_preset_ == ColliderShapePreset::Sphere) {
+            built = buildPrimitiveColliderShape(PrimitiveKind::Sphere, settings, actor_scale, localOffset(),
+                                                localRotation(), localScale());
+        } else {
+            const Vec3 scale(actor_scale.x * localScale().x, actor_scale.y * localScale().y,
+                             actor_scale.z * localScale().z);
+            ConvexPart part;
+            part.kind = ColliderShapeKind::Capsule;
+            part.radius = std::max(1e-3f, 0.5f * std::min(std::fabs(scale.x), std::fabs(scale.z)));
+            part.half_height = std::max(0.0f, 0.5f * std::fabs(scale.y));
+            part.offset = localOffset();
+            part.rotation = quatFromEuler(localRotation());
+            built.kind = ColliderShapeKind::Capsule;
+            built.parts.push_back(part);
+            built.recomputeBounds();
+        }
     } else {
         bool built_from_asset = false;
         const StaticMeshComponent* source_mesh = resolveSourceMesh();
@@ -278,12 +327,14 @@ const ColliderShape& ColliderComponent::ensureShape(const Vec3& actor_scale) {
     shape_ = std::move(built);
     shape_kind_ = shape_.kind;
     convex_hull_segments_.clear();
+    wire_segments_.clear();
     for (const ConvexPart& part : shape_.parts) {
         if (part.kind != ColliderShapeKind::ConvexHull) continue;
         std::vector<Vec3> part_segments;
         buildConvexHullWireSegments(part.verts, &part_segments);
         convex_hull_segments_.insert(convex_hull_segments_.end(), part_segments.begin(), part_segments.end());
     }
+    buildColliderShapeWireSegments(shape_, &wire_segments_);
     if (lod_level_ >= 0) {
         generated_lod_ = lod_level_;
     } else if (shape_.kind == ColliderShapeKind::Compound) {

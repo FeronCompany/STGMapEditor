@@ -61,6 +61,7 @@ constexpr int kIdColFrictionStatic = ui_id_ranges::kClassMesh.control(32);
 constexpr int kIdColFrictionDynamic = ui_id_ranges::kClassMesh.control(33);
 constexpr int kIdColRestitution = ui_id_ranges::kClassMesh.control(34);
 constexpr int kIdColOffset = ui_id_ranges::kClassMesh.control(35);
+constexpr int kIdColShapeBase = ui_id_ranges::kClassMesh.control(40);
 constexpr int kIdCompOffset = ui_id_ranges::kClassComponent.control(0);
 constexpr int kIdCompRotation = ui_id_ranges::kClassComponent.control(3);
 constexpr int kIdCompScale = ui_id_ranges::kClassComponent.control(6);
@@ -80,10 +81,14 @@ struct SearchCatalogEntry {
 const SearchCatalogEntry kSearchCatalog[] = {
     {0, Str::ClassEditorComponentMesh,
      "static mesh component|staticmesh|mesh|geometry|model|网格体组件|网格体|网格|几何体|模型"},
-    {1, Str::ClassEditorComponentCollider,
-     "collider component|collision|collider|trigger|碰撞体组件|碰撞体|碰撞|触发器"},
+    {1, Str::ClassEditorComponentColliderBox,
+     "box collider|collider component|collision|cube|box|trigger|盒体碰撞体|碰撞体|碰撞|触发器|盒体|长方体"},
     {2, Str::ClassEditorComponentSound,
      "sound source component|sound|audio|speaker|音源组件|音源|音频|声音"},
+    {3, Str::ClassEditorComponentColliderCapsule,
+     "capsule collider|collider component|collision|capsule|pill|trigger|胶囊体碰撞体|碰撞体|碰撞|胶囊体|胶囊|触发器"},
+    {4, Str::ClassEditorComponentColliderSphere,
+     "sphere collider|collider component|collision|sphere|ball|trigger|球体碰撞体|碰撞体|碰撞|球体|球|触发器"},
 };
 constexpr int kSearchCatalogCount = static_cast<int>(sizeof(kSearchCatalog) / sizeof(kSearchCatalog[0]));
 

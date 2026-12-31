@@ -178,6 +178,61 @@ float meshVolume(const Mesh& mesh) {
     return static_cast<float>(std::fabs(volume6) / 6.0);
 }
 
+void sampleExtremePoints(const std::vector<Vec3>& points, int budget, std::vector<Vec3>* out) {
+    if (!out) return;
+    out->clear();
+    if (points.empty()) return;
+    const int target = std::max(4, budget);
+    Vec3 bounds_min = points[0];
+    Vec3 bounds_max = points[0];
+    for (const Vec3& point : points) {
+        bounds_min.x = std::min(bounds_min.x, point.x);
+        bounds_min.y = std::min(bounds_min.y, point.y);
+        bounds_min.z = std::min(bounds_min.z, point.z);
+        bounds_max.x = std::max(bounds_max.x, point.x);
+        bounds_max.y = std::max(bounds_max.y, point.y);
+        bounds_max.z = std::max(bounds_max.z, point.z);
+    }
+    const float tolerance = std::max(1e-6f, length(bounds_max - bounds_min) * 1e-5f);
+    auto addExtreme = [&](const Vec3& direction) {
+        if (static_cast<int>(out->size()) >= target) return;
+        size_t best = 0;
+        float best_dot = dot(points[0], direction);
+        for (size_t i = 1; i < points.size(); ++i) {
+            const float value = dot(points[i], direction);
+            if (value > best_dot) {
+                best_dot = value;
+                best = i;
+            }
+        }
+        const Vec3& candidate = points[best];
+        for (const Vec3& existing : *out) {
+            if (std::fabs(existing.x - candidate.x) <= tolerance && std::fabs(existing.y - candidate.y) <= tolerance &&
+                std::fabs(existing.z - candidate.z) <= tolerance) {
+                return;
+            }
+        }
+        out->push_back(candidate);
+    };
+    const Vec3 axes[6] = {Vec3(1, 0, 0),  Vec3(-1, 0, 0), Vec3(0, 1, 0),
+                          Vec3(0, -1, 0), Vec3(0, 0, 1),  Vec3(0, 0, -1)};
+    for (const Vec3& axis : axes) addExtreme(axis);
+    const int direction_count = std::max(64, target * 4);
+    for (int i = 0; i < direction_count && static_cast<int>(out->size()) < target; ++i) {
+        const float y = 1.0f - (static_cast<float>(i) + 0.5f) / static_cast<float>(direction_count) * 2.0f;
+        const float radius = std::sqrt(std::max(0.0f, 1.0f - y * y));
+        const float theta = 2.39996323f * static_cast<float>(i);
+        addExtreme(normalize(Vec3(std::cos(theta) * radius, y, std::sin(theta) * radius)));
+    }
+}
+
+float hullMeshVolume(const std::vector<Vec3>& points) {
+    std::vector<Vec3> vertices;
+    std::vector<unsigned> triangles;
+    if (!buildConvexHullMesh(points, &vertices, &triangles) || triangles.empty()) return 0.0f;
+    return hullVolume(vertices, triangles, nullptr);
+}
+
 struct Region {
     std::vector<int> voxels;
     Aabb bounds;
@@ -190,7 +245,8 @@ struct Region {
     bool splittable = true;
 };
 
-bool buildRegion(const Grid& grid, std::vector<int> voxels, int depth, int hull_budget, Region* out) {
+bool buildRegion(const Grid& grid, const std::vector<std::vector<Vec3>>* cell_points, float solid_volume_scale,
+                 std::vector<int> voxels, int depth, int hull_budget, Region* out) {
     if (!out || voxels.empty()) return false;
     Region region;
     region.depth = depth;
@@ -208,7 +264,8 @@ bool buildRegion(const Grid& grid, std::vector<int> voxels, int depth, int hull_
         region.bounds.grow(grid.minCorner(x, y, z));
         region.bounds.grow(grid.minCorner(x + 1, y + 1, z + 1));
     }
-    region.solid_volume = static_cast<float>(region.voxels.size()) * grid.cell * grid.cell * grid.cell;
+    region.solid_volume =
+        static_cast<float>(region.voxels.size()) * grid.cell * grid.cell * grid.cell * solid_volume_scale;
     const Vec3 region_extent = region.bounds.max - region.bounds.min;
     const float min_extent = std::min({region_extent.x, region_extent.y, region_extent.z});
     const bool flat_region = min_extent <= grid.cell * 1.5f;
@@ -240,42 +297,69 @@ bool buildRegion(const Grid& grid, std::vector<int> voxels, int depth, int hull_
             return true;
         }
     }
-    std::vector<Vec3> hull_vertices;
-    std::vector<unsigned> hull_triangles;
-    if (buildConvexHullMesh(centers, &hull_vertices, &hull_triangles) && !hull_triangles.empty()) {
-        const Vec3 region_center = (region.bounds.min + region.bounds.max) * 0.5f;
-        const Aabb center_bounds = [&]() {
-            Vec3 mn = hull_vertices.front();
-            Vec3 mx = hull_vertices.front();
-            for (const Vec3& p : hull_vertices) {
-                mn.x = std::min(mn.x, p.x);
-                mn.y = std::min(mn.y, p.y);
-                mn.z = std::min(mn.z, p.z);
-                mx.x = std::max(mx.x, p.x);
-                mx.y = std::max(mx.y, p.y);
-                mx.z = std::max(mx.z, p.z);
+    const size_t grid_cell_count =
+        static_cast<size_t>(grid.nx) * static_cast<size_t>(grid.ny) * static_cast<size_t>(grid.nz);
+    std::vector<unsigned char> occupied(grid_cell_count, 0);
+    for (int id : region.voxels) occupied[static_cast<size_t>(id)] = 1;
+    std::vector<Vec3> hull_samples;
+    hull_samples.reserve(region.voxels.size());
+    for (int id : region.voxels) {
+        const int x = id % grid.nx;
+        const int y = (id / grid.nx) % grid.ny;
+        const int z = id / (grid.nx * grid.ny);
+        const int neighbor_offsets[6][3] = {{-1, 0, 0}, {1, 0, 0}, {0, -1, 0}, {0, 1, 0}, {0, 0, -1}, {0, 0, 1}};
+        bool boundary = false;
+        for (const auto& offset : neighbor_offsets) {
+            const int nx = x + offset[0];
+            const int ny = y + offset[1];
+            const int nz = z + offset[2];
+            if (nx < 0 || nx >= grid.nx || ny < 0 || ny >= grid.ny || nz < 0 || nz >= grid.nz ||
+                !occupied[static_cast<size_t>(grid.index(nx, ny, nz))]) {
+                boundary = true;
+                break;
             }
-            return Aabb{mn, mx};
-        }();
-        const Vec3 region_extent = region.bounds.max - region.bounds.min;
-        const Vec3 center_extent = center_bounds.max - center_bounds.min;
-        const Vec3 target_extent = region_extent;
-        const auto factorFor = [](float target, float have) {
-            if (have <= 1e-6f) return 1.0f;
-            return target / have;
-        };
-        const Vec3 factor(factorFor(target_extent.x, center_extent.x), factorFor(target_extent.y, center_extent.y),
-                          factorFor(target_extent.z, center_extent.z));
-        const Vec3 local_center = (center_bounds.min + center_bounds.max) * 0.5f;
-        for (Vec3& p : hull_vertices) {
-            const Vec3 local = p - local_center;
-            p = region_center + Vec3(local.x * factor.x, local.y * factor.y, local.z * factor.z);
         }
-        region.hull_volume = hullVolume(hull_vertices, hull_triangles, nullptr);
-        region.hull_points = std::move(hull_vertices);
-        region.hull_triangles = std::move(hull_triangles);
-    } else {
-        region.hull_volume = 0.0f;
+        if (!boundary) continue;
+        for (int corner = 0; corner < 8; ++corner) {
+            hull_samples.push_back(grid.minCorner(x + ((corner & 1) ? 1 : 0), y + ((corner & 2) ? 1 : 0),
+                                                  z + ((corner & 4) ? 1 : 0)));
+        }
+    }
+    const int fit_budget = std::max(128, hull_budget);
+    auto fitHull = [&](const std::vector<Vec3>& samples, std::vector<Vec3>* out_points) {
+        out_points->clear();
+        if (samples.size() < 4) return 0.0f;
+        std::vector<Vec3> reduced;
+        sampleExtremePoints(samples, fit_budget, &reduced);
+        if (reduced.size() < 4) return 0.0f;
+        std::vector<Vec3> hull_vertices;
+        std::vector<unsigned> hull_triangles;
+        if (!buildConvexHullMesh(reduced, &hull_vertices, &hull_triangles) || hull_triangles.empty()) return 0.0f;
+        const float volume = hullVolume(hull_vertices, hull_triangles, nullptr);
+        if (volume <= 1e-12f) return 0.0f;
+        *out_points = std::move(reduced);
+        return volume;
+    };
+    region.hull_volume = 0.0f;
+    if (cell_points) {
+        std::vector<Vec3> vertex_samples;
+        for (int id : region.voxels) {
+            const std::vector<Vec3>& points = (*cell_points)[static_cast<size_t>(id)];
+            vertex_samples.insert(vertex_samples.end(), points.begin(), points.end());
+        }
+        if (vertex_samples.size() >= 4) {
+            std::vector<Vec3> fitted_points;
+            const float fitted_volume = fitHull(vertex_samples, &fitted_points);
+            if (fitted_volume > 1e-12f && fitted_volume >= region.solid_volume * 0.85f) {
+                region.hull_points = std::move(fitted_points);
+                region.hull_volume = fitted_volume;
+            }
+        }
+    }
+    if (region.hull_volume <= 1e-12f) {
+        std::vector<Vec3> fitted_points;
+        region.hull_volume = fitHull(hull_samples, &fitted_points);
+        region.hull_points = std::move(fitted_points);
     }
     if (region.hull_volume <= 1e-12f) {
         region.splittable = false;
@@ -287,8 +371,8 @@ bool buildRegion(const Grid& grid, std::vector<int> voxels, int depth, int hull_
     return true;
 }
 
-bool splitRegion(const Grid& grid, const Region& region, int max_depth, int hull_budget,
-                 std::vector<Region>* children) {
+bool splitRegion(const Grid& grid, const std::vector<std::vector<Vec3>>* cell_points, float solid_volume_scale,
+                 const Region& region, int max_depth, int hull_budget, std::vector<Region>* children) {
     if (!children || region.depth >= max_depth) return false;
     const Vec3 extent = region.bounds.max - region.bounds.min;
     int axes[3] = {0, 1, 2};
@@ -327,8 +411,12 @@ bool splitRegion(const Grid& grid, const Region& region, int max_depth, int hull
         if (low.empty() || high.empty()) continue;
         Region low_region;
         Region high_region;
-        if (!buildRegion(grid, std::move(low), region.depth + 1, hull_budget, &low_region)) continue;
-        if (!buildRegion(grid, std::move(high), region.depth + 1, hull_budget, &high_region)) continue;
+        if (!buildRegion(grid, cell_points, solid_volume_scale, std::move(low), region.depth + 1, hull_budget,
+                         &low_region))
+            continue;
+        if (!buildRegion(grid, cell_points, solid_volume_scale, std::move(high), region.depth + 1, hull_budget,
+                         &high_region))
+            continue;
         const float volume = low_region.hull_volume + high_region.hull_volume;
         if (best.empty() || volume < best_volume) {
             best_volume = volume;
@@ -355,7 +443,10 @@ bool decomposeMeshToConvexHulls(const Mesh& mesh, const ColliderDecompositionSet
         if (error) *error = "Collision decomposition mesh is empty";
         return false;
     }
-    const int max_parts = std::max(1, settings.max_parts);
+    const int total_vertex_cap =
+        settings.total_vertex_budget > 0 ? std::max(4, settings.total_vertex_budget) : 0;
+    int max_parts = std::max(1, settings.max_parts);
+    if (total_vertex_cap > 0) max_parts = std::min(max_parts, std::max(1, total_vertex_cap / 12));
     const int max_depth = std::max(0, settings.max_depth);
     const float resolution = settings.voxel_resolution > 0.0f
                                  ? std::clamp(settings.voxel_resolution, 8.0f, 64.0f)
@@ -364,17 +455,21 @@ bool decomposeMeshToConvexHulls(const Mesh& mesh, const ColliderDecompositionSet
         std::vector<Vec3> points;
         points.reserve(mesh.vertices.size());
         for (const Vertex& vertex : mesh.vertices) points.push_back(vertex.position);
+        std::vector<Vec3> reduced;
+        sampleExtremePoints(points, std::max(128, settings.hull_vertex_budget), &reduced);
         std::vector<Vec3> hull_vertices;
         std::vector<unsigned> hull_triangles;
-        if (buildConvexHullMesh(points, &hull_vertices, &hull_triangles) && !hull_triangles.empty()) {
+        if (buildConvexHullMesh(reduced, &hull_vertices, &hull_triangles) && !hull_triangles.empty()) {
             const float hull_volume = hullVolume(hull_vertices, hull_triangles, nullptr);
             const float solid_volume = meshVolume(mesh);
             if (hull_volume > 1e-10f && solid_volume > 0.0f &&
                 std::fabs(hull_volume - solid_volume) <= hull_volume * 0.005f) {
-                std::vector<Vec3> reduced;
-                extractHullVertices(hull_vertices, std::max(4, settings.hull_vertex_budget), &reduced);
+                std::vector<Vec3> final_hull;
+                int budget = std::max(4, settings.hull_vertex_budget);
+                if (total_vertex_cap > 0) budget = std::min(budget, total_vertex_cap);
+                sampleExtremePoints(reduced, budget, &final_hull);
                 out->shell_count = 1;
-                out->hulls.push_back(std::move(reduced));
+                out->hulls.push_back(std::move(final_hull));
                 return !out->hulls.empty();
             }
         }
@@ -384,6 +479,26 @@ bool decomposeMeshToConvexHulls(const Mesh& mesh, const ColliderDecompositionSet
     voxelizeSolid(mesh, resolution <= 0.0f ? 32.0f : resolution, &grid, &occupied);
 
     const size_t total = occupied.size();
+    size_t occupied_count = 0;
+    for (unsigned char value : occupied) occupied_count += value ? 1u : 0u;
+    const float voxel_solid_volume =
+        static_cast<float>(occupied_count) * grid.cell * grid.cell * grid.cell;
+    const float mesh_solid_volume = meshVolume(mesh);
+    float solid_volume_scale = 1.0f;
+    if (mesh_solid_volume > 1e-9f && voxel_solid_volume > 1e-9f) {
+        const float ratio = mesh_solid_volume / voxel_solid_volume;
+        if (ratio > 0.5f && ratio < 1.2f) solid_volume_scale = ratio;
+    }
+    std::vector<std::vector<Vec3>> cell_points(total);
+    for (const Vertex& vertex : mesh.vertices) {
+        const int x = std::clamp(static_cast<int>(std::floor((vertex.position.x - grid.origin.x) / grid.cell)), 0,
+                                 grid.nx - 1);
+        const int y = std::clamp(static_cast<int>(std::floor((vertex.position.y - grid.origin.y) / grid.cell)), 0,
+                                 grid.ny - 1);
+        const int z = std::clamp(static_cast<int>(std::floor((vertex.position.z - grid.origin.z) / grid.cell)), 0,
+                                 grid.nz - 1);
+        cell_points[static_cast<size_t>(grid.index(x, y, z))].push_back(vertex.position);
+    }
     std::vector<char> visited(total, 0);
     std::vector<Region> leaves;
     std::vector<int> stack;
@@ -413,7 +528,8 @@ bool decomposeMeshToConvexHulls(const Mesh& mesh, const ColliderDecompositionSet
             }
         }
         Region region;
-        if (buildRegion(grid, std::move(component), 0, std::max(4, settings.hull_vertex_budget), &region))
+        if (buildRegion(grid, &cell_points, solid_volume_scale, std::move(component), 0,
+                        std::max(4, settings.hull_vertex_budget), &region))
             leaves.push_back(std::move(region));
     }
     out->shell_count = static_cast<int>(leaves.size());
@@ -423,8 +539,10 @@ bool decomposeMeshToConvexHulls(const Mesh& mesh, const ColliderDecompositionSet
         for (size_t i = 0; i < leaves.size(); ++i) {
             const Region& region = leaves[i];
             if (!region.splittable || region.depth >= max_depth) continue;
-            if (region.concavity < settings.concavity_threshold) continue;
-            const float excess = region.hull_volume - region.solid_volume;
+            const float hull_excess = region.hull_volume - region.solid_volume;
+            const bool underfilled = hull_excess < -region.solid_volume * 0.25f;
+            if (!underfilled && region.concavity < settings.concavity_threshold) continue;
+            const float excess = underfilled ? -hull_excess : hull_excess;
             if (excess > 0.0f && excess > worst_excess) {
                 worst_excess = excess;
                 worst = static_cast<int>(i);
@@ -434,7 +552,8 @@ bool decomposeMeshToConvexHulls(const Mesh& mesh, const ColliderDecompositionSet
         Region source = std::move(leaves[static_cast<size_t>(worst)]);
         leaves.erase(leaves.begin() + worst);
         std::vector<Region> children;
-        if (!splitRegion(grid, source, max_depth, std::max(4, settings.hull_vertex_budget), &children) ||
+        if (!splitRegion(grid, &cell_points, solid_volume_scale, source, max_depth,
+                         std::max(4, settings.hull_vertex_budget), &children) ||
             children.empty()) {
             source.splittable = false;
             leaves.push_back(std::move(source));
@@ -443,12 +562,45 @@ bool decomposeMeshToConvexHulls(const Mesh& mesh, const ColliderDecompositionSet
         }
         for (Region& child : children) leaves.push_back(std::move(child));
     }
-    std::vector<Vec3> all_points;
-    for (const Region& region : leaves) {
+    const int leaf_count = static_cast<int>(leaves.size());
+    const int minimum_part_vertices = 4;
+    const int part_limit =
+        total_vertex_cap > 0
+            ? std::max(minimum_part_vertices,
+                       total_vertex_cap - minimum_part_vertices * std::max(0, leaf_count - 1))
+            : 0;
+    const float coverage_target = total_vertex_cap > 0 ? 0.95f : 0.88f;
+    std::vector<std::vector<Vec3>> final_samples(static_cast<size_t>(leaf_count));
+    std::vector<std::vector<Vec3>> final_hulls(static_cast<size_t>(leaf_count));
+    for (size_t leaf_index = 0; leaf_index < leaves.size(); ++leaf_index) {
+        const Region& region = leaves[leaf_index];
+        std::vector<Vec3> samples;
+        if (total_vertex_cap > 0) {
+            for (int id : region.voxels) {
+                const std::vector<Vec3>& points = cell_points[static_cast<size_t>(id)];
+                samples.insert(samples.end(), points.begin(), points.end());
+            }
+            if (samples.size() < 4) samples = region.hull_points;
+        } else {
+            samples = region.hull_points;
+        }
+        final_samples[leaf_index] = std::move(samples);
+        const std::vector<Vec3>& source_points = final_samples[leaf_index];
+        int budget = std::max(4, settings.hull_vertex_budget);
+        if (part_limit > 0) budget = std::min(budget, part_limit);
+        budget = std::max(4, budget);
         std::vector<Vec3> hull;
-        if (!region.hull_points.empty()) {
-            const int budget = std::max(4, settings.hull_vertex_budget);
-            extractHullVertices(region.hull_points, budget, &hull);
+        if (!source_points.empty()) sampleExtremePoints(source_points, budget, &hull);
+        if (region.hull_volume > 1e-12f && hull.size() >= 4 && !source_points.empty()) {
+            if (total_vertex_cap > 0) {
+                const int adaptive_limit = std::min(part_limit, static_cast<int>(source_points.size()));
+                while (budget < adaptive_limit && hullMeshVolume(hull) < region.hull_volume * coverage_target) {
+                    budget = std::min(adaptive_limit, budget * 2);
+                    sampleExtremePoints(source_points, budget, &hull);
+                }
+            } else if (hullMeshVolume(hull) < region.hull_volume * coverage_target) {
+                sampleExtremePoints(source_points, std::max(128, budget), &hull);
+            }
         }
         if (hull.size() < 4) {
             const Vec3 center = (region.bounds.min + region.bounds.max) * 0.5f;
@@ -461,8 +613,71 @@ bool decomposeMeshToConvexHulls(const Mesh& mesh, const ColliderDecompositionSet
             }
             extractHullVertices(corners, 8, &hull);
         }
-        out->hulls.push_back(std::move(hull));
+        final_hulls[leaf_index] = std::move(hull);
     }
+    if (total_vertex_cap > 0 && leaf_count > 0) {
+        int total_vertices = 0;
+        for (const std::vector<Vec3>& hull : final_hulls) total_vertices += static_cast<int>(hull.size());
+        if (total_vertices > total_vertex_cap) {
+            struct PartBudget {
+                int index = 0;
+                int target = 0;
+                int original = 0;
+                long long remainder = 0;
+            };
+            const int minimum_total = leaf_count * minimum_part_vertices;
+            const int available_extra = std::max(0, total_vertex_cap - minimum_total);
+            const int current_extra = std::max(1, total_vertices - minimum_total);
+            std::vector<PartBudget> budgets;
+            budgets.reserve(final_hulls.size());
+            int used = 0;
+            for (int i = 0; i < leaf_count; ++i) {
+                const int original = static_cast<int>(final_hulls[static_cast<size_t>(i)].size());
+                PartBudget part;
+                part.index = i;
+                part.original = original;
+                part.target = minimum_part_vertices;
+                if (original > minimum_part_vertices) {
+                    const long long numerator =
+                        static_cast<long long>(original - minimum_part_vertices) * available_extra;
+                    part.target += static_cast<int>(numerator / current_extra);
+                    part.remainder = numerator % current_extra;
+                }
+                part.target = std::clamp(part.target, minimum_part_vertices, original);
+                used += part.target;
+                budgets.push_back(part);
+            }
+            int remaining = total_vertex_cap - used;
+            std::sort(budgets.begin(), budgets.end(), [](const PartBudget& left, const PartBudget& right) {
+                if (left.remainder != right.remainder) return left.remainder > right.remainder;
+                if (left.original != right.original) return left.original > right.original;
+                return left.index < right.index;
+            });
+            for (PartBudget& part : budgets) {
+                while (remaining > 0 && part.target < part.original) {
+                    ++part.target;
+                    --remaining;
+                }
+            }
+            for (const PartBudget& part : budgets) {
+                if (part.target >= static_cast<int>(final_hulls[static_cast<size_t>(part.index)].size())) continue;
+                std::vector<Vec3> limited;
+                sampleExtremePoints(final_samples[static_cast<size_t>(part.index)], part.target, &limited);
+                if (limited.size() < static_cast<size_t>(part.target)) {
+                    std::vector<Vec3> fallback;
+                    sampleExtremePoints(final_hulls[static_cast<size_t>(part.index)], part.target, &fallback);
+                    if (fallback.size() > limited.size()) limited = std::move(fallback);
+                }
+                if (limited.size() < static_cast<size_t>(minimum_part_vertices)) {
+                    const std::vector<Vec3>& existing = final_hulls[static_cast<size_t>(part.index)];
+                    const size_t take = std::min(existing.size(), static_cast<size_t>(part.target));
+                    limited.assign(existing.begin(), existing.begin() + static_cast<long long>(take));
+                }
+                final_hulls[static_cast<size_t>(part.index)] = std::move(limited);
+            }
+        }
+    }
+    out->hulls = std::move(final_hulls);
     if (out->hulls.empty()) {
         if (error) *error = "Collision decomposition produced no convex hulls";
         return false;

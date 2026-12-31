@@ -724,6 +724,53 @@ void applyScriptComponentParams(const core::ScriptInterpreter& interpreter, cons
             if (readScriptNumberComponentField(interpreter, instance, name, "attenuation", &number)) {
                 sound->setAttenuationExponent(static_cast<float>(number));
             }
+        } else if (auto* collider = dynamic_cast<core::ColliderComponent*>(component)) {
+            double number = 0.0;
+            if (readScriptNumberComponentField(interpreter, instance, name, "shape_preset", &number)) {
+                collider->setShapePreset(static_cast<core::ColliderShapePreset>(
+                    std::clamp(static_cast<int>(number), 0, static_cast<int>(core::ColliderShapePreset::Sphere))));
+            }
+            if (readScriptNumberComponentField(interpreter, instance, name, "generation_mode", &number)) {
+                collider->setGenerationMode(static_cast<core::ColliderGenerationMode>(std::clamp(static_cast<int>(number), 0, 1)));
+            }
+            double has_source = 0.0;
+            double source_primitive = 0.0;
+            if (readScriptNumberComponentField(interpreter, instance, name, "has_source_primitive", &has_source) &&
+                has_source != 0.0 &&
+                readScriptNumberComponentField(interpreter, instance, name, "source_primitive", &source_primitive)) {
+                collider->setSourcePrimitive(static_cast<core::PrimitiveKind>(
+                    std::clamp(static_cast<int>(source_primitive), 0, core::primitiveKindCount() - 1)));
+            }
+            if (readScriptNumberComponentField(interpreter, instance, name, "lod_level", &number)) {
+                collider->setLodLevel(static_cast<int>(number));
+            }
+            if (readScriptNumberComponentField(interpreter, instance, name, "hull_vertex_budget", &number)) {
+                collider->setHullVertexBudget(static_cast<int>(number));
+            }
+            if (readScriptNumberComponentField(interpreter, instance, name, "max_parts", &number)) {
+                collider->setMaxParts(static_cast<int>(number));
+            }
+            if (readScriptNumberComponentField(interpreter, instance, name, "trigger", &number)) {
+                collider->setTrigger(number != 0.0);
+            }
+            if (readScriptNumberComponentField(interpreter, instance, name, "density", &number)) {
+                collider->setDensity(static_cast<float>(number));
+            }
+            if (readScriptNumberComponentField(interpreter, instance, name, "friction_static", &number)) {
+                collider->setFrictionStatic(static_cast<float>(number));
+            }
+            if (readScriptNumberComponentField(interpreter, instance, name, "friction_dynamic", &number)) {
+                collider->setFrictionDynamic(static_cast<float>(number));
+            }
+            if (readScriptNumberComponentField(interpreter, instance, name, "restitution", &number)) {
+                collider->setRestitution(static_cast<float>(number));
+            }
+            if (readScriptNumberComponentField(interpreter, instance, name, "layer", &number)) {
+                collider->setLayer(static_cast<unsigned int>(number));
+            }
+            if (readScriptNumberComponentField(interpreter, instance, name, "mask", &number)) {
+                collider->setMask(static_cast<unsigned int>(number));
+            }
         }
     }
 }
@@ -767,6 +814,7 @@ void copyComponentParams(const core::Component& src, core::Component& dst) {
     } else if (const auto* src_collider = dynamic_cast<const core::ColliderComponent*>(&src)) {
         if (auto* dst_collider = dynamic_cast<core::ColliderComponent*>(&dst)) {
             dst_collider->setGenerationMode(src_collider->generationMode());
+            dst_collider->setShapePreset(src_collider->shapePreset());
             if (src_collider->hasSourcePrimitive()) dst_collider->setSourcePrimitive(src_collider->sourcePrimitive());
             dst_collider->setLodLevel(src_collider->lodLevel());
             dst_collider->setHullVertexBudget(src_collider->hullVertexBudget());

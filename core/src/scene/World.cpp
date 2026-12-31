@@ -832,6 +832,7 @@ std::string World::saveSceneToString() const {
                 for (const Vec3& v : collider->overrideVertices()) {
                     out << ' ' << v.x << ' ' << v.y << ' ' << v.z;
                 }
+                out << ' ' << colliderShapePresetKey(collider->shapePreset());
                 out << "\n";
             } else if (sound_component) {
                 out << sound_component->typeKey() << ' ' << parent_index << ' '
@@ -1149,6 +1150,8 @@ int World::loadSceneFromString(const std::string& text) {
                         }
                         collider->setOverrideVertices(override_verts);
                     }
+                    std::string preset_key;
+                    if (crow >> preset_key) collider->setShapePreset(colliderShapePresetFromKey(preset_key));
                     component = collider;
                 } else if (component_key == "sound_source") {
                     Vec3 offset(0.0f);
@@ -1587,16 +1590,42 @@ int World::rebuildPhysicsFromScene() {
         body.last_actor_rotation = actor.rotation();
         for (ColliderComponent* collider : colliders) {
             const ColliderShape& shape = collider->ensureShape(actor.scale());
-            for (const ConvexPart& source_part : shape.parts) {
+            auto append_part = [&](const ConvexPart& source_part, float density_scale) {
                 ConvexPart part = source_part;
                 part.trigger = collider->trigger();
-                part.density = collider->density();
+                part.density = collider->density() * density_scale;
                 part.friction_static = collider->frictionStatic();
                 part.friction_dynamic = collider->frictionDynamic();
                 part.restitution = collider->restitution();
                 part.layer = collider->layer();
                 part.mask = collider->mask();
                 body.parts.push_back(part);
+            };
+            for (const ConvexPart& source_part : shape.parts) {
+                if (source_part.kind != ColliderShapeKind::Capsule) {
+                    append_part(source_part, 1.0f);
+                    continue;
+                }
+                const float radius = std::max(1e-3f, source_part.radius);
+                const float half_height = std::max(0.0f, source_part.half_height);
+                int sphere_count = 1;
+                if (half_height > 1e-4f) {
+                    sphere_count = std::clamp(static_cast<int>(std::ceil(2.0f * half_height / radius)) + 1, 2, 8);
+                }
+                const float sphere_volume = (4.0f / 3.0f) * kPi * radius * radius * radius;
+                const float proxy_volume = static_cast<float>(sphere_count) * sphere_volume;
+                const float density_scale =
+                    proxy_volume > 1e-9f ? source_part.volume() / proxy_volume : 1.0f;
+                for (int i = 0; i < sphere_count; ++i) {
+                    const float t = sphere_count > 1 ? static_cast<float>(i) / static_cast<float>(sphere_count - 1) : 0.5f;
+                    const float y = -half_height + 2.0f * half_height * t;
+                    ConvexPart sphere;
+                    sphere.kind = ColliderShapeKind::Sphere;
+                    sphere.radius = radius;
+                    sphere.offset = source_part.offset + source_part.rotation.rotate(Vec3(0.0f, y, 0.0f));
+                    sphere.rotation = source_part.rotation;
+                    append_part(sphere, density_scale);
+                }
             }
         }
         for (StaticMeshComponent* mesh_component : builtin_meshes) {

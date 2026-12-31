@@ -99,6 +99,8 @@ struct CandidateCompare {
     bool operator()(const Candidate& lhs, const Candidate& rhs) const { return lhs.cost > rhs.cost; }
 };
 
+constexpr float kMinTriangleCrossLength = 1.0e-6f;
+
 Vec3 faceNormal(const Face& face, const std::vector<Vec3>& positions) {
     const Vec3& a = positions[static_cast<size_t>(face.v[0])];
     return cross(positions[static_cast<size_t>(face.v[1])] - a, positions[static_cast<size_t>(face.v[2])] - a);
@@ -319,7 +321,7 @@ bool simplifySubMesh(const Mesh& source, const std::vector<unsigned>& indices, i
             const Vec3 before = old_normals[affected_index];
             const float before_len = length(before);
             const float after_len = length(after);
-            if (!(before_len > 1e-14f) || !(after_len > 1e-14f) || dot(before, after) <= 0.0f) {
+            if (!(before_len > 1e-14f) || !(after_len > kMinTriangleCrossLength) || dot(before, after) <= 0.0f) {
                 valid = false;
                 break;
             }
@@ -452,6 +454,7 @@ bool generateMeshLods(const MeshAsset& source, const MeshLodGenerationSettings& 
     const int min_triangles = std::max(4, settings.min_triangles);
     float previous_screen = 1.0f;
     float previous_ratio = 1.0f;
+    std::string failure;
     for (int lod = 1; lod < lod_count; ++lod) {
         const float ratio = std::clamp(settings.triangle_ratios[static_cast<size_t>(lod - 1)], 0.01f, 0.95f);
         if (ratio >= previous_ratio) break;
@@ -496,13 +499,17 @@ bool generateMeshLods(const MeshAsset& source, const MeshLodGenerationSettings& 
             (void)part_index;
         }
         if (!usable) {
-            if (error) *error = "Mesh LOD simplification produced empty geometry";
-            return false;
+            failure = "Mesh LOD simplification produced empty geometry";
+            break;
         }
         if (item.mesh.indices.size() >= source.mesh.indices.size()) break;
         if (!out_lods->empty() && item.mesh.indices.size() >= out_lods->back().mesh.indices.size()) break;
         MeshTopology topology;
-        if (!prepareMesh(item.mesh, &topology, error, source.has_uv)) return false;
+        std::string topology_error;
+        if (!prepareMesh(item.mesh, &topology, &topology_error, source.has_uv)) {
+            failure = topology_error.empty() ? std::string("Mesh LOD topology validation failed") : topology_error;
+            break;
+        }
         item.topology = std::move(topology);
         item.bounds = item.mesh.bounds();
         for (SubMesh& part : item.parts) {
@@ -515,6 +522,10 @@ bool generateMeshLods(const MeshAsset& source, const MeshLodGenerationSettings& 
         out_lods->push_back(std::move(item));
         previous_screen = screen_size;
         previous_ratio = ratio;
+    }
+    if (out_lods->empty() && !failure.empty()) {
+        if (error) *error = failure;
+        return false;
     }
     return true;
 }

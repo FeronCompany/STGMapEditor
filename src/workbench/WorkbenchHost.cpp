@@ -698,6 +698,22 @@ void WorkbenchHost::closeWorkbenchTab(const std::string& tab_id) {
     if (index > 0) removeTabAt(index, true);
 }
 
+void WorkbenchHost::moveWorkbenchTab(const std::string& tab_id, int target_index) {
+    const int source = findTabIndex(tab_id);
+    if (source <= 0 || source >= static_cast<int>(tabs_.size())) return;
+    const int last_index = static_cast<int>(tabs_.size()) - 1;
+    target_index = std::clamp(target_index, 1, last_index);
+    if (target_index == source) return;
+    const std::string active_id = activeTab() ? activeTab()->id : std::string(kMainTabId);
+    TabEntry moved = std::move(tabs_[static_cast<size_t>(source)]);
+    tabs_.erase(tabs_.begin() + source);
+    tabs_.insert(tabs_.begin() + target_index, std::move(moved));
+    const int active_index = findTabIndex(active_id);
+    active_tab_index_ = active_index >= 0 ? active_index : 0;
+    syncTabVisibility();
+    syncProjectTabs();
+}
+
 void WorkbenchHost::persistClassEditorData() {
     for (TabEntry& tab : tabs_) {
         if (tab.workbench) tab.workbench->persistClassData();

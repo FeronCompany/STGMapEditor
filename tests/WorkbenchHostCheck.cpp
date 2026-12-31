@@ -2,6 +2,8 @@
 // IWorkbenchHost / IWorkbenchRuntime, with a real headless EditorContext.
 
 #include <cstdio>
+#include <cmath>
+#include <fstream>
 #include <filesystem>
 #include <system_error>
 #include <cstdlib>
@@ -24,6 +26,7 @@
 #include "editor/MaterialService.h"
 #include "editor/MeshService.h"
 #include "editor/PlacementController.h"
+#include "editor/PdClassStore.h"
 #include "editor/ProjectWorkflow.h"
 #include "editor/ScenePicker.h"
 #include "editor/SelectionState.h"
@@ -37,6 +40,8 @@
 #include "render/MeshAsset.h"
 #include "render/StaticMeshAsset.h"
 #include "render/Rasterizer.h"
+#include "scene/Actor.h"
+#include "scene/ColliderComponent.h"
 #include "ui/Ui.h"
 #include "ui/UiNode.h"
 #include "panels/AudioPlayerPanel.h"
@@ -50,6 +55,7 @@
 #include "panels/RegionSectionPanel.h"
 #include "panels/RightPanelPanel.h"
 #include "panels/TerrainSectionPanel.h"
+#include "panels/WorkbenchTabBarPanel.h"
 #include "workbench/DialogRouter.h"
 #include "workbench/MainWorkbench.h"
 #include "workbench/WorkbenchHost.h"
@@ -341,6 +347,107 @@ void testEverythingThroughPorts(TestEnv& env, UiGroupNode& layer) {
     expect(layer.children().empty(), "reset detaches non-main workbenches from the layer");
 }
 
+void testWorkbenchTabReorder(TestEnv& env, UiGroupNode& layer) {
+    IWorkbenchHost* host = &env.host;
+    IWorkbenchRuntime* runtime = &env.host;
+    host->openEverythingEditor();
+    host->openMaterialEditor("builtin:default");
+    expect(host->workbenchTabCount() == 3 && host->activeWorkbench() == WorkbenchKind::MaterialEditor,
+           "reorder fixture opens Everything and Material tabs");
+    const std::string material_id = host->workbenchTabAt(2).id;
+    expect(material_id == "material:builtin:default", "reorder fixture uses stable material tab id");
+    host->moveWorkbenchTab(material_id, 1);
+    expect(host->workbenchTabAt(0).id == "main" && host->workbenchTabAt(1).id == material_id &&
+               host->workbenchTabAt(2).id == "everything:workspace",
+           "workbench tab reorder moves a non-main tab to the target slot");
+    expect(host->activeWorkbench() == WorkbenchKind::MaterialEditor && host->workbenchTabAt(1).active,
+           "active workbench follows its moved tab");
+    expect(env.document.project_.openedTabs().size() == 3 &&
+               env.document.project_.openedTabs()[0] == "main" &&
+               env.document.project_.openedTabs()[1] == material_id &&
+               env.document.project_.openedTabs()[2] == "everything:workspace",
+           "tab reorder syncs opened_tabs order to the project");
+
+    const std::vector<std::string> order = env.document.project_.openedTabs();
+    host->moveWorkbenchTab("main", 2);
+    expect(host->workbenchTabAt(0).id == "main" && host->workbenchTabAt(1).id == material_id &&
+               host->workbenchTabAt(2).id == "everything:workspace",
+           "main workbench stays pinned at index zero");
+    host->moveWorkbenchTab(material_id, 2);
+    expect(host->workbenchTabAt(1).id == "everything:workspace" && host->workbenchTabAt(2).id == material_id,
+           "workbench tab reorder handles moving the active tab to the end");
+    host->moveWorkbenchTab(material_id, 99);
+    expect(host->workbenchTabAt(2).id == material_id, "out-of-range reorder target clamps to the last slot");
+
+    runtime->restoreWorkbenchTabs(order, material_id);
+    expect(host->workbenchTabCount() == 3 && host->workbenchTabAt(0).id == "main" &&
+               host->workbenchTabAt(1).id == material_id && host->workbenchTabAt(2).id == "everything:workspace" &&
+               host->activeWorkbench() == WorkbenchKind::MaterialEditor,
+           "restoreWorkbenchTabs recreates non-main tabs in saved order");
+    runtime->resetClassEditorTemplate();
+    expect(host->workbenchTabCount() == 1 && layer.children().empty(),
+           "tab reorder fixture cleans up to main-only host");
+}
+
+void testWorkbenchTabBarDrag(TestEnv& env) {
+    IWorkbenchHost* host = &env.host;
+    IWorkbenchRuntime* runtime = &env.host;
+    host->openEverythingEditor();
+    host->openMaterialEditor("builtin:default");
+    env.layout.workbench_tabs_ = cec::editor::EditorRect{0, 0, 900, 32};
+    cec::editor::WorkbenchTabBarPanel panel(env.ctx);
+    panel.setBounds(0, 0, 900, 32);
+    std::vector<unsigned char> pixels(900 * 32 * 4, 0);
+    auto tab_centers = [&]() {
+        std::vector<int> centers;
+        int x = 6;
+        for (int i = 0; i < host->workbenchTabCount(); ++i) {
+            const WorkbenchTabInfo info = host->workbenchTabAt(i);
+            std::string label = info.title;
+            if (info.dirty) label += " *";
+            const int label_w = std::max(env.ui.textWidth(label.c_str(), 12, true),
+                                         env.ui.textWidth(label.c_str(), 12, false));
+            const int width = std::max(64, label_w + 14 + (info.closable ? 20 : 0));
+            centers.push_back(x + width / 2);
+            x += width + 2;
+        }
+        return centers;
+    };
+    auto frame = [&](int x, int y, bool left, bool pressed, bool released) {
+        env.input.mouse.x = x;
+        env.input.mouse.y = y;
+        env.input.mouse.left = left;
+        env.input.mouse.left_pressed = pressed;
+        env.input.mouse.left_released = released;
+        env.input.mouse.right_pressed = false;
+        env.input.mouse.right_released = false;
+        env.ui.beginInputFrame(pixels.data(), 900, 32, env.input, nullptr);
+        panel.input(env.ui);
+        env.ui.beginDrawPass();
+        panel.draw(env.ui);
+        env.ui.endFrame();
+    };
+    const std::vector<int> centers = tab_centers();
+    expect(centers.size() == 3 && host->workbenchTabAt(2).id == "material:builtin:default",
+           "tab bar drag fixture has three tabs with material at the end");
+    const int start_x = centers[2];
+    const int target_x = centers[1];
+    const int row_y = 15;
+    frame(start_x, row_y, true, true, false);
+    frame(start_x - 12, row_y, true, false, false);
+    frame(target_x, row_y, true, false, false);
+    frame(target_x, row_y, false, false, true);
+    expect(host->workbenchTabAt(0).id == "main" && host->workbenchTabAt(1).id == "material:builtin:default" &&
+               host->workbenchTabAt(2).id == "everything:workspace",
+           "tab bar drag reorders the host tabs on mouse release");
+    expect(env.document.project_.openedTabs().size() == 3 &&
+               env.document.project_.openedTabs()[1] == "material:builtin:default",
+           "tab bar drag syncs the new order to the project");
+    runtime->resetClassEditorTemplate();
+    expect(host->workbenchTabCount() == 1,
+           "tab bar drag fixture cleans up to main-only host");
+}
+
 void testZeroContextSafety(TestEnv& env) {
     IWorkbenchHost* host = &env.host;
     IWorkbenchRuntime* runtime = &env.host;
@@ -500,6 +607,54 @@ void testDialogContexts(TestEnv& env) {
            "dialog panels construct from the full context through EditorDialogContext");
 }
 
+void testColliderPresetTemplatePersistence() {
+    std::error_code ec;
+    const std::filesystem::path new_syntax_path =
+        std::filesystem::temp_directory_path(ec) / "stg_collider_preset_new_syntax.pdscript";
+    {
+        std::ofstream out(new_syntax_path, std::ios::binary);
+        out << "package shape_check;\n\nclass ShapeCheck : Actor {\n}\n";
+    }
+    cec::core::Actor actor;
+    auto collider = std::make_shared<cec::core::ColliderComponent>();
+    collider->setName("capsule_collider_1");
+    collider->setShapePreset(cec::core::ColliderShapePreset::Capsule);
+    collider->setLocalScale(cec::core::Vec3(1.0f, 2.0f, 1.0f));
+    actor.addComponent(collider);
+    expect(cec::editor::saveScriptComponentParamsToScript(new_syntax_path, "ShapeCheck", actor),
+           "new-syntax class template with capsule collider saves to script");
+    {
+        std::ifstream in(new_syntax_path, std::ios::binary);
+        const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        expect(text.find("capsule_collider_1.shape_preset = 2") != std::string::npos,
+               "new-syntax class template stores the collider shape preset");
+    }
+    std::filesystem::remove(new_syntax_path, ec);
+
+    const std::filesystem::path script_path =
+        std::filesystem::temp_directory_path(ec) / "stg_collider_preset_pdclass.pdscript";
+    {
+        std::ofstream out(script_path, std::ios::binary);
+        out << "package shape_check;\n\nclass ShapeCheck : Actor {\n    pdclass {\n    }\n}\n";
+    }
+    expect(cec::editor::savePdClassToScript(script_path, "ShapeCheck", actor),
+           "pdclass template with capsule collider saves to script");
+    cec::editor::PdClassData data;
+    const bool read = cec::editor::readPdScriptClassData(script_path, "ShapeCheck", &data);
+    expect(read && data.components.size() == 1 &&
+               data.components[0].shape_preset == static_cast<int>(cec::core::ColliderShapePreset::Capsule) &&
+               std::fabs(data.components[0].local_scale.y - 2.0f) < 1e-5f,
+           "class template restores collider shape preset and local scale");
+    cec::core::Actor restored;
+    cec::editor::applyPdClassToActor(restored, data);
+    expect(restored.getComponent<cec::core::ColliderComponent>() != nullptr &&
+               restored.getComponent<cec::core::ColliderComponent>()->shapePreset() ==
+                   cec::core::ColliderShapePreset::Capsule &&
+               std::fabs(restored.getComponent<cec::core::ColliderComponent>()->localScale().y - 2.0f) < 1e-5f,
+           "class template applies collider shape preset to an actor");
+    std::filesystem::remove(script_path, ec);
+}
+
 }  // namespace detail_workbench_host_check
 
 using namespace detail_workbench_host_check;
@@ -520,10 +675,13 @@ int main() {
 
     testMainThroughPorts(env, *main, layer);
     testEverythingThroughPorts(env, layer);
+    testWorkbenchTabReorder(env, layer);
+    testWorkbenchTabBarDrag(env);
     testAssetEditorBranches(env, layer);
     testAssetEditorFileBranches(env, layer);
     testZeroContextSafety(env);
     testDialogContexts(env);
+    testColliderPresetTemplatePersistence();
 
     main.reset();
     std::printf("workbench host check: %d check(s), %d failure(s)\n", checks, failures);

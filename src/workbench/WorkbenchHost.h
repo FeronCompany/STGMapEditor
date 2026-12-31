@@ -56,6 +56,7 @@ public:
     WorkbenchTabInfo workbenchTabAt(int index) const override;
     void activateWorkbenchTab(const std::string& tab_id) override;
     void closeWorkbenchTab(const std::string& tab_id) override;
+    void moveWorkbenchTab(const std::string& tab_id, int target_index) override;
 
     // IWorkbenchRuntime
     void persistClassEditorData() override;

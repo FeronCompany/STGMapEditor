@@ -17,6 +17,7 @@ struct ColliderDecompositionSettings {
     int max_depth = 10;            // 单壳最大递归分割深度
     float voxel_resolution = 32.0f;  // 体素采样分辨率（最长轴方向），0 表示直接使用表面点
     float concavity_threshold = 0.05f;  // 允许的归一化凹度误差
+    int total_vertex_budget = 0;   // 所有部件顶点总数上限；0 表示不额外限制
 };
 
 struct ColliderDecompositionResult {

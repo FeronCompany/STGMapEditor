@@ -73,6 +73,7 @@ int StaticMeshEditorWorkbench::openForMesh(const std::string& relative_path) {
     if (properties_view_) properties_view_->reset();
     session_.lod_preview = 0;
     session_.lod_message.clear();
+    session_.lod_message_is_error = false;
     viewport_camera_.reset();
     preview_camera_.fov_y_deg = 38.0f;
     focusPreview();

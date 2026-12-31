@@ -34,6 +34,7 @@ struct PdComponentData {
     // 碰撞体组件
     int generation_mode = 0;
     int shape_kind = 0;
+    int shape_preset = 0;
     bool has_source_primitive = false;
     int source_primitive = 0;
     int lod_level = -1;

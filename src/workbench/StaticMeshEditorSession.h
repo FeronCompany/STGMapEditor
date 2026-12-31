@@ -32,6 +32,7 @@ struct StaticMeshEditorSession {
     int lod_count_setting = 4;
     bool auto_regenerate_lods = true;
     std::string lod_message;
+    bool lod_message_is_error = false;
     unsigned long long preview_mesh_version = 1;
     core::ColliderShape collider_preview_shape;
     std::vector<core::Vec3> collider_preview_segments;

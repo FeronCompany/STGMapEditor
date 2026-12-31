@@ -1,6 +1,7 @@
 #include "workbench/StaticMeshEditorSession.h"
 
 #include <algorithm>
+#include <cstdio>
 #include <string>
 #include <utility>
 
@@ -41,6 +42,7 @@ void StaticMeshEditorSession::rebuildColliderPreview() {
 
 void StaticMeshEditorSession::regenerateLods() {
     lod_message.clear();
+    lod_message_is_error = false;
     if (!loaded) return;
     core::MeshLodGenerationSettings settings;
     settings.lod_count = std::clamp(lod_count_setting, 1, 6);
@@ -48,6 +50,7 @@ void StaticMeshEditorSession::regenerateLods() {
     std::string error;
     if (!core::generateMeshLods(mesh, settings, &lods, &error)) {
         lod_message = error.empty() ? std::string(pick("自动 LOD 生成失败", "Automatic LOD generation failed")) : error;
+        lod_message_is_error = true;
         status_is_error = true;
         return;
     }
@@ -56,6 +59,16 @@ void StaticMeshEditorSession::regenerateLods() {
     dirty = true;
     status.clear();
     status_is_error = false;
+    if (mesh.lods.empty()) {
+        lod_message = pick("当前网格没有可继续简化的层级，已按 LOD0 完整显示。",
+                           "No further simplification is possible; the mesh is shown at full LOD0 detail.");
+    } else {
+        char message[128] = {};
+        std::snprintf(message, sizeof(message),
+                      pick("已生成 %zu 个高级别 LOD（LOD1–LOD%zu）。", "Generated %zu additional LODs (LOD1-LOD%zu)."),
+                      mesh.lods.size(), mesh.lods.size());
+        lod_message = message;
+    }
     ++preview_mesh_version;
 }
 

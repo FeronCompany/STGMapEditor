@@ -976,12 +976,47 @@ void ClassEditorWorkbench::addComponentOfKind(int kind, core::Component* parent)
         auto mesh = std::make_shared<core::StaticMeshComponent>(core::PrimitiveKind::Cube);
         mesh->setName(uniqueComponentName("static_mesh_"));
         added = parent ? session_.template_actor_->addChildComponent(parent, mesh) : session_.template_actor_->addComponent(mesh);
-    } else if (kind == 1) {
+    } else if (kind == 1 || kind == 3 || kind == 4) {
         auto collider = std::make_shared<core::ColliderComponent>();
-        collider->setName(uniqueComponentName("collider_"));
+        const core::ColliderShapePreset preset = kind == 3   ? core::ColliderShapePreset::Capsule
+                                                 : kind == 4 ? core::ColliderShapePreset::Sphere
+                                                             : core::ColliderShapePreset::Box;
+        collider->setName(uniqueComponentName(preset == core::ColliderShapePreset::Capsule
+                                                  ? "capsule_collider_"
+                                                  : (preset == core::ColliderShapePreset::Sphere ? "sphere_collider_"
+                                                                                                 : "collider_")));
+        collider->setShapePreset(preset);
         const core::StaticMeshComponent* mesh = dynamic_cast<core::StaticMeshComponent*>(parent);
         if (!mesh) mesh = session_.template_actor_->getComponent<core::StaticMeshComponent>();
-        if (mesh) collider->setSourcePrimitive(mesh->mesh());
+        core::Aabb mesh_bounds;
+        if (mesh && componentMeshBounds(*mesh, &mesh_bounds)) {
+            const core::Mat4 matrix = core::Mat4::translation(mesh->localOffset()) *
+                                      core::Mat4::rotationEulerDegrees(mesh->localRotationDegrees()) *
+                                      core::Mat4::scaling(mesh->localScale());
+            core::Aabb placed;
+            placed.min = core::Vec3(1.0e30f);
+            placed.max = core::Vec3(-1.0e30f);
+            for (int corner = 0; corner < 8; ++corner) {
+                const core::Vec3 point(((corner & 1) ? mesh_bounds.max.x : mesh_bounds.min.x),
+                                       ((corner & 2) ? mesh_bounds.max.y : mesh_bounds.min.y),
+                                       ((corner & 4) ? mesh_bounds.max.z : mesh_bounds.min.z));
+                placed.grow(matrix.transformPoint(point));
+            }
+            const core::Vec3 size = placed.max - placed.min;
+            const core::Vec3 center = (placed.min + placed.max) * 0.5f;
+            collider->setLocalOffset(center);
+            if (preset == core::ColliderShapePreset::Box) {
+                collider->setLocalScale(core::Vec3(std::max(0.01f, size.x), std::max(0.01f, size.y),
+                                                   std::max(0.01f, size.z)));
+            } else if (preset == core::ColliderShapePreset::Sphere) {
+                const float diameter = std::max(0.01f, std::min({size.x, size.y, size.z}));
+                collider->setLocalScale(core::Vec3(diameter));
+            } else {
+                const float height = std::max(0.01f, size.y);
+                const float diameter = std::max(0.01f, std::min({size.x, size.z, height * 0.5f}));
+                collider->setLocalScale(core::Vec3(diameter, std::max(0.01f, height - diameter), diameter));
+            }
+        }
         added = parent ? session_.template_actor_->addChildComponent(parent, collider) : session_.template_actor_->addComponent(collider);
     } else {
         auto sound = std::make_shared<core::SoundSourceComponent>();
@@ -1201,12 +1236,12 @@ void ClassEditorWorkbench::drawComponentWire(core::Component* component, const c
         if (shape.empty()) return;
         const core::Vec3 position = session_.template_actor_->position();
         const core::Mat4 rot = core::Mat4::rotationEulerDegrees(session_.template_actor_->rotationDegrees());
-        const std::vector<core::Vec3>& hull_segments = collider->convexHullWireSegments();
-        if (!hull_segments.empty()) {
-            for (size_t i = 0; i + 1 < hull_segments.size(); i += 2) {
-                const core::Vec3 a = rot.transformVector(hull_segments[i]) + position;
-                const core::Vec3 b = rot.transformVector(hull_segments[i + 1]) + position;
-                preview_rasterizer_.drawLine(a, b, color, alpha, true, 0.0f, 0.0f, 0.0f, width_px);
+        const std::vector<core::Vec3>& wire_segments = collider->wireSegments();
+        if (!wire_segments.empty()) {
+            for (size_t i = 0; i + 1 < wire_segments.size(); i += 2) {
+                const core::Vec3 a = rot.transformVector(wire_segments[i]) + position;
+                const core::Vec3 b = rot.transformVector(wire_segments[i + 1]) + position;
+                preview_rasterizer_.drawLine(a, b, color, alpha, false, 0.0f, 0.0f, 0.0f, width_px);
             }
             return;
         }

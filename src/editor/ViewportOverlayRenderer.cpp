@@ -225,11 +225,11 @@ void drawColliderWireBox(core::Rasterizer& rasterizer, const core::Actor& obj, c
         if (!collider) continue;
         const core::ColliderShape& shape = const_cast<core::ColliderComponent*>(collider)->ensureShape(obj.scale());
         if (shape.empty()) continue;
-        const std::vector<core::Vec3>& hull_segments = collider->convexHullWireSegments();
-        if (!hull_segments.empty()) {
-            for (size_t i = 0; i + 1 < hull_segments.size(); i += 2) {
-                const core::Vec3 a = rot.transformVector(hull_segments[i]) + position;
-                const core::Vec3 b = rot.transformVector(hull_segments[i + 1]) + position;
+        const std::vector<core::Vec3>& wire_segments = collider->wireSegments();
+        if (!wire_segments.empty()) {
+            for (size_t i = 0; i + 1 < wire_segments.size(); i += 2) {
+                const core::Vec3 a = rot.transformVector(wire_segments[i]) + position;
+                const core::Vec3 b = rot.transformVector(wire_segments[i + 1]) + position;
                 rasterizer.drawLine(a, b, color, alpha, true, 0.0f, 0.0f, 0.0f, width_px);
             }
             continue;

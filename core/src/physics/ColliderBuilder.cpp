@@ -855,26 +855,35 @@ ColliderShape buildComplexPolyhedronColliderShape(const Mesh& mesh, const Collid
     if (mesh.vertices.empty() || mesh.indices.size() < 3) return shape;
     ColliderDecompositionSettings decomposition;
     decomposition.max_parts = settings.max_parts > 0 ? std::min(settings.max_parts, 64) : 16;
-    decomposition.hull_vertex_budget = std::max(8, settings.hull_vertex_budget);
+    const int total_vertex_cap =
+        std::max(4, static_cast<int>(std::floor(static_cast<float>(mesh.vertices.size()) * 0.6f)));
+    decomposition.max_parts = std::min(decomposition.max_parts, std::max(1, total_vertex_cap / 12));
+    decomposition.hull_vertex_budget = std::max(64, settings.hull_vertex_budget);
+    decomposition.total_vertex_budget = total_vertex_cap;
     ColliderDecompositionResult result;
     std::string decomposition_error;
     if (!decomposeMeshToConvexHulls(mesh, decomposition, &result, &decomposition_error)) {
         return buildMeshColliderShape(mesh, settings, actor_scale, local_offset, local_rotation_euler, local_scale);
     }
+    Aabb mesh_bounds;
+    mesh_bounds.min = Vec3(1e30f);
+    mesh_bounds.max = Vec3(-1e30f);
+    for (const Vertex& vertex : mesh.vertices) mesh_bounds.grow(vertex.position);
     for (const std::vector<Vec3>& hull_source : result.hulls) {
         std::vector<Vec3> transformed;
         transformed.reserve(hull_source.size());
         for (const Vec3& point : hull_source) {
+            const Vec3 clamped(std::clamp(point.x, mesh_bounds.min.x, mesh_bounds.max.x),
+                               std::clamp(point.y, mesh_bounds.min.y, mesh_bounds.max.y),
+                               std::clamp(point.z, mesh_bounds.min.z, mesh_bounds.max.z));
             Vec3 local_position;
-            transformPoint(point, scale, rot, local_offset, &local_position);
+            transformPoint(clamped, scale, rot, local_offset, &local_position);
             transformed.push_back(local_position);
         }
-        std::vector<Vec3> hull;
-        extractHullVertices(transformed, std::max(4, settings.hull_vertex_budget), &hull);
-        if (hull.size() < 4) continue;
+        if (transformed.size() < 4) continue;
         ConvexPart part;
         part.kind = ColliderShapeKind::ConvexHull;
-        part.verts = std::move(hull);
+        part.verts = std::move(transformed);
         part.offset = Vec3(0.0f);
         shape.parts.push_back(std::move(part));
     }

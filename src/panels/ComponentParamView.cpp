@@ -68,6 +68,9 @@ constexpr int kCompSoundChoose = 34;
 constexpr int kCompSoundModeGlobal = 35;
 constexpr int kCompSoundModeRange = 36;
 constexpr int kCompSoundVolume = 37;
+constexpr int kCompShapeBox = 38;
+constexpr int kCompShapeCapsule = 39;
+constexpr int kCompShapeSphere = 40;
 constexpr int kCompSoundStartOffset = 38;
 constexpr int kCompSoundStartDelay = 39;
 constexpr int kCompSoundPitch = 40;
@@ -854,6 +857,28 @@ int ComponentParamView::draw(core::Ui& ui, core::Actor* actor, int cx, int& cy, 
                 ui.text(row_x, cy + 1, info, theme::palette().text_dim, 10, false, row_w);
             }
             cy += 22;
+            if (visible(cy, 18)) {
+                ui.text(row_x, cy + 1, pick("基础形状", "Base Shape"), theme::palette().text_dim, 10, false, row_w);
+            }
+            cy += 18;
+            if (visible(cy, 24)) {
+                const core::ColliderShapePreset presets[3] = {core::ColliderShapePreset::Box,
+                                                              core::ColliderShapePreset::Capsule,
+                                                              core::ColliderShapePreset::Sphere};
+                const Str shape_labels[3] = {Str::ColliderShapeBox, Str::ColliderShapeCapsule,
+                                             Str::ColliderShapeSphere};
+                const int gap = 4;
+                const int button_w = (row_w - gap * 2) / 3;
+                for (int i = 0; i < 3; ++i) {
+                    if (ui.button(id_base + kCompShapeBox + i, row_x + i * (button_w + gap), cy, button_w, 24,
+                                  tr(shape_labels[i]), collider->shapePreset() == presets[i]) &&
+                        collider->shapePreset() != presets[i]) {
+                        ctx_.history.pushUndo(Str::UndoClassComponentParam);
+                        collider->setShapePreset(presets[i]);
+                    }
+                }
+            }
+            cy += 30;
             if (visible(cy, 18)) {
                 bool trigger = collider->trigger();
                 if (ui.checkbox(id_base + kCompTrigger, row_x, cy, row_w, tr(Str::ColliderTrigger), &trigger)) {

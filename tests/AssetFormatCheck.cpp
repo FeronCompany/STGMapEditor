@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -18,6 +19,7 @@
 #include "render/MeshAsset.h"
 #include "render/MeshLod.h"
 #include "physics/ColliderDecomposition.h"
+#include "physics/ColliderShape.h"
 #include "render/ProceduralObject.h"
 #include "render/SkeletalAnimationAsset.h"
 #include "render/SkeletalMeshAsset.h"
@@ -44,6 +46,40 @@ void expect(bool condition, const char* message) {
     if (condition) return;
     ++g_failures;
     std::printf("FAIL: %s\n", message);
+}
+
+double meshVolumeOf(const cec::core::Mesh& mesh) {
+    double volume6 = 0.0;
+    for (size_t i = 0; i + 2 < mesh.indices.size(); i += 3) {
+        const unsigned a = mesh.indices[i], b = mesh.indices[i + 1], c = mesh.indices[i + 2];
+        if (a >= mesh.vertices.size() || b >= mesh.vertices.size() || c >= mesh.vertices.size()) continue;
+        volume6 += static_cast<double>(cec::core::dot(mesh.vertices[a].position,
+                                                       cec::core::cross(mesh.vertices[b].position,
+                                                                        mesh.vertices[c].position)));
+    }
+    return std::fabs(volume6) / 6.0;
+}
+
+double hullVolumeOf(const std::vector<cec::core::Vec3>& points) {
+    std::vector<cec::core::Vec3> vertices;
+    std::vector<unsigned> triangles;
+    if (!cec::core::buildConvexHullMesh(points, &vertices, &triangles) || triangles.empty()) return 0.0;
+    double volume6 = 0.0;
+    for (size_t i = 0; i + 2 < triangles.size(); i += 3) {
+        volume6 += static_cast<double>(cec::core::dot(vertices[triangles[i]],
+                                                       cec::core::cross(vertices[triangles[i + 1]],
+                                                                        vertices[triangles[i + 2]])));
+    }
+    return std::fabs(volume6) / 6.0;
+}
+
+double colliderVolumeOf(const cec::core::ColliderShape& shape) {
+    double volume = 0.0;
+    for (const cec::core::ConvexPart& part : shape.parts) {
+        if (part.kind == cec::core::ColliderShapeKind::ConvexHull) volume += hullVolumeOf(part.verts);
+        else volume += part.volume();
+    }
+    return volume;
 }
 
 void writeU32(std::vector<unsigned char>* out, std::uint32_t value) {
@@ -348,6 +384,23 @@ void testMeshAssetRoundTrip(const std::filesystem::path& dir) {
         expect(hull_shape.kind == cec::core::ColliderShapeKind::Compound && hull_shape.parts.size() >= 2 &&
                    hull_shape.totalVertexCount() > 24,
                "complex polyhedron collider follows the rounded mesh shape with multiple convex parts");
+        const double hull_source_volume = meshVolumeOf(hull_asset.mesh);
+        const double hull_collider_volume = colliderVolumeOf(hull_shape);
+        expect(hull_source_volume > 0.0 && hull_collider_volume >= hull_source_volume * 0.8 &&
+                   hull_collider_volume <= hull_source_volume * 1.3,
+               "complex polyhedron collider volume stays close to the source mesh");
+        const int hull_point_cap =
+            std::max(4, static_cast<int>(std::floor(static_cast<float>(hull_asset.mesh.vertices.size()) * 0.6f)));
+        expect(hull_shape.totalVertexCount() <= hull_point_cap,
+               "complex polyhedron collider stays within 60 percent of source vertices");
+        const cec::core::Aabb hull_source_bounds = hull_asset.mesh.bounds();
+        expect(hull_shape.local_bounds.min.x >= hull_source_bounds.min.x - 1e-3f &&
+                   hull_shape.local_bounds.min.y >= hull_source_bounds.min.y - 1e-3f &&
+                   hull_shape.local_bounds.min.z >= hull_source_bounds.min.z - 1e-3f &&
+                   hull_shape.local_bounds.max.x <= hull_source_bounds.max.x + 1e-3f &&
+                   hull_shape.local_bounds.max.y <= hull_source_bounds.max.y + 1e-3f &&
+                   hull_shape.local_bounds.max.z <= hull_source_bounds.max.z + 1e-3f,
+               "complex polyhedron collider stays inside the source mesh bounds");
         expect(hull_collider->convexHullWireSegments().size() >= 24,
                "complex polyhedron exposes real wireframe edges for editor display");
     }
@@ -358,6 +411,27 @@ void testMeshAssetRoundTrip(const std::filesystem::path& dir) {
         cec::core::Vec3(1.0f));
     expect(torus_shape.kind == cec::core::ColliderShapeKind::Compound && torus_shape.parts.size() >= 2,
            "complex polyhedron supports a concave torus through multiple convex parts");
+    const int torus_point_cap =
+        std::max(4, static_cast<int>(std::floor(static_cast<float>(torus_mesh.vertices.size()) * 0.6f)));
+    expect(torus_shape.totalVertexCount() <= torus_point_cap,
+           "torus complex collider stays within 60 percent of source vertices");
+    {
+        const cec::core::Mesh low_torus = cec::core::MeshBuilder::torus(8, 4);
+        const cec::core::ColliderShape low_shape = cec::core::buildComplexPolyhedronColliderShape(
+            low_torus, complex_settings, cec::core::Vec3(1.0f), cec::core::Vec3(0.0f), cec::core::Vec3(0.0f),
+            cec::core::Vec3(1.0f));
+        const int low_point_cap =
+            std::max(4, static_cast<int>(std::floor(static_cast<float>(low_torus.vertices.size()) * 0.6f)));
+        expect(low_shape.totalVertexCount() <= low_point_cap,
+               "low-poly complex collider reduces parts to stay within 60 percent of source vertices");
+    }
+    {
+        const double torus_source_volume = meshVolumeOf(torus_mesh);
+        const double torus_collider_volume = colliderVolumeOf(torus_shape);
+        expect(torus_source_volume > 0.0 && torus_collider_volume >= torus_source_volume * 0.8 &&
+                   torus_collider_volume <= torus_source_volume * 1.3,
+               "concave torus collider volume stays close to the source mesh");
+    }
 
     std::vector<cec::core::Vec3> dense_cube_points;
     for (int ix = 0; ix <= 4; ++ix) {
@@ -373,6 +447,9 @@ void testMeshAssetRoundTrip(const std::filesystem::path& dir) {
     cec::core::extractHullVertices(dense_cube_points, 32, &reduced_cube_hull);
     expect(reduced_cube_hull.size() == 8,
            "convex hull extraction removes dense face and interior points from a cube");
+    std::vector<cec::core::Vec3> cube_wire;
+    cec::core::buildConvexHullWireSegments(reduced_cube_hull, &cube_wire);
+    expect(cube_wire.size() == 24, "convex hull wireframe emits only the twelve cube edges without face diagonals");
 
     std::vector<cec::core::Vec3> dense_plane_points;
     for (int ix = 0; ix < 10; ++ix) {
@@ -431,6 +508,10 @@ void testMeshAssetRoundTrip(const std::filesystem::path& dir) {
                        generated[i].screen_size < generated[i - 1].screen_size,
                    "automatic LOD keeps decreasing detail and screen size");
         }
+        std::vector<cec::core::MeshLod> rock_lods;
+        error.clear();
+        expect(cec::core::generateMeshLods(hull_asset, lod_settings, &rock_lods, &error) && !rock_lods.empty(),
+               "automatic LOD generation succeeds on a concave natural object");
         const auto published_lod_source = cec::core::makeMeshAsset(lod_source, &error);
         expect(published_lod_source != nullptr, "LOD source mesh publishes for selection checks");
         const auto selected_near = published_lod_source ? cec::core::selectMeshLod(*published_lod_source, 1.0f) : -1;
@@ -781,6 +862,8 @@ void testProjectPlayerBindings(const std::filesystem::path& dir) {
     project.addMap("bindings map", "cec_scene 17\n");
     project.playerBindings().set(PlayerAction::Forward, KeyChord{0x26, false, false, false});
     project.playerBindings().set(PlayerAction::Sprint, KeyChord{' ', false, false, false});
+    project.openedTabs() = {"main", "material:builtin:default", "everything:workspace"};
+    project.setFocusedTab("everything:workspace");
     const std::filesystem::path project_path = project_dir / "bindings.stgproj";
     expect(project.saveToFile(project_path.u8string()) == 0, "project with player bindings saves");
     Project loaded;
@@ -789,6 +872,11 @@ void testProjectPlayerBindings(const std::filesystem::path& dir) {
                loaded.playerBindings().get(PlayerAction::Sprint).key == ' ' &&
                loaded.playerBindings().get(PlayerAction::Backward).key == 'S',
            "project player key bindings round trip");
+    expect(loaded.openedTabs().size() == 3 && loaded.openedTabs()[0] == "main" &&
+               loaded.openedTabs()[1] == "material:builtin:default" &&
+               loaded.openedTabs()[2] == "everything:workspace" &&
+               loaded.focusedTab() == "everything:workspace",
+           "project opened tab order and focused tab round trip");
 }
 
 void writeSkinnedFbx(const std::filesystem::path& path) {

@@ -427,4 +427,10 @@ const char* const kStrKeys[kStrCount] = {
     "LightCategorySun",
     "LightCategorySky",
     "StatusSunSelected",
+    "ColliderShapeBox",
+    "ColliderShapeCapsule",
+    "ColliderShapeSphere",
+    "ClassEditorComponentColliderBox",
+    "ClassEditorComponentColliderCapsule",
+    "ClassEditorComponentColliderSphere",
 };

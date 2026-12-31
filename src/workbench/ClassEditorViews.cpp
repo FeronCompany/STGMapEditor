@@ -1087,6 +1087,25 @@ void ClassEditorComponentParamsView::drawContent(core::Ui& ui, int viewport_x, i
             ui.text(cx, cy + 1, info, theme::palette().text_dim, 11, false, inner_w);
         }
         cy += 24;
+        label(cy + 2, pick("基础形状", "Base Shape"));
+        cy += 18;
+        if (visible(cy, 24)) {
+            const core::ColliderShapePreset presets[3] = {core::ColliderShapePreset::Box,
+                                                          core::ColliderShapePreset::Capsule,
+                                                          core::ColliderShapePreset::Sphere};
+            const Str shape_labels[3] = {Str::ColliderShapeBox, Str::ColliderShapeCapsule, Str::ColliderShapeSphere};
+            const int gap = 4;
+            const int button_w = (inner_w - gap * 2) / 3;
+            for (int i = 0; i < 3; ++i) {
+                if (ui.button(kIdColShapeBase + i, cx + i * (button_w + gap), cy, button_w, 24, tr(shape_labels[i]),
+                              collider->shapePreset() == presets[i]) &&
+                    collider->shapePreset() != presets[i]) {
+                    workbench_.pushUndo(Str::UndoClassComponentParam);
+                    collider->setShapePreset(presets[i]);
+                }
+            }
+        }
+        cy += 30;
         if (visible(cy, 18)) {
             bool value = collider->trigger();
             if (ui.checkbox(kIdColTrigger, cx, cy, inner_w, tr(Str::ColliderTrigger), &value)) {

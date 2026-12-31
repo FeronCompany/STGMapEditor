@@ -357,6 +357,8 @@ bool applyComponentField(PdComponentData& comp, const std::string& key, const st
             return parseNumberInt(value, &comp.generation_mode);
         } else if (key == "shape_kind") {
             return parseNumberInt(value, &comp.shape_kind);
+        } else if (key == "shape_preset") {
+            return parseNumberInt(value, &comp.shape_preset);
         } else if (key == "has_source_primitive") {
             int v = 0;
             if (!parseNumberInt(value, &v)) return false;
@@ -565,6 +567,7 @@ std::string buildPdClassBlock(const PdClassData& data, const std::string& class_
         } else if (comp.kind == "collider") {
             out << field << "generation_mode = " << comp.generation_mode << ";\n";
             out << field << "shape_kind = " << comp.shape_kind << ";\n";
+            out << field << "shape_preset = " << comp.shape_preset << ";\n";
             out << field << "has_source_primitive = " << (comp.has_source_primitive ? 1 : 0) << ";\n";
             out << field << "source_primitive = " << comp.source_primitive << ";\n";
             out << field << "lod_level = " << comp.lod_level << ";\n";
@@ -1241,6 +1244,22 @@ bool saveScriptComponentParamsToScript(const std::filesystem::path& script_path,
             fields.push_back({name + ".min_distance", formatFloat(sound->minDistance())});
             fields.push_back({name + ".max_distance", formatFloat(sound->maxDistance())});
             fields.push_back({name + ".attenuation", formatFloat(sound->attenuationExponent())});
+        } else if (const auto* collider = dynamic_cast<const core::ColliderComponent*>(component)) {
+            fields.push_back({name + ".shape_preset", std::to_string(static_cast<int>(collider->shapePreset()))});
+            fields.push_back({name + ".generation_mode", std::to_string(static_cast<int>(collider->generationMode()))});
+            fields.push_back({name + ".has_source_primitive", collider->hasSourcePrimitive() ? "1" : "0"});
+            fields.push_back(
+                {name + ".source_primitive", std::to_string(static_cast<int>(collider->sourcePrimitive()))});
+            fields.push_back({name + ".lod_level", std::to_string(collider->lodLevel())});
+            fields.push_back({name + ".hull_vertex_budget", std::to_string(collider->hullVertexBudget())});
+            fields.push_back({name + ".max_parts", std::to_string(collider->maxParts())});
+            fields.push_back({name + ".trigger", collider->trigger() ? "1" : "0"});
+            fields.push_back({name + ".density", formatFloat(collider->density())});
+            fields.push_back({name + ".friction_static", formatFloat(collider->frictionStatic())});
+            fields.push_back({name + ".friction_dynamic", formatFloat(collider->frictionDynamic())});
+            fields.push_back({name + ".restitution", formatFloat(collider->restitution())});
+            fields.push_back({name + ".layer", std::to_string(collider->layer())});
+            fields.push_back({name + ".mask", std::to_string(collider->mask())});
         }
     }
 
@@ -1653,6 +1672,7 @@ bool savePdClassToScript(const std::filesystem::path& script_path, const std::st
             comp.kind = "collider";
             comp.generation_mode = static_cast<int>(collider->generationMode());
             comp.shape_kind = static_cast<int>(collider->shapeKind());
+            comp.shape_preset = static_cast<int>(collider->shapePreset());
             comp.has_source_primitive = collider->hasSourcePrimitive();
             comp.source_primitive = static_cast<int>(collider->sourcePrimitive());
             comp.lod_level = collider->lodLevel();
@@ -1753,6 +1773,8 @@ void applyPdClassToActor(core::Actor& actor, const PdClassData& data, core::Worl
         } else if (comp_data.kind == "collider") {
             auto collider = std::make_shared<core::ColliderComponent>();
             collider->setGenerationMode(static_cast<core::ColliderGenerationMode>(comp_data.generation_mode));
+            collider->setShapePreset(static_cast<core::ColliderShapePreset>(
+                std::clamp(comp_data.shape_preset, 0, static_cast<int>(core::ColliderShapePreset::Sphere))));
             if (comp_data.has_source_primitive) {
                 collider->setSourcePrimitive(static_cast<core::PrimitiveKind>(
                     std::clamp(comp_data.source_primitive, 0, core::primitiveKindCount() - 1)));

@@ -292,27 +292,60 @@ void buildConvexHullWireSegments(const std::vector<Vec3>& points, std::vector<Ve
         }
         return;
     }
+    struct SupportingPlane {
+        Vec3 normal;
+        float offset = 0.0f;
+    };
+    std::vector<SupportingPlane> planes;
     for (int i = 0; i < count; ++i) {
         for (int j = i + 1; j < count; ++j) {
-            bool is_edge = false;
-            for (int k = 0; k < count && !is_edge; ++k) {
+            planes.clear();
+            for (int k = 0; k < count; ++k) {
                 if (k == i || k == j) continue;
-                const Vec3 normal = cross(points[static_cast<size_t>(j)] - points[static_cast<size_t>(i)],
-                                          points[static_cast<size_t>(k)] - points[static_cast<size_t>(i)]);
+                Vec3 normal = cross(points[static_cast<size_t>(j)] - points[static_cast<size_t>(i)],
+                                    points[static_cast<size_t>(k)] - points[static_cast<size_t>(i)]);
                 const float normal_length = length(normal);
                 if (normal_length <= tolerance * tolerance) continue;
-                bool has_positive = false;
-                bool has_negative = false;
+                normal = normal / normal_length;
+                float min_distance = 0.0f;
+                float max_distance = 0.0f;
+                bool supported = true;
                 for (int l = 0; l < count; ++l) {
-                    if (l == i || l == j || l == k) continue;
-                    const float distance = dot(normal, points[static_cast<size_t>(l)] - points[static_cast<size_t>(i)]);
-                    if (distance > tolerance * normal_length) has_positive = true;
-                    else if (distance < -tolerance * normal_length) has_negative = true;
-                    if (has_positive && has_negative) break;
+                    const float distance =
+                        dot(normal, points[static_cast<size_t>(l)] - points[static_cast<size_t>(i)]);
+                    min_distance = std::min(min_distance, distance);
+                    max_distance = std::max(max_distance, distance);
+                    if (min_distance < -tolerance && max_distance > tolerance) {
+                        supported = false;
+                        break;
+                    }
                 }
-                if (!has_positive || !has_negative) is_edge = true;
+                if (!supported) continue;
+                float offset = dot(normal, points[static_cast<size_t>(i)]);
+                if (max_distance > tolerance || min_distance < -tolerance) {
+                    if (min_distance < -tolerance) {
+                        normal = normal * -1.0f;
+                        offset = -offset;
+                    }
+                } else {
+                    if (normal.x < -1e-6f || (std::fabs(normal.x) <= 1e-6f && normal.y < -1e-6f) ||
+                        (std::fabs(normal.x) <= 1e-6f && std::fabs(normal.y) <= 1e-6f && normal.z < 0.0f)) {
+                        normal = normal * -1.0f;
+                        offset = -offset;
+                    }
+                }
+                bool duplicate = false;
+                for (const SupportingPlane& plane : planes) {
+                    if (dot(plane.normal, normal) > 0.9995f && std::fabs(plane.offset - offset) <= tolerance) {
+                        duplicate = true;
+                        break;
+                    }
+                }
+                if (duplicate) continue;
+                planes.push_back(SupportingPlane{normal, offset});
+                if (planes.size() >= 2) break;
             }
-            if (is_edge) add_edge(i, j);
+            if (planes.size() >= 2) add_edge(i, j);
         }
     }
 }
@@ -327,6 +360,71 @@ void buildColliderShapeWireSegments(const ColliderShape& shape, std::vector<Vec3
             std::vector<Vec3> hull_segments;
             buildConvexHullWireSegments(part.verts, &hull_segments);
             out_segments->insert(out_segments->end(), hull_segments.begin(), hull_segments.end());
+            continue;
+        }
+        if (part.kind == ColliderShapeKind::Sphere || part.kind == ColliderShapeKind::Capsule ||
+            part.kind == ColliderShapeKind::Cylinder) {
+            const float radius = std::max(1e-3f, part.radius);
+            const float half_height = part.kind == ColliderShapeKind::Sphere ? 0.0f : std::max(0.0f, part.half_height);
+            auto emit_local = [&](const Vec3& local) { return part.offset + part.rotation.rotate(local); };
+            auto emit_ring = [&](float y, int plane) {
+                const int segments = 16;
+                Vec3 previous;
+                for (int s = 0; s <= segments; ++s) {
+                    const float angle = 2.0f * kPi * static_cast<float>(s) / static_cast<float>(segments);
+                    Vec3 local;
+                    if (plane == 0) {
+                        local = Vec3(radius * std::cos(angle), y + radius * std::sin(angle), 0.0f);
+                    } else if (plane == 1) {
+                        local = Vec3(radius * std::cos(angle), y, radius * std::sin(angle));
+                    } else {
+                        local = Vec3(0.0f, y + radius * std::cos(angle), radius * std::sin(angle));
+                    }
+                    const Vec3 current = emit_local(local);
+                    if (s > 0) {
+                        out_segments->push_back(previous);
+                        out_segments->push_back(current);
+                    }
+                    previous = current;
+                }
+            };
+            auto emit_cap_arc = [&](int plane, float base_y, float sign) {
+                const int segments = 8;
+                Vec3 previous;
+                for (int s = 0; s <= segments; ++s) {
+                    const float angle = kPi * static_cast<float>(s) / static_cast<float>(segments);
+                    const float chord = radius * std::cos(angle);
+                    const float height = base_y + sign * radius * std::sin(angle);
+                    const Vec3 local = plane == 0 ? Vec3(chord, height, 0.0f) : Vec3(0.0f, height, chord);
+                    const Vec3 current = emit_local(local);
+                    if (s > 0) {
+                        out_segments->push_back(previous);
+                        out_segments->push_back(current);
+                    }
+                    previous = current;
+                }
+            };
+            if (part.kind == ColliderShapeKind::Sphere) {
+                emit_ring(0.0f, 0);
+                emit_ring(0.0f, 1);
+                emit_ring(0.0f, 2);
+            } else {
+                emit_ring(half_height, 1);
+                emit_ring(-half_height, 1);
+                for (int s = 0; s < 8; ++s) {
+                    const float angle = 2.0f * kPi * static_cast<float>(s) / 8.0f;
+                    const Vec3 low(radius * std::cos(angle), -half_height, radius * std::sin(angle));
+                    const Vec3 high(radius * std::cos(angle), half_height, radius * std::sin(angle));
+                    out_segments->push_back(emit_local(low));
+                    out_segments->push_back(emit_local(high));
+                }
+                if (part.kind == ColliderShapeKind::Capsule) {
+                    emit_cap_arc(0, half_height, 1.0f);
+                    emit_cap_arc(2, half_height, 1.0f);
+                    emit_cap_arc(0, -half_height, -1.0f);
+                    emit_cap_arc(2, -half_height, -1.0f);
+                }
+            }
             continue;
         }
         Vec3 corners[8];

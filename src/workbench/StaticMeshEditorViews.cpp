@@ -36,6 +36,7 @@ constexpr int kIdLodPreviewBase = ui_id_ranges::kStaticMeshEditor.control(120);
 constexpr int kIdLodCountSlider = ui_id_ranges::kStaticMeshEditor.control(130);
 constexpr int kIdRemoveLods = ui_id_ranges::kStaticMeshEditor.control(131);
 constexpr int kRowStep = 52;
+constexpr int kLodRowStep = 44;
 
 const char* collisionLabel(core::MeshDefaultCollision collision) {
     switch (collision) {
@@ -206,7 +207,10 @@ void StaticMeshEditorPropertiesView::drawSelf(core::Ui& ui) {
         return;
     }
     const int slot_count = static_cast<int>(session_.mesh.materials.size());
-    const int content_h = 70 + 26 + 34 + 74 + 26 + 160 + slot_count * kRowStep + 50;
+    const int lod_row_count = 1 + static_cast<int>(session_.mesh.lods.size());
+    const int lod_message_h = session_.lod_message.empty() ? 0 : 22;
+    const int lod_section_h = 26 + 34 + 30 + 22 + lod_row_count * kLodRowStep + lod_message_h + 8;
+    const int content_h = 70 + 26 + 34 + 74 + lod_section_h + 26 + slot_count * kRowStep + 50;
     if (scroll_view_) {
         scroll_view_->visible = true;
         scroll_view_->setBounds(rx + 1, scroll_top, rw - 2, scroll_h);
@@ -283,6 +287,7 @@ void StaticMeshEditorPropertiesView::drawContent(core::Ui& ui, int viewport_x, i
             session_.dirty = true;
             ++session_.preview_mesh_version;
             session_.lod_message.clear();
+            session_.lod_message_is_error = false;
         }
     }
     y += 34;
@@ -298,33 +303,66 @@ void StaticMeshEditorPropertiesView::drawContent(core::Ui& ui, int viewport_x, i
         }
     }
     y += 30;
-    const int preview_count = 1 + static_cast<int>(session_.mesh.lods.size());
-    const int preview_button_w = std::max(40, (row_w - 4 * 5) / 5);
-    if (rowVisible(y, 28)) {
-        for (int i = 0; i < preview_count && i < 6; ++i) {
-            char label[16] = {};
-            std::snprintf(label, sizeof(label), "LOD%d", i);
-            if (ui.button(kIdLodPreviewBase + i, cx + i * (preview_button_w + 4), y, preview_button_w, 26, label,
-                          session_.lod_preview == i)) {
+    const int source_triangles = static_cast<int>(session_.mesh.mesh.indices.size() / 3);
+    const int lod_rows = 1 + static_cast<int>(session_.mesh.lods.size());
+    {
+        char summary[220] = {};
+        if (session_.mesh.lods.empty()) {
+            std::snprintf(summary, sizeof(summary),
+                          pick("层级：1（仅 LOD0） · 源网格 %d 三角形 · 点击上方按钮生成",
+                               "Levels: 1 (LOD0 only) · source mesh %d triangles · use Generate above"),
+                          source_triangles);
+        } else {
+            const size_t last_triangles = session_.mesh.lods.back().mesh.indices.size() / 3;
+            std::snprintf(summary, sizeof(summary),
+                          pick("层级：%d（LOD0–LOD%d） · %d → %zu 三角形",
+                               "Levels: %d (LOD0-LOD%d) · %d -> %zu triangles"),
+                          lod_rows, lod_rows - 1, source_triangles, last_triangles);
+        }
+        if (rowVisible(y, 20)) ui.text(cx, y, summary, theme::palette().text_dim, 10, false, row_w);
+    }
+    y += 22;
+    for (int i = 0; i < lod_rows; ++i) {
+        const bool is_source = i == 0;
+        const size_t triangles = is_source ? static_cast<size_t>(source_triangles)
+                                           : session_.mesh.lods[static_cast<size_t>(i - 1)].mesh.indices.size() / 3;
+        char label[80] = {};
+        if (is_source) {
+            std::snprintf(label, sizeof(label), "%s", pick("LOD0  ·  源网格（完整）", "LOD0  ·  Source mesh (full)"));
+        } else {
+            std::snprintf(label, sizeof(label), "LOD%d  ·  %s", i, pick("简化层级", "Simplified"));
+        }
+        if (rowVisible(y, 26)) {
+            if (ui.button(kIdLodPreviewBase + i, cx, y, row_w, 26, label, session_.lod_preview == i)) {
                 session_.lod_preview = i;
                 ++session_.preview_mesh_version;
             }
         }
+        y += 26;
+        char stats[200] = {};
+        if (is_source) {
+            std::snprintf(stats, sizeof(stats), pick("三角形 %zu · 100%% · 始终显示", "Triangles %zu · 100%% · Always visible"),
+                          triangles);
+        } else {
+            const core::MeshLod& lod = session_.mesh.lods[static_cast<size_t>(i - 1)];
+            const float percent =
+                source_triangles > 0 ? 100.0f * static_cast<float>(triangles) / static_cast<float>(source_triangles) : 0.0f;
+            std::snprintf(stats, sizeof(stats),
+                          pick("三角形 %zu · %.0f%% · 屏幕占比 < %.3g 时切换",
+                               "Triangles %zu · %.0f%% · switch when screen size < %.3g"),
+                          triangles, percent, lod.screen_size);
+        }
+        if (rowVisible(y, 14)) ui.text(cx + 2, y, stats, theme::palette().text_faint, 10, false, row_w - 4);
+        y += 18;
     }
-    y += 30;
-    {
-        const core::Mesh* shown = session_.previewMesh();
-        const size_t shown_tris = shown ? shown->indices.size() / 3 : 0;
-        char info[180] = {};
-        std::snprintf(info, sizeof(info), "%s LOD%d  |  %s%zu", pick("当前预览", "Preview"), session_.lod_preview,
-                      pick("三角形 ", "Tris "), shown_tris);
-        if (rowVisible(y, 20)) ui.text(cx, y, info, theme::palette().text_dim, 10, false, row_w);
+    if (!session_.lod_message.empty()) {
+        if (rowVisible(y, 20)) {
+            ui.text(cx, y, session_.lod_message.c_str(),
+                    session_.lod_message_is_error ? theme::palette().warning : theme::palette().text_dim, 10, false, row_w);
+        }
+        y += 22;
     }
-    y += 18;
-    if (!session_.lod_message.empty() && rowVisible(y, 20)) {
-        ui.text(cx, y, session_.lod_message.c_str(), theme::palette().warning, 10, false, row_w);
-    }
-    y += 22;
+    y += 8;
 
     if (rowVisible(y, 24)) ui.header(cx, y, row_w, pick("默认材质", "Default Materials"));
     y += 26;

@@ -457,6 +457,12 @@ enum class Str {
     LightCategorySun,
     LightCategorySky,
     StatusSunSelected,
+    ColliderShapeBox,
+    ColliderShapeCapsule,
+    ColliderShapeSphere,
+    ClassEditorComponentColliderBox,
+    ClassEditorComponentColliderCapsule,
+    ClassEditorComponentColliderSphere,
 
     Count
 };

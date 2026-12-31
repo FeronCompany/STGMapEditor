@@ -3,6 +3,7 @@
 #include "ui/UiNode.h"
 
 #include "editor/EditorDockContext.h"
+#include <string>
 namespace cec {
 namespace core {
 class UiScrollView;
@@ -23,6 +24,11 @@ private:
 
     EditorDockContext ctx_;
     core::UiScrollView* scroll_view_ = nullptr;
+    std::string drag_tab_id_;
+    int drag_start_x_ = 0;
+    int drag_source_index_ = -1;
+    int drag_target_index_ = -1;
+    bool drag_active_ = false;
 };
 
 }  // namespace editor
