@@ -58,5 +58,15 @@ struct CEC_CORE_API ColliderShape {
     int totalVertexCount() const;
 };
 
+// 计算凸包顶点的线框棱边，按线段端点成对追加（编辑器碰撞体可视化用）。
+CEC_CORE_API void buildConvexHullWireSegments(const std::vector<Vec3>& points, std::vector<Vec3>* out_segments);
+
+// 计算碰撞形状的线框线段，按线段端点成对追加（编辑器内置碰撞体可视化用）。
+CEC_CORE_API void buildColliderShapeWireSegments(const ColliderShape& shape, std::vector<Vec3>* out_segments);
+
+// 计算从观察点可见的碰撞形状线框：多部件形状隐藏背面、被其他部件包住以及切面重叠的棱边（编辑器预览用）。
+CEC_CORE_API void buildColliderShapeVisibleWireSegments(const ColliderShape& shape, const Vec3& eye,
+                                                        std::vector<Vec3>* out_segments);
+
 }  // namespace core
 }  // namespace cec

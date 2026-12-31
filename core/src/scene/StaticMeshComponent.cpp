@@ -1,7 +1,9 @@
 #include "scene/StaticMeshComponent.h"
 
+#include <cmath>
 #include <unordered_map>
 
+#include "physics/ColliderBuilder.h"
 #include "render/MeshAsset.h"
 #include "render/Rasterizer.h"
 
@@ -62,6 +64,7 @@ void StaticMeshComponent::setMeshResource(std::shared_ptr<const MeshAsset> resou
         material = MaterialSlot();
     }
     reconcileSlots(preserve ? previous.get() : nullptr);
+    invalidateBuiltinCollider();
     syncChildrenSettings();
 }
 
@@ -113,6 +116,7 @@ void StaticMeshComponent::inheritFromParent(const Component& parent) {
     asset_id_ = parent_mesh->asset_id_;
     extra_slots_ = parent_mesh->extra_slots_;
     slot_ids_ = parent_mesh->slot_ids_;
+    invalidateBuiltinCollider();
 }
 
 void StaticMeshComponent::setMesh(PrimitiveKind mesh) {
@@ -122,7 +126,53 @@ void StaticMeshComponent::setMesh(PrimitiveKind mesh) {
     asset_id_.clear();
     extra_slots_.clear();
     slot_ids_.clear();
+    invalidateBuiltinCollider();
     syncChildrenSettings();
+}
+
+void StaticMeshComponent::setLocalOffset(const Vec3& offset) {
+    Component::setLocalOffset(offset);
+    invalidateBuiltinCollider();
+}
+
+void StaticMeshComponent::setLocalRotation(const Vec3& euler_rad) {
+    Component::setLocalRotation(euler_rad);
+    invalidateBuiltinCollider();
+}
+
+void StaticMeshComponent::setLocalScale(const Vec3& scale) {
+    Component::setLocalScale(scale);
+    invalidateBuiltinCollider();
+}
+
+void StaticMeshComponent::invalidateBuiltinCollider() {
+    builtin_collider_ = ColliderShape();
+    builtin_collider_segments_.clear();
+    builtin_collider_valid_ = false;
+}
+
+bool StaticMeshComponent::hasBuiltinCollider() const {
+    return asset_ && asset_->default_collision != MeshDefaultCollision::None;
+}
+
+const ColliderShape& StaticMeshComponent::builtinColliderShape(const Vec3& actor_scale) {
+    const bool scale_same = std::fabs(builtin_collider_scale_.x - actor_scale.x) < 1e-5f &&
+                            std::fabs(builtin_collider_scale_.y - actor_scale.y) < 1e-5f &&
+                            std::fabs(builtin_collider_scale_.z - actor_scale.z) < 1e-5f;
+    if (builtin_collider_valid_ && scale_same) return builtin_collider_;
+    builtin_collider_ = ColliderShape();
+    builtin_collider_segments_.clear();
+    builtin_collider_scale_ = actor_scale;
+    builtin_collider_valid_ = true;
+    if (!asset_ || asset_->default_collision == MeshDefaultCollision::None) {
+        builtin_collider_.recomputeBounds();
+        return builtin_collider_;
+    }
+    ColliderBuildSettings settings;
+    builtin_collider_ = buildDefaultMeshColliderShape(*asset_, settings, actor_scale, localOffset(), localRotation(),
+                                                      localScale());
+    buildColliderShapeWireSegments(builtin_collider_, &builtin_collider_segments_);
+    return builtin_collider_;
 }
 
 }  // namespace core

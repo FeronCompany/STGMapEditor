@@ -1,4 +1,6 @@
 #include "panels/ObjectSectionPanel.h"
+#include "editor/EditorPorts.h"
+#include "editor/EditorLayout.h"
 
 #include <algorithm>
 #include <cmath>
@@ -6,7 +8,8 @@
 #include <string>
 #include <vector>
 
-#include "editor/EditorContext.h"
+#include "editor/EditorLeftSectionContext.h"
+#include "editor/EditorUiIds.h"
 #include "editor/EditorDocument.h"
 #include "editor/EditorPreferences.h"
 #include "editor/EditorStatus.h"
@@ -21,19 +24,19 @@
 #include "panels/EditorSectionShared.h"
 #include "scene/ActorClasses.h"
 #include "ui/Theme.h"
-#include "ui/UiScroll.h"
+#include "ui/UiScrollView.h"
 
 namespace cec {
 namespace editor {
 
 namespace {
 
-constexpr int kIdClassMenuEdit = 2070000;
-constexpr int kIdClassMenuDelete = 2070001;
+constexpr int kIdClassMenuEdit = ui_id_ranges::kObjectSectionMenu.control(0);
+constexpr int kIdClassMenuDelete = ui_id_ranges::kObjectSectionMenu.control(1);
 
 }  // namespace
 
-ObjectSectionPanel::ObjectSectionPanel(EditorContext& ctx) : ctx_(ctx) {
+ObjectSectionPanel::ObjectSectionPanel(EditorLeftSectionContext ctx) : ctx_(ctx) {
     const Str tab_labels[2] = {Str::HeaderPrimitives, Str::CategoryCustom};
     for (int i = 0; i < 2; ++i) {
         core::UiTab* tab = static_cast<core::UiTab*>(addChild(std::make_unique<core::UiTab>("")));
@@ -70,8 +73,11 @@ ObjectSectionPanel::ObjectSectionPanel(EditorContext& ctx) : ctx_(ctx) {
     create_class_btn_ = static_cast<core::UiButton*>(addChild(std::make_unique<core::UiButton>("")));
     create_class_btn_->setOnClick([this]() { ctx_.dialogs.openCreateClass(); });
     custom_hint_ = static_cast<core::UiLabel*>(addChild(std::make_unique<core::UiLabel>("", 12)));
+    custom_scroll_view_ = static_cast<core::UiScrollView*>(addChild(std::make_unique<core::UiScrollView>()));
+    custom_scroll_view_->setRowStep(28.0f);
     for (int i = 0; i < kCustomRows; ++i) {
-        core::UiListRow* row = static_cast<core::UiListRow*>(addChild(std::make_unique<core::UiListRow>("")));
+        core::UiListRow* row = static_cast<core::UiListRow*>(
+            custom_scroll_view_->addChild(std::make_unique<core::UiListRow>("")));
         custom_rows_[i] = row;
         row->setOnClick([this, i]() {
             if (class_menu_open_) return;
@@ -344,9 +350,9 @@ ObjectSectionPanel::ObjectSectionPanel(EditorContext& ctx) : ctx_(ctx) {
 
 void ObjectSectionPanel::drawSelf(core::Ui& ui) {
     (void)ui;
-    const int cx = ctx_.layout.left_panel_.x + 14;
-    const int cw = ctx_.layout.left_panel_.w - 28;
-    int cy = ctx_.dock.docker_content_y_;
+    const int cx = x();
+    const int cw = width();
+    int cy = y();
 
     const int tab_w = cw / 2 - 4;
     const Str tab_labels[2] = {Str::HeaderPrimitives, Str::CategoryCustom};
@@ -366,6 +372,7 @@ void ObjectSectionPanel::drawSelf(core::Ui& ui) {
     custom_header_->visible = is_custom;
     custom_hint_->visible = is_custom;
     create_class_btn_->visible = is_custom;
+    if (custom_scroll_view_) custom_scroll_view_->visible = false;
     for (int i = 0; i < kCustomRows; ++i) custom_rows_[i]->visible = false;
     cat_lights_->visible = is_basic;
     const bool light_open_all = is_basic && light_expanded_;
@@ -413,8 +420,9 @@ void ObjectSectionPanel::drawSelf(core::Ui& ui) {
         create_class_btn_->setLabel(tr(Str::CreateCustomClass));
         cy += 30;
 
+        const bool input_phase = ctx_.ui.isInputPhase();
         const core::MouseState& mouse = ctx_.input.mouse;
-        if (mouse.right_pressed) class_menu_open_ = false;
+        if (input_phase && mouse.right_pressed) class_menu_open_ = false;
 
         core::ensureBuiltinActorClasses();
         std::vector<core::ActorClassInfo> classes;
@@ -440,17 +448,20 @@ void ObjectSectionPanel::drawSelf(core::Ui& ui) {
         }
         custom_hint_->visible = false;
 
-        const int list_bottom = ctx_.layout.left_panel_.y + ctx_.layout.left_panel_.h - 8;
+        const int list_bottom = y() + height() - 8;
         const int view_h = std::max(20, list_bottom - cy);
         const int row_h = 26;
         const int row_step = row_h + 2;
         const int total = std::min(static_cast<int>(classes.size()), kCustomRows);
-        custom_scroll_ = core::UiScroll::update(ctx_.input, cx, cy, cw, view_h, custom_scroll_,
-                                                static_cast<float>(total * row_step), static_cast<float>(view_h),
-                                                static_cast<float>(row_step));
+        if (custom_scroll_view_) {
+            custom_scroll_view_->visible = true;
+            custom_scroll_view_->setBounds(cx, cy, cw, view_h);
+            custom_scroll_view_->setContentHeight(static_cast<float>(total * row_step));
+        }
+        const float scroll = custom_scroll_view_ ? custom_scroll_view_->scroll() : 0.0f;
         const bool placing = ctx_.placement.place_enabled_ && ctx_.tool.object_category_ == ObjectCategory::Custom;
         for (int i = 0; i < total; ++i) {
-            const int ry = cy + 2 + i * row_step - static_cast<int>(custom_scroll_);
+            const int ry = cy + 2 + i * row_step - static_cast<int>(scroll);
             if (ry + row_h <= cy || ry >= list_bottom) continue;
             const core::ActorClassInfo& info = classes[static_cast<size_t>(i)];
             const bool active = placing && ctx_.placement.place_custom_class_key_ == info.type_key;
@@ -470,16 +481,14 @@ void ObjectSectionPanel::drawSelf(core::Ui& ui) {
             custom_rows_[i]->setLabel(label);
             custom_rows_[i]->setActive(active);
             // 右键点击可放置物体类条目：弹出菜单（编辑 / 删除类）。
-            if (mouse.right_pressed && mouse.x >= cx && mouse.y >= ry && mouse.x < cx + cw &&
-                mouse.y < ry + row_h) {
+            if (input_phase && mouse.right_pressed && mouse.x >= cx && mouse.y >= ry && mouse.x < cx + cw &&
+                mouse.y < ry + row_h && mouse.x < x() + width()) {
                 class_menu_open_ = true;
                 class_menu_key_ = info.type_key;
                 class_menu_x_ = mouse.x;
                 class_menu_y_ = mouse.y;
             }
         }
-        core::UiScroll::drawBar(ui, cx + cw - 4, cy, 4, view_h, custom_scroll_,
-                                static_cast<float>(total * row_step), static_cast<float>(view_h));
         return;
     }
 
@@ -626,9 +635,13 @@ void ObjectSectionPanel::drawSelf(core::Ui& ui) {
     sep_sel_->setBounds(cx, cy, cw, 1);
 }
 
-void ObjectSectionPanel::postDraw() {
+void ObjectSectionPanel::endDraw(core::Ui& ui) {
+    core::UiNode::endDraw(ui);
+    drawClassMenu(ui);
+}
+
+void ObjectSectionPanel::drawClassMenu(core::Ui& ui) {
     if (!class_menu_open_) return;
-    core::Ui& ui = ctx_.ui;
     core::ensureBuiltinActorClasses();
     if (ctx_.tool.object_category_ != ObjectCategory::Custom || !core::findActorClass(class_menu_key_)) {
         class_menu_open_ = false;
@@ -642,25 +655,27 @@ void ObjectSectionPanel::postDraw() {
     const char* edit_label = tr(Str::ClassContextEdit);
     const char* delete_label = tr(Str::ClassContextDelete);
     const int text_w = std::max(ui.textWidth(edit_label, 12), ui.textWidth(delete_label, 12));
-    const int menu_w = std::min(std::max(140, text_w + 32), std::max(80, ctx_.layout.left_panel_.w - 8));
+    const int menu_w = std::min(std::max(140, text_w + 32), std::max(40, width() - 8));
     const int menu_h = pad * 2 + item_h * 2 + gap;
-    const int panel_x = ctx_.layout.left_panel_.x;
-    const int panel_w = ctx_.layout.left_panel_.w;
-    const int x = std::clamp(class_menu_x_, panel_x + 4, std::max(panel_x + 4, panel_x + panel_w - menu_w - 4));
-    const int y = std::clamp(class_menu_y_, 4, std::max(4, ctx_.window.height() - menu_h - 4));
+    const int panel_x = x();
+    const int panel_bottom = y() + height();
+    const int menu_x = std::clamp(class_menu_x_, panel_x + 4, std::max(panel_x + 4, panel_x + width() - menu_w - 4));
+    const int menu_y = std::clamp(class_menu_y_, 4, std::max(4, panel_bottom - menu_h - 4));
 
-    ui.fill(x + 2, y + 3, menu_w, menu_h, theme::palette().popup_shadow);
-    ui.fill(x, y, menu_w, menu_h, theme::palette().panel_bg_soft);
-    ui.stroke(x, y, menu_w, menu_h, theme::palette().panel_border);
-    ui.blockRect(x, y, menu_w, menu_h);
+    ui.fill(menu_x + 2, menu_y + 3, menu_w, menu_h, theme::palette().popup_shadow);
+    ui.fill(menu_x, menu_y, menu_w, menu_h, theme::palette().panel_bg_soft);
+    ui.stroke(menu_x, menu_y, menu_w, menu_h, theme::palette().panel_border);
+    ui.blockRect(menu_x, menu_y, menu_w, menu_h);
 
     int action = 0;
-    if (ui.button(kIdClassMenuEdit, x + pad, y + pad, menu_w - pad * 2, item_h, edit_label)) action = 1;
-    if (ui.button(kIdClassMenuDelete, x + pad, y + pad + item_h + gap, menu_w - pad * 2, item_h, delete_label)) {
+    if (ui.button(kIdClassMenuEdit, menu_x + pad, menu_y + pad, menu_w - pad * 2, item_h, edit_label)) action = 1;
+    if (ui.button(kIdClassMenuDelete, menu_x + pad, menu_y + pad + item_h + gap, menu_w - pad * 2, item_h,
+                  delete_label)) {
         action = 2;
     }
 
-    const bool inside = mouse.x >= x && mouse.x < x + menu_w && mouse.y >= y && mouse.y < y + menu_h;
+    const bool inside = mouse.x >= menu_x && mouse.x < menu_x + menu_w && mouse.y >= menu_y &&
+                        mouse.y < menu_y + menu_h;
     if (action == 1) {
         const std::string key = class_menu_key_;
         class_menu_open_ = false;
@@ -671,7 +686,7 @@ void ObjectSectionPanel::postDraw() {
         class_menu_open_ = false;
         class_menu_key_.clear();
         ctx_.dialogs.requestDeleteClass(key);
-    } else if (mouse.left_pressed && !inside) {
+    } else if (ui.isInputPhase() && mouse.left_pressed && !inside) {
         class_menu_open_ = false;
         class_menu_key_.clear();
     }

@@ -25,6 +25,13 @@
 namespace cec {
 namespace editor {
 
+TextureService::Context::Context(EditorContext& ctx)
+    :       document(ctx.document),
+      materials(ctx.materials),
+      workbenches(ctx.workbenches) {}
+
+void TextureService::bindContext(EditorContext& ctx) { ctx_.emplace(ctx); }
+
 namespace detail_texture_service {
 
 std::string trimText(const std::string& text) {

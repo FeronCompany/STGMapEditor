@@ -2,21 +2,23 @@
 
 #include "ui/UiNode.h"
 
+#include "editor/EditorCanvasContext.h"
+
 namespace cec {
 namespace editor {
 
-struct EditorContext;
 
 // 画布浮层节点（对象化）：工具提示徽标、光标坐标、提示文案，以及光源手柄与坐标轴指示器。
 class CanvasOverlayPanel : public core::UiNode {
 public:
-    explicit CanvasOverlayPanel(EditorContext& ctx);
+    explicit CanvasOverlayPanel(EditorCanvasContext ctx);
 
 protected:
+    void inputSelf(core::Ui& ui) override;
     void drawSelf(core::Ui& ui) override;
 
 private:
-    EditorContext& ctx_;
+    EditorCanvasContext ctx_;
     core::UiPaint* screen_log_paint_ = nullptr;
     core::UiPaint* hint_badge_ = nullptr;
     core::UiLabel* hint_label_ = nullptr;
@@ -29,9 +31,9 @@ private:
     core::UiPaint* camera_icon_paint_ = nullptr;
     core::UiPaint* camera_handle_paint_ = nullptr;
     core::UiMenu* viewport_menu_ = nullptr;
-    std::string viewport_menu_items_[5];
-    const char* viewport_menu_ptrs_[5] = {nullptr, nullptr, nullptr, nullptr, nullptr};
-    bool viewport_menu_checked_[5] = {false, false, false, false, false};
+    std::string viewport_menu_items_[7];
+    const char* viewport_menu_ptrs_[7] = {nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr};
+    bool viewport_menu_checked_[7] = {false, false, false, false, false, false, false};
 
     int badge_x_ = 0;
     int badge_y_ = 0;

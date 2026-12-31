@@ -15,7 +15,8 @@
 #include <sstream>
 #include <system_error>
 
-#include "editor/EditorContext.h"
+#include "editor/EditorDialogContext.h"
+#include "editor/EditorPorts.h"
 #include "editor/EditorDocument.h"
 #include "editor/ProjectWorkflow.h"
 #include "editor/EditorStatus.h"
@@ -26,7 +27,7 @@
 #include "scene/Project.h"
 #include "script/ScriptInterpreter.h"
 #include "ui/Theme.h"
-#include "ui/UiScroll.h"
+#include "ui/UiScrollView.h"
 
 namespace cec {
 namespace editor {
@@ -108,7 +109,7 @@ std::string readFileTail(const std::filesystem::path& path, size_t max_chars) {
 }  // namespace detail_createclass
 using namespace detail_createclass;
 
-CreateClassDialogPanel::CreateClassDialogPanel(EditorContext& ctx) : ctx_(ctx) {
+CreateClassDialogPanel::CreateClassDialogPanel(EditorDialogContext ctx) : ctx_(ctx) {
     setDialogSize(720, 640);
     title_label_ = static_cast<core::UiLabel*>(addChild(std::make_unique<core::UiLabel>("", 16, true)));
     sep_ = static_cast<core::UiSeparator*>(addChild(std::make_unique<core::UiSeparator>()));
@@ -142,9 +143,12 @@ CreateClassDialogPanel::CreateClassDialogPanel(EditorContext& ctx) : ctx_(ctx) {
 
     search_field_ = static_cast<core::UiTextField*>(addChild(std::make_unique<core::UiTextField>(&search_edit_)));
     tree_header_ = static_cast<core::UiLabel*>(addChild(std::make_unique<core::UiLabel>("", 12)));
+    tree_scroll_view_ = static_cast<core::UiScrollView*>(addChild(std::make_unique<core::UiScrollView>()));
+    tree_scroll_view_->setRowStep(26.0f);
 
     for (int i = 0; i < kMaxRows; ++i) {
-        core::UiListRow* row = static_cast<core::UiListRow*>(addChild(std::make_unique<core::UiListRow>("")));
+        core::UiListRow* row =
+            static_cast<core::UiListRow*>(tree_scroll_view_->addChild(std::make_unique<core::UiListRow>("")));
         tree_rows_[i] = row;
         row->visible = false;
         row_bindings_[i] = RowBinding();
@@ -179,7 +183,7 @@ void CreateClassDialogPanel::prepareOpen() {
     script_type_ = true;
     inherit_mode_ = true;
     selected_key_.clear();
-    tree_scroll_ = 0.0f;
+    if (tree_scroll_view_) tree_scroll_view_->resetScroll();
     stage_ = Stage::Idle;
     status_text_.clear();
     status_is_error_ = false;
@@ -727,12 +731,15 @@ void CreateClassDialogPanel::drawSelf(core::Ui& ui) {
     const int row_h = 26;
     const int inner_h = std::max(20, tree_h - 8);
     const int total = static_cast<int>(visible_rows_.size());
-    tree_scroll_ = core::UiScroll::update(ctx_.input, tree_x, tree_y, tree_w, tree_h, tree_scroll_,
-                                          static_cast<float>(total * row_h), static_cast<float>(inner_h),
-                                          static_cast<float>(row_h));
+    if (tree_scroll_view_) {
+        tree_scroll_view_->visible = true;
+        tree_scroll_view_->setBounds(tree_x + 2, tree_y + 4, tree_w - 4, inner_h);
+        tree_scroll_view_->setContentHeight(static_cast<float>(total * row_h));
+    }
+    const float tree_scroll = tree_scroll_view_ ? tree_scroll_view_->scroll() : 0.0f;
     const int max_draw = std::min(total, kMaxRows);
     for (int i = 0; i < max_draw; ++i) {
-        const int ry = tree_y + 4 + i * row_h - static_cast<int>(tree_scroll_);
+        const int ry = tree_y + 4 + i * row_h - static_cast<int>(tree_scroll);
         const RowBinding& binding = visible_rows_[static_cast<size_t>(i)];
         if (ry + row_h <= tree_y + 4 || ry >= tree_y + tree_h - 4) {
             tree_rows_[i]->visible = false;
@@ -746,10 +753,6 @@ void CreateClassDialogPanel::drawSelf(core::Ui& ui) {
         tree_rows_[i]->setActive(inherit_mode_ && selected_key_ == binding.key);
     }
     for (int i = max_draw; i < kMaxRows; ++i) tree_rows_[i]->visible = false;
-    if (total > max_draw) {
-        core::UiScroll::drawBar(ui, tree_x + tree_w - 8, tree_y + 6, 4, tree_h - 12, tree_scroll_,
-                                static_cast<float>(total * row_h), static_cast<float>(inner_h));
-    }
 
     // 当前选择基类提示。
     std::string selected_text;

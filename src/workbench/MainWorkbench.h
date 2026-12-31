@@ -1,6 +1,7 @@
 #pragma once
 
 #include <memory>
+#include <string>
 
 #include "workbench/Workbench.h"
 
@@ -23,24 +24,18 @@ class TerrainSectionPanel;
 // 打包为一个整体，由 EditorApp 统一控制显示与切换；底部状态栏独立于工作台存在。
 class MainWorkbench : public Workbench {
 public:
-    explicit MainWorkbench(EditorContext& ctx);
+    MainWorkbench(EditorViewContext view_ctx, std::unique_ptr<CanvasOverlayPanel> overlay, std::unique_ptr<LeftDockPanel> left_dock, std::unique_ptr<RightPanelPanel> right_panel);
     ~MainWorkbench() override;
 
     WorkbenchKind kind() const override { return WorkbenchKind::Main; }
     const char* id() const override { return "main"; }
-
-    // 绘制左侧停靠面板当前激活的内容子面板；active_dock_panel 为停靠面板下标（0..3）。
-    void drawDockedPanel(core::Ui& ui, int active_dock_panel);
+    std::string tabTitle() const override;
+    void layoutWorkbench(int width, int height) override;
 
 private:
     CanvasOverlayPanel* overlay_panel_ = nullptr;
     LeftDockPanel* left_dock_panel_ = nullptr;
     RightPanelPanel* right_panel_panel_ = nullptr;
-    std::unique_ptr<TerrainSectionPanel> terrain_panel_;
-    std::unique_ptr<RegionSectionPanel> region_panel_;
-    std::unique_ptr<ObjectSectionPanel> object_panel_;
-    std::unique_ptr<ParamPanel> param_panel_;
-    std::unique_ptr<MaterialBrowserPanel> material_browser_panel_;
 };
 
 }  // namespace editor

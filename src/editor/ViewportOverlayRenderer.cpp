@@ -15,7 +15,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <memory>
+#include <unordered_set>
 #include <vector>
 
 #include "app/EditorFormat.h"
@@ -25,6 +27,7 @@
 #include "scene/ActorClasses.h"
 #include "scene/CameraComponent.h"
 #include "scene/ColliderComponent.h"
+#include "scene/SkeletalMeshComponent.h"
 #include "scene/SoundSourceComponent.h"
 #include "scene/StaticMeshComponent.h"
 #include "ui/Theme.h"
@@ -32,6 +35,25 @@
 
 namespace cec {
 namespace editor {
+
+ViewportOverlayRenderer::Context::Context(EditorContext& ctx)
+    :       document(ctx.document),
+      frame(ctx.frame),
+      gizmo(ctx.gizmo),
+      input(ctx.input),
+      interaction(ctx.interaction),
+      layout(ctx.layout),
+      materials(ctx.materials),
+      placement(ctx.placement),
+      preferences(ctx.preferences),
+      rasterizer(ctx.rasterizer),
+      selection(ctx.selection),
+      tool(ctx.tool),
+      ui(ctx.ui),
+      view(ctx.view),
+      window(ctx.window) {}
+
+void ViewportOverlayRenderer::bindContext(EditorContext& ctx) { ctx_.emplace(ctx); }
 namespace detail_editorscene {
 
 // 为方向向量构造一组正交基（camera-independent，用于绘制圆锥/定向箭头）。
@@ -189,7 +211,7 @@ void drawObjectWireBox(core::Rasterizer& rasterizer, const core::World& world, c
     }
 }
 
-// 绘制 Actor 上所有碰撞体组件的局部包围盒线框（世界坐标）。
+// 绘制 Actor 上所有碰撞体组件的线框（凸包绘制实际棱边，其余形状绘制局部包围盒）。
 void drawColliderWireBox(core::Rasterizer& rasterizer, const core::Actor& obj, const core::Vec3& color,
                          float alpha, int width_px) {
     const core::Mat4 rot = core::Mat4::rotationEulerDegrees(obj.rotationDegrees());
@@ -202,6 +224,16 @@ void drawColliderWireBox(core::Rasterizer& rasterizer, const core::Actor& obj, c
             component ? dynamic_cast<const core::ColliderComponent*>(component.get()) : nullptr;
         if (!collider) continue;
         const core::ColliderShape& shape = const_cast<core::ColliderComponent*>(collider)->ensureShape(obj.scale());
+        if (shape.empty()) continue;
+        const std::vector<core::Vec3>& wire_segments = collider->wireSegments();
+        if (!wire_segments.empty()) {
+            for (size_t i = 0; i + 1 < wire_segments.size(); i += 2) {
+                const core::Vec3 a = rot.transformVector(wire_segments[i]) + position;
+                const core::Vec3 b = rot.transformVector(wire_segments[i + 1]) + position;
+                rasterizer.drawLine(a, b, color, alpha, true, 0.0f, 0.0f, 0.0f, width_px);
+            }
+            continue;
+        }
         const core::Aabb& local = shape.local_bounds;
         core::Vec3 c[8];
         for (int i = 0; i < 8; ++i) {
@@ -215,8 +247,140 @@ void drawColliderWireBox(core::Rasterizer& rasterizer, const core::Actor& obj, c
     }
 }
 
+// 绘制未创建碰撞体组件的静态网格体内置碰撞体线框。
+void drawBuiltinMeshColliderWireBox(core::Rasterizer& rasterizer, const core::Actor& obj, const core::Vec3& color,
+                                    float alpha, int width_px) {
+    const core::Mat4 rot = core::Mat4::rotationEulerDegrees(obj.rotationDegrees());
+    const core::Vec3 position = obj.position();
+    static const int edges[12][2] = {{0, 1}, {2, 3}, {4, 5}, {6, 7},
+                                     {0, 2}, {1, 3}, {4, 6}, {5, 7},
+                                     {0, 4}, {1, 5}, {2, 6}, {3, 7}};
+    for (const std::shared_ptr<core::Component>& component : obj.components()) {
+        auto* mesh = component ? dynamic_cast<core::StaticMeshComponent*>(component.get()) : nullptr;
+        if (!mesh || dynamic_cast<core::SkeletalMeshComponent*>(mesh) != nullptr) continue;
+        if (!mesh->hasBuiltinCollider() || core::hasColliderCoveringMesh(obj, *mesh)) continue;
+        const core::ColliderShape& shape = mesh->builtinColliderShape(obj.scale());
+        if (shape.empty()) continue;
+        const std::vector<core::Vec3>& segments = mesh->builtinColliderWireSegments();
+        if (!segments.empty()) {
+            for (size_t i = 0; i + 1 < segments.size(); i += 2) {
+                const core::Vec3 a = rot.transformVector(segments[i]) + position;
+                const core::Vec3 b = rot.transformVector(segments[i + 1]) + position;
+                rasterizer.drawLine(a, b, color, alpha, true, 0.0f, 0.0f, 0.0f, width_px);
+            }
+            continue;
+        }
+        const core::Aabb& local = shape.local_bounds;
+        core::Vec3 corners[8];
+        for (int i = 0; i < 8; ++i) {
+            const core::Vec3 p(((i & 1) ? local.max.x : local.min.x), ((i & 2) ? local.max.y : local.min.y),
+                               ((i & 4) ? local.max.z : local.min.z));
+            corners[i] = rot.transformVector(p) + position;
+        }
+        for (int i = 0; i < 12; ++i) {
+            rasterizer.drawLine(corners[edges[i][0]], corners[edges[i][1]], color, alpha, true, 0.0f, 0.0f, 0.0f,
+                                width_px);
+        }
+    }
+}
+
 }  // namespace detail_editorscene
 using namespace detail_editorscene;
+
+void drawMeshWireframeEdges(core::Rasterizer& rasterizer, const core::Mesh& mesh, const core::Mat4& model,
+                            const core::Vec3& eye, const core::Vec3& color, float front_alpha, float back_alpha,
+                            bool depth_test, float pixel_offset) {
+    if (mesh.vertices.empty() || mesh.indices.size() < 3) return;
+    core::Vec3 bounds_min = mesh.vertices[0].position;
+    core::Vec3 bounds_max = bounds_min;
+    for (const core::Vertex& vertex : mesh.vertices) {
+        bounds_min.x = std::min(bounds_min.x, vertex.position.x);
+        bounds_min.y = std::min(bounds_min.y, vertex.position.y);
+        bounds_min.z = std::min(bounds_min.z, vertex.position.z);
+        bounds_max.x = std::max(bounds_max.x, vertex.position.x);
+        bounds_max.y = std::max(bounds_max.y, vertex.position.y);
+        bounds_max.z = std::max(bounds_max.z, vertex.position.z);
+    }
+    const float diagonal = length(bounds_max - bounds_min);
+    const float expand = diagonal > 1e-6f ? diagonal * 0.004f : 0.0f;
+    const core::Vec3 bounds_center = (bounds_min + bounds_max) * 0.5f;
+    const size_t vertex_count = mesh.vertices.size();
+    std::vector<core::Vec3> world_positions(vertex_count);
+    std::vector<core::Vec3> world_normals(vertex_count);
+    for (size_t i = 0; i < vertex_count; ++i) {
+        const core::Vertex& vertex = mesh.vertices[i];
+        const float normal_length = length(vertex.normal);
+        core::Vec3 position = vertex.position;
+        if (expand > 0.0f && normal_length > 1e-6f) {
+            position = position + vertex.normal * (expand / normal_length);
+        }
+        world_positions[i] = model.transformPoint(position);
+        world_normals[i] = model.transformVector(vertex.normal);
+    }
+    auto edgeKey = [](unsigned int a, unsigned int b) -> std::uint64_t {
+        if (a > b) std::swap(a, b);
+        return (static_cast<std::uint64_t>(a) << 32) | static_cast<std::uint64_t>(b);
+    };
+    if (depth_test) {
+        // 普通网格线：重复边只提交一次。
+        std::unordered_set<std::uint64_t> seen;
+        seen.reserve(mesh.indices.size());
+        for (size_t i = 0; i + 2 < mesh.indices.size(); i += 3) {
+            const unsigned int tri[3] = {mesh.indices[i], mesh.indices[i + 1], mesh.indices[i + 2]};
+            for (int e = 0; e < 3; ++e) {
+                const unsigned int a = tri[e];
+                const unsigned int b = tri[(e + 1) % 3];
+                if (a == b || a >= vertex_count || b >= vertex_count) continue;
+                if (!seen.insert(edgeKey(a, b)).second) continue;
+                rasterizer.drawLine(world_positions[a], world_positions[b], color, front_alpha, true, pixel_offset,
+                                    pixel_offset, 0.0f, 1);
+            }
+        }
+        return;
+    }
+    // 透视模式：按三角形朝向区分正面与背面边；背面边先画且透明度更低。
+    std::unordered_set<std::uint64_t> front_edges;
+    std::unordered_set<std::uint64_t> back_edges;
+    front_edges.reserve(mesh.indices.size());
+    back_edges.reserve(mesh.indices.size() / 3 + 1);
+    for (size_t i = 0; i + 2 < mesh.indices.size(); i += 3) {
+        const unsigned int a = mesh.indices[i];
+        const unsigned int b = mesh.indices[i + 1];
+        const unsigned int c = mesh.indices[i + 2];
+        if (a >= vertex_count || b >= vertex_count || c >= vertex_count) continue;
+        const core::Vec3& pa = world_positions[a];
+        const core::Vec3& pb = world_positions[b];
+        const core::Vec3& pc = world_positions[c];
+        core::Vec3 normal = cross(pb - pa, pc - pa);
+        if (length(normal) < 1e-10f) continue;
+        const core::Vec3 centroid = (pa + pb + pc) * (1.0f / 3.0f);
+        core::Vec3 reference = world_normals[a] + world_normals[b] + world_normals[c];
+        if (length(reference) < 1e-6f) reference = centroid - model.transformPoint(bounds_center);
+        if (dot(normal, reference) < 0.0f) normal = core::Vec3(-normal.x, -normal.y, -normal.z);
+        const bool front = dot(normal, eye - centroid) > 0.0f;
+        const unsigned int tri[3] = {a, b, c};
+        for (int e = 0; e < 3; ++e) {
+            const unsigned int ea = tri[e];
+            const unsigned int eb = tri[(e + 1) % 3];
+            if (ea == eb) continue;
+            if (front) front_edges.insert(edgeKey(ea, eb));
+            else back_edges.insert(edgeKey(ea, eb));
+        }
+    }
+    for (const std::uint64_t key : back_edges) {
+        if (front_edges.find(key) != front_edges.end()) continue;
+        const unsigned int a = static_cast<unsigned int>(key >> 32);
+        const unsigned int b = static_cast<unsigned int>(key & 0xffffffffu);
+        rasterizer.drawLine(world_positions[a], world_positions[b], color, back_alpha, false, pixel_offset,
+                            pixel_offset, 0.0f, 1);
+    }
+    for (const std::uint64_t key : front_edges) {
+        const unsigned int a = static_cast<unsigned int>(key >> 32);
+        const unsigned int b = static_cast<unsigned int>(key & 0xffffffffu);
+        rasterizer.drawLine(world_positions[a], world_positions[b], color, front_alpha, false, pixel_offset,
+                            pixel_offset, 0.0f, 1);
+    }
+}
 
 void ViewportOverlayRenderer::renderScene() {
     if (ctx_->layout.canvas_.w <= 0 || ctx_->layout.canvas_.h <= 0) return;
@@ -287,6 +451,7 @@ void ViewportOverlayRenderer::drawTerrainGrid() {
 }
 
 void ViewportOverlayRenderer::drawSceneOverlay() {
+    drawMeshWireframes();
     if (ctx_->interaction.hover_object_id_ != 0 && ctx_->interaction.hover_object_id_ != ctx_->selection.selected_object_id_) {
         const core::Actor* hovered = ctx_->document.world_.findActor(ctx_->interaction.hover_object_id_);
         if (hovered && hovered->getComponent<core::StaticMeshComponent>()) {
@@ -324,8 +489,11 @@ void ViewportOverlayRenderer::drawSceneOverlay() {
                                       dynamic_cast<const core::StaticMeshComponent*>(root) == nullptr;
         if (root_is_collider) {
             drawObjectWireBox(ctx_->rasterizer, ctx_->document.world_, *actor, core::Vec3(0.25f, 0.85f, 0.95f), 0.72f, 2);
-        } else if (ctx_->view.show_colliders_ && actor->getComponent<core::ColliderComponent>() != nullptr) {
-            drawColliderWireBox(ctx_->rasterizer, *actor, core::Vec3(0.35f, 0.95f, 0.55f), 0.65f, 2);
+        } else if (ctx_->view.show_colliders_) {
+            if (actor->getComponent<core::ColliderComponent>() != nullptr) {
+                drawColliderWireBox(ctx_->rasterizer, *actor, core::Vec3(0.35f, 0.95f, 0.55f), 0.65f, 2);
+            }
+            drawBuiltinMeshColliderWireBox(ctx_->rasterizer, *actor, core::Vec3(0.35f, 0.95f, 0.55f), 0.65f, 2);
         }
     }
     // 物体轮廓线：显示所有网格体 Actor 的包围框。
@@ -344,6 +512,40 @@ void ViewportOverlayRenderer::drawSceneOverlay() {
     if (ctx_->document.world_.sky().enabled) drawSkyIcon();
     drawBrushRing();
     ctx_->gizmo.drawTransformGizmo();  // 变换 gizmo 最后绘制并关闭深度测试，始终压在最上层
+}
+
+void ViewportOverlayRenderer::drawMeshWireframes() {
+    const bool show_wireframe = ctx_->view.show_mesh_wireframe_;
+    const bool xray = ctx_->view.show_xray_;
+    if (!show_wireframe && !xray) return;
+    const core::Vec3 eye = ctx_->view.camera_.position();
+    const core::Vec3 color = xray ? core::Vec3(0.35f, 0.86f, 1.0f) : core::Vec3(0.15f, 0.19f, 0.25f);
+    const bool depth_test = !xray;
+    const float front_alpha = xray ? (show_wireframe ? 0.82f : 0.60f) : 0.88f;
+    const float back_alpha = show_wireframe ? 0.26f : 0.18f;
+    const float pixel_offset = depth_test ? 0.5f : 0.0f;
+    for (const std::shared_ptr<core::Actor>& actor : ctx_->document.world_.actors()) {
+        if (!actor) continue;
+        for (const std::shared_ptr<core::Component>& component : actor->components()) {
+            if (!component) continue;
+            const auto* static_mesh = dynamic_cast<const core::StaticMeshComponent*>(component.get());
+            if (!static_mesh) continue;
+            const core::Mat4 model = component->worldTransformMatrix(*actor);
+            const auto* skeletal = dynamic_cast<const core::SkeletalMeshComponent*>(component.get());
+            if (skeletal) {
+                core::Mesh deformed;
+                if (skeletal->buildDeformedMesh(&deformed)) {
+                    drawMeshWireframeEdges(ctx_->rasterizer, deformed, model, eye, color, front_alpha, back_alpha,
+                                           depth_test, pixel_offset);
+                }
+                continue;
+            }
+            const core::Mesh& mesh = ctx_->document.world_.resolveMesh(*static_mesh);
+            if (mesh.empty()) continue;
+            drawMeshWireframeEdges(ctx_->rasterizer, mesh, model, eye, color, front_alpha, back_alpha, depth_test,
+                                   pixel_offset);
+        }
+    }
 }
 
 void ViewportOverlayRenderer::drawBrushRing() {

@@ -46,6 +46,8 @@ add_library(cec_core SHARED
     src/render/MaterialNodeClass.cpp
     src/render/Mesh.cpp
     src/render/MeshAsset.cpp
+    src/render/MeshLod.cpp
+    src/render/ProceduralObject.cpp
     src/render/StaticMeshAsset.cpp
     src/render/SkeletalMeshAsset.cpp
     src/render/SkeletalAnimationAsset.cpp
@@ -78,11 +80,13 @@ add_library(cec_core SHARED
     src/scene/TerrainMaterials.cpp
     src/scene/World.cpp
     src/physics/ColliderBuilder.cpp
+    src/physics/ColliderDecomposition.cpp
     src/physics/ColliderShape.cpp
     src/physics/PhysicsWorld.cpp
     src/ui/Ui.cpp
     src/ui/UiNode.cpp
     src/ui/UiScroll.cpp
+    src/ui/UiScrollView.cpp
     src/ui/UiInput.cpp
     src/ui/UiPopups.cpp
     src/ui/UiRenderer.cpp

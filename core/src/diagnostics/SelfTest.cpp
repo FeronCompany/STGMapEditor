@@ -1544,6 +1544,7 @@ void stop_lambda_timers() { ::cancelTimer(lambda_periodic_id); }
     // --- physics: collider components and automatic generation -------------------
     {
         World pw;
+        std::string error;
         check(pw.init(8, 8, 4.0f) == 0, "physics world init");
         Actor& cube = pw.spawnPrimitive(PrimitiveKind::Cube, Vec3(0.0f, 5.0f, 0.0f));
         const StaticMeshComponent* cube_mesh = cube.getComponent<StaticMeshComponent>();
@@ -1613,6 +1614,68 @@ void stop_lambda_timers() { ::cancelTimer(lambda_periodic_id); }
         check(independent_col->shape().kind == ColliderShapeKind::Sphere,
               "standalone collider resolves explicit source primitive");
 
+        Actor preset_actor;
+        auto preset_owner = std::make_shared<ColliderComponent>();
+        preset_owner->setShapePreset(ColliderShapePreset::Box);
+        ColliderComponent* preset_col =
+            dynamic_cast<ColliderComponent*>(preset_actor.addComponent(preset_owner));
+        preset_col->ensureShape(preset_actor.scale());
+        check(preset_col->shape().kind == ColliderShapeKind::Box && preset_col->shape().parts.size() == 1 &&
+                  !preset_col->wireSegments().empty(),
+              "explicit box preset builds a collider without a mesh source");
+        preset_col->setLocalScale(Vec3(1.0f, 2.0f, 1.0f));
+        preset_col->setShapePreset(ColliderShapePreset::Capsule);
+        preset_col->ensureShape(preset_actor.scale());
+        check(preset_col->shape().kind == ColliderShapeKind::Capsule && preset_col->shape().parts.size() == 1 &&
+                  preset_col->shape().parts[0].radius > 0.49f && preset_col->shape().parts[0].half_height > 0.99f &&
+                  preset_col->wireSegments().size() >= 48,
+              "explicit capsule preset builds a capsule with curved wireframe");
+        preset_col->setLocalScale(Vec3(1.0f));
+        preset_col->setShapePreset(ColliderShapePreset::Sphere);
+        preset_col->ensureShape(preset_actor.scale());
+        check(preset_col->shape().kind == ColliderShapeKind::Sphere &&
+                  preset_col->shape().parts[0].radius > 0.49f && preset_col->wireSegments().size() >= 24,
+              "explicit sphere preset builds a sphere with curved wireframe");
+        preset_col->setLocalScale(Vec3(1.0f, 2.0f, 1.0f));
+        preset_col->setShapePreset(ColliderShapePreset::Cylinder);
+        preset_col->ensureShape(preset_actor.scale());
+        check(preset_col->shape().kind == ColliderShapeKind::Cylinder &&
+                  preset_col->shape().parts[0].radius > 0.49f &&
+                  preset_col->shape().parts[0].half_height > 0.99f && preset_col->wireSegments().size() >= 48,
+              "explicit cylinder preset builds a cylinder with curved wireframe");
+        check(std::string(colliderShapePresetKey(ColliderShapePreset::Cylinder)) == "cylinder" &&
+                  colliderShapePresetFromKey("cylinder") == ColliderShapePreset::Cylinder,
+              "cylinder collider preset key round trips");
+        World capsule_world;
+        capsule_world.init(8, 8, 4.0f);
+        Actor& capsule_actor = capsule_world.spawnPrimitive(PrimitiveKind::Cube, Vec3(0.0f, 5.0f, 0.0f));
+        ColliderComponent* capsule_collider = capsule_actor.getComponent<ColliderComponent>();
+        capsule_collider->setShapePreset(ColliderShapePreset::Capsule);
+        capsule_collider->setLocalScale(Vec3(1.0f, 2.0f, 1.0f));
+        capsule_world.update(1.0f / 60.0f);
+        const RigidBody* capsule_body = capsule_world.physics().findBody(capsule_actor.id());
+        bool capsule_proxy = capsule_body != nullptr && capsule_body->parts.size() >= 2;
+        if (capsule_proxy) {
+            for (const ConvexPart& part : capsule_body->parts) {
+                if (part.kind != ColliderShapeKind::Sphere) capsule_proxy = false;
+            }
+        }
+        check(capsule_proxy, "capsule collider builds a multi-sphere physics proxy");
+        Actor none_mesh_actor;
+        auto none_mesh = std::make_shared<StaticMeshComponent>(PrimitiveKind::Cube);
+        none_mesh_actor.addComponent(none_mesh);
+        MeshAsset none_asset;
+        none_asset.mesh = MeshBuilder::cube();
+        none_asset.parts.push_back({0, static_cast<unsigned>(none_asset.mesh.indices.size()), 0});
+        const auto none_resource = makeMeshAsset(std::move(none_asset), &error);
+        none_mesh->setMeshResource(none_resource, "none_default.pdmesh");
+        auto none_collider = std::make_shared<ColliderComponent>();
+        none_collider->setShapePreset(ColliderShapePreset::Box);
+        none_mesh_actor.addChildComponent(none_mesh.get(), none_collider);
+        check(none_resource && none_resource->default_collision == MeshDefaultCollision::None &&
+                  none_collider->ensureShape(none_mesh_actor.scale()).kind == ColliderShapeKind::Box,
+              "explicit collider preset ignores mesh default-collision none");
+
         // 参数修改与克隆独立性
         const int rev_before = cube_col->revision();
         cube_col->setFrictionDynamic(0.25f);
@@ -1643,6 +1706,7 @@ void stop_lambda_timers() { ::cancelTimer(lambda_periodic_id); }
             cube_mesh->setLocalRotation(Vec3(0.1f, 0.2f, 0.3f));
             cube_mesh->setLocalScale(Vec3(2.0f, 3.0f, 4.0f));
         }
+        cube_col->setShapePreset(ColliderShapePreset::Box);
         const std::string saved = pw.saveSceneToString();
         check(saved.rfind("cec_scene 17", 0) == 0, "scene saved in v17 format");
         World reloaded;
@@ -1663,6 +1727,8 @@ void stop_lambda_timers() { ::cancelTimer(lambda_periodic_id); }
                   reloaded_col->parent() != nullptr &&
                   reloaded_col->parent()->typeKey() == std::string("static_mesh"),
               "collider component and its mesh parent restored from v16 scene");
+        check(reloaded_col != nullptr && reloaded_col->shapePreset() == ColliderShapePreset::Box,
+              "collider preset restored from saved scene");
         check(reloaded_mesh != nullptr && std::fabs(reloaded_mesh->localOffset().x - 1.0f) < 1e-5f &&
                   std::fabs(reloaded_mesh->localOffset().y - 2.0f) < 1e-5f &&
                   std::fabs(reloaded_mesh->localRotation().z - 0.3f) < 1e-5f &&

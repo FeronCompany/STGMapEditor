@@ -1,5 +1,6 @@
 #pragma once
 
+#include <optional>
 #include <filesystem>
 #include <string>
 #include <vector>
@@ -8,6 +9,9 @@
 
 namespace cec {
 namespace editor {
+  class EditorDocument;
+  class MaterialService;
+  class IWorkbenchHost;
 
 struct EditorContext;
 
@@ -27,7 +31,7 @@ enum class TextureImportMode { CompressSquare = 0, ManualCrop = 1 };
 // 纹理资产服务：导入图片为固定 .pdtexture、枚举纹理、生成法线/粗糙度贴图、改名并同步下游引用。
 class TextureService {
 public:
-    void bindContext(EditorContext& ctx) { ctx_ = &ctx; }
+    void bindContext(EditorContext& ctx);
 
     // 纹理目录（相对工程根目录，如 data/textures）与绝对目录。
     std::string textureRelativeDir() const;
@@ -78,7 +82,13 @@ private:
     void replaceWorldReferences(const std::string& old_path, const std::string& new_path);
     void rewriteProjectTextFiles(const std::string& old_path, const std::string& new_path) const;
 
-    EditorContext* ctx_ = nullptr;
+    struct Context {
+        EditorDocument& document;
+        MaterialService& materials;
+        IWorkbenchHost& workbenches;
+        explicit Context(EditorContext& ctx);
+    };
+    std::optional<Context> ctx_;
     unsigned long long revision_ = 1;
 };
 

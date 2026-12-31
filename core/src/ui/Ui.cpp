@@ -90,22 +90,24 @@ void Ui::releaseFonts() {
     fonts_.clear();
 }
 
-void Ui::beginFrame(unsigned char* pixels, int width, int height, InputState& input,
-                    void* device_context) {
+void Ui::beginInputFrame(unsigned char* pixels, int width, int height, InputState& input,
+                         void* device_context) {
     if (device_context_ != device_context) {
         // 窗口重建过表面（缩放 / DPI 变化），旧 HDC 已失效，字体对象本身可以继续复用。
         device_context_ = device_context;
     }
     input_state_ = &input;
+    input_enabled_ = true;
+    draw_enabled_ = false;
     frame_delta_time_ = std::max(0.0f, input.delta_time);
     clip_active_ = false;
     clip_x_ = clip_y_ = clip_w_ = clip_h_ = 0;
+    clip_stack_.clear();
     input.ime_active = false;
     input.ime_x = 0;
     input.ime_y = 0;
     input.ime_height = 0;
     pixels_ = pixels;
-    if (gpu_) gpu_->begin(width, height);
     width_ = width;
     height_ = height;
     mouse_ = input.mouse;
@@ -116,7 +118,6 @@ void Ui::beginFrame(unsigned char* pixels, int width, int height, InputState& in
     over_ui_ = false;
     cursor_hand_ = false;
     cursor_shape_ = UiCursor::Arrow;
-    blocked_.clear();
 
     HDC dc = static_cast<HDC>(device_context_);
     if (dc) SetBkMode(dc, TRANSPARENT);
@@ -156,6 +157,60 @@ void Ui::beginFrame(unsigned char* pixels, int width, int height, InputState& in
     key_paste_ = input.ctrl && input.key_pressed['V'];
     key_select_all_ = input.ctrl && input.key_pressed['A'];
     pending_focus_id_ = 0;
+}
+
+void Ui::beginFrame(unsigned char* pixels, int width, int height, InputState& input, void* device_context) {
+    beginInputFrame(pixels, width, height, input, device_context);
+    beginDrawPass();
+}
+
+void Ui::beginDrawPass() {
+    if (!input_state_) return;
+    draw_enabled_ = true;
+    input_enabled_ = false;
+    clip_active_ = false;
+    clip_x_ = clip_y_ = clip_w_ = clip_h_ = 0;
+    clip_stack_.clear();
+    over_ui_ = false;
+    cursor_hand_ = false;
+    cursor_shape_ = UiCursor::Arrow;
+    blocked_.clear();
+    if (!draw_input_saved_) {
+        saved_draw_input_ = *input_state_;
+        draw_input_saved_ = true;
+        input_state_->mouse.delta_x = 0;
+        input_state_->mouse.delta_y = 0;
+        input_state_->mouse.wheel = 0;
+        input_state_->mouse.left_pressed = false;
+        input_state_->mouse.left_released = false;
+        input_state_->mouse.right_pressed = false;
+        input_state_->mouse.right_released = false;
+        input_state_->mouse.double_click = false;
+        std::memset(input_state_->key_pressed, 0, sizeof(input_state_->key_pressed));
+        std::memset(input_state_->key_repeat, 0, sizeof(input_state_->key_repeat));
+        input_state_->text_count = 0;
+        input_state_->text[0] = 0;
+    }
+    mouse_ = input_state_->mouse;
+    mouse_.double_click = false;
+    mouse_.wheel = 0;
+    mouse_down_ = input_state_->mouse.left;
+    mouse_pressed_ = false;
+    mouse_released_ = false;
+    press_ = false;
+    typed_count_ = 0;
+    key_backspace_ = false;
+    key_delete_ = false;
+    key_left_ = false;
+    key_right_ = false;
+    key_home_ = false;
+    key_end_ = false;
+    key_return_ = false;
+    key_escape_ = false;
+    key_copy_ = false;
+    key_paste_ = false;
+    key_select_all_ = false;
+    if (gpu_) gpu_->begin(width_, height_);
 }
 
 void Ui::setImeAnchor(int caret_x, int caret_y, int caret_height) {
@@ -239,9 +294,26 @@ void Ui::endFrame() {
         edit_dragging_ = pending_dragging_;
         pending_focus_id_ = 0;
     }
+    if (draw_input_saved_ && input_state_) {
+        *input_state_ = saved_draw_input_;
+        draw_input_saved_ = false;
+    }
+    draw_enabled_ = true;
+    input_enabled_ = true;
 }
 
 void Ui::blockRect(int x, int y, int w, int h) {
+    if (clip_active_) {
+        const int x0 = std::max(x, clip_x_);
+        const int y0 = std::max(y, clip_y_);
+        const int x1 = std::min(x + w, clip_x_ + clip_w_);
+        const int y1 = std::min(y + h, clip_y_ + clip_h_);
+        x = x0;
+        y = y0;
+        w = std::max(0, x1 - x0);
+        h = std::max(0, y1 - y0);
+    }
+    if (w <= 0 || h <= 0) return;
     blocked_.push_back(x);
     blocked_.push_back(y);
     blocked_.push_back(w);
@@ -273,6 +345,48 @@ void Ui::clearClipRect() {
     if (gpu_) gpu_->clearClipRect();
 }
 
+void Ui::pushClipRect(int x, int y, int w, int h) {
+    ClipState saved;
+    saved.active = clip_active_;
+    saved.x = clip_x_;
+    saved.y = clip_y_;
+    saved.w = clip_w_;
+    saved.h = clip_h_;
+    clip_stack_.push_back(saved);
+    if (clip_active_) {
+        const int x0 = std::max(clip_x_, x);
+        const int y0 = std::max(clip_y_, y);
+        const int x1 = std::min(clip_x_ + clip_w_, x + w);
+        const int y1 = std::min(clip_y_ + clip_h_, y + h);
+        clip_active_ = true;
+        clip_x_ = x0;
+        clip_y_ = y0;
+        clip_w_ = std::max(0, x1 - x0);
+        clip_h_ = std::max(0, y1 - y0);
+        if (gpu_) gpu_->setClipRect(clip_x_, clip_y_, clip_w_, clip_h_);
+    } else {
+        setClipRect(x, y, w, h);
+    }
+}
+
+void Ui::popClipRect() {
+    if (clip_stack_.empty()) return;
+    const ClipState saved = clip_stack_.back();
+    clip_stack_.pop_back();
+    if (saved.active) {
+        setClipRect(saved.x, saved.y, saved.w, saved.h);
+    } else {
+        clearClipRect();
+    }
+}
+
+bool Ui::mouseOver(int x, int y, int w, int h) const {
+    if (mouse_.x < x || mouse_.y < y || mouse_.x >= x + w || mouse_.y >= y + h) return false;
+    if (!clip_active_) return true;
+    return mouse_.x >= clip_x_ && mouse_.y >= clip_y_ && mouse_.x < clip_x_ + clip_w_ &&
+           mouse_.y < clip_y_ + clip_h_;
+}
+
 void Ui::blendPixel(int x, int y, Rgba color) {
     if (!pixels_ || x < 0 || y < 0 || x >= width_ || y >= height_) return;
     if (clip_active_ && (x < clip_x_ || y < clip_y_ || x >= clip_x_ + clip_w_ || y >= clip_y_ + clip_h_)) return;
@@ -285,6 +399,7 @@ void Ui::blendPixel(int x, int y, Rgba color) {
 }
 
 void Ui::fill(int x, int y, int w, int h, Rgba color) {
+    if (!draw_enabled_) return;
     if (gpu_) {
         gpu_->fillRect(static_cast<float>(x), static_cast<float>(y), static_cast<float>(w), static_cast<float>(h),
                        toArgb(color));
@@ -323,6 +438,7 @@ void Ui::fill(int x, int y, int w, int h, Rgba color) {
 
 void Ui::drawImage(int image_id, int x, int y, int w, int h, const unsigned char* bgra, int src_w, int src_h,
                    unsigned int version) {
+    if (!draw_enabled_) return;
     if (!bgra || src_w <= 0 || src_h <= 0 || w <= 0 || h <= 0) return;
     ImageCache& cache = images_[image_id];
     if (cache.version != version || cache.width != src_w || cache.height != src_h || cache.pixels.empty()) {
@@ -371,6 +487,7 @@ void Ui::drawImage(int image_id, int x, int y, int w, int h, const unsigned char
 }
 
 void Ui::stroke(int x, int y, int w, int h, Rgba color) {
+    if (!draw_enabled_) return;
     fill(x, y, w, 1, color);
     fill(x, y + h - 1, w, 1, color);
     fill(x, y, 1, h, color);
@@ -378,6 +495,7 @@ void Ui::stroke(int x, int y, int w, int h, Rgba color) {
 }
 
 void Ui::line(int x0, int y0, int x1, int y1, Rgba color) {
+    if (!draw_enabled_) return;
     if (gpu_) {
         gpu_->line(static_cast<float>(x0) + 0.5f, static_cast<float>(y0) + 0.5f, static_cast<float>(x1) + 0.5f,
                    static_cast<float>(y1) + 0.5f, toArgb(color));
@@ -405,6 +523,7 @@ void Ui::line(int x0, int y0, int x1, int y1, Rgba color) {
 }
 
 void Ui::circle(int cx, int cy, int radius, Rgba color, int segments) {
+    if (!draw_enabled_) return;
     if (segments < 3) segments = 3;
     const float step = 6.2831853f / static_cast<float>(segments);
     int px = cx + radius;
@@ -420,6 +539,7 @@ void Ui::circle(int cx, int cy, int radius, Rgba color, int segments) {
 }
 
 void Ui::roundedRect(int x, int y, int w, int h, int radius, Rgba color) {
+    if (!draw_enabled_) return;
     if (w <= 0 || h <= 0) return;
     radius = std::min(radius, std::min(w, h) / 2);
     for (int row = 0; row < h; ++row) {
@@ -439,6 +559,7 @@ void Ui::roundedRect(int x, int y, int w, int h, int radius, Rgba color) {
 }
 
 void Ui::disk(int cx, int cy, int radius, Rgba color) {
+    if (!draw_enabled_) return;
     for (int dy = -radius; dy <= radius; ++dy) {
         const int half = static_cast<int>(std::sqrt(static_cast<float>(radius * radius - dy * dy)));
         fill(cx - half, cy + dy, half * 2 + 1, 1, color);
@@ -446,6 +567,7 @@ void Ui::disk(int cx, int cy, int radius, Rgba color) {
 }
 
 void Ui::lineThick(float ax, float ay, float bx, float by, Rgba color, int thickness) {
+    if (!draw_enabled_) return;
     const int half = thickness / 2;
     for (int oy = -half; oy <= half; ++oy) {
         for (int ox = -half; ox <= half; ++ox) {
@@ -490,6 +612,7 @@ int Ui::textWidth(const char* utf8, int size, bool bold) {
 }
 
 void Ui::text(int x, int y, const char* utf8, Rgba color, int size, bool bold, int max_width) {
+    if (!draw_enabled_) return;
     if (gpu_) {
         if (utf8) gpu_->text(static_cast<float>(x), static_cast<float>(y), std::string(utf8), toArgb(color), size, bold,
                              max_width);
@@ -529,6 +652,7 @@ void Ui::text(int x, int y, const char* utf8, Rgba color, int size, bool bold, i
 
 void Ui::marqueeText(int id, int x, int y, const char* utf8, Rgba color, int size, bool bold, int max_width,
                      bool hovered) {
+    if (!draw_enabled_) return;
     if (!utf8 || !*utf8) return;
     const int text_w = textWidth(utf8, size, bold);
     const bool overflow = max_width > 0 && text_w > max_width;
@@ -571,6 +695,7 @@ void Ui::marqueeText(int id, int x, int y, const char* utf8, Rgba color, int siz
 }
 
 void Ui::header(int x, int y, int w, const char* utf8) {
+    if (!draw_enabled_) return;
     text(x, y, utf8, style().text_dim, 12, true, w);
 }
 

@@ -8,16 +8,19 @@
 #include "editor/EditorPorts.h"
 #include "input/KeyBindings.h"
 #include "ui/UiNode.h"
+#include "editor/EditorDialogContext.h"
 
 namespace cec {
+namespace core {
+class UiScrollView;
+}
 namespace editor {
 
-struct EditorContext;
 
 // 确认删除对话框（对象化控件树）。
 class ConfirmDialogPanel : public core::UiModalPanel {
 public:
-    explicit ConfirmDialogPanel(EditorContext& ctx);
+    explicit ConfirmDialogPanel(EditorDialogContext ctx);
 
     // 设置本次确认请求并重置递归删除勾选。
     void open(ConfirmRequest request);
@@ -30,7 +33,7 @@ protected:
     void drawSelf(core::Ui& ui) override;
 
 private:
-    EditorContext& ctx_;
+    EditorDialogContext ctx_;
     ConfirmRequest request_;
     bool recursive_ = false;
     core::UiLabel* title_label_ = nullptr;
@@ -44,7 +47,7 @@ private:
 // 读取失败错误对话框（对象化控件树）。
 class ErrorDialogPanel : public core::UiModalPanel {
 public:
-    explicit ErrorDialogPanel(EditorContext& ctx);
+    explicit ErrorDialogPanel(EditorDialogContext ctx);
 
     // 设置错误路径与原因。
     void open(const std::string& path, const std::string& reason);
@@ -56,7 +59,7 @@ protected:
     void drawSelf(core::Ui& ui) override;
 
 private:
-    EditorContext& ctx_;
+    EditorDialogContext ctx_;
     std::string path_;
     std::string reason_;
     bool module_incompatible_ = false;
@@ -70,14 +73,14 @@ private:
 // 关于对话框（对象化控件树）。
 class AboutDialogPanel : public core::UiModalPanel {
 public:
-    explicit AboutDialogPanel(EditorContext& ctx);
+    explicit AboutDialogPanel(EditorDialogContext ctx);
     void handleModalInput();
 
 protected:
     void drawSelf(core::Ui& ui) override;
 
 private:
-    EditorContext& ctx_;
+    EditorDialogContext ctx_;
     core::UiPaint* logo_paint_ = nullptr;
     core::UiLabel* title_label_ = nullptr;
     core::UiSeparator* sep_ = nullptr;
@@ -92,7 +95,7 @@ private:
 // 设置对话框（对象化控件树）：左侧页面列表 + 常规/快捷键页 + 底栏按钮。
 class SettingsDialogPanel : public core::UiModalPanel {
 public:
-    explicit SettingsDialogPanel(EditorContext& ctx);
+    explicit SettingsDialogPanel(EditorDialogContext ctx);
 
     // 打开时回到第一页并重置滚动与按键捕获状态。
     void open();
@@ -106,14 +109,14 @@ private:
     static constexpr int kMaxActions = 20;
     static constexpr int kMaxPlayerActions = 8;
 
-    EditorContext& ctx_;
+    EditorDialogContext ctx_;
     int settings_page_ = 0;
     int capture_action_ = -1;
     int capture_player_action_ = -1;
     int axis_mode_index_ = 0;
     int default_map_index_ = 0;
-    float settings_nav_scroll_ = 0.0f;
-    float settings_shortcut_scroll_ = 0.0f;
+    core::UiScrollView* nav_scroll_view_ = nullptr;
+    core::UiScrollView* shortcut_scroll_view_ = nullptr;
     core::UiLabel* title_label_ = nullptr;
     core::UiSeparator* sep_ = nullptr;
     core::UiButton* nav_btns_[5] = {};
@@ -167,7 +170,7 @@ private:
 // 项目文件对话框（对象化控件树）：保存/读取共用的目录与文件浏览器。
 class ProjectDialogPanel : public core::UiModalPanel {
 public:
-    explicit ProjectDialogPanel(EditorContext& ctx);
+    explicit ProjectDialogPanel(EditorDialogContext ctx);
 
     // 以给定模式、初始目录与默认项目名打开对话框。
     void open(ProjectDialogMode mode, const std::filesystem::path& initial_dir, const std::string& default_name);
@@ -183,12 +186,12 @@ protected:
 private:
     static constexpr int kMaxRows = 64;
 
-    EditorContext& ctx_;
+    EditorDialogContext ctx_;
     ProjectDialogMode mode_ = ProjectDialogMode::None;
     std::filesystem::path dir_;
     std::vector<std::pair<std::string, bool>> entries_;
     int selected_ = -1;
-    float scroll_ = 0.0f;
+    core::UiScrollView* list_scroll_view_ = nullptr;
     std::string name_;
     std::string path_input_;
     core::UiLabel* title_label_ = nullptr;
@@ -211,7 +214,7 @@ private:
 // 纹理导入对话框（对象化控件树）：选择目录与图片文件，导入为 .pdtexture 后打开纹理编辑器工作台。
 class TextureImportDialogPanel : public core::UiModalPanel {
 public:
-    explicit TextureImportDialogPanel(EditorContext& ctx);
+    explicit TextureImportDialogPanel(EditorDialogContext ctx);
 
     // 以初始目录打开对话框并重新枚举条目。
     void open(const std::filesystem::path& initial_dir);
@@ -232,11 +235,11 @@ private:
     void refreshPreview();
     void rememberDirectory(bool save);
 
-    EditorContext& ctx_;
+    EditorDialogContext ctx_;
     std::filesystem::path dir_;
     std::vector<std::pair<std::string, bool>> entries_;
     int selected_ = -1;
-    float scroll_ = 0.0f;
+    core::UiScrollView* list_scroll_view_ = nullptr;
     std::string path_input_;
     std::string error_;
     std::string selected_name_;
@@ -273,7 +276,7 @@ enum class AssetImportKind { StaticMesh = 0, Audio = 1 };
 // 模型/音频导入对话框（对象化控件树）：选择目录与源文件，导入为 .pdmesh/.pdskel/.pdanim 或 .pdaudio。
 class AssetImportDialogPanel : public core::UiModalPanel {
 public:
-    explicit AssetImportDialogPanel(EditorContext& ctx);
+    explicit AssetImportDialogPanel(EditorDialogContext ctx);
 
     // 以指定资产类型和初始目录打开对话框并重新枚举条目。
     void open(AssetImportKind kind, const std::filesystem::path& initial_dir);
@@ -293,12 +296,12 @@ private:
     void refreshSelectionInfo();
     void rememberDirectory(bool save);
 
-    EditorContext& ctx_;
+    EditorDialogContext ctx_;
     AssetImportKind kind_ = AssetImportKind::StaticMesh;
     std::filesystem::path dir_;
     std::vector<std::pair<std::string, bool>> entries_;
     int selected_ = -1;
-    float scroll_ = 0.0f;
+    core::UiScrollView* list_scroll_view_ = nullptr;
     std::string path_input_;
     std::string error_;
     std::string selected_name_;

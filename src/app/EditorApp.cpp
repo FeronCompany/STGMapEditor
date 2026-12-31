@@ -48,6 +48,7 @@
 #include "panels/DialogPanels.h"
 #include "panels/AudioPlayerPanel.h"
 #include "panels/LeftDockPanel.h"
+#include "panels/MaterialBrowserPanel.h"
 #include "panels/ObjectSectionPanel.h"
 #include "panels/ParamPanel.h"
 #include "panels/RegionSectionPanel.h"
@@ -334,7 +335,7 @@ void EditorApp::prewarmMaterialShaders() {
 
     const auto t_total = std::chrono::steady_clock::now();
     const size_t count = unique.size() + terrain_recipes.size();
-    showLoadingScreen(pick("正在预编译材质着色器...", "Compiling material shaders..."), 0.55f);
+    showLoadingScreen(pick("正在准备材质着色器...", "Preparing material shaders..."), 0.55f);
     const unsigned hw = std::thread::hardware_concurrency();
     const size_t worker_count = std::min(count, static_cast<size_t>(std::clamp<unsigned>(hw == 0 ? 4 : hw, 1, 8)));
     std::atomic<size_t> next_index{0};
@@ -365,7 +366,7 @@ void EditorApp::prewarmMaterialShaders() {
         if (window_created_ && !options_.hidden) window_.pump(&input_);
         const size_t done = finished.load();
         const std::string message =
-            formatString(pick("正在预编译材质着色器 (%d/%d)...", "Compiling material shaders (%d/%d)..."),
+            formatString(pick("正在准备材质着色器 (%d/%d)...", "Preparing material shaders (%d/%d)..."),
                          static_cast<int>(done), static_cast<int>(count));
         const float progress = 0.55f + 0.24f * (static_cast<float>(done) / static_cast<float>(count));
         showLoadingScreen(message, progress);
@@ -447,6 +448,8 @@ void EditorApp::initToolAndDockState() {
         view_->show_contours_ = loaded.viewport_show_map_grid;
         view_->show_audio_ranges_ = loaded.viewport_show_audio_ranges;
         view_->show_camera_angle_guides_ = loaded.viewport_show_camera_angle_guides;
+        view_->show_mesh_wireframe_ = loaded.viewport_show_mesh_wireframe;
+        view_->show_xray_ = loaded.viewport_show_xray;
         tool_->object_category_ = static_cast<ObjectCategory>(std::clamp(loaded.object_category, 0, 2));
         dock_->dock_open_[static_cast<int>(ToolMode::Terrain)] = loaded.dock_terrain;
         dock_->dock_open_[static_cast<int>(ToolMode::Region)] = loaded.dock_region;
@@ -486,6 +489,7 @@ void EditorApp::initLayoutAndStartupModes() {
         if (!project_materials.empty() && project_materials[0]) material_id = project_materials[0]->id;
         workbench_host_->openMaterialEditor(material_id);
     }
+    if (options_.everything_editor) workbench_host_->openEverythingEditor();
     if (options_.create_class_dialog) dialog_router_->openCreateClass();
     LOG_FILE_INFO("editor ready ({}x{})", options_.width, options_.height);
 }
@@ -598,6 +602,10 @@ bool EditorApp::stepFrame(bool screenshot_mode, bool bench_mode) {
     if (session_ && session_->run_mode_ == RunMode::Play && !screenshot_mode && !bench_mode) return true;
     updateWindowState();
     layoutViewportFrame();
+    auto t_ui_input = std::chrono::steady_clock::now();
+    updateUi();
+    // UI 输入帧遍历（含节点 update 与 inputSelf）单独计时，供评估双遍遍历成本。
+    if (bench_mode) bench_ms_ui_input_.push_back(static_cast<float>(elapsedMs(t_ui_input)));
     const bool first_frame = frames_drawn_ == 0;
     auto t_stage = std::chrono::steady_clock::now();
     handleInput();
@@ -687,7 +695,7 @@ void EditorApp::renderActiveViewport() {
 void EditorApp::drawFrame(bool bench_mode) {
     auto t_stage = std::chrono::steady_clock::now();
     ui_.setStyle(&theme::palette());
-    ui_.beginFrame(window_.surface(), window_.width(), window_.height(), input_, window_.deviceContext());
+    ui_.beginDrawPass();
     drawUi();
     ui_.endFrame();
     if (bench_mode) bench_ms_ui_.push_back(static_cast<float>(elapsedMs(t_stage)));
@@ -743,8 +751,14 @@ bool EditorApp::reportBenchIfDone() {
                 static_cast<double>(worst), static_cast<double>(1000.0f / std::max(0.001f, avg)));
     std::printf("[bench] stage: scene=%.2fms ui=%.2fms present=%.2fms\n", averageMs(bench_ms_render_),
                 averageMs(bench_ms_ui_), averageMs(bench_ms_present_));
+    const double ui_input_ms = averageMs(bench_ms_ui_input_);
+    const double ui_draw_ms = averageMs(bench_ms_ui_);
+    std::printf("[bench] ui traversal: input=%.2fms draw=%.2fms total=%.2fms\n", ui_input_ms, ui_draw_ms,
+                ui_input_ms + ui_draw_ms);
     LOG_FILE_INFO("bench: frames={} avg={}ms p50={} p95={} max={} scene={}ms ui={}ms present={}ms", n, avg, p50, p95,
                   worst, averageMs(bench_ms_render_), averageMs(bench_ms_ui_), averageMs(bench_ms_present_));
+    LOG_FILE_INFO("bench ui traversal: input={}ms draw={}ms total={}ms", ui_input_ms, ui_draw_ms,
+                  ui_input_ms + ui_draw_ms);
     return true;
 }
 
@@ -798,16 +812,25 @@ void EditorApp::layout() {
     layout_.viewport_menu_rect_ = EditorRect{group_x + speed_w + gap, layout_.canvas_.y + 10, menu_w, speed_h};
     const int workbench_h = layout_.bottom_bar_.y;
     workbench_host_->layoutWorkbenches(w, workbench_h);
+    if (ui_background_) ui_background_->layout();
 }
 
 void EditorApp::buildUiTree() {
     ui_background_ = std::make_unique<core::UiGroupNode>();
     ui_background_->addChild(std::make_unique<TopBarPanel>(*context_));
     ui_background_->addChild(std::make_unique<WorkbenchTabBarPanel>(*context_));
-    MainWorkbench* main_workbench =
-        static_cast<MainWorkbench*>(ui_background_->addChild(std::make_unique<MainWorkbench>(*context_)));
-    ui_background_->addChild(std::make_unique<core::UiFunctionNode>(
-        [this](core::Ui& ui) { workbench_host_->drawActiveWorkbench(ui); }));
+    std::unique_ptr<LeftDockPanel> left_dock = std::make_unique<LeftDockPanel>(*context_);
+    left_dock->addContent(static_cast<int>(ToolMode::Terrain), std::make_unique<TerrainSectionPanel>(*context_));
+    left_dock->addContent(static_cast<int>(ToolMode::Region), std::make_unique<RegionSectionPanel>(*context_));
+    left_dock->addContent(static_cast<int>(ToolMode::Object), std::make_unique<ObjectSectionPanel>(*context_));
+    left_dock->addContent(3, std::make_unique<ParamPanel>(*context_));
+    left_dock->addContent(4, std::make_unique<MaterialBrowserPanel>(*context_));
+    MainWorkbench* main_workbench = static_cast<MainWorkbench*>(ui_background_->addChild(std::make_unique<MainWorkbench>(
+        *context_, std::make_unique<CanvasOverlayPanel>(*context_), std::move(left_dock),
+        std::make_unique<RightPanelPanel>(*context_))));
+    core::UiGroupNode* workbench_layer =
+        static_cast<core::UiGroupNode*>(ui_background_->addChild(std::make_unique<core::UiGroupNode>()));
+    workbench_host_->setLayer(workbench_layer);
     ui_background_->addChild(std::make_unique<BottomBarPanel>(*context_));
     workbench_host_->registerMainWorkbench(main_workbench);
     ui_popups_ = std::make_unique<core::UiGroupNode>();
@@ -861,6 +884,26 @@ void EditorApp::drawUi() {
     }
     if (ui_background_) ui_background_->draw(ui_);
     if (ui_popups_) ui_popups_->draw(ui_);
+}
+
+void EditorApp::updateUi() {
+    const float frame_dt = context_->input.delta_time;
+    const bool modal_open = dialog_router_->modalOpen();
+    if (!modal_open && ui_background_) ui_background_->update(context_->input, frame_dt);
+    if (ui_modal_) ui_modal_->update(context_->input, frame_dt);
+    if (ui_popups_) ui_popups_->update(context_->input, frame_dt);
+    const int ui_w = window_.width();
+    const int ui_h = window_.height();
+    if (ui_w <= 0 || ui_h <= 0) return;
+    ui_.setStyle(&theme::palette());
+    ui_.beginInputFrame(window_.surface(), ui_w, ui_h, context_->input, window_.deviceContext());
+    if (modal_open) {
+        if (ui_modal_) ui_modal_->input(ui_);
+        if (ui_popups_) ui_popups_->input(ui_);
+    } else {
+        if (ui_background_) ui_background_->input(ui_);
+        if (ui_popups_) ui_popups_->input(ui_);
+    }
 }
 
 void EditorApp::handleInput() {

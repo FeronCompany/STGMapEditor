@@ -25,6 +25,18 @@
 namespace cec {
 namespace editor {
 
+EditorSession::Context::Context(EditorContext& ctx)
+    :       document(ctx.document),
+      materials(ctx.materials),
+      options(ctx.options),
+      preferences(ctx.preferences),
+      project_workflow(ctx.project_workflow),
+      status(ctx.status),
+      view(ctx.view),
+      window(ctx.window) {}
+
+void EditorSession::bindContext(EditorContext& ctx) { ctx_.emplace(ctx); }
+
 namespace detail_editor_session {
 constexpr int kVirtualKeyAlt = 0x12;
 }

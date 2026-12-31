@@ -12,7 +12,8 @@
 #include <string>
 
 #include "editor/AudioService.h"
-#include "editor/EditorContext.h"
+#include "editor/EditorDialogContext.h"
+#include "editor/EditorPorts.h"
 #include "audio/AudioAsset.h"
 #include "i18n/I18n.h"
 #include "ui/Theme.h"
@@ -105,7 +106,7 @@ void drawSmoothPlayTriangle(core::Ui& ui, int cx, int cy, const core::Rgba& colo
 }  // namespace detail_audio_panel
 using namespace detail_audio_panel;
 
-AudioPlayerDialogPanel::AudioPlayerDialogPanel(EditorContext& ctx) : ctx_(ctx) {
+AudioPlayerDialogPanel::AudioPlayerDialogPanel(EditorDialogContext ctx) : ctx_(ctx) {
     setDialogSize(500, 186);
     toggle_btn_ = static_cast<core::UiIconButton*>(addChild(std::make_unique<core::UiIconButton>(
         [this](core::Ui& ui, int gcx, int gcy, int /*gw*/, int /*gh*/) {
@@ -230,18 +231,10 @@ void AudioPlayerDialogPanel::handleModalInput() {
     if (ctx_.input.key_pressed[VK_ESCAPE] && !ctx_.ui.isEditingText()) ctx_.dialogs.closeActive();
 }
 
-void AudioPlayerDialogPanel::drawSelf(core::Ui& ui) {
-    beginModalFrame(ui);
-    const int bx = frameX();
-    const int by = frameY();
+void AudioPlayerDialogPanel::inputSelf(core::Ui& ui) {
+    const int bx = (ui.screenWidth() - frameWidth()) / 2;
+    const int by = (ui.screenHeight() - frameHeight()) / 2;
     const int bw = frameWidth();
-    const int bh = frameHeight();
-
-    ui.text(bx + 20, by + 14, title_.c_str(), theme::palette().text_bright, 15, true, bw - 40);
-    ui.text(bx + 20, by + 38,
-            pick("点击开始播放，拖动进度条可跳转播放位置", "Click Play to start; drag the progress bar to seek"),
-            theme::palette().text_faint, 11, false, bw - 40);
-
     const int bar_x = bx + 20;
     const int bar_y = by + 88;
     const int bar_w = bw - 40;
@@ -251,7 +244,6 @@ void AudioPlayerDialogPanel::drawSelf(core::Ui& ui) {
     const core::MouseState& mouse = ctx_.input.mouse;
     const bool over_bar = has_audio && mouse.x >= bar_x - 6 && mouse.x < bar_x + bar_w + 6 &&
                           mouse.y >= bar_y - 14 && mouse.y < bar_y + bar_h + 14;
-    if (over_bar || dragging_) ui.setCursorHand(true);
     if (mouse.left_pressed && over_bar) {
         dragging_ = true;
         resume_after_drag_ = player_.isPlaying();
@@ -279,6 +271,48 @@ void AudioPlayerDialogPanel::drawSelf(core::Ui& ui) {
             resume_after_drag_ = false;
         }
     }
+    const int volume_center_y = by + 142;
+    const int vol_x = bar_x + 80;
+    const int vol_y = volume_center_y - 2;
+    const int vol_w = 210;
+    const int vol_h = 4;
+    const bool over_volume = mouse.x >= vol_x - 6 && mouse.x < vol_x + vol_w + 6 &&
+                             mouse.y >= vol_y - 12 && mouse.y < vol_y + vol_h + 12;
+    if (mouse.left_pressed && over_volume) volume_dragging_ = true;
+    if (volume_dragging_) {
+        if (mouse.left) {
+            const float t = std::clamp(static_cast<float>(mouse.x - vol_x) / static_cast<float>(std::max(1, vol_w)),
+                                       0.0f, 1.0f);
+            std::string ignored;
+            player_.setVolume(t, &ignored);
+        } else {
+            volume_dragging_ = false;
+        }
+    }
+}
+
+void AudioPlayerDialogPanel::drawSelf(core::Ui& ui) {
+    beginModalFrame(ui);
+    const int bx = frameX();
+    const int by = frameY();
+    const int bw = frameWidth();
+    const int bh = frameHeight();
+
+    ui.text(bx + 20, by + 14, title_.c_str(), theme::palette().text_bright, 15, true, bw - 40);
+    ui.text(bx + 20, by + 38,
+            pick("点击开始播放，拖动进度条可跳转播放位置", "Click Play to start; drag the progress bar to seek"),
+            theme::palette().text_faint, 11, false, bw - 40);
+
+    const int bar_x = bx + 20;
+    const int bar_y = by + 88;
+    const int bar_w = bw - 40;
+    const int bar_h = 6;
+    const bool has_audio = player_.isOpen() && player_.durationSeconds() > 0.0;
+    const double duration = std::max(0.001, player_.durationSeconds());
+    const core::MouseState& mouse = ctx_.input.mouse;
+    const bool over_bar = has_audio && mouse.x >= bar_x - 6 && mouse.x < bar_x + bar_w + 6 &&
+                          mouse.y >= bar_y - 14 && mouse.y < bar_y + bar_h + 14;
+    if (over_bar || dragging_) ui.setCursorHand(true);
 
     const bool playing = player_.isPlaying();
     const double position = dragging_ ? drag_position_ : (player_.isOpen() ? player_.positionSeconds() : 0.0);
@@ -313,17 +347,6 @@ void AudioPlayerDialogPanel::drawSelf(core::Ui& ui) {
     const bool over_volume = mouse.x >= vol_x - 6 && mouse.x < vol_x + vol_w + 6 &&
                              mouse.y >= vol_y - 12 && mouse.y < vol_y + vol_h + 12;
     if (over_volume || volume_dragging_) ui.setCursorHand(true);
-    if (mouse.left_pressed && over_volume) volume_dragging_ = true;
-    if (volume_dragging_) {
-        if (mouse.left) {
-            const float t = std::clamp(static_cast<float>(mouse.x - vol_x) / static_cast<float>(std::max(1, vol_w)),
-                                       0.0f, 1.0f);
-            std::string ignored;
-            player_.setVolume(t, &ignored);
-        } else {
-            volume_dragging_ = false;
-        }
-    }
     const float volume = std::clamp(player_.volume(), 0.0f, 1.0f);
     ui.fill(vol_x, vol_y, vol_w, vol_h, theme::palette().track_bg);
     const int vol_fill = static_cast<int>(volume * static_cast<float>(vol_w));

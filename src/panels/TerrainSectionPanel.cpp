@@ -1,10 +1,12 @@
 #include "panels/TerrainSectionPanel.h"
+#include "editor/EditorPorts.h"
+#include "editor/EditorLayout.h"
 
 #include <algorithm>
 #include <memory>
 #include <string>
 
-#include "editor/EditorContext.h"
+#include "editor/EditorLeftSectionContext.h"
 #include "editor/EditorDocument.h"
 #include "editor/MaterialService.h"
 #include "editor/EditorHistory.h"
@@ -23,7 +25,7 @@
 namespace cec {
 namespace editor {
 
-TerrainSectionPanel::TerrainSectionPanel(EditorContext& ctx) : ctx_(ctx) {
+TerrainSectionPanel::TerrainSectionPanel(EditorLeftSectionContext ctx) : ctx_(ctx) {
     header_ = static_cast<core::UiHeader*>(addChild(std::make_unique<core::UiHeader>("")));
     for (int i = 0; i < 5; ++i) {
         core::UiButton* button =
@@ -289,9 +291,9 @@ std::string TerrainSectionPanel::rebuildMaterialItems() {
 
 void TerrainSectionPanel::drawSelf(core::Ui& ui) {
     (void)ui;
-    int cx = ctx_.layout.left_panel_.x + 14;
-    int cw = ctx_.layout.left_panel_.w - 28;
-    int cy = ctx_.dock.docker_content_y_;
+    const int cx = x();
+    const int cw = width();
+    int cy = y();
 
     // 材质槽不默认选中：未选中（-1）或越界时保持 -1，不擅自回退到底色槽 0；
     // 仅剩底色槽时退出涂抹（含移除绘制）；未选中槽但开着移除绘制时仍可涂抹擦除。
@@ -430,7 +432,7 @@ void TerrainSectionPanel::drawSelf(core::Ui& ui) {
         mat_name_field_->setBounds(cx, cy, cw, 20);
         cy += 26;
         // 当前槽的纹理打乱强度：仅在选中槽或外部值变化时回填，不打断正在拖动滑块。
-        if (!ctx_.input.mouse.left) mat_uv_jitter_dragging_ = false;
+        if (ctx_.ui.isInputPhase() && !ctx_.input.mouse.left) mat_uv_jitter_dragging_ = false;
         const float current_jitter = slot >= 0 ? layers.slotUvJitter(slot) : 0.0f;
         if (slot != mat_uv_jitter_slot_ || current_jitter != mat_uv_jitter_synced_) {
             mat_uv_jitter_slot_ = slot;

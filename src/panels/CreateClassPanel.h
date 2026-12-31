@@ -8,17 +8,20 @@
 #include <vector>
 
 #include "ui/UiNode.h"
+#include "editor/EditorDialogContext.h"
 
 namespace cec {
+namespace core {
+class UiScrollView;
+}
 namespace editor {
 
-struct EditorContext;
 
 // “创建自定义类”模态窗口：选择脚本类/C++ 类、继承已有类或从头开发，展示继承树并支持搜索，
 // C++ 类创建后后台自动构建项目运行库并重新加载。
 class CreateClassDialogPanel : public core::UiModalPanel {
 public:
-    explicit CreateClassDialogPanel(EditorContext& ctx);
+    explicit CreateClassDialogPanel(EditorDialogContext ctx);
     ~CreateClassDialogPanel() override;
 
     // 打开前重置输入/状态（不打断正在进行的构建）。
@@ -63,7 +66,7 @@ private:
     bool busy() const;
     std::string selectedBaseName() const;
 
-    EditorContext& ctx_;
+    EditorDialogContext ctx_;
     core::UiLabel* title_label_ = nullptr;
     core::UiSeparator* sep_ = nullptr;
     core::UiLabel* name_label_ = nullptr;
@@ -86,7 +89,7 @@ private:
     RowBinding row_bindings_[kMaxRows];
     std::vector<TreeNode> tree_nodes_;
     std::vector<RowBinding> visible_rows_;
-    float tree_scroll_ = 0.0f;
+    core::UiScrollView* tree_scroll_view_ = nullptr;
 
     std::string class_name_edit_;
     std::string search_edit_;

@@ -5,6 +5,7 @@
 #include <vector>
 
 #include "Export.h"
+#include "physics/ColliderShape.h"
 #include "scene/Component.h"
 #include "scene/MaterialSlot.h"
 #include "render/GraphicsSettings.h"
@@ -38,6 +39,13 @@ public:
     const std::string& meshAssetId() const { return asset_id_; }
     const std::shared_ptr<const struct MeshAsset>& meshAsset() const { return asset_; }
     void setMeshResource(std::shared_ptr<const MeshAsset> resource, const std::string& id = {});
+    // 网格体资产默认碰撞体生成的内置碰撞形状，不创建或修改碰撞体组件。
+    bool hasBuiltinCollider() const;
+    const ColliderShape& builtinColliderShape(const Vec3& actor_scale);
+    const std::vector<Vec3>& builtinColliderWireSegments() const { return builtin_collider_segments_; }
+    void setLocalOffset(const Vec3& offset) override;
+    void setLocalRotation(const Vec3& euler_rad) override;
+    void setLocalScale(const Vec3& scale) override;
 
     // 材质槽（新材质系统入口）；surface 为旧档兼容镜像，槽为空时按 surface 解析内置材质。
     MaterialSlot material;
@@ -54,6 +62,11 @@ private:
     std::shared_ptr<const MeshAsset> asset_;
     std::vector<MaterialSlot> extra_slots_;
     std::vector<std::string> slot_ids_;
+    ColliderShape builtin_collider_;
+    std::vector<Vec3> builtin_collider_segments_;
+    Vec3 builtin_collider_scale_ = Vec3(1.0f);
+    bool builtin_collider_valid_ = false;
+    void invalidateBuiltinCollider();
     void reconcileSlots(const MeshAsset* previous);
 };
 

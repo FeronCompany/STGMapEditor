@@ -873,6 +873,7 @@ bool Win32Window::pump(InputState* io, bool own_messages_only) {
     io->mouse.delta_x = 0;
     io->mouse.delta_y = 0;
     io->mouse.wheel = 0;
+    io->wheel_consumed = false;
     io->mouse.left_pressed = false;
     io->mouse.left_released = false;
     io->mouse.right_pressed = false;

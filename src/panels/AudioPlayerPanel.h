@@ -4,16 +4,16 @@
 
 #include "editor/AudioPlayer.h"
 #include "ui/UiNode.h"
+#include "editor/EditorDialogContext.h"
 
 namespace cec {
 namespace editor {
 
-struct EditorContext;
 
 // 音频播放小窗：显示音频名称、播放/暂停按钮与可拖动进度条。
 class AudioPlayerDialogPanel : public core::UiModalPanel {
 public:
-    explicit AudioPlayerDialogPanel(EditorContext& ctx);
+    explicit AudioPlayerDialogPanel(EditorDialogContext ctx);
 
     // 打开指定音频资产；重复调用会切换到新的音频。
     void open(const std::string& relative_path);
@@ -23,11 +23,12 @@ public:
 
 protected:
     void drawSelf(core::Ui& ui) override;
+    void inputSelf(core::Ui& ui) override;
 
 private:
     std::string formatTime(double seconds) const;
 
-    EditorContext& ctx_;
+    EditorDialogContext ctx_;
     AudioPlayer player_;
     std::string relative_path_;
     std::string title_;

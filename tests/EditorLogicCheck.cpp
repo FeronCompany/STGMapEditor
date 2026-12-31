@@ -135,12 +135,13 @@ void testLayoutAndTypes() {
     expect(static_cast<int>(cec::editor::ToolMode::Terrain) != static_cast<int>(cec::editor::ToolMode::Region),
            "tool mode enum values are distinct");
     cec::editor::EditorViewState view;
-    expect(view.show_audio_ranges_ && view.show_camera_angle_guides_,
-           "audio range and camera angle viewport helpers default to on");
+    expect(view.show_audio_ranges_ && view.show_camera_angle_guides_ && !view.show_mesh_wireframe_ && !view.show_xray_,
+           "audio range and camera angle viewport helpers default to on; mesh wireframe and x-ray default to off");
     cec::editor::EditorPreferences::UserSettings user_settings;
     expect(!user_settings.viewport_show_colliders && !user_settings.viewport_show_object_outlines &&
                user_settings.viewport_show_map_grid && user_settings.viewport_show_audio_ranges &&
-               user_settings.viewport_show_camera_angle_guides,
+               user_settings.viewport_show_camera_angle_guides && !user_settings.viewport_show_mesh_wireframe &&
+               !user_settings.viewport_show_xray,
            "viewport display user preference defaults");
 }
 

@@ -19,6 +19,11 @@
 namespace cec {
 namespace editor {
 
+AudioService::Context::Context(EditorContext& ctx)
+    :       document(ctx.document) {}
+
+void AudioService::bindContext(EditorContext& ctx) { ctx_.emplace(ctx); }
+
 namespace detail_audio_service {
 
 std::string lowerAscii(std::string text) {

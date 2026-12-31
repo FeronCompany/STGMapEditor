@@ -1,10 +1,11 @@
 #include "panels/MapOverviewPanel.h"
+#include "editor/EditorPorts.h"
 
 #include <algorithm>
 #include <cmath>
 #include <memory>
 
-#include "editor/EditorContext.h"
+#include "editor/EditorSidebarContext.h"
 #include "editor/EditorDocument.h"
 #include "editor/ProjectWorkflow.h"
 #include "editor/EditorPreferences.h"
@@ -53,7 +54,7 @@ void paintEndIcon(core::Ui& ui, int cx, int cy, core::Rgba color) {
 }  // namespace detail_mapoverview
 using namespace detail_mapoverview;
 
-MapOverviewPanel::MapOverviewPanel(EditorContext& ctx) : ctx_(ctx) {
+MapOverviewPanel::MapOverviewPanel(EditorSidebarContext ctx) : ctx_(ctx) {
     header_maps_ = static_cast<core::UiHeader*>(addChild(std::make_unique<core::UiHeader>("")));
     map_dropdown_ = static_cast<core::UiDropdown*>(addChild(std::make_unique<core::UiDropdown>(nullptr)));
     new_map_btn_ = static_cast<core::UiButton*>(addChild(std::make_unique<core::UiButton>("")));
@@ -139,10 +140,16 @@ MapOverviewPanel::MapOverviewPanel(EditorContext& ctx) : ctx_(ctx) {
 
 void MapOverviewPanel::drawSelf(core::Ui& ui) { (void)ui; }
 
-int MapOverviewPanel::layout(core::Ui& ui, int x, int y, int w) {
-    int cx = x;
-    int cw = w;
-    int cy = y;
+int MapOverviewPanel::preferredHeight() const {
+    const bool has_maps = !ctx_.document.project_.maps().empty();
+    const bool expanded = ctx_.preferences.settings_.overview_expanded;
+    return 18 + 30 + 28 + (has_maps ? 42 : 0) + 30 + 12 + 20 + (expanded ? 58 : 0);
+}
+
+void MapOverviewPanel::layoutSelf() {
+    const int cx = x();
+    const int cw = width();
+    int cy = y();
 
     const auto& maps = ctx_.document.project_.maps();
     const int active_map = ctx_.document.project_.activeMap();
@@ -235,7 +242,7 @@ int MapOverviewPanel::layout(core::Ui& ui, int x, int y, int w) {
         scene_counts_label_->setColorOverride(false, core::Rgba{});
         cy += 22;
     }
-    return cy - y;
+    setBounds(x(), y(), width(), cy - y());
 }
 
 }  // namespace editor

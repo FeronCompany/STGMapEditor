@@ -33,11 +33,20 @@ public:
     // 开始一帧 UI 绘制；device_context 为当前窗口的设备上下文。
     void beginFrame(unsigned char* pixels, int width, int height, InputState& input,
                     void* device_context);
+    // 输入帧：建立本帧输入状态并允许控件处理命中/键盘，但所有绘制调用不写像素。
+    void beginInputFrame(unsigned char* pixels, int width, int height, InputState& input,
+                         void* device_context);
+    // 绘制帧：禁用原始输入处理，仅保留鼠标位置供悬停绘制，并开始 GPU UI 批处理。
+    void beginDrawPass();
     void endFrame();
+    bool isInputPhase() const { return input_enabled_; }
+    bool isDrawPhase() const { return draw_enabled_; }
 
     // 当前帧 UI 表面尺寸（像素），供 core 内的通用面板/对话框做居中布局。
     int screenWidth() const { return width_; }
     int screenHeight() const { return height_; }
+    // 当前帧鼠标状态：输入帧为原始输入，绘制帧为净化后的悬停位置（不含按下/滚轮）。
+    const MouseState& mouseState() const { return mouse_; }
 
     // 注入当前样式；传 nullptr 使用内置默认样式。
     void setStyle(const UiStyle* style) { style_ = style; }
@@ -46,9 +55,14 @@ public:
     void blockRect(int x, int y, int w, int h);
     bool isOverUi(int x, int y) const;
 
-    // 当前绘制裁剪矩形（屏幕像素坐标）；仅裁剪绘制，不影响命中测试。
+    // 当前裁剪矩形（屏幕像素坐标）；同时约束绘制与控件命中。
     void setClipRect(int x, int y, int w, int h);
     void clearClipRect();
+    // 压入和弹出绘制、命中共用的裁剪矩形；嵌套裁剪自动取交集。
+    void pushClipRect(int x, int y, int w, int h);
+    void popClipRect();
+    // 判断鼠标是否位于矩形内且未被当前裁剪区域裁掉。
+    bool mouseOver(int x, int y, int w, int h) const;
 
     void fill(int x, int y, int w, int h, Rgba color);
     void stroke(int x, int y, int w, int h, Rgba color);
@@ -99,9 +113,10 @@ public:
              bool keep_open_on_select = false);
     // 垂直列表行；active 表示当前选中项。
     bool listRow(int id, int x, int y, int w, int h, const char* label, bool active = false);
-    // 滑条；log_scale 为 true 时按指数曲线映射（越靠右增量越大，要求 lo > 0 且 hi > lo）。
+    // 滑条；log_scale 为 true 时按指数曲线映射（越靠右增量越大，要求 lo > 0 且 hi > lo）；
+    // number_field_width 控制右上角数值输入框的宽度，便于紧凑排列多个滑条。
     bool slider(int id, int x, int y, int w, int h, const char* label, float* value, float lo, float hi,
-                const char* suffix = "", bool log_scale = false);
+                const char* suffix = "", bool log_scale = false, int number_field_width = 66);
     bool checkbox(int id, int x, int y, int w, const char* label, bool* value);
     bool colorSwatch(int id, int x, int y, int w, int h, Vec3* color, bool active = false);
 
@@ -195,12 +210,24 @@ private:
     int caretIndexForX(const char* text, int len, int origin_x, int click_x, int font_size);
 
     InputState* input_state_ = nullptr;
+    InputState saved_draw_input_;
+    bool draw_input_saved_ = false;
+    bool input_enabled_ = true;
+    bool draw_enabled_ = true;
 
     bool clip_active_ = false;
     int clip_x_ = 0;
     int clip_y_ = 0;
     int clip_w_ = 0;
     int clip_h_ = 0;
+    struct ClipState {
+        bool active = false;
+        int x = 0;
+        int y = 0;
+        int w = 0;
+        int h = 0;
+    };
+    std::vector<ClipState> clip_stack_;
 
     void* device_context_ = nullptr;
     unsigned char* pixels_ = nullptr;

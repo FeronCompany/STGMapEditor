@@ -10,7 +10,6 @@ class DockState {
 public:
     bool dock_open_[5] = {true, true, true, true, true};
     int active_dock_panel_ = 2;
-    int docker_content_y_ = 0;
     int left_panel_width_ = 272;
     bool resizing_left_panel_ = false;
     bool left_panel_resize_hover_ = false;

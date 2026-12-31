@@ -1,5 +1,16 @@
 #pragma once
 
+namespace cec {
+namespace core {
+  struct InputState;
+  class Win32Window;
+  struct FrameBuffer;
+  class Rasterizer;
+  class Ui;
+}
+}
+
+#include <optional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -17,6 +28,13 @@
 
 namespace cec {
 namespace editor {
+  class EditorDocument;
+  class MaterialService;
+  struct AppOptions;
+  class EditorPreferences;
+  class ProjectWorkflow;
+  class EditorStatus;
+  struct EditorViewState;
 
 struct EditorContext;
 
@@ -57,7 +75,7 @@ public:
     EditorCamera play_camera_;
     core::SceneRenderResult play_render_result_;
 
-    void bindContext(EditorContext& ctx) { ctx_ = &ctx; }
+    void bindContext(EditorContext& ctx);
     void setupScriptBindings();
     int nativeMoveActorSimple(core::ScriptCallContext& context);
     int nativeApplyImpulse(core::ScriptCallContext& context);
@@ -83,7 +101,18 @@ public:
     void renderPlayScene();
 
 private:
-    EditorContext* ctx_ = nullptr;
+    struct Context {
+        EditorDocument& document;
+        MaterialService& materials;
+        AppOptions& options;
+        EditorPreferences& preferences;
+        ProjectWorkflow& project_workflow;
+        EditorStatus& status;
+        EditorViewState& view;
+        core::Win32Window& window;
+        explicit Context(EditorContext& ctx);
+    };
+    std::optional<Context> ctx_;
     PlayerController player_controller_;
     bool play_mouse_captured_ = false;
     int main_viewport_camera_actor_id_ = 0;

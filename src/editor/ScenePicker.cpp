@@ -15,6 +15,13 @@
 
 namespace cec {
 namespace editor {
+
+ScenePicker::Context::Context(EditorContext& ctx)
+    :       document(ctx.document),
+      layout(ctx.layout),
+      view(ctx.view) {}
+
+void ScenePicker::bindContext(EditorContext& ctx) { ctx_.emplace(ctx); }
 bool ScenePicker::projectToCanvas(const core::Vec3& world, float* out_x, float* out_y) const {
     core::Vec4 clip = ctx_->view.camera_.projection() * ctx_->view.camera_.view() * core::Vec4(world, 1.0f);
     if (clip.w <= 1e-4f) return false;

@@ -1,11 +1,13 @@
 #include "panels/TopBarPanel.h"
+#include "editor/EditorPorts.h"
+#include "editor/EditorLayout.h"
 
 #include <algorithm>
 #include <cmath>
 #include <memory>
 #include <string>
 
-#include "editor/EditorContext.h"
+#include "editor/EditorShellContext.h"
 #include "editor/EditorDocument.h"
 #include "editor/ProjectWorkflow.h"
 #include "editor/EditorHistory.h"
@@ -20,7 +22,7 @@
 namespace cec {
 namespace editor {
 
-TopBarPanel::TopBarPanel(EditorContext& ctx) : ctx_(ctx) {
+TopBarPanel::TopBarPanel(EditorShellContext ctx) : ctx_(ctx) {
     title_label_ = static_cast<core::UiLabel*>(addChild(std::make_unique<core::UiLabel>("", 19, true)));
     subtitle_label_ = static_cast<core::UiLabel*>(addChild(std::make_unique<core::UiLabel>("", 12)));
 
@@ -54,6 +56,7 @@ TopBarPanel::TopBarPanel(EditorContext& ctx) : ctx_(ctx) {
     package_menu_->setOnSelect([this](int index) {
         if (index == 0) ctx_.project_workflow.packageProject();
         else if (index == 1) ctx_.project_workflow.reloadProjectResources();
+        else if (index == 2) ctx_.workbenches.openEverythingEditor();
     });
 
     gear_btn_ = static_cast<core::UiIconButton*>(addChild(std::make_unique<core::UiIconButton>(
@@ -183,11 +186,12 @@ void TopBarPanel::drawSelf(core::Ui& ui) {
 
     package_menu_items_[0] = tr(Str::MenuPackageProject);
     package_menu_items_[1] = tr(Str::ReloadProjectResources);
+    package_menu_items_[2] = pick("万物编辑器", "Everything Editor");
     const int package_menu_w = std::max(52, ui.textWidth(tr(Str::MenuPackage), 12) + 26);
     const int package_menu_x = menu_x + menu_w + 6;
     package_menu_->setBounds(package_menu_x, 10, package_menu_w, 26);
     package_menu_->setLabel(tr(Str::MenuPackage));
-    package_menu_->setItems(package_menu_items_, nullptr, 2);
+    package_menu_->setItems(package_menu_items_, nullptr, 3);
 
     int bx = w - 16;
     const int gear_w = 32;
@@ -207,8 +211,16 @@ void TopBarPanel::drawSelf(core::Ui& ui) {
         bx -= 8;
     }
 
-    const double render_fps = (ctx_.view.render_ms_ > 0.01f) ? 1000.0 / static_cast<double>(ctx_.view.render_ms_) : 0.0;
-    std::string fps_text = formatString(tr(Str::TopFps), static_cast<double>(ctx_.stats.fps_), render_fps);
+    const auto now = std::chrono::steady_clock::now();
+    if (!metrics_valid_ || now - metrics_sample_time_ >= std::chrono::seconds(5)) {
+        metrics_valid_ = true;
+        metrics_sample_time_ = now;
+        cached_fps_ = ctx_.stats.fps_;
+        cached_render_ms_ = ctx_.view.render_ms_;
+    }
+    const double render_fps =
+        (cached_render_ms_ > 0.01f) ? 1000.0 / static_cast<double>(cached_render_ms_) : 0.0;
+    std::string fps_text = formatString(tr(Str::TopFps), static_cast<double>(cached_fps_), render_fps);
     const int fps_w = ui.textWidth(fps_text.c_str(), 12);
     fps_label_->setBounds(bx - fps_w - 10, 18, fps_w + 10, 0);
     fps_label_->setText(fps_text);

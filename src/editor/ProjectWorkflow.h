@@ -1,17 +1,32 @@
 #pragma once
 
+#include <optional>
 #include <filesystem>
 #include <string>
 
 namespace cec {
 namespace editor {
+  class IDialogHost;
+  class EditorDocument;
+  class EditorHistory;
+  class InteractionController;
+  class MaterialService;
+  class PlacementController;
+  class SelectionState;
+  class EditorSession;
+  class EditorStatus;
+  class SunSkyController;
+  class ToolState;
+  struct EditorViewState;
+  class IWorkbenchRuntime;
+  class IWorkbenchHost;
 
 struct EditorContext;
 
 // 项目工作流：跨服务编排项目打开/保存/新建/打包/资源重载与地图切换。
 class ProjectWorkflow {
 public:
-    void bindContext(EditorContext& ctx) { ctx_ = &ctx; }
+    void bindContext(EditorContext& ctx);
     bool loadMapIntoWorld(int index);
     void switchMap(int index);
     void createNewMap();
@@ -38,7 +53,24 @@ private:
                                    std::string* error);
     bool packageWriteRuntimeConfig(const std::filesystem::path& out_dir, const std::filesystem::path& runtime_src,
                                    const std::string& project_stem, std::string* error);
-    EditorContext* ctx_ = nullptr;
+    struct Context {
+        IDialogHost& dialogs;
+        EditorDocument& document;
+        EditorHistory& history;
+        InteractionController& interaction;
+        MaterialService& materials;
+        PlacementController& placement;
+        SelectionState& selection;
+        EditorSession& session;
+        EditorStatus& status;
+        SunSkyController& sun_sky;
+        ToolState& tool;
+        EditorViewState& view;
+        IWorkbenchRuntime& workbench_runtime;
+        IWorkbenchHost& workbenches;
+        explicit Context(EditorContext& ctx);
+    };
+    std::optional<Context> ctx_;
 };
 
 }  // namespace editor

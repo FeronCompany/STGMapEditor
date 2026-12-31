@@ -39,10 +39,8 @@ add_custom_target(cec_sdk ALL
     COMMENT "Exporting core SDK to ${CEC_SDK_OUTPUT_DIR}"
 )
 
-# WIN32 ⇒ /SUBSYSTEM:WINDOWS + wWinMain：双击启动不弹控制台窗口，
-# 命令行模式（--shot/--bench/--selftest）在 main.cpp 里按需挂接控制台。
-add_executable(STGMapEditor WIN32
-    src/app/main.cpp
+# 编辑器主体源码：除入口与资源外，供主程序与无窗口编辑器测试共用。
+set(STG_EDITOR_CORE_SOURCES
     src/app/EditorApp.cpp
     src/app/EditorFormat.cpp
     src/app/KeyBindings.cpp
@@ -59,6 +57,9 @@ add_executable(STGMapEditor WIN32
     src/editor/EditorSession.cpp
     src/editor/PlayerController.cpp
     src/editor/EditorStatus.cpp
+    src/editor/ObjectEditCommands.cpp
+    src/editor/RegionEditCommands.cpp
+    src/editor/AssetThumbnailService.cpp
     src/editor/InteractionController.cpp
     src/editor/MaterialService.cpp
     src/editor/TextureService.cpp
@@ -68,6 +69,14 @@ add_executable(STGMapEditor WIN32
     src/editor/SunSkyController.cpp
     src/editor/TransformGizmo.cpp
     src/editor/EditorContext.cpp
+    src/editor/EditorViewContext.cpp
+    src/editor/EditorParamContext.cpp
+    src/editor/EditorDialogContext.cpp
+    src/editor/EditorLeftSectionContext.cpp
+    src/editor/EditorShellContext.cpp
+    src/editor/EditorSidebarContext.cpp
+    src/editor/EditorDockContext.cpp
+    src/editor/EditorCanvasContext.cpp
     src/editor/EditorDiagnostics.cpp
     src/editor/PlacementController.cpp
     src/editor/ScenePicker.cpp
@@ -79,6 +88,11 @@ add_executable(STGMapEditor WIN32
     src/panels/RegionSectionPanel.cpp
     src/panels/ObjectSectionPanel.cpp
     src/panels/ParamPanel.cpp
+    src/panels/ObjectParamView.cpp
+    src/panels/ObjectBaseParamView.cpp
+    src/panels/ObjectPhysicsParamView.cpp
+    src/panels/ComponentParamView.cpp
+    src/panels/RegionParamView.cpp
     src/panels/LightSectionPanel.cpp
     src/panels/RightPanelPanel.cpp
     src/panels/MapOverviewPanel.cpp
@@ -92,12 +106,33 @@ add_executable(STGMapEditor WIN32
     src/panels/DialogPanels.cpp
     src/panels/AudioPlayerPanel.cpp
     src/panels/CreateClassPanel.cpp
+    src/panels/TextureBrowserView.cpp
+    src/panels/AudioBrowserView.cpp
+    src/panels/AssetBrowserWidgets.cpp
+    src/panels/MeshBrowserView.cpp
+    src/panels/SkeletalMeshBrowserView.cpp
+    src/panels/AnimationBrowserView.cpp
+    src/panels/MaterialBrowserView.cpp
+    src/panels/MaterialInstanceBrowserView.cpp
+    src/panels/CustomNodeBrowserView.cpp
     src/panels/MaterialBrowserPanel.cpp
     src/workbench/MainWorkbench.cpp
     src/workbench/ClassEditorWorkbench.cpp
-    src/workbench/MaterialEditorWorkbench.cpp
-    src/workbench/TextureEditorWorkbench.cpp
-    src/workbench/AudioEditorWorkbench.cpp
+    src/workbench/ClassEditorViews.cpp
+src/workbench/MaterialEditorWorkbench.cpp
+src/workbench/MaterialEditorViews.cpp
+src/workbench/TextureEditorSession.cpp
+src/workbench/TextureEditorWorkbench.cpp
+src/workbench/TextureEditorViews.cpp
+src/workbench/AudioEditorSession.cpp
+src/workbench/AudioEditorWorkbench.cpp
+src/workbench/AudioEditorViews.cpp
+src/workbench/EverythingEditorSession.cpp
+src/workbench/EverythingEditorWorkbench.cpp
+src/workbench/EverythingEditorViews.cpp
+src/workbench/StaticMeshEditorSession.cpp
+src/workbench/StaticMeshEditorWorkbench.cpp
+src/workbench/StaticMeshEditorViews.cpp
     src/workbench/WorkbenchHost.cpp
     src/workbench/DialogRouter.cpp
     src/workbench/ViewportCameraController.cpp
@@ -105,16 +140,29 @@ add_executable(STGMapEditor WIN32
     src/ui/Logo.cpp
     src/ui/ViewportWidgets.cpp
     src/i18n/I18n.cpp
+)
+
+add_library(stg_editor_core STATIC ${STG_EDITOR_CORE_SOURCES})
+target_include_directories(stg_editor_core PUBLIC src)
+target_link_libraries(stg_editor_core PUBLIC cec::core comdlg32 shell32 ole32 uuid xaudio2)
+if(MSVC)
+    target_compile_options(stg_editor_core PRIVATE /utf-8 /W3 /MP /EHsc)
+    target_compile_definitions(stg_editor_core PRIVATE _CRT_SECURE_NO_WARNINGS STG_VERSION="${PROJECT_VERSION}")
+endif()
+
+# WIN32 ⇒ /SUBSYSTEM:WINDOWS + wWinMain：双击启动不弹控制台窗口，
+# 命令行模式（--shot/--bench/--selftest）在 main.cpp 里按需挂接控制台。
+add_executable(STGMapEditor WIN32
+    src/app/main.cpp
     assets/app.rc
 )
 
 target_include_directories(STGMapEditor PRIVATE src assets)
-target_link_libraries(STGMapEditor PRIVATE cec::core comdlg32 shell32 ole32 uuid xaudio2)
+target_link_libraries(STGMapEditor PRIVATE stg_editor_core)
 add_dependencies(STGMapEditor cec_sdk)
 
 if(MSVC)
     target_compile_options(STGMapEditor PRIVATE /utf-8 /W3 /MP /EHsc)
-    target_compile_definitions(STGMapEditor PRIVATE _CRT_SECURE_NO_WARNINGS STG_VERSION="${PROJECT_VERSION}")
 endif()
 
 # Ninja/NMake 单配置：产物在 build\STGMapEditor.exe（run.bat 与文档沿用此路径）。
@@ -146,6 +194,23 @@ set_target_properties(StgRuntime PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}"
 )
 
+# Local dev signing: after tools\sign-dev.ps1 -Setup has installed the current-user
+# self-signed certificate, sign linked executables so Windows shows a publisher.
+# Without the certificate the script prints a notice and exits without changing the build.
+find_program(STG_DEV_SIGN_POWERSHELL NAMES powershell HINTS "$ENV{SystemRoot}/System32/WindowsPowerShell/v1.0")
+if(STG_DEV_SIGN_POWERSHELL)
+    foreach(stg_sign_target STGMapEditor StgRuntime)
+        add_custom_command(TARGET ${stg_sign_target} POST_BUILD
+            COMMAND "${STG_DEV_SIGN_POWERSHELL}" -NoProfile -ExecutionPolicy Bypass
+                    -File "${CMAKE_CURRENT_SOURCE_DIR}/tools/sign-dev.ps1"
+                    -Path "$<TARGET_FILE_DIR:${stg_sign_target}>"
+                    -Only "$<TARGET_FILE_NAME:${stg_sign_target}>"
+            COMMENT "Applying local dev signature to ${stg_sign_target}"
+            VERBATIM
+        )
+    endforeach()
+endif()
+
 # GPU 回归使用编辑器相机与共用渲染入口，不随编辑器发布。
 include(CTest)
 if(BUILD_TESTING)
@@ -164,6 +229,17 @@ if(BUILD_TESTING)
     target_link_libraries(stg_editor_logic_check PRIVATE cec::core)
     set_target_properties(stg_editor_logic_check PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
     add_test(NAME editor_logic COMMAND stg_editor_logic_check)
+    # 无窗口 UI 节点验证：裁剪命中、裁剪栈与布局遍历。
+    add_executable(stg_ui_node_check tests/UiNodeCheck.cpp)
+    target_include_directories(stg_ui_node_check PRIVATE src)
+    target_link_libraries(stg_ui_node_check PRIVATE cec::core)
+    set_target_properties(stg_ui_node_check PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
+    add_test(NAME ui_node COMMAND stg_ui_node_check)
+    # 工作台宿主抽象接口验证：经 IWorkbenchHost / IWorkbenchRuntime 调用宿主行为。
+    add_executable(stg_workbench_host_check tests/WorkbenchHostCheck.cpp)
+    target_link_libraries(stg_workbench_host_check PRIVATE stg_editor_core)
+    set_target_properties(stg_workbench_host_check PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
+    add_test(NAME workbench_host COMMAND stg_workbench_host_check)
     # 统一资产格式验证：.pdmesh / .pdaudio 读写、GLB 转换与 WAV 解码。
     add_executable(stg_asset_format_check tests/AssetFormatCheck.cpp)
     target_link_libraries(stg_asset_format_check PRIVATE cec::core)

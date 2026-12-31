@@ -24,6 +24,22 @@
 
 namespace cec {
 namespace editor {
+
+ViewportGizmoOverlay::Context::Context(EditorContext& ctx)
+    :       document(ctx.document),
+      history(ctx.history),
+      input(ctx.input),
+      interaction(ctx.interaction),
+      layout(ctx.layout),
+      picker(ctx.picker),
+      rasterizer(ctx.rasterizer),
+      selection(ctx.selection),
+      status(ctx.status),
+      sun_sky(ctx.sun_sky),
+      tool(ctx.tool),
+      view(ctx.view) {}
+
+void ViewportGizmoOverlay::bindContext(EditorContext& ctx) { ctx_.emplace(ctx); }
 namespace detail_editorgizmo {
 
 const core::Vec3 kColorHot(1.0f, 0.90f, 0.35f);

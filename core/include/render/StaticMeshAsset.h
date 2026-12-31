@@ -10,6 +10,7 @@ namespace core {
 
 // .pdmesh 文件头信息：用于浏览器列表与快速校验，不读取顶点数据。
 struct StaticMeshAssetHeader {
+    unsigned int file_version = 1;
     bool has_uv = false;
     unsigned int vertex_count = 0;
     unsigned int index_count = 0;

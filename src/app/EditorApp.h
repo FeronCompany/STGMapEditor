@@ -47,6 +47,7 @@ private:
     void layout();
     void buildUiTree();
     void drawUi();
+    void updateUi();
     void handleInput();
 
     void bindServices();
@@ -124,6 +125,7 @@ private:
     std::vector<float> bench_samples_;
     std::vector<float> bench_ms_render_;
     std::vector<float> bench_ms_ui_;
+    std::vector<float> bench_ms_ui_input_;
     std::vector<float> bench_ms_present_;
 };
 

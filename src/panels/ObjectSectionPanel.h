@@ -5,24 +5,28 @@
 #include "math/Math.h"
 #include "ui/UiNode.h"
 
+#include "editor/EditorLeftSectionContext.h"
 namespace cec {
+namespace core {
+class UiScrollView;
+}
 namespace editor {
 
-struct EditorContext;
 
 // 左侧“物体”工具面板（对象化控件树）：承载基础物体放置区（几何体 / 物理 / 光源分类）；
 // 光源已并入基础物体面板，点光源/圆锥光源/定向光源作为独立分类存在；
 // 各类物体、光源、太阳等参数子面板统一位于独立“参数面板”（ParamPanel）。
 class ObjectSectionPanel : public core::UiNode {
 public:
-    explicit ObjectSectionPanel(EditorContext& ctx);
+    explicit ObjectSectionPanel(EditorLeftSectionContext ctx);
 
 protected:
     void drawSelf(core::Ui& ui) override;
-    void postDraw() override;
+    void endDraw(core::Ui& ui) override;
 
 private:
-    EditorContext& ctx_;
+    void drawClassMenu(core::Ui& ui);
+    EditorLeftSectionContext ctx_;
     core::UiTab* tabs_[2] = {};
     core::UiSeparator* sep_top_ = nullptr;
     core::UiHeader* custom_header_ = nullptr;
@@ -31,7 +35,7 @@ private:
     static constexpr int kCustomRows = 32;
     core::UiListRow* custom_rows_[kCustomRows] = {};
     std::string custom_row_keys_[kCustomRows];
-    float custom_scroll_ = 0.0f;
+    core::UiScrollView* custom_scroll_view_ = nullptr;
     bool class_menu_open_ = false;
     std::string class_menu_key_;
     int class_menu_x_ = 0;

@@ -17,6 +17,18 @@
 namespace cec {
 namespace editor {
 
+EditorHistory::Context::Context(EditorContext& ctx)
+    :       document(ctx.document),
+      input(ctx.input),
+      interaction(ctx.interaction),
+      selection(ctx.selection),
+      status(ctx.status),
+      sun_sky(ctx.sun_sky),
+      workbench_runtime(ctx.workbench_runtime),
+      workbenches(ctx.workbenches) {}
+
+void EditorHistory::bindContext(EditorContext& ctx) { ctx_.emplace(ctx); }
+
 namespace detail_history {
 constexpr size_t kUndoHistoryLimit = 20;
 }  // namespace detail_history

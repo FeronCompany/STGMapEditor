@@ -348,7 +348,7 @@ enum class Str {
     PhysicsLockRotation, PhysicsInitialVelocity, PhysicsInitialAngularVelocity,
     CategoryGeometry, CategoryPhysics, PrimitiveCollisionVolume,
     ViewportShowMenu, ViewportShowColliders, ViewportShowOutlines, ViewportShowMapGrid, ViewportShowAudioRanges,
-    ViewportShowCameraAngleGuides,
+    ViewportShowCameraAngleGuides, ViewportShowMeshWireframe, ViewportShowXray,
     ParamPanelTitle, ParamPanelEmptyHint, HintLightInParamPanel,
     SettingsAxisMode, AxisModeYUp, AxisModeZUp, StatusAxisModeChanged, StatusDefaultSceneChanged,
 
@@ -457,6 +457,14 @@ enum class Str {
     LightCategorySun,
     LightCategorySky,
     StatusSunSelected,
+    ColliderShapeAuto,
+    ColliderShapeBox,
+    ColliderShapeCapsule,
+    ColliderShapeSphere,
+    ColliderShapeCylinder,
+    ClassEditorComponentColliderBox,
+    ClassEditorComponentColliderCapsule,
+    ClassEditorComponentColliderSphere,
 
     Count
 };

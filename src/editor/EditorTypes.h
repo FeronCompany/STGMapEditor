@@ -17,7 +17,15 @@ struct EditorRect {
 
 enum class ToolMode { Terrain = 0, Region, Object };
 enum class ObjectCategory { Basic = 0, Light, Custom };
-enum class WorkbenchKind { Main = 0, ClassEditor, MaterialEditor, TextureEditor, AudioEditor };
+enum class WorkbenchKind {
+    Main = 0,
+    ClassEditor,
+    MaterialEditor,
+    TextureEditor,
+    AudioEditor,
+    EverythingEditor,
+    StaticMeshEditor
+};
 enum class ModalKind { None, Confirm, Error, Project, Settings, About, CreateClass, TextureImport, AssetImport, AudioPlayer };
 enum class ProjectDialogMode { None, Save, Load };
 
@@ -43,6 +51,7 @@ struct AppOptions {
     bool hidden = false;
     bool class_editor = false;
     bool material_editor = false;
+    bool everything_editor = false;
     bool create_class_dialog = false;
     std::string project_path;
     bool packaged = false;

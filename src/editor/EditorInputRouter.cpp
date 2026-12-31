@@ -29,6 +29,32 @@
 namespace cec {
 namespace editor {
 
+EditorInputRouter::Context::Context(EditorContext& ctx)
+    :       dialogs(ctx.dialogs),
+      dock(ctx.dock),
+      document(ctx.document),
+      history(ctx.history),
+      input(ctx.input),
+      interaction(ctx.interaction),
+      layout(ctx.layout),
+      picker(ctx.picker),
+      placement(ctx.placement),
+      preferences(ctx.preferences),
+      project_workflow(ctx.project_workflow),
+      selection(ctx.selection),
+      status(ctx.status),
+      sun_sky(ctx.sun_sky),
+      tool(ctx.tool),
+      ui(ctx.ui),
+      view(ctx.view),
+      window(ctx.window),
+      workbench_runtime(ctx.workbench_runtime),
+      workbenches(ctx.workbenches) {}
+
+void EditorInputRouter::bindContext(EditorContext& ctx) { ctx_.emplace(ctx); }
+
+EditorInputRouter::EditorInputRouter(EditorContext& ctx) { ctx_.emplace(ctx); }
+
 namespace detail_placement {
 constexpr float kWheelRotateStep = 5.0f * core::kDegToRad;
 constexpr float kWheelSizeFactor = 1.05f;
@@ -160,12 +186,13 @@ void EditorInputRouter::handleOrbitInput(bool over_canvas, float dt, bool typing
 
 void EditorInputRouter::handlePanAndPlacementWheel(bool over_canvas, float dt, bool typing) {
     const core::MouseState& m = ctx_->input.mouse;
+    const bool wheel_used = m.wheel != 0 && !ctx_->input.wheel_consumed;
     const bool placing_object = ctx_->tool.tool_ == ToolMode::Object && ctx_->placement.place_enabled_ &&
                                 ctx_->tool.object_category_ != ObjectCategory::Light && over_canvas && !typing;
     const bool place_rotate_mode = placing_object && ctx_->input.shift;
     const bool middle_rotate = place_rotate_mode && m.middle;
-    const bool wheel_rotate = placing_object && !ctx_->input.alt && m.wheel != 0;
-    const bool wheel_resize = placing_object && ctx_->input.alt && m.wheel != 0;
+    const bool wheel_rotate = placing_object && !ctx_->input.alt && wheel_used;
+    const bool wheel_resize = placing_object && ctx_->input.alt && wheel_used;
 
     if ((m.middle && !middle_rotate) || (m.left && ctx_->input.alt)) {
         ctx_->view.pan_pending_x_ += static_cast<float>(m.delta_x);
@@ -179,7 +206,7 @@ void EditorInputRouter::handlePanAndPlacementWheel(bool over_canvas, float dt, b
     if (pan_x != 0.0f || pan_y != 0.0f) {
         ctx_->view.camera_.pan(pan_x * ctx_->view.camera_move_speed_, pan_y * ctx_->view.camera_move_speed_);
     }
-    if (over_canvas && m.wheel != 0 && !wheel_rotate && !wheel_resize) {
+    if (over_canvas && wheel_used && !wheel_rotate && !wheel_resize) {
         ctx_->view.camera_.advance(static_cast<float>(m.wheel) * ctx_->view.camera_move_speed_);
     }
     if (middle_rotate || wheel_rotate) {

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <optional>
 #include <filesystem>
 #include <string>
 #include <vector>
@@ -10,6 +11,7 @@
 
 namespace cec {
 namespace editor {
+  class EditorDocument;
 
 struct EditorContext;
 
@@ -53,7 +55,7 @@ struct ModelImportResult {
 // 网格体资产服务：把 GLB / FBX 导入为统一的静态网格体、骨骼网格体与骨骼动作资产并枚举。
 class MeshService {
 public:
-    void bindContext(EditorContext& ctx) { ctx_ = &ctx; }
+    void bindContext(EditorContext& ctx);
 
     // 网格体目录（相对工程根目录，如 data/meshes）与绝对目录。
     std::string meshRelativeDir() const;
@@ -77,6 +79,10 @@ public:
     std::string importModel(const std::string& source_path, ModelImportResult* out, std::string* error);
     // 导入 FBX，拆分为 .pdmesh / .pdskel / .pdanim 资产（失败返回空并写 error）。
     std::string importFbxModel(const std::string& source_path, ModelImportResult* out, std::string* error);
+    // 将程序化生成的网格体写入工程网格目录，返回不冲突的项目相对路径（失败返回空并写 error）。
+    std::string createGeneratedMesh(const std::string& base_name, const core::MeshAsset& data, std::string* error);
+    // 保存静态网格体编辑器对默认碰撞体/默认材质等资产设置的修改，并刷新已加载的引用组件。
+    bool saveEditedMesh(const std::string& relative_path, const core::MeshAsset& data, std::string* error);
     // 列出工程网格目录下全部 .pdmesh。
     std::vector<MeshAssetEntry> listMeshes() const;
     std::vector<SkeletalMeshAssetEntry> listSkeletalMeshes() const;
@@ -104,7 +110,11 @@ private:
     std::string makeUniquePath(const std::string& relative_dir, const std::string& resource_dir,
                                const std::string& extension, const std::string& source_stem) const;
 
-    EditorContext* ctx_ = nullptr;
+    struct Context {
+        EditorDocument& document;
+        explicit Context(EditorContext& ctx);
+    };
+    std::optional<Context> ctx_;
     unsigned long long revision_ = 1;
 };
 

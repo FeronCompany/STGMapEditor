@@ -1,8 +1,9 @@
 #include "panels/ObjectListPanel.h"
+#include "editor/EditorPorts.h"
 
 #include <memory>
 
-#include "editor/EditorContext.h"
+#include "editor/EditorSidebarContext.h"
 #include "editor/EditorDocument.h"
 #include "editor/EditorStatus.h"
 #include "editor/EditorTypes.h"
@@ -20,7 +21,7 @@
 namespace cec {
 namespace editor {
 
-ObjectListPanel::ObjectListPanel(EditorContext& ctx) : ctx_(ctx) {
+ObjectListPanel::ObjectListPanel(EditorSidebarContext ctx) : ctx_(ctx) {
     header_objects_ = static_cast<core::UiHeader*>(addChild(std::make_unique<core::UiHeader>("")));
     for (int i = 0; i < kMaxEntityRows; ++i) {
         core::UiListRow* row = static_cast<core::UiListRow*>(addChild(std::make_unique<core::UiListRow>("")));
@@ -85,11 +86,11 @@ ObjectListPanel::ObjectListPanel(EditorContext& ctx) : ctx_(ctx) {
 
 void ObjectListPanel::drawSelf(core::Ui& ui) { (void)ui; }
 
-int ObjectListPanel::layout(core::Ui& ui, int x, int y, int w, int max_bottom) {
-    (void)ui;
-    int cx = x;
-    int cw = w;
-    int cy = y;
+void ObjectListPanel::layoutSelf() {
+    const int cx = x();
+    const int cw = width();
+    int cy = y();
+    const int max_bottom = y() + height();
 
     const auto& actors = ctx_.document.world_.actors();
     const auto& lights = ctx_.document.world_.lights();
@@ -162,7 +163,7 @@ int ObjectListPanel::layout(core::Ui& ui, int x, int y, int w, int max_bottom) {
         more_label_->setColorOverride(true, theme::palette().text_faint);
         cy += 18;
     }
-    return cy - y;
+    setBounds(x(), y(), width(), cy - y());
 }
 
 }  // namespace editor

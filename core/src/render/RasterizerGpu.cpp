@@ -1493,11 +1493,61 @@ unsigned long long fnv1a64(const std::string& text) {
     return hash;
 }
 
-std::filesystem::path materialShaderCacheFile(const std::string& key, const char* entry) {
+std::filesystem::path executableDirectory() {
+    wchar_t buffer[MAX_PATH] = {};
+    const DWORD length = GetModuleFileNameW(nullptr, buffer, MAX_PATH);
+    if (length == 0 || length >= MAX_PATH) return {};
+    return std::filesystem::path(buffer).parent_path();
+}
+
+bool ensureWritableCacheDir(const std::filesystem::path& dir) {
+    if (dir.empty()) return false;
     std::error_code ec;
-    std::filesystem::path dir = std::filesystem::temp_directory_path(ec);
-    if (ec) return {};
-    dir /= "PDCreatorShaderCache";
+    std::filesystem::create_directories(dir, ec);
+    if (ec) return false;
+    const std::filesystem::path probe = dir / ("probe_" + std::to_string(GetCurrentProcessId()) + ".tmp");
+    {
+        std::ofstream out(probe, std::ios::binary | std::ios::trunc);
+        if (!out.is_open()) return false;
+        out.put('\0');
+        if (!out) {
+            out.close();
+            std::filesystem::remove(probe, ec);
+            return false;
+        }
+    }
+    std::filesystem::remove(probe, ec);
+    return true;
+}
+
+const std::filesystem::path& materialShaderCacheDir() {
+    static const std::filesystem::path dir = []() {
+        std::vector<std::filesystem::path> candidates;
+        wchar_t local_app_data[32768] = {};
+        const DWORD local_len = GetEnvironmentVariableW(L"LOCALAPPDATA", local_app_data, 32768);
+        if (local_len > 0 && local_len < 32768) {
+            candidates.push_back(std::filesystem::path(local_app_data) / "PDCreator" / "ShaderCache");
+        }
+        const std::filesystem::path exe_dir = executableDirectory();
+        if (!exe_dir.empty()) candidates.push_back(exe_dir / "ShaderCache");
+        std::error_code ec;
+        const std::filesystem::path temp = std::filesystem::temp_directory_path(ec);
+        if (!ec && !temp.empty()) candidates.push_back(temp / "PDCreatorShaderCache");
+        for (const std::filesystem::path& candidate : candidates) {
+            if (ensureWritableCacheDir(candidate)) {
+                LOG_FILE_INFO("material shader cache directory: {}", candidate.u8string());
+                return candidate;
+            }
+        }
+        LOG_FILE_WARN("material shader cache: no writable directory, shaders will be recompiled every launch");
+        return std::filesystem::path();
+    }();
+    return dir;
+}
+
+std::filesystem::path materialShaderCacheFile(const std::string& key, const char* entry) {
+    const std::filesystem::path& dir = materialShaderCacheDir();
+    if (dir.empty()) return {};
     const char* version = std::strcmp(entry, "PS_Preview") == 0 ? "preview-v3" : kMaterialPreludeKey;
     const std::string cache_key = key + "|" + entry + "|ps_5_0|" + version;
     return dir / (std::to_string(fnv1a64(cache_key)) + "_" + entry + ".cso");
@@ -1521,29 +1571,44 @@ bool loadCachedShaderBlob(const std::filesystem::path& path, ID3DBlob** out) {
     return true;
 }
 
-void storeCachedShaderBlob(const std::filesystem::path& path, ID3DBlob* blob) {
-    if (path.empty() || !blob) return;
+bool storeCachedShaderBlob(const std::filesystem::path& path, ID3DBlob* blob) {
+    if (path.empty() || !blob) return false;
     std::error_code ec;
     std::filesystem::create_directories(path.parent_path(), ec);
-    if (ec) return;
+    if (ec) {
+        LOG_FILE_WARN("shader cache: cannot create {} ({})", path.parent_path().u8string(), ec.message());
+        return false;
+    }
     std::filesystem::path temp_path = path;
     temp_path += ".tmp";
     {
         std::ofstream out(temp_path, std::ios::binary | std::ios::trunc);
-        if (!out.is_open()) return;
+        if (!out.is_open()) {
+            LOG_FILE_WARN("shader cache: cannot write {}", temp_path.u8string());
+            return false;
+        }
         out.write(static_cast<const char*>(blob->GetBufferPointer()),
                   static_cast<std::streamsize>(blob->GetBufferSize()));
         if (!out) {
             out.close();
             std::filesystem::remove(temp_path, ec);
-            return;
+            LOG_FILE_WARN("shader cache: write failed {}", temp_path.u8string());
+            return false;
         }
     }
     std::filesystem::rename(temp_path, path, ec);
     if (ec) {
         std::error_code remove_ec;
         std::filesystem::remove(temp_path, remove_ec);
+        std::error_code check_ec;
+        const bool already_stored = std::filesystem::is_regular_file(path, check_ec) &&
+                                    std::filesystem::file_size(path, check_ec) > 0;
+        if (!already_stored) {
+            LOG_FILE_WARN("shader cache: cannot publish {} ({})", path.u8string(), ec.message());
+        }
+        return already_stored;
     }
+    return true;
 }
 
 bool fullShaderCacheReady(const std::filesystem::path& path) {
@@ -1574,7 +1639,10 @@ bool compileMaterialFullShaderToDiskImpl(const MaterialAsset& material, std::str
         }
         return false;
     }
-    storeCachedShaderBlob(cache_path, blob.Get());
+    if (!storeCachedShaderBlob(cache_path, blob.Get())) {
+        if (error) *error = "material shader compiled but cache write failed: " + cache_path.u8string();
+        return false;
+    }
     return true;
 }
 
@@ -1729,7 +1797,9 @@ void terrainBlendWorkerLoop(TerrainBlendQueue* queue) {
             LOG_FILE_ERROR("Terrain blend shader background compile failed: {}",
                            errors ? static_cast<const char*>(errors->GetBufferPointer()) : "unknown error");
         } else {
-            storeCachedShaderBlob(job.cache_path, blob.Get());
+            if (!storeCachedShaderBlob(job.cache_path, blob.Get())) {
+                LOG_FILE_WARN("Terrain blend shader background compile could not write cache: {}", job.key);
+            }
         }
         {
             std::lock_guard<std::mutex> lock(queue->mutex);
@@ -1803,7 +1873,10 @@ bool precompileTerrainBlendShaderToDiskImpl(const std::vector<const MaterialAsse
         }
         return false;
     }
-    storeCachedShaderBlob(cache_path, blob.Get());
+    if (!storeCachedShaderBlob(cache_path, blob.Get())) {
+        if (error) *error = "terrain blend shader compiled but cache write failed: " + cache_path.u8string();
+        return false;
+    }
     return true;
 }
 

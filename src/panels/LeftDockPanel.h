@@ -1,41 +1,46 @@
 #pragma once
 
-#include <functional>
+#include <map>
+#include <memory>
 #include <string>
 
 #include "ui/UiNode.h"
 
+#include "editor/EditorDockContext.h"
 namespace cec {
+namespace core {
+class UiScrollView;
+}
 namespace editor {
 
-struct EditorContext;
 
 // 左侧 docker 面板（对象化控件树）：面板背景/拖拽手柄、页签、空提示，并承载当前工具子面板。
 class LeftDockPanel : public core::UiNode {
 public:
-    explicit LeftDockPanel(EditorContext& ctx);
-    // 设置当前激活内容页的绘制回调，由主工作台注入。
-    void setDockContentCallback(std::function<void(core::Ui&, int)> callback) {
-        dock_content_callback_ = std::move(callback);
-    }
+    explicit LeftDockPanel(EditorDockContext ctx);
+    // 挂接一个页签内容节点，id 与 DockState 的页签下标一致。
+    void addContent(int id, std::unique_ptr<core::UiNode> content);
 
 protected:
     void drawSelf(core::Ui& ui) override;
+    void layoutSelf() override;
     void postDraw() override;
 
 private:
-    EditorContext& ctx_;
-    std::function<void(core::Ui&, int)> dock_content_callback_;
+    int contentTop() const;
+    bool hasOpenTabs() const;
+    // 标签条内容绘制回调：负责页签、关闭/点击处理与悬停提示。
+    void drawTabs(core::Ui& ui, int x, int y, int w, int h, float scroll);
     void drawTabTooltip(core::Ui& ui);
+
+    EditorDockContext ctx_;
+    std::map<int, core::UiNode*> content_;
     core::UiSeparator* separator_ = nullptr;
     core::UiLabel* empty_label_ = nullptr;
-    bool has_section_ = false;
-    // 左侧页签栏水平卷动偏移（像素）与上次激活页签，用于切换面板时自动把当前页签滚入可视区。
-    float tab_scroll_ = 0.0f;
+    // 标签条通用横向滚动视口：滚轮滚动、可视区裁剪与滚动条由 UiScrollView 负责。
+    core::UiScrollView* tab_scroll_view_ = nullptr;
+    // 上次激活页签，用于切换面板时自动把当前页签滚入可视区。
     int last_active_tab_ = -1;
-    // 页签栏下方窄滑条拖动状态。
-    bool dragging_tab_scrollbar_ = false;
-    float tab_scroll_drag_offset_ = 0.0f;
     std::string tab_tooltip_;
     int tab_tooltip_x_ = 0;
     int tab_tooltip_y_ = 0;

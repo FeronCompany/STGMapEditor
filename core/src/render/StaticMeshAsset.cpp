@@ -182,7 +182,7 @@ bool readHeaderFromFile(FILE* file, const std::string& path, StaticMeshAssetHead
         setError(error, "invalid mesh asset magic: " + path);
         return false;
     }
-    if (!readU32(file, &version) || version != kVersion) {
+    if (!readU32(file, &version) || version < 1u || version > kVersion) {
         setError(error, "unsupported mesh asset version: " + path);
         return false;
     }
@@ -197,6 +197,7 @@ bool readHeaderFromFile(FILE* file, const std::string& path, StaticMeshAssetHead
         return false;
     }
     StaticMeshAssetHeader header;
+    header.file_version = version;
     header.has_uv = (flags & kFlagHasUv) != 0;
     header.vertex_count = counts[0];
     header.index_count = counts[1];
@@ -247,7 +248,7 @@ bool replaceMeshAssetReference(const std::string& reference, const std::string& 
 
 namespace detail_mesh_file {
 
-bool writeMeshAssetPayload(FILE* file, const MeshAsset& data, std::string* error) {
+bool writeMeshAssetPayload(FILE* file, const MeshAsset& data, std::string* error, unsigned int format_version) {
     if (!file) {
         setError(error, "invalid mesh asset stream");
         return false;
@@ -265,6 +266,32 @@ bool writeMeshAssetPayload(FILE* file, const MeshAsset& data, std::string* error
     for (size_t i = 0; ok && i < data.images.size(); ++i) {
         ok = writeU32(file, static_cast<std::uint32_t>(data.images[i].size())) &&
              writeBytes(file, data.images[i].empty() ? nullptr : data.images[i].data(), data.images[i].size());
+    }
+    if (ok && format_version >= 2) {
+        ok = writeU32(file, static_cast<std::uint32_t>(data.default_collision));
+    }
+    if (ok && format_version >= 5) {
+        ok = writeU32(file, static_cast<std::uint32_t>(data.lods.size()));
+        for (size_t i = 0; ok && i < data.lods.size(); ++i) {
+            const MeshLod& lod = data.lods[i];
+            if (format_version >= 7) {
+                ok = writeFloat(file, lod.screen_size) && writeFloat(file, lod.triangle_ratio);
+            } else {
+                ok = writeFloat(file, lod.screen_size);
+            }
+            ok = ok && writeU32(file, static_cast<std::uint32_t>(lod.mesh.vertices.size())) &&
+                 writeU32(file, static_cast<std::uint32_t>(lod.mesh.indices.size())) &&
+                 writeU32(file, static_cast<std::uint32_t>(lod.parts.size()));
+            for (size_t v = 0; ok && v < lod.mesh.vertices.size(); ++v) ok = writeVertex(file, lod.mesh.vertices[v]);
+            for (size_t k = 0; ok && k < lod.mesh.indices.size(); ++k) ok = writeU32(file, lod.mesh.indices[k]);
+            for (size_t p = 0; ok && p < lod.parts.size(); ++p) {
+                ok = writeU32(file, lod.parts[p].first_index) && writeU32(file, lod.parts[p].index_count) &&
+                     writeU32(file, lod.parts[p].material_slot);
+            }
+        }
+    }
+    if (ok && format_version >= 6) {
+        ok = writeU32(file, data.auto_lod_enabled ? 1u : 0u);
     }
     if (!ok) {
         setError(error, "failed to write mesh asset payload");
@@ -317,6 +344,73 @@ bool readMeshAssetPayload(FILE* file, const StaticMeshAssetHeader& header, MeshA
         ok = readBytes(file, image.empty() ? nullptr : image.data(), size);
         if (ok) result.images.push_back(std::move(image));
     }
+    if (ok && header.file_version >= 2) {
+        std::uint32_t collision = 0;
+        ok = readU32(file, &collision);
+        if (ok && header.file_version == 2) {
+            // 旧 v2 的 0/1/2 分别表示 Box/ConvexHull/None；0 也是旧版未配置时的默认值，
+            // 无法与显式盒体区分，统一迁移为合并后的 None。
+            if (collision == 0u) result.default_collision = MeshDefaultCollision::None;
+            else if (collision == 1u) result.default_collision = MeshDefaultCollision::ComplexPolyhedron;
+            else if (collision == 2u) result.default_collision = MeshDefaultCollision::None;
+            else ok = false;
+        } else if (ok && header.file_version == 3) {
+            // v3 中 0/1/2/3 分别表示 Unset/Box/ConvexHull/None；Unset 与 None 合并为 None。
+            if (collision == 0u || collision == 3u) result.default_collision = MeshDefaultCollision::None;
+            else if (collision == 1u) result.default_collision = MeshDefaultCollision::Box;
+            else if (collision == 2u) result.default_collision = MeshDefaultCollision::ComplexPolyhedron;
+            else ok = false;
+        } else if (ok) {
+            ok = collision < static_cast<std::uint32_t>(MeshDefaultCollision::Count);
+            if (ok) result.default_collision = static_cast<MeshDefaultCollision>(collision);
+        }
+    }
+    if (ok && header.file_version >= 5) {
+        std::uint32_t lod_count = 0;
+        ok = readU32(file, &lod_count) && lod_count <= 5;
+        if (ok) result.lods.resize(lod_count);
+        for (size_t i = 0; ok && i < result.lods.size(); ++i) {
+            MeshLod& lod = result.lods[i];
+            std::uint32_t vertex_count = 0, index_count = 0, part_count = 0;
+            ok = readFloat(file, &lod.screen_size);
+            if (ok && header.file_version >= 7) ok = readFloat(file, &lod.triangle_ratio);
+            ok = ok && readU32(file, &vertex_count) && readU32(file, &index_count) && readU32(file, &part_count);
+            if (!ok || vertex_count > kMaxVertices || index_count > kMaxIndices || part_count > kMaxParts ||
+                index_count % 3 != 0) {
+                ok = false;
+                break;
+            }
+            lod.mesh.vertices.resize(vertex_count);
+            lod.mesh.indices.resize(index_count);
+            lod.parts.resize(part_count);
+            for (size_t v = 0; ok && v < lod.mesh.vertices.size(); ++v) ok = readVertex(file, &lod.mesh.vertices[v]);
+            for (size_t k = 0; ok && k < lod.mesh.indices.size(); ++k) {
+                std::uint32_t index = 0;
+                ok = readU32(file, &index);
+                lod.mesh.indices[k] = index;
+            }
+            for (size_t p = 0; ok && p < lod.parts.size(); ++p) {
+                ok = readU32(file, &lod.parts[p].first_index) && readU32(file, &lod.parts[p].index_count) &&
+                     readU32(file, &lod.parts[p].material_slot);
+            }
+        }
+        if (ok && !result.lods.empty()) {
+            for (MeshLod& lod : result.lods) {
+                if (!(lod.triangle_ratio > 0.0f)) {
+                    lod.triangle_ratio = !result.mesh.indices.empty()
+                                             ? static_cast<float>(lod.mesh.indices.size()) /
+                                                   static_cast<float>(result.mesh.indices.size())
+                                             : 0.0f;
+                }
+            }
+        }
+        if (ok && header.file_version == 5 && !result.lods.empty()) result.auto_lod_enabled = true;
+    }
+    if (ok && header.file_version >= 6) {
+        std::uint32_t auto_lod = 0;
+        ok = readU32(file, &auto_lod) && auto_lod <= 1u;
+        if (ok) result.auto_lod_enabled = auto_lod != 0u;
+    }
     if (!ok) {
         setError(error, "truncated or corrupt mesh asset payload");
         return false;
@@ -365,11 +459,13 @@ bool saveStaticMeshAsset(const std::string& path, const MeshAsset& data, std::st
         setError(error, "cannot create mesh asset: " + path);
         return false;
     }
-    bool ok = writeBytes(file, kMagic, sizeof(kMagic)) && writeU32(file, kVersion) &&
+    const unsigned int format_version = (data.auto_lod_enabled || !data.lods.empty()) ? kVersion : 4u;
+    bool ok = writeBytes(file, kMagic, sizeof(kMagic)) && writeU32(file, format_version) &&
               writeU32(file, header.has_uv ? kFlagHasUv : 0u) && writeU32(file, header.vertex_count) &&
               writeU32(file, header.index_count) && writeU32(file, header.part_count) &&
               writeU32(file, header.material_count) && writeU32(file, header.slot_count) &&
-              writeU32(file, header.image_count) && writeMeshAssetPayload(file, data, error);
+              writeU32(file, header.image_count) &&
+              writeMeshAssetPayload(file, data, error, format_version);
     if (file) std::fclose(file);
     if (!ok) {
         if (error && error->empty()) setError(error, "failed to write mesh asset: " + path);

@@ -3,7 +3,8 @@
 #include <memory>
 #include <string>
 
-#include "editor/EditorContext.h"
+#include "editor/EditorParamContext.h"
+#include "editor/EditorPorts.h"
 #include "editor/ProjectWorkflow.h"
 #include "editor/EditorDocument.h"
 #include "editor/EditorHistory.h"
@@ -35,7 +36,7 @@ core::Vec3 safeLightDirection(const core::Vec3& direction) {
 }  // namespace detail_lightsection
 using namespace detail_lightsection;
 
-LightSectionPanel::LightSectionPanel(EditorContext& ctx) : ctx_(ctx) {
+LightSectionPanel::LightSectionPanel(EditorParamContext ctx) : ctx_(ctx) {
     for (int i = 0; i < 4; ++i) {
         sun_swatch_colors_[i] = kSunPresets[i];
         light_swatch_colors_[i] = kLightPresets[i];
@@ -214,9 +215,9 @@ void LightSectionPanel::applyDirection() {
 }
 
 void LightSectionPanel::drawSelf(core::Ui& ui) {
-    const int cx = ctx_.layout.left_panel_.x + 14;
-    const int cw = ctx_.layout.left_panel_.w - 28;
-    int cy = ctx_.dock.docker_content_y_;
+    const int cx = x();
+    const int cw = width();
+    int cy = y();
 
     const bool has_sun = ctx_.document.world_.sun().enabled;
     const bool sun_selected = has_sun && ctx_.selection.sun_selected_;
@@ -587,7 +588,7 @@ void LightSectionPanel::drawSelf(core::Ui& ui) {
         : probes.stale ? tr(Str::ProbeStale) : probes.valid() ? tr(Str::ProbeReady) : tr(Str::ProbeMissing));
     cy += 30;
 
-    show_gizmos_box_->setBounds(cx, ctx_.layout.left_panel_.y + ctx_.layout.left_panel_.h - 28, cw, 18);
+    show_gizmos_box_->setBounds(cx, y() + height() - 28, cw, 18);
     show_gizmos_box_->setLabel(tr(Str::CheckShowGizmos));
     show_gizmos_box_->setValue(ctx_.view.show_light_gizmos_);
 }

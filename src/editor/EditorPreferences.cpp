@@ -30,6 +30,20 @@
 namespace cec {
 namespace editor {
 
+EditorPreferences::Context::Context(EditorContext& ctx)
+    :       dock(ctx.dock),
+      document(ctx.document),
+      options(ctx.options),
+      session(ctx.session),
+      status(ctx.status),
+      tool(ctx.tool),
+      ui(ctx.ui),
+      view(ctx.view),
+      window(ctx.window),
+      workbench_runtime(ctx.workbench_runtime) {}
+
+void EditorPreferences::bindContext(EditorContext& ctx) { ctx_.emplace(ctx); }
+
 namespace detail_editorsettings {
 
 std::string wideToUtf8(const wchar_t* text) {
@@ -180,6 +194,18 @@ void EditorPreferences::setViewportShowCameraAngleGuides(bool visible) {
     saveSettings();
 }
 
+void EditorPreferences::setViewportShowMeshWireframe(bool visible) {
+    ctx_->view.show_mesh_wireframe_ = visible;
+    settings_.viewport_show_mesh_wireframe = visible;
+    saveSettings();
+}
+
+void EditorPreferences::setViewportShowXray(bool enabled) {
+    ctx_->view.show_xray_ = enabled;
+    settings_.viewport_show_xray = enabled;
+    saveSettings();
+}
+
 void EditorPreferences::loadSettings() {
     std::vector<std::filesystem::path> candidates{settingsFilePath(), legacySettingsFilePath()};
     for (const std::filesystem::path& fallback : fallbackSettingsFilePaths()) candidates.push_back(fallback);
@@ -247,6 +273,10 @@ void EditorPreferences::loadSettings() {
             s.viewport_show_audio_ranges = (val == "1");
         } else if (key == "viewport_show_camera_angle_guides") {
             s.viewport_show_camera_angle_guides = (val == "1");
+        } else if (key == "viewport_show_mesh_wireframe") {
+            s.viewport_show_mesh_wireframe = (val == "1");
+        } else if (key == "viewport_show_xray") {
+            s.viewport_show_xray = (val == "1");
         } else if (key == "lang") {
             s.has_lang = true;
             if (val == "0") s.lang = "zh";
@@ -319,6 +349,8 @@ void EditorPreferences::saveSettings() const {
     out << "viewport_show_map_grid " << (ctx_->view.show_contours_ ? 1 : 0) << "\n";
     out << "viewport_show_audio_ranges " << (ctx_->view.show_audio_ranges_ ? 1 : 0) << "\n";
     out << "viewport_show_camera_angle_guides " << (ctx_->view.show_camera_angle_guides_ ? 1 : 0) << "\n";
+    out << "viewport_show_mesh_wireframe " << (ctx_->view.show_mesh_wireframe_ ? 1 : 0) << "\n";
+    out << "viewport_show_xray " << (ctx_->view.show_xray_ ? 1 : 0) << "\n";
     out << "lang " << std::quoted(languageCode(language())) << "\n";
     out << "param_panel_open " << (ctx_->dock.dock_open_[3] ? 1 : 0) << "\n";
     out << "material_editor_graph_ratio " << settings_.material_editor_graph_ratio << "\n";

@@ -16,7 +16,7 @@ bool Ui::button(int id, int x, int y, int w, int h, const char* label, bool acti
 
 bool Ui::buttonEnabled(int id, int x, int y, int w, int h, const char* label, bool active, const ButtonColors* colors,
                        bool enabled) {
-    bool inside = mouse_.x >= x && mouse_.y >= y && mouse_.x < x + w && mouse_.y < y + h;
+    bool inside = mouseOver(x, y, w, h);
     if (inside) {
         hot_id_ = id;
         over_ui_ = true;
@@ -84,7 +84,7 @@ bool Ui::arrowButton(int id, int x, int y, int w, int h, bool point_left) {
 }
 
 bool Ui::tab(int id, int x, int y, int w, int h, const char* label, bool active) {
-    const bool inside = mouse_.x >= x && mouse_.y >= y && mouse_.x < x + w && mouse_.y < y + h;
+    const bool inside = mouseOver(x, y, w, h);
     if (inside) {
         hot_id_ = id;
         over_ui_ = true;
@@ -117,9 +117,8 @@ bool Ui::dockTab(int id, int x, int y, int w, int h, const char* label, bool act
     const int close_size = 16;
     const int close_x = x + w - close_size - 3;
     const int close_y = y + (h - close_size) / 2;
-    const bool inside = mouse_.x >= x && mouse_.y >= y && mouse_.x < x + w && mouse_.y < y + h;
-    const bool close_inside = mouse_.x >= close_x && mouse_.y >= close_y && mouse_.x < close_x + close_size &&
-                              mouse_.y < close_y + close_size;
+    const bool inside = mouseOver(x, y, w, h);
+    const bool close_inside = mouseOver(close_x, close_y, close_size, close_size);
     if (inside) {
         hot_id_ = id;
         over_ui_ = true;
@@ -179,9 +178,8 @@ bool Ui::dockTabClipped(int id, int x, int y, int w, int h, const char* label, b
     const int close_size = 14;
     const int close_x = x + w - close_size - 2;
     const int close_y = y + (h - close_size) / 2;
-    const bool inside = mouse_.x >= x && mouse_.y >= y && mouse_.x < x + w && mouse_.y < y + h && in_clip_x(mouse_.x);
-    const bool close_inside = show_close && mouse_.x >= close_x && mouse_.y >= close_y &&
-                              mouse_.x < close_x + close_size && mouse_.y < close_y + close_size &&
+    const bool inside = mouseOver(x, y, w, h) && in_clip_x(mouse_.x);
+    const bool close_inside = show_close && mouseOver(close_x, close_y, close_size, close_size) &&
                               in_clip_x(mouse_.x);
     if (inside) {
         hot_id_ = id;
@@ -240,7 +238,7 @@ bool Ui::dockTabClipped(int id, int x, int y, int w, int h, const char* label, b
 }
 
 bool Ui::listRow(int id, int x, int y, int w, int h, const char* label, bool active) {
-    const bool inside = mouse_.x >= x && mouse_.y >= y && mouse_.x < x + w && mouse_.y < y + h;
+    const bool inside = mouseOver(x, y, w, h);
     if (inside) {
         hot_id_ = id;
         over_ui_ = true;
@@ -266,7 +264,7 @@ bool Ui::listRow(int id, int x, int y, int w, int h, const char* label, bool act
 }
 
 bool Ui::collapseHeader(int id, int x, int y, int w, const char* label, bool expanded) {
-    const bool inside = mouse_.x >= x && mouse_.y >= y && mouse_.x < x + w && mouse_.y < y + 18;
+    const bool inside = mouseOver(x, y, w, 18);
     if (inside) {
         hot_id_ = id;
         over_ui_ = true;
@@ -298,21 +296,19 @@ bool Ui::collapseHeader(int id, int x, int y, int w, const char* label, bool exp
 }
 
 bool Ui::slider(int id, int x, int y, int w, int h, const char* label, float* value, float lo, float hi,
-                const char* suffix, bool log_scale) {
+                const char* suffix, bool log_scale, int number_field_width) {
     // 整行（含标签、数值框与滑动轨道）登记为 UI 拦截区域：指针在其上时不得穿透到画布工具。
     blockRect(x, y - 4, w, h + 4);
     // 右上角是可直接输入数值的输入框（自动夹到 [lo, hi]），左下是滑动条。
-    const int field_w = 66;
+    const int field_w = std::max(32, std::min(number_field_width, std::max(32, w - 8)));
     const int field_x = x + w - field_w;
     const int field_y = y - 4;
-    const bool inside_field =
-        mouse_.x >= field_x && mouse_.y >= field_y && mouse_.x < field_x + field_w && mouse_.y < field_y + 18;
+    const bool inside_field = mouseOver(field_x, field_y, field_w, 18);
 
     const int track_y = y + h - 7;
     const int track_x0 = x + 2;
     const int track_x1 = x + w - 2;
-    const bool inside_track = !inside_field && mouse_.x >= x && mouse_.x < x + w && mouse_.y >= track_y - 8 &&
-                              mouse_.y < y + h;
+    const bool inside_track = !inside_field && mouseOver(x, track_y - 8, w, y + h - track_y + 8);
     const bool use_log = log_scale && lo > 1e-6f && hi > lo;
     const float log_span = use_log ? std::log(hi / lo) : 1.0f;
     auto tToValue = [&](float t) {
@@ -332,9 +328,9 @@ bool Ui::slider(int id, int x, int y, int w, int h, const char* label, float* va
         over_ui_ = true;
         if (press_) active_id_ = id;
     }
-    if (active_id_ == id && !mouse_down_) active_id_ = 0;
+    if (input_enabled_ && active_id_ == id && !mouse_down_) active_id_ = 0;
 
-    if (active_id_ == id) {
+    if (input_enabled_ && active_id_ == id) {
         float t = static_cast<float>(mouse_.x - track_x0) / static_cast<float>(std::max(1, track_x1 - track_x0));
         t = std::clamp(t, 0.0f, 1.0f);
         float new_value = tToValue(t);
@@ -358,7 +354,7 @@ bool Ui::slider(int id, int x, int y, int w, int h, const char* label, float* va
 }
 
 bool Ui::checkbox(int id, int x, int y, int w, const char* label, bool* value) {
-    bool inside = mouse_.x >= x && mouse_.y >= y && mouse_.x < x + w && mouse_.y < y + 18;
+    bool inside = mouseOver(x, y, w, 18);
     if (inside) {
         over_ui_ = true;
         if (press_) {
@@ -377,7 +373,7 @@ bool Ui::checkbox(int id, int x, int y, int w, const char* label, bool* value) {
 }
 
 bool Ui::colorSwatch(int id, int x, int y, int w, int h, Vec3* color, bool active) {
-    bool inside = mouse_.x >= x && mouse_.y >= y && mouse_.x < x + w && mouse_.y < y + h;
+    bool inside = mouseOver(x, y, w, h);
     if (inside) over_ui_ = true;
     fill(x, y, w, h, toRgba(*color));
     stroke(x, y, w, h, active ? style().text_on_active : style().swatch_border);

@@ -49,7 +49,7 @@ class EditorDiagnostics;
 struct EditorContext {
     AppOptions& options;
     core::Ui& ui;
-    const core::InputState& input;
+    core::InputState& input;
     core::Win32Window& window;
     core::FrameBuffer& frame;
     core::Rasterizer& rasterizer;
@@ -82,7 +82,7 @@ struct EditorContext {
     IWorkbenchRuntime& workbench_runtime;
     IDialogHost& dialogs;
 
-    EditorContext(AppOptions& options_, core::Ui& ui_, const core::InputState& input_,
+    EditorContext(AppOptions& options_, core::Ui& ui_, core::InputState& input_,
                   core::Win32Window& window_, core::FrameBuffer& frame_, core::Rasterizer& rasterizer_,
                   EditorLayout& layout_, const FrameStats& stats_,                   EditorDocument& document_, ProjectWorkflow& project_workflow_,
                   MaterialService& materials_, TextureService& textures_, MeshService& meshes_, AudioService& audios_,

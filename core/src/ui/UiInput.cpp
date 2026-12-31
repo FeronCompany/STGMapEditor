@@ -53,7 +53,7 @@ int Ui::caretIndexForX(const char* text, int len, int origin_x, int click_x, int
 
 bool Ui::numberField(int id, int x, int y, int w, float* value, float lo, float hi, const char* suffix,
                      Rgba border) {
-    const bool inside = mouse_.x >= x && mouse_.y >= y && mouse_.x < x + w && mouse_.y < y + 18;
+    const bool inside = mouseOver(x, y, w, 18);
     blockRect(x, y, w, 18);
 
     bool changed = false;
@@ -97,6 +97,7 @@ bool Ui::numberField(int id, int x, int y, int w, float* value, float lo, float 
         return caretIndexForX(editable, editable_len, text_x, mouse_.x, 12);
     };
 
+    if (input_enabled_) {
     if (inside && press_) {
         if (edit_id_ == id) {
             edit_cursor_ = cursorForNumber(edit_text_, edit_len_);
@@ -262,6 +263,7 @@ bool Ui::numberField(int id, int x, int y, int w, float* value, float lo, float 
             edit_dragging_ = false;
         }
     }
+    }
 
     const bool focused = (edit_id_ == id);
     fill(x, y, w, 18, focused ? style().input_bg_focus : style().input_bg);
@@ -309,7 +311,7 @@ bool Ui::numberField(int id, int x, int y, int w, float* value, float lo, float 
 }
 
 bool Ui::textField(int id, int x, int y, int w, int h, std::string* out_text) {
-    const bool inside = mouse_.x >= x && mouse_.y >= y && mouse_.x < x + w && mouse_.y < y + h;
+    const bool inside = mouseOver(x, y, w, h);
     blockRect(x, y, w, h);
 
     bool changed = false;
@@ -352,6 +354,7 @@ bool Ui::textField(int id, int x, int y, int w, int h, std::string* out_text) {
         return true;
     };
 
+    if (input_enabled_) {
     if (inside && press_) {
         if (text_id_ == id) {
             text_edit_cursor_ = cursorForX(text_edit_, text_edit_len_, mouse_.x);
@@ -522,6 +525,7 @@ bool Ui::textField(int id, int x, int y, int w, int h, std::string* out_text) {
             // 实时同步到外部字符串：输入框内容一变化即可查询/生效，无需按回车或失焦。
             syncOutText();
         }
+    }
     }
 
     const bool focused = (text_id_ == id);
