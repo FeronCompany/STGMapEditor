@@ -857,7 +857,7 @@ void checkSunSky(bool save_images) {
 
 void checkMaterials() {
     namespace fs = std::filesystem;
-    const fs::path temp_dir = fs::temp_directory_path() / "stg_render_material_check";
+    const fs::path temp_dir = fs::current_path() / "stg_render_material_check";
     std::error_code ec;
     fs::remove_all(temp_dir, ec);
     MaterialAsset custom = createDefaultMaterial("project:TestMat", "TestMat");
@@ -1252,7 +1252,8 @@ void checkTerrainMaterialBlend(World& world, Viewport& view) {
     }
     require(!layers.hasOverlay(), "terrain material: erase left residual weights");
     view.render(world, RenderMode::Lit);
-    require(std::abs(view.red(80, 180) - baseRed) <= 2, "terrain material: erase did not restore base look");
+    require(std::abs(view.red(std::max(0, left_px), 180) - baseRed) <= 2,
+            "terrain material: erase did not restore base look");
     layers.reset(ground.cellsX(), ground.cellsZ());
     // 恢复后续用例依赖的渲染设置（与上一个用例结束时保持一致）。
     view.settings.graphics.sun = SunShadows::Ground;

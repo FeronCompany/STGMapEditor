@@ -53,6 +53,8 @@ constexpr UiIdRange kComponentParam{2190000};
 constexpr UiIdRange kLeftDockTabs{2300000};
 constexpr UiIdRange kWorkbenchTabBar{2500000};
 constexpr UiIdRange kDialogPanels{2670000};
+// 地形面板的地块列表与删除按钮。
+constexpr UiIdRange kTerrainPanel{2700000};
 }  // namespace ui_id_ranges
 
 }  // namespace editor

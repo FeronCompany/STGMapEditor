@@ -1,4 +1,4 @@
-﻿#include "panels/MaterialBrowserView.h"
+#include "panels/MaterialBrowserView.h"
 #include "panels/AssetBrowserIds.h"
 
 #include <algorithm>
@@ -33,13 +33,18 @@ void MaterialBrowserView::refreshRows() {
     rows_.reserve(builtins.size() + projects.size());
     const std::string builtin_tag = pick("内置", "Built-in");
     const std::string project_tag = pick("项目", "Project");
+    const std::string terrain_suffix = std::string(" · ") + pick("地形", "Terrain");
+    auto rowTag = [&](const core::MaterialAsset* material, const std::string& base_tag) {
+        return core::materialInheritsClass(*material, core::kTerrainMaterialClassKey) ? base_tag + terrain_suffix
+                                                                                       : base_tag;
+    };
     for (const core::MaterialAsset* material : builtins) {
         if (!material) continue;
-        rows_.push_back(Row{material->id, material->name, builtin_tag, true});
+        rows_.push_back(Row{material->id, material->name, rowTag(material, builtin_tag), true});
     }
     for (const core::MaterialAsset* material : projects) {
         if (!material) continue;
-        rows_.push_back(Row{material->id, material->name, project_tag, false});
+        rows_.push_back(Row{material->id, material->name, rowTag(material, project_tag), false});
     }
     std::vector<std::string> live_ids;
     live_ids.reserve(rows_.size());
@@ -55,8 +60,15 @@ void MaterialBrowserView::drawSelf(core::Ui& ui) {
     const int bottom = y() + height();
     if (ctx_.materials.materials_.revision() != seen_revision_) refreshRows();
     if (rows_.empty()) refreshRows();
-    if (ui.button(asset_id_ranges::kMaterial.control(0), cx, cy, cw, 24, pick("新建材质", "New Material"), false)) {
+    const int create_gap = 4;
+    const int create_w = (cw - create_gap) / 2;
+    if (ui.button(asset_id_ranges::kMaterial.control(0), cx, cy, create_w, 24, pick("新建材质", "New Material"),
+                  false)) {
         ctx_.materials.createProjectMaterial();
+    }
+    if (ui.button(asset_id_ranges::kMaterial.control(4), cx + create_w + create_gap, cy, cw - create_w - create_gap,
+                  24, pick("新建地形材质", "New Terrain Material"), false)) {
+        ctx_.materials.createProjectTerrainMaterial();
     }
     cy += 30;
     if (!menu_material_id_.empty() && !ctx_.materials.materials_.find(menu_material_id_)) menu_material_id_.clear();

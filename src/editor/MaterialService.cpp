@@ -58,6 +58,42 @@ void MaterialService::createProjectMaterial() {
     ctx_->workbenches.openMaterialEditor("project:" + name);
 }
 
+void MaterialService::createProjectTerrainMaterial() {
+    if (ctx_->document.project_path_.empty()) {
+        ctx_->status.setStatusTransient(pick("请先保存项目后再新建材质", "Save the project before creating materials"),
+                                        3.0f);
+        return;
+    }
+    const core::MaterialAsset* default_terrain = materials_.find("builtin:terrain_default");
+    if (!default_terrain) {
+        ctx_->status.setStatusTransient(pick("默认地形材质不存在", "Default terrain material is unavailable"), 3.0f);
+        return;
+    }
+    std::string name;
+    for (int i = 1; i < 10000; ++i) {
+        name = "TerrainMaterial" + std::to_string(i);
+        if (!materials_.findProject(name) && !materials_.findInstance(name)) break;
+    }
+    core::MaterialAsset material = *default_terrain;
+    material.id = "project:" + name;
+    material.name = name;
+    material.is_instance = false;
+    material.base_material_id.clear();
+    material.instance_overrides.clear();
+    material.instance_texture_overrides.clear();
+    material.material_class = core::kTerrainMaterialClassKey;
+    if (materials_.saveProjectMaterial(material, materialResourceDir()) != 0) {
+        ctx_->status.setStatusTransient(pick("新建地形材质失败：无法写入材质目录",
+                                             "Failed to write terrain material file"),
+                                        3.0f);
+        return;
+    }
+    ctx_->status.setStatusTransient(pick("已参考默认地形材质创建地形材质",
+                                         "Terrain material created from the default terrain material"),
+                                    3.0f);
+    ctx_->workbenches.openMaterialEditor(material.id);
+}
+
 std::string MaterialService::duplicateMaterialToProject(const std::string& source_id) {
     if (ctx_->document.project_path_.empty()) {
         ctx_->status.setStatusTransient(pick("请先保存项目后再复制材质", "Save the project before duplicating materials"),

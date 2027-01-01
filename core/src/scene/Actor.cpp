@@ -64,6 +64,7 @@ void Actor::copyBaseInto(Actor& target) const {
     target.name_ = name_;
     target.runtime_type_key_ = runtime_type_key_;
     target.script_class_name_ = script_class_name_;
+    target.group_id_ = group_id_;
     target.paused_ = paused_;
     target.position_ = position_;
     target.rotation_ = rotation_;

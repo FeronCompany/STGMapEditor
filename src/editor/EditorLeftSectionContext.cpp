@@ -10,6 +10,7 @@ EditorLeftSectionContext::EditorLeftSectionContext(EditorContext& ctx)
       document(ctx.document),
       project_workflow(ctx.project_workflow),
       materials(ctx.materials),
+      meshes(ctx.meshes),
       history(ctx.history),
       preferences(ctx.preferences),
       status(ctx.status),

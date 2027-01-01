@@ -46,9 +46,16 @@ WorldSnapshot EditorHistory::captureWorldSnapshot(Str label) const {
     snapshot.cells = world.regions().cells();
     snapshot.actors = world.cloneActors();
     snapshot.lights = world.lights();
+    snapshot.groups = world.groups();
+    snapshot.regions = world.regions().regions();
     snapshot.sun = world.sun();
     snapshot.sky = world.sky();
     snapshot.terrain_materials = world.terrainMaterials();
+    snapshot.vegetation = world.vegetation();
+    snapshot.layout = world.captureLayoutState();
+    snapshot.terrain_active = world.terrain().cellActiveMask();
+    snapshot.region_edge_mode = world.regions().edgeMode();
+    snapshot.tile_ownership = world.tileOwnership();
     snapshot.label = label;
     return snapshot;
 }
@@ -185,12 +192,29 @@ void EditorHistory::pushClassEditorUndo(Str label) {
 
 bool EditorHistory::restoreWorldSnapshot(const WorldSnapshot& snapshot) {
     core::World& world = ctx_->document.world_;
+    const bool layout_changed =
+        snapshot.layout.cells_x >= 2 && !(world.captureLayoutState() == snapshot.layout);
+    if (layout_changed) {
+        if (!world.restoreLayoutState(snapshot.layout)) return false;
+        if (!snapshot.terrain_active.empty()) {
+            world.terrain().setCellActiveMask(snapshot.terrain_active);
+        }
+    }
     world.terrain().setHeights(snapshot.heights);
     // 地形材质槽与涂抹权重一并恢复（旧快照无该字段时保留当前值）。
     if (snapshot.terrain_materials.cellCount() == world.terrainMaterials().cellCount()) {
         world.terrainMaterials() = snapshot.terrain_materials;
     }
+    const float vegetation_time = world.vegetation().elapsedTime();
+    world.vegetation() = snapshot.vegetation;
+    world.vegetation().setElapsedTime(vegetation_time);
+    world.vegetation().markDirty();
     world.regions().setCells(snapshot.cells);
+    if (!snapshot.regions.empty()) world.regions().regions() = snapshot.regions;
+    world.regions().setEdgeMode(snapshot.region_edge_mode);
+    world.regions().markDirty();
+    world.tileOwnership() = snapshot.tile_ownership;
+    world.replaceGroups(snapshot.groups);
     world.actors() = snapshot.actors;
     world.lights() = snapshot.lights;
     if (ctx_->selection.selected_object_id_ != 0 &&

@@ -50,6 +50,7 @@ public:
 
 private:
     void drawCustomPlacementGhost();
+    void drawSelectedTileOutline();
     void drawLightPlacementGhost();
     void drawPrimitivePlacementGhost();
     void drawPlacementArrow(float arrow_len);

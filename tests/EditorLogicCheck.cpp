@@ -114,8 +114,12 @@ void testDockState() {
     expect(dock.active_dock_panel_ == 0, "closing active tool dock picks first open dock");
     expect(tool.tool_ == cec::editor::ToolMode::Terrain, "fallback updates tool to first open tool dock");
 
+    dock.right_panel_collapsed_ = true;
     dock.openParamPanel();
-    expect(dock.active_dock_panel_ == 3 && dock.dock_open_[3], "openParamPanel activates param dock");
+    expect(!dock.right_panel_collapsed_ && dock.active_dock_panel_ != 3,
+           "openParamPanel expands the right sidebar without activating a left tab");
+    dock.openObjectBrowser();
+    expect(dock.active_dock_panel_ == 3 && dock.dock_open_[3], "openObjectBrowser activates object browser dock");
     dock.openMaterialBrowser();
     expect(dock.active_dock_panel_ == 4 && dock.dock_open_[4], "openMaterialBrowser activates material dock");
     dock.closeDockPanelAt(4);
@@ -147,10 +151,14 @@ void testLayoutAndTypes() {
 
 void testTerrainMaterialBrushDefaults() {
     cec::editor::ToolState tool;
+    expect(tool.sculpt_mode_ == cec::core::SculptMode::None, "no sculpt mode is selected when entering the terrain panel");
     expect(tool.terrain_material_slot_ == -1, "terrain material slot is not selected by default");
     expect(!tool.terrain_material_paint_, "terrain material paint mode is off by default");
     expect(!tool.terrain_material_erase_, "terrain material erase brush is off by default");
     expect(!tool.terrain_material_stroke_armed_, "terrain material stroke is not armed by default");
+    expect(!tool.vegetation_browser_ && !tool.vegetation_paint_ && !tool.vegetation_erase_ &&
+               !tool.vegetation_stroke_armed_ && tool.vegetation_type_id_ == 0,
+           "vegetation browser and brushes are off by default");
     expect(tool.brush_radius_ > 0.0f && tool.brush_strength_ > 0.0f, "brush radius/strength have defaults");
 }
 
@@ -269,6 +277,176 @@ void testCameraScriptApi() {
     interpreter.destroy();
 }
 
+void testMapScriptApi() {
+    using namespace cec::core;
+    World world;
+    expect(world.init(8, 8, 1) == 0, "world init for map script api");
+    auto hero = std::make_shared<Actor>();
+    hero->setName("Hero");
+    world.addActor(hero);
+    const int region_id = world.regions().createRegionAuto("Province");
+
+    ScriptInterpreter interpreter;
+    expect(interpreter.init() == 0, "script init for map api");
+    expect(interpreter.registerNative("createGroup", [&](ScriptCallContext& context) {
+               return cec::editor::scriptCreateGroup(world, context);
+           }) == 0 &&
+               interpreter.registerNative("getGroupName", [&](ScriptCallContext& context) {
+                   return cec::editor::scriptGetGroupName(world, context);
+               }) == 0 &&
+               interpreter.registerNative("getGroupColor", [&](ScriptCallContext& context) {
+                   return cec::editor::scriptGetGroupColor(world, context);
+               }) == 0 &&
+               interpreter.registerNative("setActorGroup", [&](ScriptCallContext& context) {
+                   return cec::editor::scriptSetActorGroup(world, context);
+               }) == 0 &&
+               interpreter.registerNative("getActorGroup", [&](ScriptCallContext& context) {
+                   return cec::editor::scriptGetActorGroup(world, context);
+               }) == 0 &&
+               interpreter.registerNative("setRegionGroup", [&](ScriptCallContext& context) {
+                   return cec::editor::scriptSetRegionGroup(world, context);
+               }) == 0 &&
+               interpreter.registerNative("getRegionGroup", [&](ScriptCallContext& context) {
+                   return cec::editor::scriptGetRegionGroup(world, context);
+               }) == 0 &&
+               interpreter.registerNative("expandMap", [&](ScriptCallContext& context) {
+                   return cec::editor::scriptExpandMap(world, context);
+               }) == 0 &&
+               interpreter.registerNative("addTerrainTile", [&](ScriptCallContext& context) {
+                   return cec::editor::scriptExpandMap(world, context);
+               }) == 0 &&
+               interpreter.registerNative("loadTerrainTile", [&](ScriptCallContext& context) {
+                   return cec::editor::scriptExpandMap(world, context);
+               }) == 0 &&
+               interpreter.registerNative("removeMapTile", [&](ScriptCallContext& context) {
+                   return cec::editor::scriptRemoveMapTile(world, context);
+               }) == 0 &&
+               interpreter.registerNative("removeTerrainTile", [&](ScriptCallContext& context) {
+                   return cec::editor::scriptRemoveMapTile(world, context);
+               }) == 0 &&
+               interpreter.registerNative("deleteTerrainTile", [&](ScriptCallContext& context) {
+                   return cec::editor::scriptRemoveMapTile(world, context);
+               }) == 0 &&
+               interpreter.registerNative("getMapSize", [&](ScriptCallContext& context) {
+                   return cec::editor::scriptGetMapSize(world, context);
+               }) == 0 &&
+               interpreter.registerNative("getMapBounds", [&](ScriptCallContext& context) {
+                   return cec::editor::scriptGetMapBounds(world, context);
+               }) == 0 &&
+               interpreter.registerNative("getMapTiles", [&](ScriptCallContext& context) {
+                   return cec::editor::scriptGetMapTiles(world, context);
+               }) == 0 &&
+               interpreter.registerNative("getMapTileSize", [&](ScriptCallContext& context) {
+                   return cec::editor::scriptGetMapTileSize(world, context);
+               }) == 0,
+           "map and group script natives register");
+    const std::string source =
+        "package map_api;\n"
+        "var createCountry() { return ::createGroup(\"Country\"); }\n"
+        "var countryName() { return ::getGroupName(\"Country\"); }\n"
+        "var countryColor() { return ::getGroupColor(1); }\n"
+        "var assignActor() { return ::setActorGroup(\"Hero\", \"Country\"); }\n"
+        "var actorGroup() { return ::getActorGroup(\"Hero\"); }\n"
+        "var assignRegion() { return ::setRegionGroup(\"Province\", \"Country\"); }\n"
+        "var regionGroup() { return ::getRegionGroup(1); }\n"
+        "var clearActor() { return ::setActorGroup(\"Hero\", 0); }\n"
+        "var clearRegion() { return ::setRegionGroup(\"Province\", \"\"); }\n"
+        "var assignMissing() { return ::setActorGroup(\"No Such Actor\", \"Country\"); }\n"
+        "var assignMissingGroup() { return ::setRegionGroup(\"Province\", \"No Such Group\"); }\n"
+        "var expandRight() { return ::expandMap(\"right\", 2); }\n"
+        "var expandLeftTile() { return ::addTerrainTile(\"left\"); }\n"
+        "var loadBottomTile() { return ::loadTerrainTile(\"bottom\"); }\n"
+        "var expandBadDirection() { return ::expandMap(\"upward\"); }\n"
+        "var expandBadTiles() { return ::expandMap(\"right\", 0); }\n"
+        "var mapSize() { return ::getMapSize(); }\n"
+        "var mapBounds() { return ::getMapBounds(); }\n"
+        "var mapTiles() { return ::getMapTiles(); }\n"
+        "var tileSize() { return ::getMapTileSize(); }\n"
+        "var removeLeft() { return ::removeMapTile(\"left\"); }\n"
+        "var removeBottom() { return ::deleteTerrainTile(\"bottom\"); }\n"
+        "var removeLast() { return ::removeTerrainTile(\"bottom\"); }\n"
+        "var removeRightTwo() { return ::removeMapTile(\"right\", 2); }\n"
+        "var removeBadDirection() { return ::removeMapTile(\"sideways\"); }\n"
+        "var removeBadTiles() { return ::removeMapTile(\"right\", 0); }\n";
+    expect(interpreter.loadSource("map_api.pdscript", source) == 0, "map script source loads");
+    ScriptValue result;
+    expect(interpreter.runFunction("createCountry", {}, &result) == 0 && result.isInt() && result.asInt() == 1,
+           "script creates a group and receives its id");
+    expect(interpreter.runFunction("countryName", {}, &result) == 0 && result.isString() &&
+               result.asString() == "Country",
+           "script reads a group name by id or name");
+    expect(interpreter.runFunction("countryColor", {}, &result) == 0 && result.isArray() &&
+               result.asArray().size() == 3,
+           "script reads a group color");
+    expect(interpreter.runFunction("assignActor", {}, &result) == 0 && result.asBool() &&
+               world.findActor(1)->groupId() == 1,
+           "script assigns an actor to a group by name");
+    expect(interpreter.runFunction("actorGroup", {}, &result) == 0 && result.asInt() == 1,
+           "script reads the actor group id");
+    expect(interpreter.runFunction("assignRegion", {}, &result) == 0 && result.asBool() &&
+               world.regions().find(region_id)->group_id == 1,
+           "script assigns an administrative region to a group by name");
+    expect(interpreter.runFunction("regionGroup", {}, &result) == 0 && result.asInt() == 1,
+           "script reads the region group id");
+    expect(interpreter.runFunction("assignMissing", {}, &result) != 0, "script rejects a missing actor for group");
+    expect(interpreter.runFunction("assignMissingGroup", {}, &result) != 0,
+           "script rejects assigning a missing group");
+    expect(interpreter.runFunction("clearActor", {}, &result) == 0 && world.findActor(1)->groupId() == 0,
+           "script clears an actor group with 0");
+    expect(interpreter.runFunction("clearRegion", {}, &result) == 0 &&
+               world.regions().find(region_id)->group_id == 0,
+           "script clears a region group with an empty string");
+    expect(interpreter.runFunction("expandRight", {}, &result) == 0 && world.terrain().cellsX() == 24 &&
+               world.tilesX() == 3 && world.terrain().cellsZ() == 8,
+           "script expands the map by multiple tiles on the right");
+    expect(interpreter.runFunction("expandLeftTile", {}, &result) == 0 && world.terrain().cellsX() == 32 &&
+               world.terrain().cellsZ() == 8 && world.tilesX() == 4 && world.tilesZ() == 1 &&
+               std::fabs(world.terrain().originX() + 12.0f) < 1e-4f,
+           "addTerrainTile alias expands a tile on the left");
+    expect(interpreter.runFunction("expandBadDirection", {}, &result) != 0 &&
+               interpreter.runFunction("expandBadTiles", {}, &result) != 0 && world.terrain().cellsX() == 32 &&
+               world.terrain().cellsZ() == 8,
+           "script rejects invalid map expansion arguments without changing the map");
+    expect(interpreter.runFunction("loadBottomTile", {}, &result) == 0 && world.terrain().cellsZ() == 16 &&
+               world.tilesZ() == 2,
+           "loadTerrainTile alias expands a tile on the bottom");
+    expect(interpreter.runFunction("mapSize", {}, &result) == 0 && result.isArray() &&
+               result.asArray().size() == 2 && result.asArray()[0].asInt() == 32 &&
+               result.asArray()[1].asInt() == 16,
+           "script reads the expanded map cell size");
+    expect(interpreter.runFunction("mapTiles", {}, &result) == 0 && result.isArray() &&
+               result.asArray()[0].asInt() == 4 && result.asArray()[1].asInt() == 2,
+           "script reads the expanded tile counts");
+    expect(interpreter.runFunction("tileSize", {}, &result) == 0 && result.isArray() &&
+               result.asArray()[0].asInt() == 8 && result.asArray()[1].asInt() == 8,
+           "script reads the logical tile cell size");
+    expect(interpreter.runFunction("mapBounds", {}, &result) == 0 && result.isArray() &&
+               result.asArray().size() == 4 && std::fabs(result.asArray()[0].asDouble() + 12.0) < 1e-4 &&
+               std::fabs(result.asArray()[1].asDouble() + 4.0) < 1e-4 &&
+               std::fabs(result.asArray()[2].asDouble() - 32.0) < 1e-4 &&
+               std::fabs(result.asArray()[3].asDouble() - 16.0) < 1e-4,
+           "script reads expanded map world bounds");
+    expect(interpreter.runFunction("removeBadDirection", {}, &result) != 0 &&
+               interpreter.runFunction("removeBadTiles", {}, &result) != 0 && world.terrain().cellsX() == 32 &&
+               world.terrain().cellsZ() == 16,
+           "script rejects invalid tile removal arguments without changing the map");
+    expect(interpreter.runFunction("removeLeft", {}, &result) == 0 && world.terrain().cellsX() == 24 &&
+               world.terrain().cellsZ() == 16 && world.tilesX() == 3 && world.tilesZ() == 2 &&
+               std::fabs(world.terrain().originX() + 4.0f) < 1e-4f && world.tileOriginX() == 0,
+           "script removes a left tile and keeps the remaining world placement");
+    expect(interpreter.runFunction("removeBottom", {}, &result) == 0 && world.terrain().cellsX() == 24 &&
+               world.terrain().cellsZ() == 8 && world.tilesX() == 3 && world.tilesZ() == 1 &&
+               std::fabs(world.terrain().originZ() + 4.0f) < 1e-4f,
+           "deleteTerrainTile alias removes a bottom tile");
+    expect(interpreter.runFunction("removeLast", {}, &result) != 0 && world.terrain().cellsZ() == 8 &&
+               world.tilesZ() == 1,
+           "script refuses to remove the last tile on an axis");
+    expect(interpreter.runFunction("removeRightTwo", {}, &result) == 0 && world.terrain().cellsX() == 8 &&
+               world.tilesX() == 1 && std::fabs(world.terrain().originX() + 4.0f) < 1e-4f,
+           "script removes multiple right tiles while preserving the left tile");
+    interpreter.destroy();
+}
+
 }  // namespace
 
 int main() {
@@ -279,6 +457,7 @@ int main() {
     testTerrainMaterialBrushDefaults();
     testPlayerController();
     testCameraScriptApi();
+    testMapScriptApi();
     if (g_failures > 0) {
         std::printf("editor_logic_check: %d failure(s) / %d checks\n", g_failures, g_checks);
         return 1;

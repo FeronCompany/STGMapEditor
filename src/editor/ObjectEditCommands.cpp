@@ -44,6 +44,13 @@ void ObjectEditCommands::setScale(core::Actor& actor, const core::Vec3& user_sca
     actor.setScale(core::axisScaleToInternal(ctx_.document.axisMode(), user_scale));
 }
 
+void ObjectEditCommands::setActorGroup(core::Actor& actor, int group_id) {
+    if (actor.groupId() == group_id) return;
+    if (group_id != 0 && !ctx_.document.world_.findGroup(group_id)) return;
+    ctx_.history.pushUndo(Str::UndoGroupChange);
+    actor.setGroupId(group_id);
+}
+
 void ObjectEditCommands::setPhysicsEnabled(core::Actor& actor, bool enabled) {
     if (enabled && !actor.getComponent<core::ColliderComponent>()) return;
     actor.physics().enabled = enabled;

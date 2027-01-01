@@ -467,6 +467,11 @@ int MeshService::staticMeshReferenceCount(const std::string& relative_path) cons
             }
         }
     }
+    for (const core::VegetationType& type : ctx_->document.world_.vegetation().types()) {
+        for (const core::VegetationMeshEntry& mesh : type.meshes) {
+            if (!mesh.skeletal && mesh.mesh_asset_id == relative_path) ++count;
+        }
+    }
     return count;
 }
 
@@ -478,6 +483,11 @@ int MeshService::skeletalMeshReferenceCount(const std::string& relative_path) co
         for (const std::shared_ptr<core::Component>& component : actor->components()) {
             const auto* skeletal = dynamic_cast<const core::SkeletalMeshComponent*>(component.get());
             if (skeletal && skeletal->meshAssetId() == relative_path) ++count;
+        }
+    }
+    for (const core::VegetationType& type : ctx_->document.world_.vegetation().types()) {
+        for (const core::VegetationMeshEntry& mesh : type.meshes) {
+            if (mesh.skeletal && mesh.mesh_asset_id == relative_path) ++count;
         }
     }
     return count;
@@ -492,6 +502,9 @@ int MeshService::animationReferenceCount(const std::string& relative_path) const
             const auto* skeletal = dynamic_cast<const core::SkeletalMeshComponent*>(component.get());
             if (skeletal && skeletal->animationAssetId() == relative_path) ++count;
         }
+    }
+    for (const core::VegetationType& type : ctx_->document.world_.vegetation().types()) {
+        if (type.animation_enabled && type.animation_asset_id == relative_path) ++count;
     }
     return count;
 }
@@ -527,6 +540,15 @@ bool MeshService::deleteMeshAsset(const std::string& relative_path, std::string*
             if (mesh->meshAssetId() == relative_key) mesh->setMesh(mesh->mesh());
         }
     }
+    for (core::VegetationType& type : ctx_->document.world_.vegetation().types()) {
+        type.meshes.erase(
+            std::remove_if(type.meshes.begin(), type.meshes.end(),
+                           [&](const core::VegetationMeshEntry& mesh) {
+                               return !mesh.skeletal && mesh.mesh_asset_id == relative_key;
+                           }),
+            type.meshes.end());
+    }
+    ctx_->document.world_.vegetation().markDirty();
     ++revision_;
     LOG_FILE_INFO("mesh deleted: {}", relative_key);
     return true;
@@ -562,6 +584,15 @@ bool MeshService::deleteSkeletalMeshAsset(const std::string& relative_path, std:
             if (skeletal && skeletal->meshAssetId() == relative_key) skeletal->setSkeletalResource(nullptr, "");
         }
     }
+    for (core::VegetationType& type : ctx_->document.world_.vegetation().types()) {
+        type.meshes.erase(
+            std::remove_if(type.meshes.begin(), type.meshes.end(),
+                           [&](const core::VegetationMeshEntry& mesh) {
+                               return mesh.skeletal && mesh.mesh_asset_id == relative_key;
+                           }),
+            type.meshes.end());
+    }
+    ctx_->document.world_.vegetation().markDirty();
     ++revision_;
     LOG_FILE_INFO("skeletal mesh deleted: {}", relative_key);
     return true;
@@ -597,6 +628,13 @@ bool MeshService::deleteAnimationAsset(const std::string& relative_path, std::st
             if (skeletal && skeletal->animationAssetId() == relative_key) skeletal->clearAnimationResource();
         }
     }
+    for (core::VegetationType& type : ctx_->document.world_.vegetation().types()) {
+        if (type.animation_asset_id == relative_key) {
+            type.animation_asset_id.clear();
+            type.animation_enabled = false;
+        }
+    }
+    ctx_->document.world_.vegetation().markDirty();
     ++revision_;
     LOG_FILE_INFO("animation deleted: {}", relative_key);
     return true;

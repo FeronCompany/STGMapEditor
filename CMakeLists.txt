@@ -85,6 +85,7 @@ set(STG_EDITOR_CORE_SOURCES
     src/editor/ViewportGrid.cpp
     src/panels/EditorSectionShared.cpp
     src/panels/TerrainSectionPanel.cpp
+    src/panels/VegetationBrowserView.cpp
     src/panels/RegionSectionPanel.cpp
     src/panels/ObjectSectionPanel.cpp
     src/panels/ParamPanel.cpp

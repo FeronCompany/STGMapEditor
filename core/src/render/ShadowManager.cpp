@@ -150,7 +150,9 @@ void ShadowManager::begin(const World& world, const OrbitCamera& camera, ShadeEn
     const auto& terrain = world.terrain();
     terrain_mesh_ = &terrain.renderMesh();
     const auto& heights = terrain.heights();
-    const bool same_grid = terrain.vertsX() == grid_width_ && terrain.cellSize() == cell_size_ && heights_.size() == heights.size();
+    const bool same_grid = terrain.vertsX() == grid_width_ && terrain.cellSize() == cell_size_ &&
+                           terrain.originX() == grid_origin_x_ && terrain.originZ() == grid_origin_z_ &&
+                           heights_.size() == heights.size();
     if (same_grid && terrain.version() == terrain_version_ && terrain.renderMesh().revision == terrain_revision_) return;
     if (!same_grid || terrain.version() == terrain_version_) {
         for (auto& entry : entries_) entry.dirty = true;
@@ -168,8 +170,8 @@ void ShadowManager::begin(const World& world, const OrbitCamera& camera, ShadeEn
             x0 = std::max(0, x0 - 1); x1 = std::min(nx - 1, x1 + 1);
             z0 = std::max(0, z0 - 1); z1 = std::min(nz - 1, z1 + 1);
             const float step = terrain.cellSize();
-            Aabb area{Vec3(x0 * step - terrain.sizeX() * 0.5f, 1e30f, z0 * step - terrain.sizeZ() * 0.5f),
-                      Vec3(x1 * step - terrain.sizeX() * 0.5f, -1e30f, z1 * step - terrain.sizeZ() * 0.5f)};
+            Aabb area{Vec3(terrain.originX() + x0 * step, 1e30f, terrain.originZ() + z0 * step),
+                      Vec3(terrain.originX() + x1 * step, -1e30f, terrain.originZ() + z1 * step)};
             for (int z = z0; z <= z1; ++z) for (int x = x0; x <= x1; ++x) {
                 const size_t i = static_cast<size_t>(z) * nx + x;
                 area.min.y = std::min(area.min.y, std::min(heights[i], heights_[i]));
@@ -180,6 +182,8 @@ void ShadowManager::begin(const World& world, const OrbitCamera& camera, ShadeEn
     }
     for (auto& entry : entries_) entry.terrain_dirty = entry.dirty;
     grid_width_ = terrain.vertsX();
+    grid_origin_x_ = terrain.originX();
+    grid_origin_z_ = terrain.originZ();
     cell_size_ = terrain.cellSize();
     heights_ = heights;
     terrain_version_ = terrain.version();

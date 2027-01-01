@@ -85,6 +85,16 @@ void MaterialEditorPropertiesView::drawSelf(core::Ui& ui) {
     ui.header(cx, cy, cw, tr(Str::MaterialHeader));
     cy += 22;
 
+    {
+        const bool terrain_class = core::materialInheritsClass(session_.material_, core::kTerrainMaterialClassKey);
+        const std::string class_text =
+            std::string(pick("材质类：", "Material class: ")) +
+            (terrain_class ? pick("地形材质", "Terrain Material") : pick("材质", "Material"));
+        ui.text(cx, cy, class_text.c_str(), terrain_class ? theme::palette().accent : theme::palette().text_dim, 10,
+                false, cw);
+        cy += 16;
+    }
+
     ui.text(cx, cy, pick("材质名称", "Material name"), theme::palette().text_dim, 10);
     cy += 14;
     if (!session_.read_only_) {

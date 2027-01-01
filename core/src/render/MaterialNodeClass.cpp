@@ -474,6 +474,35 @@ public:
     MaterialNodePropertyKind propertyKind() const override { return MaterialNodePropertyKind::ClampRange; }
 };
 
+// 三段输入的平滑阶跃：Edge 0 / Edge 1 均可由参数节点驱动，适合雪线、陡峭度等可配置阈值。
+class SmoothStepRangeNodeClass : public MaterialNodeClass {
+public:
+    const char* typeKey() const override { return "smoothstep_range"; }
+    int inputCount() const override { return 3; }
+    int outputCount() const override { return 1; }
+    std::string inputLabel(int pin) const override {
+        if (pin == 0) return "Value";
+        if (pin == 1) return "Edge 0";
+        if (pin == 2) return "Edge 1";
+        return std::string();
+    }
+    void applyDefaults(MaterialNode& node) const override { node.type = typeKey(); }
+    bool emitHlsl(const MaterialNode& node, const MaterialNodeEmitContext& ctx, const std::string& out_var,
+                  std::string* out_code, std::string*) const override {
+        const std::string value = inputExpr(ctx, node, 0, "float4(0.5, 0.5, 0.5, 1.0)");
+        const std::string edge0 = inputExpr(ctx, node, 1, "float4(0.0, 0.0, 0.0, 1.0)");
+        const std::string edge1 = inputExpr(ctx, node, 2, "float4(1.0, 1.0, 1.0, 1.0)");
+        std::ostringstream code;
+        code << "    float s" << node.id << " = CecSmoothStep((" << edge0 << ").x, (" << edge1 << ").x, ("
+             << value << ").x);\n";
+        code << "    float4 " << out_var << " = float4(s" << node.id << ", s" << node.id << ", s" << node.id
+             << ", 1.0);\n";
+        if (out_code) *out_code = code.str();
+        return true;
+    }
+    MaterialNodePropertyKind propertyKind() const override { return MaterialNodePropertyKind::None; }
+};
+
 class BumpNormalNodeClass : public MaterialNodeClass {
 public:
     const char* typeKey() const override { return "bump_normal"; }
@@ -670,6 +699,7 @@ MaterialNodeClassPtr builtinNodeClass(const std::string& key) {
     if (key == "fbm_noise") return std::make_shared<FbmNoiseNodeClass>();
     if (key == "worley_noise") return std::make_shared<WorleyNoiseNodeClass>();
     if (key == "smoothstep") return std::make_shared<SmoothStepNodeClass>();
+    if (key == "smoothstep_range") return std::make_shared<SmoothStepRangeNodeClass>();
     if (key == "bump_normal") return std::make_shared<BumpNormalNodeClass>();
     if (key == "uv_transform") return std::make_shared<UvTransformNodeClass>();
     if (key == "wood_rings") return std::make_shared<WoodRingsNodeClass>();
@@ -708,6 +738,7 @@ void ensureBuiltins() {
     registerBuiltin("fbm_noise", "FBM Noise", "material_node");
     registerBuiltin("worley_noise", "Worley Noise", "material_node");
     registerBuiltin("smoothstep", "Smoothstep", "material_node");
+    registerBuiltin("smoothstep_range", "Smoothstep (Edges)", "material_node");
     registerBuiltin("bump_normal", "Bump Normal", "material_node");
     registerBuiltin("uv_transform", "UV Transform", "material_node");
     registerBuiltin("wood_rings", "Wood Rings", "material_node");

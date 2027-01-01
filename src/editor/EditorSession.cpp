@@ -1,6 +1,7 @@
 #include "editor/EditorSession.h"
 #include "editor/EditorContext.h"
 #include "editor/EditorDocument.h"
+#include "editor/EditorHistory.h"
 #include "editor/ProjectWorkflow.h"
 #include "editor/MaterialService.h"
 #include "editor/EditorPreferences.h"
@@ -28,6 +29,7 @@ namespace editor {
 EditorSession::Context::Context(EditorContext& ctx)
     :       document(ctx.document),
       materials(ctx.materials),
+      history(ctx.history),
       options(ctx.options),
       preferences(ctx.preferences),
       project_workflow(ctx.project_workflow),
@@ -72,6 +74,14 @@ int EditorSession::nativeSetMainViewportCamera(core::ScriptCallContext& context)
         syncPlayCameraFromWorld();
     }
     return 0;
+}
+
+int EditorSession::nativeExpandMap(core::ScriptCallContext& context) {
+    return scriptExpandMap(ctx_->document.world_, context);
+}
+
+int EditorSession::nativeRemoveMapTile(core::ScriptCallContext& context) {
+    return scriptRemoveMapTile(ctx_->document.world_, context);
 }
 
 int EditorSession::startPlaySession() {
@@ -439,6 +449,57 @@ void EditorSession::setupScriptBindings() {
                                                  [this](core::ScriptCallContext& context) -> int {
                                                      return nativeSetMainViewportCamera(context);
                                                  });
+    session_script_.interpreter().registerNative("createGroup", [this](core::ScriptCallContext& context) -> int {
+        return scriptCreateGroup(ctx_->document.world_, context);
+    });
+    session_script_.interpreter().registerNative("getGroupName", [this](core::ScriptCallContext& context) -> int {
+        return scriptGetGroupName(ctx_->document.world_, context);
+    });
+    session_script_.interpreter().registerNative("getGroupColor", [this](core::ScriptCallContext& context) -> int {
+        return scriptGetGroupColor(ctx_->document.world_, context);
+    });
+    session_script_.interpreter().registerNative("setActorGroup", [this](core::ScriptCallContext& context) -> int {
+        return scriptSetActorGroup(ctx_->document.world_, context);
+    });
+    session_script_.interpreter().registerNative("getActorGroup", [this](core::ScriptCallContext& context) -> int {
+        return scriptGetActorGroup(ctx_->document.world_, context);
+    });
+    session_script_.interpreter().registerNative("setRegionGroup", [this](core::ScriptCallContext& context) -> int {
+        return scriptSetRegionGroup(ctx_->document.world_, context);
+    });
+    session_script_.interpreter().registerNative("getRegionGroup", [this](core::ScriptCallContext& context) -> int {
+        return scriptGetRegionGroup(ctx_->document.world_, context);
+    });
+    session_script_.interpreter().registerNative("expandMap", [this](core::ScriptCallContext& context) -> int {
+        return nativeExpandMap(context);
+    });
+    session_script_.interpreter().registerNative("addTerrainTile", [this](core::ScriptCallContext& context) -> int {
+        return nativeExpandMap(context);
+    });
+    session_script_.interpreter().registerNative("loadTerrainTile", [this](core::ScriptCallContext& context) -> int {
+        return nativeExpandMap(context);
+    });
+    session_script_.interpreter().registerNative("removeMapTile", [this](core::ScriptCallContext& context) -> int {
+        return nativeRemoveMapTile(context);
+    });
+    session_script_.interpreter().registerNative("removeTerrainTile", [this](core::ScriptCallContext& context) -> int {
+        return nativeRemoveMapTile(context);
+    });
+    session_script_.interpreter().registerNative("deleteTerrainTile", [this](core::ScriptCallContext& context) -> int {
+        return nativeRemoveMapTile(context);
+    });
+    session_script_.interpreter().registerNative("getMapSize", [this](core::ScriptCallContext& context) -> int {
+        return scriptGetMapSize(ctx_->document.world_, context);
+    });
+    session_script_.interpreter().registerNative("getMapBounds", [this](core::ScriptCallContext& context) -> int {
+        return scriptGetMapBounds(ctx_->document.world_, context);
+    });
+    session_script_.interpreter().registerNative("getMapTiles", [this](core::ScriptCallContext& context) -> int {
+        return scriptGetMapTiles(ctx_->document.world_, context);
+    });
+    session_script_.interpreter().registerNative("getMapTileSize", [this](core::ScriptCallContext& context) -> int {
+        return scriptGetMapTileSize(ctx_->document.world_, context);
+    });
 }
 
 void EditorSession::renderPlayScene() {

@@ -25,6 +25,7 @@ RegionSectionPanel::RegionSectionPanel(EditorLeftSectionContext ctx) : ctx_(ctx)
     header_layer_ = static_cast<core::UiHeader*>(addChild(std::make_unique<core::UiHeader>("")));
     new_region_button_ = static_cast<core::UiButton*>(addChild(std::make_unique<core::UiButton>("")));
     new_region_button_->setOnClick([this]() {
+        ctx_.history.pushUndo(Str::UndoRegionChange);
         const int new_id = ctx_.document.world_.regions().createRegionAuto(
             formatString("Region_%d", static_cast<int>(ctx_.document.world_.regions().regions().size())));
         ctx_.tool.active_region_id_ = new_id;
@@ -56,11 +57,11 @@ RegionSectionPanel::RegionSectionPanel(EditorLeftSectionContext ctx) : ctx_(ctx)
     undo_button_ = static_cast<core::UiButton*>(addChild(std::make_unique<core::UiButton>("")));
     undo_button_->setOnClick([this]() { ctx_.history.undo(); });
 
-    show_regions_box_ = static_cast<core::UiCheckbox*>(addChild(std::make_unique<core::UiCheckbox>("", false)));
-    show_regions_box_->setOnChange([this](bool value) {
-        ctx_.view.show_regions_ = value;
-        ctx_.project_workflow.persistEditorMetadata();
-    });
+    edge_header_ = static_cast<core::UiHeader*>(addChild(std::make_unique<core::UiHeader>("")));
+    edge_region_btn_ = static_cast<core::UiButton*>(addChild(std::make_unique<core::UiButton>("")));
+    edge_region_btn_->setOnClick([this]() { ctx_.document.world_.regions().setEdgeMode(core::RegionEdgeMode::Region); });
+    edge_group_btn_ = static_cast<core::UiButton*>(addChild(std::make_unique<core::UiButton>("")));
+    edge_group_btn_->setOnClick([this]() { ctx_.document.world_.regions().setEdgeMode(core::RegionEdgeMode::Group); });
 }
 
 void RegionSectionPanel::drawSelf(core::Ui& ui) {
@@ -123,10 +124,21 @@ void RegionSectionPanel::drawSelf(core::Ui& ui) {
     undo_button_->setLabel(tr(Str::ButtonUndoPaint));
     cy += 34;
 
-    show_regions_box_->setBounds(cx, cy, cw, 18);
-    show_regions_box_->setLabel(tr(Str::CheckShowRegions));
-    show_regions_box_->setValue(ctx_.view.show_regions_);
-    cy += 28;
+    edge_header_->setBounds(cx, cy, cw, 0);
+    edge_header_->setText(tr(Str::RegionEdgeHeader));
+    cy += 18;
+    {
+        const int gap = 4;
+        const int bw = (cw - gap) / 2;
+        const core::RegionEdgeMode mode = ctx_.document.world_.regions().edgeMode();
+        edge_region_btn_->setBounds(cx, cy, bw, 24);
+        edge_region_btn_->setLabel(tr(Str::RegionEdgeByRegion));
+        edge_region_btn_->setActive(mode == core::RegionEdgeMode::Region);
+        edge_group_btn_->setBounds(cx + bw + gap, cy, bw, 24);
+        edge_group_btn_->setLabel(tr(Str::RegionEdgeByGroup));
+        edge_group_btn_->setActive(mode == core::RegionEdgeMode::Group);
+        cy += 30;
+    }
 
     // 行政区名称/颜色/RGB/删除等参数子面板已统一移至独立“参数面板”。
     (void)active_info;

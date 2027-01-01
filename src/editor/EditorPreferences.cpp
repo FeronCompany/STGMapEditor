@@ -283,7 +283,10 @@ void EditorPreferences::loadSettings() {
             else if (val == "1") s.lang = "en";
             else s.lang = val;
         } else if (key == "param_panel_open") {
-            s.param_panel_open = (val == "1");
+            // 旧布局把页签 3 作为参数面板；新布局同一位置是对象浏览器，沿用开关状态。
+            s.dock_object_browser = (val == "1");
+        } else if (key == "dock_object_browser") {
+            s.dock_object_browser = (val == "1");
         } else if (key == "material_editor_graph_ratio") {
             s.material_editor_graph_ratio = static_cast<float>(std::clamp(std::atof(val.c_str()), 0.50, 0.80));
         } else if (key == "overview_expanded") {
@@ -352,7 +355,7 @@ void EditorPreferences::saveSettings() const {
     out << "viewport_show_mesh_wireframe " << (ctx_->view.show_mesh_wireframe_ ? 1 : 0) << "\n";
     out << "viewport_show_xray " << (ctx_->view.show_xray_ ? 1 : 0) << "\n";
     out << "lang " << std::quoted(languageCode(language())) << "\n";
-    out << "param_panel_open " << (ctx_->dock.dock_open_[3] ? 1 : 0) << "\n";
+    out << "dock_object_browser " << (ctx_->dock.dock_open_[3] ? 1 : 0) << "\n";
     out << "material_editor_graph_ratio " << settings_.material_editor_graph_ratio << "\n";
     out << "overview_expanded " << (settings_.overview_expanded ? 1 : 0) << "\n";
     out << "dock_terrain " << (ctx_->dock.dock_open_[static_cast<int>(ToolMode::Terrain)] ? 1 : 0) << "\n";

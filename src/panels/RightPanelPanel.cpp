@@ -1,6 +1,8 @@
 #include "panels/RightPanelPanel.h"
+#include "editor/EditorContext.h"
 #include "editor/EditorPorts.h"
 
+#include <algorithm>
 #include <memory>
 
 #include "editor/EditorSidebarContext.h"
@@ -8,14 +10,13 @@
 #include "editor/ToolState.h"
 #include "editor/DockState.h"
 #include "panels/MapOverviewPanel.h"
-#include "panels/ObjectListPanel.h"
 #include "panels/RegionListPanel.h"
 #include "ui/Theme.h"
 
 namespace cec {
 namespace editor {
 
-RightPanelPanel::RightPanelPanel(EditorSidebarContext ctx) : ctx_(ctx) {
+RightPanelPanel::RightPanelPanel(EditorSidebarContext ctx, std::unique_ptr<ParamPanel> param_panel) : ctx_(ctx) {
     expand_btn_ = static_cast<core::UiArrowButton*>(addChild(std::make_unique<core::UiArrowButton>(true)));
     expand_btn_->setOnClick([this]() { ctx_.dock.right_panel_collapsed_ = false; });
     collapse_btn_ = static_cast<core::UiArrowButton*>(addChild(std::make_unique<core::UiArrowButton>(false)));
@@ -25,7 +26,8 @@ RightPanelPanel::RightPanelPanel(EditorSidebarContext ctx) : ctx_(ctx) {
 
     // 子面板坐标均为屏幕绝对坐标，由本容器在 layoutSelf 中统一排版。
     map_overview_ = static_cast<MapOverviewPanel*>(content_group_->addChild(std::make_unique<MapOverviewPanel>(ctx_)));
-    object_list_ = static_cast<ObjectListPanel*>(content_group_->addChild(std::make_unique<ObjectListPanel>(ctx_)));
+    header_param_ = static_cast<core::UiHeader*>(content_group_->addChild(std::make_unique<core::UiHeader>("")));
+    param_panel_ = static_cast<ParamPanel*>(content_group_->addChild(std::move(param_panel)));
     region_list_ = static_cast<RegionListPanel*>(content_group_->addChild(std::make_unique<RegionListPanel>(ctx_)));
 
     sep3_ = static_cast<core::UiSeparator*>(content_group_->addChild(std::make_unique<core::UiSeparator>()));
@@ -34,6 +36,9 @@ RightPanelPanel::RightPanelPanel(EditorSidebarContext ctx) : ctx_(ctx) {
         tip_labels_[i] = static_cast<core::UiLabel*>(content_group_->addChild(std::make_unique<core::UiLabel>("", 12)));
     }
 }
+
+RightPanelPanel::RightPanelPanel(EditorContext& ctx)
+    : RightPanelPanel(EditorSidebarContext(ctx), std::make_unique<ParamPanel>(EditorParamContext(ctx))) {}
 
 void RightPanelPanel::drawSelf(core::Ui& ui) {
     const int rx = x();
@@ -71,19 +76,25 @@ void RightPanelPanel::layoutSelf() {
     map_overview_->setBounds(cx, cy, cw, map_overview_->preferredHeight());
     cy += map_overview_->preferredHeight();
 
-    // 对象浏览列表 / 行政区列表：左侧切到「对象」页签或「参数」页签（查看/编辑选中对象）时显示对象浏览列表，
-    // 切到「行政区」页签时显示行政区列表，其它时候为空。
+    // 参数面板固定在右侧栏；切到行政区页签时在下方保留行政区列表。
     const int active_dock = ctx_.dock.active_dock_panel_;
-    const bool param_panel_active = active_dock == 3 && ctx_.dock.dock_open_[3];
-    const bool show_objects =
-        (active_dock == static_cast<int>(ToolMode::Object) && ctx_.dock.dock_open_[static_cast<int>(ToolMode::Object)]) ||
-        param_panel_active;
     const bool show_regions = active_dock == static_cast<int>(ToolMode::Region) &&
                               ctx_.dock.dock_open_[static_cast<int>(ToolMode::Region)];
-    object_list_->visible = show_objects;
     region_list_->visible = show_regions;
-    object_list_->setBounds(cx, cy, cw, content_bottom - cy);
-    region_list_->setBounds(cx, cy, cw, content_bottom - cy);
+    header_param_->visible = true;
+    header_param_->setBounds(cx, cy, cw, 0);
+    header_param_->setText(tr(Str::ParamPanelTitle));
+    cy += 20;
+    int param_bottom = content_bottom;
+    if (show_regions) {
+        const int region_h = std::clamp((content_bottom - cy) / 3, 48, 132);
+        param_bottom = std::max(cy, content_bottom - region_h - 8);
+        region_list_->setBounds(cx, param_bottom + 8, cw, region_h);
+    } else {
+        region_list_->setBounds(cx, cy, cw, content_bottom - cy);
+    }
+    param_panel_->visible = param_bottom > cy;
+    param_panel_->setBounds(cx, cy, cw, std::max(0, param_bottom - cy));
 
     // 操作提示：固定显示在右下方。
     sep3_->setBounds(cx, help_y - 12, cw, 1);

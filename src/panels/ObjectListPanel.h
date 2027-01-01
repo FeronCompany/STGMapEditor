@@ -10,7 +10,7 @@ namespace cec {
 namespace editor {
 
 
-// 右侧栏「对象浏览列表」子面板：已摆放物体与点光源列表，点击条目即可选中（仅左侧切到对象页签时显示）。
+// 左侧 docker 的「对象浏览器」页签：已摆放物体与点光源列表，点击条目即可选中并在右侧参数面板查看参数。
 class ObjectListPanel : public core::UiNode {
 public:
     explicit ObjectListPanel(EditorSidebarContext ctx);

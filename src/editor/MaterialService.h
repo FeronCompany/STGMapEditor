@@ -25,6 +25,8 @@ public:
     std::string materialResourceDir() const;
     void reloadMaterials();
     void createProjectMaterial();
+    // 以默认地形材质为模板创建继承自地形材质类的项目材质。
+    void createProjectTerrainMaterial();
     std::string duplicateMaterialToProject(const std::string& source_id);
     // 基于基础材质创建材质实例并保存到项目材质实例目录，返回实例 id（失败为空）。
     std::string createMaterialInstance(const std::string& source_material_id);

@@ -246,6 +246,7 @@ bool World::reloadMeshAsset(const std::string& relative_path, std::string* error
             if (collider) collider->notifyMeshAssetChanged(id);
         }
     }
+    vegetation_.markDirty();
     return true;
 }
 
@@ -284,6 +285,7 @@ bool World::reloadSkeletalMeshAsset(const std::string& relative_path, std::strin
             if (item && item->meshAssetId() == id) item->setSkeletalResource(resource, id);
         }
     }
+    vegetation_.markDirty();
     return true;
 }
 
@@ -321,6 +323,7 @@ bool World::reloadAnimationAsset(const std::string& relative_path, std::string* 
             if (item && item->animationAssetId() == id) item->setAnimationResource(resource, id);
         }
     }
+    vegetation_.markDirty();
     return true;
 }
 

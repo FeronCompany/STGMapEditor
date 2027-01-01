@@ -1,6 +1,7 @@
 #pragma once
 
 #include <string>
+#include <vector>
 
 #include "editor/ObjectEditCommands.h"
 #include "math/Math.h"
@@ -29,6 +30,13 @@ private:
     core::UiHeader* header_selected_ = nullptr;
     core::UiHeader* header_obj_name_ = nullptr;
     core::UiTextField* obj_name_field_ = nullptr;
+    core::UiHeader* header_group_ = nullptr;
+    core::UiDropdown* group_dd_ = nullptr;
+    std::vector<std::string> group_labels_;
+    std::string group_list_sig_;
+    int group_index_ = 0;
+    int group_sync_actor_ = -1;
+    int group_sync_group_ = -1;
     core::UiHeader* header_transform_ = nullptr;
     core::UiButton* transform_btns_[3] = {};
     core::UiHeader* header_position_ = nullptr;

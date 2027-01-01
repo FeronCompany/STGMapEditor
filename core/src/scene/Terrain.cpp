@@ -52,6 +52,8 @@ const char* sculptModeName(SculptMode mode) {
         case SculptMode::Smooth: return "Smooth";
         case SculptMode::Flatten: return "Flatten";
         case SculptMode::Noise: return "Noise";
+        case SculptMode::Steepen: return "Steepen";
+        case SculptMode::None: return "None";
     }
     return "Unknown";
 }
@@ -61,6 +63,12 @@ Terrain::Terrain() = default;
 Terrain::~Terrain() { destroy(); }
 
 int Terrain::init(int cells_x, int cells_z, float cell_size) {
+    const float step = cell_size > 0.01f ? cell_size : 1.0f;
+    return initWithOrigin(cells_x, cells_z, cell_size, -static_cast<float>(cells_x) * step * 0.5f,
+                          -static_cast<float>(cells_z) * step * 0.5f);
+}
+
+int Terrain::initWithOrigin(int cells_x, int cells_z, float cell_size, float origin_x, float origin_z) {
     if (cells_x < 2 || cells_z < 2) {
         LOG_FILE_ERROR("terrain init failed, invalid grid {}x{}", cells_x, cells_z);
         return -1;
@@ -68,7 +76,10 @@ int Terrain::init(int cells_x, int cells_z, float cell_size) {
     cells_x_ = cells_x;
     cells_z_ = cells_z;
     cell_size_ = (cell_size > 0.01f) ? cell_size : 1.0f;
+    origin_x_ = origin_x;
+    origin_z_ = origin_z;
     heights_.assign(static_cast<size_t>(vertsX()) * vertsZ(), 0.0f);
+    cell_active_.assign(static_cast<size_t>(cells_x_) * cells_z_, 1);
     dirty_ = true;
     ++version_;
     rebuildIfDirty();
@@ -76,8 +87,147 @@ int Terrain::init(int cells_x, int cells_z, float cell_size) {
     return 0;
 }
 
+void Terrain::setOrigin(float origin_x, float origin_z) {
+    if (origin_x_ == origin_x && origin_z_ == origin_z) return;
+    origin_x_ = origin_x;
+    origin_z_ = origin_z;
+    dirty_ = true;
+    ++version_;
+}
+
+bool Terrain::expand(int left, int right, int top, int bottom) {
+    if (heights_.empty() || cells_x_ < 2 || cells_z_ < 2) return false;
+    if (left < 0 || right < 0 || top < 0 || bottom < 0) return false;
+    if (left == 0 && right == 0 && top == 0 && bottom == 0) return true;
+    const int old_verts_x = cells_x_ + 1;
+    const int old_verts_z = cells_z_ + 1;
+    const int new_cells_x = cells_x_ + left + right;
+    const int new_cells_z = cells_z_ + top + bottom;
+    const int new_verts_x = new_cells_x + 1;
+    std::vector<float> next(static_cast<size_t>(new_verts_x) * static_cast<size_t>(new_cells_z + 1), 0.0f);
+    for (int z = 0; z <= new_cells_z; ++z) {
+        const int oz = std::clamp(z - top, 0, old_verts_z - 1);
+        for (int x = 0; x <= new_cells_x; ++x) {
+            const int ox = std::clamp(x - left, 0, old_verts_x - 1);
+            next[static_cast<size_t>(z) * static_cast<size_t>(new_verts_x) + static_cast<size_t>(x)] =
+                heights_[static_cast<size_t>(oz) * static_cast<size_t>(old_verts_x) + static_cast<size_t>(ox)];
+        }
+    }
+    std::vector<unsigned char> next_active(static_cast<size_t>(new_cells_x) * static_cast<size_t>(new_cells_z), 1);
+    for (int z = 0; z < new_cells_z; ++z) {
+        const int old_z = z - top;
+        if (old_z < 0 || old_z >= cells_z_) continue;
+        for (int x = 0; x < new_cells_x; ++x) {
+            const int old_x = x - left;
+            if (old_x < 0 || old_x >= cells_x_) continue;
+            const size_t source = static_cast<size_t>(old_z) * static_cast<size_t>(cells_x_) + static_cast<size_t>(old_x);
+            next_active[static_cast<size_t>(z) * static_cast<size_t>(new_cells_x) + static_cast<size_t>(x)] =
+                source < cell_active_.size() ? cell_active_[source] : 1;
+        }
+    }
+    origin_x_ -= static_cast<float>(left) * cell_size_;
+    origin_z_ -= static_cast<float>(top) * cell_size_;
+    cells_x_ = new_cells_x;
+    cells_z_ = new_cells_z;
+    heights_ = std::move(next);
+    cell_active_ = std::move(next_active);
+    dirty_ = true;
+    ++version_;
+    return true;
+}
+
+bool Terrain::shrink(int left, int right, int top, int bottom) {
+    if (heights_.empty() || cells_x_ < 2 || cells_z_ < 2) return false;
+    if (left < 0 || right < 0 || top < 0 || bottom < 0) return false;
+    if (left == 0 && right == 0 && top == 0 && bottom == 0) return true;
+    const long long new_cells_x = static_cast<long long>(cells_x_) - left - right;
+    const long long new_cells_z = static_cast<long long>(cells_z_) - top - bottom;
+    if (new_cells_x < 2 || new_cells_z < 2) return false;
+    const int old_verts_x = cells_x_ + 1;
+    const int new_verts_x = static_cast<int>(new_cells_x) + 1;
+    const int new_verts_z = static_cast<int>(new_cells_z) + 1;
+    std::vector<float> next(static_cast<size_t>(new_verts_x) * static_cast<size_t>(new_verts_z), 0.0f);
+    for (int z = 0; z < new_verts_z; ++z) {
+        const int oz = z + top;
+        for (int x = 0; x < new_verts_x; ++x) {
+            const int ox = x + left;
+            next[static_cast<size_t>(z) * static_cast<size_t>(new_verts_x) + static_cast<size_t>(x)] =
+                heights_[static_cast<size_t>(oz) * static_cast<size_t>(old_verts_x) + static_cast<size_t>(ox)];
+        }
+    }
+    const int old_cells_x = cells_x_;
+    std::vector<unsigned char> next_active(static_cast<size_t>(new_cells_x) * static_cast<size_t>(new_cells_z), 1);
+    for (int z = 0; z < static_cast<int>(new_cells_z); ++z) {
+        for (int x = 0; x < static_cast<int>(new_cells_x); ++x) {
+            const size_t source =
+                static_cast<size_t>(z + top) * static_cast<size_t>(old_cells_x) + static_cast<size_t>(x + left);
+            next_active[static_cast<size_t>(z) * static_cast<size_t>(new_cells_x) + static_cast<size_t>(x)] =
+                source < cell_active_.size() ? cell_active_[source] : 1;
+        }
+    }
+    origin_x_ += static_cast<float>(left) * cell_size_;
+    origin_z_ += static_cast<float>(top) * cell_size_;
+    cells_x_ = static_cast<int>(new_cells_x);
+    cells_z_ = static_cast<int>(new_cells_z);
+    heights_ = std::move(next);
+    cell_active_ = std::move(next_active);
+    dirty_ = true;
+    ++version_;
+    return true;
+}
+
+bool Terrain::cellActiveAt(int cx, int cz) const {
+    if (cx < 0 || cz < 0 || cx >= cells_x_ || cz >= cells_z_) return false;
+    const size_t index = static_cast<size_t>(cz) * static_cast<size_t>(cells_x_) + static_cast<size_t>(cx);
+    return index >= cell_active_.size() || cell_active_[index] != 0;
+}
+
+bool Terrain::isWorldCellActive(float wx, float wz) const {
+    if (cells_x_ <= 0 || cells_z_ <= 0) return false;
+    const int cx = static_cast<int>(std::floor((wx - origin_x_) / cell_size_));
+    const int cz = static_cast<int>(std::floor((wz - origin_z_) / cell_size_));
+    return cellActiveAt(cx, cz);
+}
+
+bool Terrain::setCellActiveMask(const std::vector<unsigned char>& mask) {
+    if (mask.size() != static_cast<size_t>(cells_x_) * static_cast<size_t>(cells_z_)) return false;
+    std::vector<unsigned char> next(mask.size(), 0);
+    for (size_t i = 0; i < mask.size(); ++i) next[i] = mask[i] != 0 ? 1 : 0;
+    cell_active_ = std::move(next);
+    dirty_ = true;
+    ++version_;
+    return true;
+}
+
+void Terrain::setCellsActive(int x0, int z0, int x1, int z1, bool active) {
+    if (cells_x_ <= 0 || cells_z_ <= 0) return;
+    x0 = std::clamp(x0, 0, cells_x_);
+    x1 = std::clamp(x1, 0, cells_x_);
+    z0 = std::clamp(z0, 0, cells_z_);
+    z1 = std::clamp(z1, 0, cells_z_);
+    if (x0 >= x1 || z0 >= z1) return;
+    if (cell_active_.size() != static_cast<size_t>(cells_x_) * static_cast<size_t>(cells_z_)) {
+        cell_active_.assign(static_cast<size_t>(cells_x_) * static_cast<size_t>(cells_z_), 1);
+    }
+    const unsigned char value = active ? 1 : 0;
+    bool changed = false;
+    for (int z = z0; z < z1; ++z) {
+        for (int x = x0; x < x1; ++x) {
+            unsigned char& cell =
+                cell_active_[static_cast<size_t>(z) * static_cast<size_t>(cells_x_) + static_cast<size_t>(x)];
+            if (cell == value) continue;
+            cell = value;
+            changed = true;
+        }
+    }
+    if (!changed) return;
+    dirty_ = true;
+    ++version_;
+}
+
 int Terrain::destroy() {
     heights_.clear();
+    cell_active_.clear();
     mesh_.clear();
     cells_x_ = 0;
     cells_z_ = 0;
@@ -160,8 +310,8 @@ void Terrain::setHeightAt(int vx, int vz, float h) {
 
 float Terrain::worldHeight(float wx, float wz) const {
     if (heights_.empty()) return 0.0f;
-    float gx = (wx + sizeX() * 0.5f) / cell_size_;
-    float gz = (wz + sizeZ() * 0.5f) / cell_size_;
+    float gx = (wx - origin_x_) / cell_size_;
+    float gz = (wz - origin_z_) / cell_size_;
     gx = clampf(gx, 0.0f, static_cast<float>(vertsX() - 1) - 1e-4f);
     gz = clampf(gz, 0.0f, static_cast<float>(vertsZ() - 1) - 1e-4f);
 
@@ -192,8 +342,8 @@ Vec3 Terrain::normalAt(int vx, int vz) const {
 
 // 贴地与物理查询保留双线性插值，不受渲染端的法线滤波影响。
 Vec3 Terrain::normalAtWorld(float wx, float wz) const {
-    const float gx = (wx + sizeX() * 0.5f) / cell_size_;
-    const float gz = (wz + sizeZ() * 0.5f) / cell_size_;
+    const float gx = (wx - origin_x_) / cell_size_;
+    const float gz = (wz - origin_z_) / cell_size_;
     const int x0 = static_cast<int>(std::floor(gx));
     const int z0 = static_cast<int>(std::floor(gz));
     const float tx = gx - static_cast<float>(x0);
@@ -213,13 +363,20 @@ bool Terrain::raycast(const Ray& ray, Vec3* out_hit) const {
     const float step = cell_size_ * 0.5f;
 
     float prev_t = 0.0f;
-    float prev_diff = ray.origin.y - worldHeight(ray.origin.x, ray.origin.z);
+    bool prev_active = isWorldCellActive(ray.origin.x, ray.origin.z);
+    float prev_diff = prev_active ? ray.origin.y - worldHeight(ray.origin.x, ray.origin.z) : 0.0f;
 
     for (float t = step; t < max_distance; t += step) {
         Vec3 p = ray.origin + ray.dir * t;
+        const bool active = isWorldCellActive(p.x, p.z);
+        if (!active) {
+            prev_active = false;
+            prev_t = t;
+            continue;
+        }
         float h = worldHeight(p.x, p.z);
         float diff = p.y - h;
-        if (diff <= 0.0f && prev_diff > 0.0f) {
+        if (prev_active && diff <= 0.0f && prev_diff > 0.0f) {
             // Refine with a few bisection steps.
             float lo = prev_t;
             float hi = t;
@@ -235,6 +392,7 @@ bool Terrain::raycast(const Ray& ray, Vec3* out_hit) const {
             if (out_hit) *out_hit = ray.origin + ray.dir * hi;
             return true;
         }
+        prev_active = true;
         prev_t = t;
         prev_diff = diff;
     }
@@ -242,10 +400,11 @@ bool Terrain::raycast(const Ray& ray, Vec3* out_hit) const {
 }
 
 int Terrain::sculpt(const Vec3& center, float radius, float strength, SculptMode mode, float flatten_target) {
-    if (heights_.empty() || radius <= 0.0f) return 0;
+    if (heights_.empty() || radius <= 0.0f || mode == SculptMode::None) return 0;
+    const float anchor_height = mode == SculptMode::Steepen ? worldHeight(center.x, center.z) : 0.0f;
 
-    float gx = (center.x + sizeX() * 0.5f) / cell_size_;
-    float gz = (center.z + sizeZ() * 0.5f) / cell_size_;
+    float gx = (center.x - origin_x_) / cell_size_;
+    float gz = (center.z - origin_z_) / cell_size_;
     float gr = radius / cell_size_;
 
     int x0 = std::max(0, static_cast<int>(std::floor(gx - gr)));
@@ -298,6 +457,12 @@ int Terrain::sculpt(const Vec3& center, float radius, float strength, SculptMode
                     h += strength * falloff * r * 2.0f;
                     break;
                 }
+                case SculptMode::Steepen: {
+                    // 以笔刷中心高度为锚点放大区域内高差，使已有坡面更陡；平坦区域不会被凭空抬高。
+                    const float gain = clampf(strength * 0.75f * falloff, 0.0f, 0.12f);
+                    h += (h - anchor_height) * gain;
+                    break;
+                }
             }
             ++modified;
         }
@@ -321,8 +486,8 @@ void Terrain::rebuild() {
 
     const int nx = vertsX();
     const int nz = vertsZ();
-    const float ox = -sizeX() * 0.5f;
-    const float oz = -sizeZ() * 0.5f;
+    const float ox = origin_x_;
+    const float oz = origin_z_;
 
     mesh_.vertices.reserve(static_cast<size_t>(nx) * nz);
     for (int z = 0; z < nz; ++z) {
@@ -338,6 +503,7 @@ void Terrain::rebuild() {
     mesh_.indices.reserve(static_cast<size_t>(cells_x_) * cells_z_ * 6);
     for (int z = 0; z < cells_z_; ++z) {
         for (int x = 0; x < cells_x_; ++x) {
+            if (!cellActiveAt(x, z)) continue;
             unsigned int i00 = static_cast<unsigned int>(z * nx + x);
             unsigned int i10 = i00 + 1;
             unsigned int i01 = i00 + static_cast<unsigned int>(nx);

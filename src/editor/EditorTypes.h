@@ -52,6 +52,7 @@ struct AppOptions {
     bool class_editor = false;
     bool material_editor = false;
     bool everything_editor = false;
+    bool vegetation_browser = false;
     bool create_class_dialog = false;
     std::string project_path;
     bool packaged = false;

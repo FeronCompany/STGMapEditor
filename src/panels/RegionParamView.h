@@ -1,5 +1,8 @@
 #pragma once
 
+#include <string>
+#include <vector>
+
 #include "scene/World.h"
 #include "ui/UiNode.h"
 #include "editor/RegionEditCommands.h"
@@ -31,6 +34,13 @@ private:
     core::UiColorPicker* region_color_picker_ = nullptr;
     core::UiHeader* header_region_rgb_ = nullptr;
     core::UiNumberField* region_rgb_fields_[3] = {};
+    core::UiHeader* header_region_group_ = nullptr;
+    core::UiDropdown* region_group_dd_ = nullptr;
+    std::vector<std::string> group_labels_;
+    std::string group_list_sig_;
+    int group_index_ = 0;
+    int group_sync_region_ = -1;
+    int group_sync_group_ = -1;
     core::UiButton* delete_region_button_ = nullptr;
     std::string name_edit_;
     float rgb_[3] = {0.0f, 0.0f, 0.0f};

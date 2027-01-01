@@ -17,6 +17,7 @@ public:
 
     bool renameActiveRegion(const std::string& name);
     void setActiveRegionColor(const core::Vec3& rgb);
+    void setActiveRegionGroup(int group_id);
     void deleteActiveRegion();
 
 private:

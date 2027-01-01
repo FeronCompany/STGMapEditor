@@ -29,7 +29,9 @@ private:
     core::UiColorBlock* region_chips_[8] = {};
     core::UiButton* erase_button_ = nullptr;
     core::UiButton* undo_button_ = nullptr;
-    core::UiCheckbox* show_regions_box_ = nullptr;
+    core::UiHeader* edge_header_ = nullptr;
+    core::UiButton* edge_region_btn_ = nullptr;
+    core::UiButton* edge_group_btn_ = nullptr;
 };
 
 }  // namespace editor

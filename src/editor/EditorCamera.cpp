@@ -22,7 +22,8 @@ core::Vec3 EditorCamera::terrainFocus(const core::Terrain& terrain) const {
         core::Vec3 hit;
         if (!terrain.raycast(ray, &hit)) continue;
         // worldHeight 在地图外会沿用边缘高度，不能把延长面当成可见地形。
-        if (std::fabs(hit.x) <= terrain.sizeX() * 0.5f && std::fabs(hit.z) <= terrain.sizeZ() * 0.5f) {
+        if (hit.x >= terrain.originX() && hit.x <= terrain.originX() + terrain.sizeX() &&
+            hit.z >= terrain.originZ() && hit.z <= terrain.originZ() + terrain.sizeZ()) {
             hit.y = terrain.worldHeight(hit.x, hit.z);
             return hit;
         }

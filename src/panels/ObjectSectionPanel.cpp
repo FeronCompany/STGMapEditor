@@ -11,6 +11,7 @@
 #include "editor/EditorLeftSectionContext.h"
 #include "editor/EditorUiIds.h"
 #include "editor/EditorDocument.h"
+#include "editor/EditorHistory.h"
 #include "editor/EditorPreferences.h"
 #include "editor/EditorStatus.h"
 #include "editor/SelectionState.h"
@@ -37,12 +38,22 @@ constexpr int kIdClassMenuDelete = ui_id_ranges::kObjectSectionMenu.control(1);
 }  // namespace
 
 ObjectSectionPanel::ObjectSectionPanel(EditorLeftSectionContext ctx) : ctx_(ctx) {
-    const Str tab_labels[2] = {Str::HeaderPrimitives, Str::CategoryCustom};
-    for (int i = 0; i < 2; ++i) {
+    const Str tab_labels[3] = {Str::HeaderPrimitives, Str::CategoryCustom, Str::CategoryGroups};
+    for (int i = 0; i < 3; ++i) {
         core::UiTab* tab = static_cast<core::UiTab*>(addChild(std::make_unique<core::UiTab>("")));
         tabs_[i] = tab;
         tab->setLabel(tr(tab_labels[i]));
         tab->setOnClick([this, i]() {
+            active_tab_ = i;
+            if (i == 2) {
+                ctx_.placement.place_enabled_ = false;
+                ctx_.placement.place_collision_volume_ = false;
+                ctx_.placement.place_audio_source_ = false;
+                ctx_.placement.place_player_actor_ = false;
+                ctx_.placement.place_camera_actor_ = false;
+                ctx_.placement.place_custom_class_key_.clear();
+                return;
+            }
             if (i == 0) {
                 if (ctx_.tool.object_category_ == ObjectCategory::Custom) {
                     ctx_.placement.place_enabled_ = false;
@@ -346,6 +357,74 @@ ObjectSectionPanel::ObjectSectionPanel(EditorLeftSectionContext ctx) : ctx_(ctx)
         addChild(std::make_unique<core::UiSlider>(&ctx_.placement.place_size_, 1.0f, 24.0f)));
 
     sep_sel_ = static_cast<core::UiSeparator*>(addChild(std::make_unique<core::UiSeparator>()));
+
+    // ---- 组子面板 ----
+    group_header_ = static_cast<core::UiHeader*>(addChild(std::make_unique<core::UiHeader>("")));
+    group_add_btn_ = static_cast<core::UiButton*>(addChild(std::make_unique<core::UiButton>("")));
+    group_add_btn_->setOnClick([this]() {
+        ctx_.history.pushUndo(Str::UndoGroupChange);
+        const int id = ctx_.document.world_.addGroup();
+        selected_group_id_ = id;
+        group_name_synced_id_ = -1;
+        const core::GroupInfo* info = ctx_.document.world_.findGroup(id);
+        ctx_.status.setStatus(trf(Str::StatusGroupAdded, info ? info->name.c_str() : ""));
+    });
+    for (int i = 0; i < kGroupRows; ++i) {
+        core::UiListRow* row = static_cast<core::UiListRow*>(addChild(std::make_unique<core::UiListRow>("")));
+        group_rows_[i] = row;
+        row->setOnClick([this, i]() {
+            const auto& groups = ctx_.document.world_.groups();
+            if (i < 0 || i >= static_cast<int>(groups.size())) return;
+            selected_group_id_ = groups[static_cast<size_t>(i)].id;
+            group_name_synced_id_ = -1;
+        });
+        row->visible = false;
+        core::UiColorBlock* chip = static_cast<core::UiColorBlock*>(addChild(std::make_unique<core::UiColorBlock>()));
+        group_chips_[i] = chip;
+        chip->visible = false;
+    }
+    group_name_label_ = static_cast<core::UiLabel*>(addChild(std::make_unique<core::UiLabel>("", 11)));
+    group_name_field_ = static_cast<core::UiTextField*>(addChild(std::make_unique<core::UiTextField>(&group_name_edit_)));
+    group_name_field_->setOnChange([this](const std::string& value) {
+        core::GroupInfo* info = ctx_.document.world_.findGroup(selected_group_id_);
+        if (!info) return;
+        const std::string trimmed = trimName(value);
+        if (trimmed.empty()) {
+            ctx_.status.setStatus(tr(Str::StatusNameEmpty));
+            group_name_edit_ = info->name;
+            return;
+        }
+        if (trimmed == info->name && ctx_.document.world_.findGroup(selected_group_id_) != nullptr) {
+            group_name_synced_ = info->name;
+            return;
+        }
+        for (const core::GroupInfo& other : ctx_.document.world_.groups()) {
+            if (other.id != selected_group_id_ && lowerAscii(trimName(other.name)) == lowerAscii(trimmed)) {
+                ctx_.status.setStatus(trf(Str::StatusNameDuplicate, trimmed.c_str()));
+                group_name_edit_ = info->name;
+                return;
+            }
+        }
+        ctx_.history.pushUndo(Str::UndoGroupChange);
+        if (!ctx_.document.world_.renameGroup(selected_group_id_, trimmed)) {
+            ctx_.status.setStatus(trf(Str::StatusNameDuplicate, trimmed.c_str()));
+            group_name_edit_ = info->name;
+            return;
+        }
+        group_name_synced_ = trimmed;
+    });
+    group_color_label_ = static_cast<core::UiLabel*>(addChild(std::make_unique<core::UiLabel>("", 11)));
+    group_color_picker_ =
+        static_cast<core::UiColorPicker*>(addChild(std::make_unique<core::UiColorPicker>(&group_color_pick_)));
+    group_delete_btn_ = static_cast<core::UiButton*>(addChild(std::make_unique<core::UiButton>("")));
+    group_delete_btn_->setOnClick([this]() {
+        if (selected_group_id_ == 0) return;
+        ctx_.history.pushUndo(Str::UndoGroupChange);
+        if (!ctx_.document.world_.removeGroup(selected_group_id_)) return;
+        selected_group_id_ = 0;
+        group_name_synced_id_ = -1;
+        ctx_.status.setStatus(tr(Str::StatusGroupDeleted));
+    });
 }
 
 void ObjectSectionPanel::drawSelf(core::Ui& ui) {
@@ -354,19 +433,21 @@ void ObjectSectionPanel::drawSelf(core::Ui& ui) {
     const int cw = width();
     int cy = y();
 
-    const int tab_w = cw / 2 - 4;
-    const Str tab_labels[2] = {Str::HeaderPrimitives, Str::CategoryCustom};
-    for (int i = 0; i < 2; ++i) {
+    const int tab_w = (cw - 12) / 3;
+    const Str tab_labels[3] = {Str::HeaderPrimitives, Str::CategoryCustom, Str::CategoryGroups};
+    if (active_tab_ == 0 && ctx_.tool.object_category_ == ObjectCategory::Custom) active_tab_ = 1;
+    if (active_tab_ == 1 && ctx_.tool.object_category_ != ObjectCategory::Custom) active_tab_ = 0;
+    for (int i = 0; i < 3; ++i) {
         tabs_[i]->setBounds(cx + i * (tab_w + 6), cy, tab_w, 24);
         tabs_[i]->setLabel(tr(tab_labels[i]));
-        tabs_[i]->setActive(i == 0 ? ctx_.tool.object_category_ != ObjectCategory::Custom
-                                   : ctx_.tool.object_category_ == ObjectCategory::Custom);
+        tabs_[i]->setActive(i == active_tab_);
     }
     cy += 32;
     sep_top_->setBounds(cx, cy - 8, cw, 1);
 
-    const bool is_custom = ctx_.tool.object_category_ == ObjectCategory::Custom;
-    const bool is_basic = !is_custom;
+    const bool is_groups = active_tab_ == 2;
+    const bool is_custom = !is_groups && ctx_.tool.object_category_ == ObjectCategory::Custom;
+    const bool is_basic = !is_groups && !is_custom;
     if (!is_custom) class_menu_open_ = false;
 
     custom_header_->visible = is_custom;
@@ -411,6 +492,91 @@ void ObjectSectionPanel::drawSelf(core::Ui& ui) {
     no_placement_btn_->visible = is_basic;
     place_size_slider_->visible = is_basic;
     sep_sel_->visible = is_basic;
+
+    group_header_->visible = false;
+    group_add_btn_->visible = false;
+    group_name_label_->visible = false;
+    group_name_field_->visible = false;
+    group_color_label_->visible = false;
+    group_color_picker_->visible = false;
+    group_delete_btn_->visible = false;
+    for (int i = 0; i < kGroupRows; ++i) {
+        group_rows_[i]->visible = false;
+        group_chips_[i]->visible = false;
+    }
+
+    if (is_groups) {
+        auto& groups = ctx_.document.world_.groups();
+        if (selected_group_id_ != 0) {
+            bool found = false;
+            for (const core::GroupInfo& info : groups) {
+                if (info.id == selected_group_id_) {
+                    found = true;
+                    break;
+                }
+            }
+            if (!found) selected_group_id_ = 0;
+        }
+        group_header_->visible = true;
+        group_header_->setBounds(cx, cy, cw, 0);
+        group_header_->setText(tr(Str::HeaderGroups));
+        cy += 20;
+        group_add_btn_->visible = true;
+        group_add_btn_->setBounds(cx, cy, cw, 24);
+        group_add_btn_->setLabel(tr(Str::ButtonAddGroup));
+        cy += 32;
+        const int shown = std::min(static_cast<int>(groups.size()), kGroupRows);
+        for (int i = 0; i < shown; ++i) {
+            const core::GroupInfo& info = groups[static_cast<size_t>(i)];
+            group_row_labels_[i] = info.name;
+            group_rows_[i]->visible = true;
+            group_rows_[i]->setBounds(cx, cy, cw, 22);
+            group_rows_[i]->setLabel(group_row_labels_[i]);
+            group_rows_[i]->setActive(info.id == selected_group_id_);
+            group_chips_[i]->visible = true;
+            group_chips_[i]->setBounds(cx + 10, cy + 7, 8, 8);
+            group_chips_[i]->setColor(core::toRgba(info.color));
+            group_chips_[i]->setBorder(theme::palette().marker_stroke);
+            cy += 24;
+        }
+        core::GroupInfo* selected = ctx_.document.world_.findGroup(selected_group_id_);
+        const bool has_selected = selected != nullptr;
+        group_name_label_->visible = has_selected;
+        group_name_field_->visible = has_selected;
+        group_color_label_->visible = has_selected;
+        group_color_picker_->visible = has_selected;
+        group_delete_btn_->visible = true;
+        group_delete_btn_->setEnabled(has_selected);
+        if (has_selected) {
+            if (group_name_synced_id_ != selected->id || group_name_synced_ != selected->name) {
+                group_name_synced_id_ = selected->id;
+                group_name_synced_ = selected->name;
+                group_name_edit_ = selected->name;
+            }
+            cy += 8;
+            group_name_label_->setBounds(cx, cy, cw, 14);
+            group_name_label_->setText(tr(Str::GroupNameLabel));
+            group_name_label_->setColorOverride(true, theme::palette().text_dim);
+            cy += 16;
+            group_name_field_->setBounds(cx, cy, cw, 20);
+            cy += 26;
+            group_color_label_->setBounds(cx, cy, cw, 14);
+            group_color_label_->setText(tr(Str::HeaderColor));
+            group_color_label_->setColorOverride(true, theme::palette().text_dim);
+            cy += 16;
+            if (group_color_sync_id_ != selected->id || selected->color.x != group_color_sync_source_.x ||
+                selected->color.y != group_color_sync_source_.y || selected->color.z != group_color_sync_source_.z) {
+                group_color_sync_id_ = selected->id;
+                group_color_sync_source_ = selected->color;
+                group_color_pick_ = selected->color;
+            }
+            group_color_picker_->setBounds(cx, cy, 24, 18);
+            cy += 26;
+        }
+        group_delete_btn_->setBounds(cx, cy, cw, 24);
+        group_delete_btn_->setLabel(tr(Str::ButtonDeleteGroup));
+        return;
+    }
 
     if (is_custom) {
         custom_header_->setBounds(cx, cy, cw, 0);
@@ -636,6 +802,21 @@ void ObjectSectionPanel::drawSelf(core::Ui& ui) {
 }
 
 void ObjectSectionPanel::endDraw(core::Ui& ui) {
+    if (active_tab_ == 2 && selected_group_id_ > 0 && group_color_sync_id_ == selected_group_id_) {
+        core::GroupInfo* info = ctx_.document.world_.findGroup(selected_group_id_);
+        const bool picker_changed = group_color_pick_.x != group_color_sync_source_.x ||
+                                    group_color_pick_.y != group_color_sync_source_.y ||
+                                    group_color_pick_.z != group_color_sync_source_.z;
+        const bool source_unchanged =
+            info && info->color.x == group_color_sync_source_.x && info->color.y == group_color_sync_source_.y &&
+            info->color.z == group_color_sync_source_.z;
+        if (info && picker_changed && source_unchanged) {
+            ctx_.history.pushUndo(Str::UndoGroupChange);
+            ctx_.document.world_.setGroupColor(selected_group_id_,
+                                               core::Vec3(group_color_pick_.x, group_color_pick_.y, group_color_pick_.z));
+            group_color_sync_source_ = info->color;
+        }
+    }
     core::UiNode::endDraw(ui);
     drawClassMenu(ui);
 }

@@ -755,6 +755,269 @@ int scriptSetMainViewportCamera(core::World& world, core::ScriptCallContext& con
     return 0;
 }
 
+namespace detail_scriptmap {
+
+core::RegionInfo* findRegionBySelector(core::World& world, const core::ScriptValue& selector) {
+    if (selector.isNumber()) {
+        const int id = static_cast<int>(selector.asInt());
+        for (core::RegionInfo& info : world.regions().regions()) {
+            if (info.id == id) return &info;
+        }
+        return nullptr;
+    }
+    if (!selector.isString()) return nullptr;
+    const std::string wanted = selector.asString();
+    for (core::RegionInfo& info : world.regions().regions()) {
+        if (info.id > 0 && info.name == wanted) return &info;
+    }
+    const std::string wanted_lower = lowerText(wanted);
+    for (core::RegionInfo& info : world.regions().regions()) {
+        if (info.id > 0 && lowerText(info.name) == wanted_lower) return &info;
+    }
+    return nullptr;
+}
+
+bool parseIntegerText(const std::string& text, int* out) {
+    if (!out || text.empty()) return false;
+    std::istringstream in(text);
+    int value = 0;
+    if (!(in >> value)) return false;
+    std::string extra;
+    if (in >> extra) return false;
+    *out = value;
+    return true;
+}
+
+// 解析组选择器：返回 false 表示目标组不存在；0 或空字符串解析为清除分组。
+bool resolveGroupSelector(core::World& world, const core::ScriptValue& selector, int* out_group_id) {
+    if (!out_group_id) return false;
+    if (selector.isNumber()) {
+        const int id = static_cast<int>(selector.asInt());
+        if (id == 0) {
+            *out_group_id = 0;
+            return true;
+        }
+        if (!world.findGroup(id)) return false;
+        *out_group_id = id;
+        return true;
+    }
+    if (!selector.isString()) return false;
+    const std::string text = selector.asString();
+    if (text.empty()) {
+        *out_group_id = 0;
+        return true;
+    }
+    int numeric_id = 0;
+    if (parseIntegerText(text, &numeric_id)) {
+        if (numeric_id == 0) {
+            *out_group_id = 0;
+            return true;
+        }
+        if (!world.findGroup(numeric_id)) return false;
+        *out_group_id = numeric_id;
+        return true;
+    }
+    const std::string wanted_lower = lowerText(text);
+    for (const core::GroupInfo& info : world.groups()) {
+        if (lowerText(info.name) == wanted_lower) {
+            *out_group_id = info.id;
+            return true;
+        }
+    }
+    return false;
+}
+
+bool groupSelectorById(core::World& world, const core::ScriptValue& selector, core::GroupInfo** out_info) {
+    if (!out_info) return false;
+    int group_id = 0;
+    if (!resolveGroupSelector(world, selector, &group_id) || group_id <= 0) return false;
+    *out_info = world.findGroup(group_id);
+    return *out_info != nullptr;
+}
+
+int requireNoArguments(core::ScriptCallContext& context, const char* name) {
+    if (!context.arguments.empty()) return context.fail(std::string(name) + " expects no arguments");
+    return 0;
+}
+
+}  // namespace detail_scriptmap
+using namespace detail_scriptmap;
+
+int scriptCreateGroup(core::World& world, core::ScriptCallContext& context) {
+    if (context.arguments.size() != 1 || !context.arguments[0].isString()) {
+        return context.fail("createGroup expects (name)");
+    }
+    const std::string name = context.arguments[0].asString();
+    if (name.empty()) return context.fail("createGroup name must not be empty");
+    const std::string wanted_lower = lowerText(name);
+    for (const core::GroupInfo& info : world.groups()) {
+        if (lowerText(info.name) == wanted_lower) {
+            context.result = core::ScriptValue(info.id);
+            return 0;
+        }
+    }
+    context.result = core::ScriptValue(world.addGroup(name));
+    return 0;
+}
+
+int scriptGetGroupName(core::World& world, core::ScriptCallContext& context) {
+    if (context.arguments.size() != 1) return context.fail("getGroupName expects (group)");
+    core::GroupInfo* info = nullptr;
+    if (!groupSelectorById(world, context.arguments[0], &info)) return context.fail("getGroupName group not found");
+    context.result = core::ScriptValue(info->name);
+    return 0;
+}
+
+int scriptGetGroupColor(core::World& world, core::ScriptCallContext& context) {
+    if (context.arguments.size() != 1) return context.fail("getGroupColor expects (group)");
+    core::GroupInfo* info = nullptr;
+    if (!groupSelectorById(world, context.arguments[0], &info)) return context.fail("getGroupColor group not found");
+    context.result = core::ScriptValue(std::vector<core::ScriptValue>{
+        core::ScriptValue(static_cast<double>(info->color.x)), core::ScriptValue(static_cast<double>(info->color.y)),
+        core::ScriptValue(static_cast<double>(info->color.z))});
+    return 0;
+}
+
+int scriptSetActorGroup(core::World& world, core::ScriptCallContext& context) {
+    if (context.arguments.size() != 2) return context.fail("setActorGroup expects (actor, group)");
+    core::Actor* actor = findActorBySelector(world, context.arguments[0]);
+    if (!actor) return context.fail("setActorGroup actor not found");
+    int group_id = 0;
+    if (!resolveGroupSelector(world, context.arguments[1], &group_id)) {
+        return context.fail("setActorGroup group not found");
+    }
+    if (!world.setActorGroup(actor->id(), group_id)) return context.fail("setActorGroup failed");
+    context.result = core::ScriptValue(true);
+    return 0;
+}
+
+int scriptGetActorGroup(core::World& world, core::ScriptCallContext& context) {
+    if (context.arguments.size() != 1) return context.fail("getActorGroup expects (actor)");
+    core::Actor* actor = findActorBySelector(world, context.arguments[0]);
+    if (!actor) return context.fail("getActorGroup actor not found");
+    context.result = core::ScriptValue(actor->groupId());
+    return 0;
+}
+
+int scriptSetRegionGroup(core::World& world, core::ScriptCallContext& context) {
+    if (context.arguments.size() != 2) return context.fail("setRegionGroup expects (region, group)");
+    core::RegionInfo* region = findRegionBySelector(world, context.arguments[0]);
+    if (!region) return context.fail("setRegionGroup region not found");
+    int group_id = 0;
+    if (!resolveGroupSelector(world, context.arguments[1], &group_id)) {
+        return context.fail("setRegionGroup group not found");
+    }
+    if (!world.setRegionGroup(region->id, group_id)) return context.fail("setRegionGroup failed");
+    context.result = core::ScriptValue(true);
+    return 0;
+}
+
+int scriptGetRegionGroup(core::World& world, core::ScriptCallContext& context) {
+    if (context.arguments.size() != 1) return context.fail("getRegionGroup expects (region)");
+    core::RegionInfo* region = findRegionBySelector(world, context.arguments[0]);
+    if (!region) return context.fail("getRegionGroup region not found");
+    context.result = core::ScriptValue(region->group_id);
+    return 0;
+}
+
+int scriptExpandMap(core::World& world, core::ScriptCallContext& context) {
+    if (context.arguments.empty() || context.arguments.size() > 2 || !context.arguments[0].isString()) {
+        return context.fail("expandMap expects (direction[, tiles])");
+    }
+    int tiles = 1;
+    if (context.arguments.size() == 2) {
+        if (!context.arguments[1].isNumber()) return context.fail("expandMap tiles must be an integer >= 1");
+        const double raw = context.arguments[1].asDouble();
+        if (!std::isfinite(raw) || raw < 1.0 || raw > 1024.0 || std::floor(raw) != raw) {
+            return context.fail("expandMap tiles must be an integer between 1 and 1024");
+        }
+        tiles = static_cast<int>(raw);
+    }
+    const std::string direction = lowerText(context.arguments[0].asString());
+    int left = 0, right = 0, top = 0, bottom = 0;
+    if (direction == "left" || direction == "west") {
+        left = tiles;
+    } else if (direction == "right" || direction == "east") {
+        right = tiles;
+    } else if (direction == "top" || direction == "north") {
+        top = tiles;
+    } else if (direction == "bottom" || direction == "south") {
+        bottom = tiles;
+    } else {
+        return context.fail("expandMap direction must be left/right/top/bottom");
+    }
+    if (!world.expandMap(left, right, top, bottom)) {
+        return context.fail("expandMap failed: map size limit reached or terrain unavailable");
+    }
+    context.result = core::ScriptValue(true);
+    return 0;
+}
+
+int scriptRemoveMapTile(core::World& world, core::ScriptCallContext& context) {
+    if (context.arguments.empty() || context.arguments.size() > 2 || !context.arguments[0].isString()) {
+        return context.fail("removeMapTile expects (direction[, tiles])");
+    }
+    int tiles = 1;
+    if (context.arguments.size() == 2) {
+        if (!context.arguments[1].isNumber()) return context.fail("removeMapTile tiles must be an integer >= 1");
+        const double raw = context.arguments[1].asDouble();
+        if (!std::isfinite(raw) || raw < 1.0 || raw > 1024.0 || std::floor(raw) != raw) {
+            return context.fail("removeMapTile tiles must be an integer between 1 and 1024");
+        }
+        tiles = static_cast<int>(raw);
+    }
+    const std::string direction = lowerText(context.arguments[0].asString());
+    int left = 0, right = 0, top = 0, bottom = 0;
+    if (direction == "left" || direction == "west") {
+        left = tiles;
+    } else if (direction == "right" || direction == "east") {
+        right = tiles;
+    } else if (direction == "top" || direction == "north") {
+        top = tiles;
+    } else if (direction == "bottom" || direction == "south") {
+        bottom = tiles;
+    } else {
+        return context.fail("removeMapTile direction must be left/right/top/bottom");
+    }
+    if (!world.removeMapTiles(left, right, top, bottom)) {
+        return context.fail("removeMapTile failed: map must keep at least one tile per axis");
+    }
+    context.result = core::ScriptValue(true);
+    return 0;
+}
+
+int scriptGetMapSize(core::World& world, core::ScriptCallContext& context) {
+    if (const int result = requireNoArguments(context, "getMapSize")) return result;
+    context.result = core::ScriptValue(std::vector<core::ScriptValue>{
+        core::ScriptValue(world.terrain().cellsX()), core::ScriptValue(world.terrain().cellsZ())});
+    return 0;
+}
+
+int scriptGetMapBounds(core::World& world, core::ScriptCallContext& context) {
+    if (const int result = requireNoArguments(context, "getMapBounds")) return result;
+    const core::Terrain& terrain = world.terrain();
+    context.result = core::ScriptValue(std::vector<core::ScriptValue>{
+        core::ScriptValue(static_cast<double>(terrain.originX())),
+        core::ScriptValue(static_cast<double>(terrain.originZ())),
+        core::ScriptValue(static_cast<double>(terrain.sizeX())),
+        core::ScriptValue(static_cast<double>(terrain.sizeZ()))});
+    return 0;
+}
+
+int scriptGetMapTiles(core::World& world, core::ScriptCallContext& context) {
+    if (const int result = requireNoArguments(context, "getMapTiles")) return result;
+    context.result = core::ScriptValue(
+        std::vector<core::ScriptValue>{core::ScriptValue(world.tilesX()), core::ScriptValue(world.tilesZ())});
+    return 0;
+}
+
+int scriptGetMapTileSize(core::World& world, core::ScriptCallContext& context) {
+    if (const int result = requireNoArguments(context, "getMapTileSize")) return result;
+    context.result = core::ScriptValue(std::vector<core::ScriptValue>{core::ScriptValue(world.tileCellsX()),
+                                                                       core::ScriptValue(world.tileCellsZ())});
+    return 0;
+}
+
 void reloadProjectClassOverrides(const std::filesystem::path& project_dir, const core::Project& project) {
     // pdclass 数据直接内嵌在 script/classes/*.pdscript 的 class 内，不再有独立的 .pdclass 文件；
     // 解析与应用在创建/同步实例时按脚本类 source_path 读取。

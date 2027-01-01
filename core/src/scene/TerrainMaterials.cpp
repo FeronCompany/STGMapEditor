@@ -20,8 +20,89 @@ using namespace detail_terrain_materials;
 void TerrainMaterialSet::reset(int cells_x, int cells_z) {
     cells_x_ = std::max(0, cells_x);
     cells_z_ = std::max(0, cells_z);
+    origin_offset_x_ = 0.0f;
+    origin_offset_z_ = 0.0f;
     resetSlots();
     clearWeights();
+}
+
+void TerrainMaterialSet::setGridOffset(float offset_x, float offset_z) {
+    origin_offset_x_ = offset_x;
+    origin_offset_z_ = offset_z;
+}
+
+bool TerrainMaterialSet::expand(int left, int right, int top, int bottom) {
+    if (cells_x_ <= 0 || cells_z_ <= 0 || left < 0 || right < 0 || top < 0 || bottom < 0) return false;
+    if (left == 0 && right == 0 && top == 0 && bottom == 0) return true;
+    const int old_cells_x = cells_x_;
+    const int old_cells_z = cells_z_;
+    const int new_cells_x = old_cells_x + left + right;
+    const int new_cells_z = old_cells_z + top + bottom;
+    const size_t old_cells = static_cast<size_t>(old_cells_x) * static_cast<size_t>(old_cells_z);
+    const size_t new_cells = static_cast<size_t>(new_cells_x) * static_cast<size_t>(new_cells_z);
+    std::vector<float> next(static_cast<size_t>(kMaxTerrainMaterialSlots) * new_cells, 0.0f);
+    for (int z = 0; z < new_cells_z; ++z) {
+        const int oz = std::clamp(z - top, 0, old_cells_z - 1);
+        for (int x = 0; x < new_cells_x; ++x) {
+            const int ox = std::clamp(x - left, 0, old_cells_x - 1);
+            const size_t source = static_cast<size_t>(oz) * static_cast<size_t>(old_cells_x) + static_cast<size_t>(ox);
+            const size_t cell = static_cast<size_t>(z) * static_cast<size_t>(new_cells_x) + static_cast<size_t>(x);
+            for (int layer = 0; layer < kMaxTerrainMaterialSlots; ++layer) {
+                next[static_cast<size_t>(layer) * new_cells + cell] =
+                    weights_[static_cast<size_t>(layer) * old_cells + source];
+            }
+        }
+    }
+    cells_x_ = new_cells_x;
+    cells_z_ = new_cells_z;
+    weights_ = std::move(next);
+    return true;
+}
+
+bool TerrainMaterialSet::shrink(int left, int right, int top, int bottom) {
+    if (cells_x_ <= 0 || cells_z_ <= 0 || left < 0 || right < 0 || top < 0 || bottom < 0) return false;
+    if (left == 0 && right == 0 && top == 0 && bottom == 0) return true;
+    const long long new_cells_x = static_cast<long long>(cells_x_) - left - right;
+    const long long new_cells_z = static_cast<long long>(cells_z_) - top - bottom;
+    if (new_cells_x < 2 || new_cells_z < 2) return false;
+    const int old_cells_x = cells_x_;
+    const int old_cells_z = cells_z_;
+    const int new_x = static_cast<int>(new_cells_x);
+    const int new_z = static_cast<int>(new_cells_z);
+    const size_t old_cells = static_cast<size_t>(old_cells_x) * static_cast<size_t>(old_cells_z);
+    const size_t new_cells = static_cast<size_t>(new_x) * static_cast<size_t>(new_z);
+    std::vector<float> next(static_cast<size_t>(kMaxTerrainMaterialSlots) * new_cells, 0.0f);
+    for (int z = 0; z < new_z; ++z) {
+        const int oz = z + top;
+        for (int x = 0; x < new_x; ++x) {
+            const int ox = x + left;
+            const size_t source = static_cast<size_t>(oz) * static_cast<size_t>(old_cells_x) + static_cast<size_t>(ox);
+            const size_t cell = static_cast<size_t>(z) * static_cast<size_t>(new_x) + static_cast<size_t>(x);
+            for (int layer = 0; layer < kMaxTerrainMaterialSlots; ++layer) {
+                next[static_cast<size_t>(layer) * new_cells + cell] =
+                    weights_[static_cast<size_t>(layer) * old_cells + source];
+            }
+        }
+    }
+    cells_x_ = new_x;
+    cells_z_ = new_z;
+    weights_ = std::move(next);
+    return true;
+}
+
+void TerrainMaterialSet::clearCellsRect(int x0, int z0, int x1, int z1) {
+    if (cells_x_ <= 0 || cells_z_ <= 0 || weights_.empty()) return;
+    x0 = std::clamp(x0, 0, cells_x_);
+    x1 = std::clamp(x1, 0, cells_x_);
+    z0 = std::clamp(z0, 0, cells_z_);
+    z1 = std::clamp(z1, 0, cells_z_);
+    for (int z = z0; z < z1; ++z) {
+        for (int x = x0; x < x1; ++x) {
+            const int cell = z * cells_x_ + x;
+            layerWeights(0)[cell] = 1.0f;
+            for (int layer = 1; layer < kMaxTerrainMaterialSlots; ++layer) layerWeights(layer)[cell] = 0.0f;
+        }
+    }
 }
 
 void TerrainMaterialSet::ensureSlotNames() {
@@ -198,8 +279,8 @@ int TerrainMaterialSet::paint(const Vec3& center, float radius, float cell_size,
     (void)strength;  // 硬覆盖语义下强度不参与覆盖范围，保留参数兼容旧调用。
     const float inv_cell = 1.0f / cell_size;
     // 格 (x,z) 覆盖世界区间 [x*c, (x+1)*c)，格心位于 (x+0.5)*c；gx/gz 为笔刷中心的格坐标（格心坐标）。
-    const float gx = (center.x + cells_x_ * cell_size * 0.5f) * inv_cell;
-    const float gz = (center.z + cells_z_ * cell_size * 0.5f) * inv_cell;
+    const float gx = (center.x + cells_x_ * cell_size * 0.5f - origin_offset_x_) * inv_cell;
+    const float gz = (center.z + cells_z_ * cell_size * 0.5f - origin_offset_z_) * inv_cell;
     const float gr = radius * inv_cell;
     const int x0 = std::max(0, static_cast<int>(std::floor(gx - gr)));
     const int x1 = std::min(cells_x_ - 1, static_cast<int>(std::ceil(gx + gr)));
@@ -350,6 +431,7 @@ bool TerrainMaterialSet::deserialize(int cells_x, int cells_z, const std::string
             if (!(in >> std::quoted(item.name) >> std::quoted(item.path))) return false;
             slot.textures.push_back(std::move(item));
         }
+        if (slot.material_id == "builtin:terrain") slot.material_id = kDefaultTerrainMaterial;
         if (layer < count) loaded.push_back(std::move(slot));
     }
     if (loaded[0].material_id.empty()) loaded[0].material_id = kDefaultTerrainMaterial;

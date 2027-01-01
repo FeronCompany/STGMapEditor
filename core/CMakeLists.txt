@@ -42,6 +42,7 @@ add_library(cec_core SHARED
     src/render/Image.cpp
     src/render/TextureAsset.cpp
     src/render/Material.cpp
+    src/render/MaterialClass.cpp
     src/render/MaterialCompiler.cpp
     src/render/MaterialNodeClass.cpp
     src/render/Mesh.cpp
@@ -78,6 +79,8 @@ add_library(cec_core SHARED
     src/scene/SoundSourceComponent.cpp
     src/scene/Terrain.cpp
     src/scene/TerrainMaterials.cpp
+    src/scene/Vegetation.cpp
+    src/scene/TileOwnershipIndex.cpp
     src/scene/World.cpp
     src/physics/ColliderBuilder.cpp
     src/physics/ColliderDecomposition.cpp

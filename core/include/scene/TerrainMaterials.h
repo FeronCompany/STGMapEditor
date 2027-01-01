@@ -22,6 +22,12 @@ constexpr int kTerrainSplatUpsample = 4;
 constexpr int kSplatQuantMax = 65535;
 // 地形材质槽参数名：纹理打乱（UV 域扭曲 + 缓慢旋转）强度 0..1。
 inline constexpr const char* kTerrainUvJitterParam = "uv_jitter";
+// 内置地形材质的可配置参数：雪线海拔、雪线过渡宽度、悬崖陡峭度阈值、过渡宽度与细节强度。
+inline constexpr const char* kTerrainSnowLineParam = "snow_line";
+inline constexpr const char* kTerrainSnowBlendParam = "snow_blend";
+inline constexpr const char* kTerrainCliffThresholdParam = "cliff_threshold";
+inline constexpr const char* kTerrainCliffBlendParam = "cliff_blend";
+inline constexpr const char* kTerrainDetailStrengthParam = "detail_strength";
 
 // 地形材质层集合：多个材质槽 + 与地形格对齐的 splat 权重（归一化，求和为 1）。
 // weights 按层平面存储：layer * (cells_x * cells_z) + cell；默认全部权重落在槽 0。
@@ -29,6 +35,16 @@ class CEC_CORE_API TerrainMaterialSet {
 public:
     void reset(int cells_x, int cells_z);
     void resetSlots();
+    // 记录网格中心的世界坐标（默认居中布局为 0），涂抹时据此换算世界坐标。
+    void setGridOffset(float offset_x, float offset_z);
+    float gridOffsetX() const { return origin_offset_x_; }
+    float gridOffsetZ() const { return origin_offset_z_; }
+    // 向四个方向扩充权重网格，新增格继承相邻边界格的材质权重。
+    bool expand(int left, int right, int top, int bottom);
+    // 从四个方向裁掉权重网格边条，保留部分的世界坐标由 World 同步调整后的网格中心维持不变。
+    bool shrink(int left, int right, int top, int bottom);
+    // 清空单元格矩形 [x0,x1) × [z0,z1) 的材质覆盖，归还底色槽。
+    void clearCellsRect(int x0, int z0, int x1, int z1);
     int cellsX() const { return cells_x_; }
     int cellsZ() const { return cells_z_; }
     int cellCount() const { return cells_x_ * cells_z_; }
@@ -77,6 +93,8 @@ private:
     void ensureSlotNames();
     int cells_x_ = 0;
     int cells_z_ = 0;
+    float origin_offset_x_ = 0.0f;
+    float origin_offset_z_ = 0.0f;
     std::vector<MaterialSlot> slots_;
     std::vector<std::string> slot_names_;
     std::vector<float> weights_;

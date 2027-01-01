@@ -74,6 +74,8 @@ private:
     int terrain_revision_ = -1;
     int grid_width_ = 0;
     float cell_size_ = 0.0f;
+    float grid_origin_x_ = 0.0f;
+    float grid_origin_z_ = 0.0f;
     int pending_ = -1;
     bool active_ = false, force_ = false, hit_ = false;
     ShadowStats stats_;

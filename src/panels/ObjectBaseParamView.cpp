@@ -33,6 +33,8 @@ ObjectBaseParamView::ObjectBaseParamView(EditorParamContext ctx, core::UiNode& o
         if (!obj) return;
         commands_.renameActor(*obj, value);
     });
+    header_group_ = static_cast<core::UiHeader*>(owner.addChild(std::make_unique<core::UiHeader>("")));
+    group_dd_ = static_cast<core::UiDropdown*>(owner.addChild(std::make_unique<core::UiDropdown>(&group_index_)));
 
     header_transform_ = static_cast<core::UiHeader*>(owner.addChild(std::make_unique<core::UiHeader>("")));
     const Str transform_labels[3] = {Str::TransformMove, Str::TransformRotate, Str::TransformScale};
@@ -121,6 +123,48 @@ void ObjectBaseParamView::draw(core::Ui& ui, core::Actor* actor, int cx, int& cy
     obj_name_field_->setBounds(cx, cy, cw, 20);
     cy += 26;
 
+    // 所属组：下拉索引在弹窗中改变后，在下一帧与 Actor 当前组同步并提交一次变更。
+    header_group_->visible = true;
+    header_group_->setBounds(cx, cy, cw, 0);
+    header_group_->setText(tr(Str::HeaderGroupAssignment));
+    cy += 16;
+    {
+        const auto& groups = ctx_.document.world_.groups();
+        std::string signature;
+        for (const core::GroupInfo& info : groups) {
+            signature += std::to_string(info.id) + ":" + info.name + "|";
+        }
+        if (signature != group_list_sig_) {
+            group_list_sig_ = signature;
+            group_labels_.clear();
+            group_labels_.push_back(tr(Str::GroupUngrouped));
+            for (const core::GroupInfo& info : groups) group_labels_.push_back(info.name);
+            group_dd_->setItems(group_labels_);
+            group_sync_actor_ = -1;
+        }
+        int expected = 0;
+        for (size_t i = 0; i < groups.size(); ++i) {
+            if (groups[i].id == actor->groupId()) {
+                expected = static_cast<int>(i) + 1;
+                break;
+            }
+        }
+        const int item_count = static_cast<int>(group_labels_.size());
+        if (group_sync_actor_ == actor->id() && group_sync_group_ == actor->groupId() && group_index_ >= 0 &&
+            group_index_ < item_count && group_index_ != expected) {
+            const int group_id = group_index_ == 0 ? 0 : groups[static_cast<size_t>(group_index_ - 1)].id;
+            commands_.setActorGroup(*actor, group_id);
+            expected = group_index_;
+            group_sync_group_ = actor->groupId();
+        } else if (group_sync_actor_ != actor->id() || group_sync_group_ != actor->groupId()) {
+            group_sync_actor_ = actor->id();
+            group_sync_group_ = actor->groupId();
+            group_index_ = expected;
+        }
+        group_dd_->setBounds(cx, cy, cw, 24);
+        cy += 30;
+    }
+
     header_transform_->visible = true;
     header_transform_->setBounds(cx, cy, cw, 0);
     header_transform_->setText(tr(Str::HeaderTransform));
@@ -190,6 +234,8 @@ void ObjectBaseParamView::hide() {
     header_selected_->visible = false;
     header_obj_name_->visible = false;
     obj_name_field_->visible = false;
+    header_group_->visible = false;
+    group_dd_->visible = false;
     header_transform_->visible = false;
     for (int i = 0; i < 3; ++i) transform_btns_[i]->visible = false;
     header_position_->visible = false;

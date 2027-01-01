@@ -21,6 +21,7 @@ public:
     void setPosition(core::Actor& actor, const core::Vec3& user_position);
     void setRotation(core::Actor& actor, const core::Vec3d& user_degrees);
     void setScale(core::Actor& actor, const core::Vec3& user_scale);
+    void setActorGroup(core::Actor& actor, int group_id);
     void setPhysicsEnabled(core::Actor& actor, bool enabled);
     void setPhysicsMotion(core::Actor& actor, int motion);
     void setPhysicsManualMass(core::Actor& actor, bool manual);

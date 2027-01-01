@@ -50,7 +50,7 @@ public:
         bool viewport_show_xray = false;
         bool has_lang = false;
         std::string lang = "zh";
-        bool param_panel_open = true;
+        bool dock_object_browser = true;
         float material_editor_graph_ratio = 0.66f;
         bool overview_expanded = true;
         bool dock_terrain = true;

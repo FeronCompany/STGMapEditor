@@ -342,6 +342,8 @@ Str sculptModeLabel(int mode) {
         case core::SculptMode::Smooth: return Str::SculptSmooth;
         case core::SculptMode::Flatten: return Str::SculptFlatten;
         case core::SculptMode::Noise: return Str::SculptNoise;
+        case core::SculptMode::Steepen: return Str::SculptSteepen;
+        case core::SculptMode::None: return Str::SculptNone;
     }
     return Str::SculptRaise;
 }

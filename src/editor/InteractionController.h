@@ -89,6 +89,7 @@ public:
 
     void applyTerrainStroke();
     void applyTerrainMaterialStroke();
+    void applyVegetationStroke();
     void applyRegionStroke();
     void handleObjectTool();
     void deleteSelectedObject();

@@ -95,6 +95,28 @@ int scriptMoveActorSimple(core::World& world, core::AxisMode axis_mode, core::Sc
 // setMainViewportCamera：按 Actor 名称或 ID 切换主视口到目标相机；0 或空字符串恢复默认视角规则。
 int scriptSetMainViewportCamera(core::World& world, core::ScriptCallContext& context,
                                 int* active_camera_actor_id);
+// 组操作：createGroup(name) 返回组 ID；getGroupName/getGroupColor 查询组信息。
+int scriptCreateGroup(core::World& world, core::ScriptCallContext& context);
+int scriptGetGroupName(core::World& world, core::ScriptCallContext& context);
+int scriptGetGroupColor(core::World& world, core::ScriptCallContext& context);
+// setActorGroup(actor, group)：按 Actor 名称或 ID 设置所属组；group 可为组 ID、组名，0 或空字符串表示清除。
+int scriptSetActorGroup(core::World& world, core::ScriptCallContext& context);
+// getActorGroup(actor)：返回 Actor 所属组 ID（未分组为 0）。
+int scriptGetActorGroup(core::World& world, core::ScriptCallContext& context);
+// setRegionGroup(region, group)：按行政区 ID 或名称设置所属组；group 语义同 setActorGroup。
+int scriptSetRegionGroup(core::World& world, core::ScriptCallContext& context);
+// getRegionGroup(region)：返回行政区所属组 ID（未分组为 0）。
+int scriptGetRegionGroup(core::World& world, core::ScriptCallContext& context);
+// expandMap(direction[, tiles])：向 left/right/top/bottom 方向动态加载指定数量的地块。
+int scriptExpandMap(core::World& world, core::ScriptCallContext& context);
+// removeMapTile(direction[, tiles])：从 left/right/top/bottom 外圈删除地块，至少保留一行/列地块。
+int scriptRemoveMapTile(core::World& world, core::ScriptCallContext& context);
+// getMapSize() 返回 [cellsX, cellsZ]；getMapBounds() 返回 [originX, originZ, sizeX, sizeZ]；
+// getMapTiles() 返回 [tilesX, tilesZ]；getMapTileSize() 返回 [tileCellsX, tileCellsZ]。
+int scriptGetMapSize(core::World& world, core::ScriptCallContext& context);
+int scriptGetMapBounds(core::World& world, core::ScriptCallContext& context);
+int scriptGetMapTiles(core::World& world, core::ScriptCallContext& context);
+int scriptGetMapTileSize(core::World& world, core::ScriptCallContext& context);
 
 }  // namespace editor
 }  // namespace cec

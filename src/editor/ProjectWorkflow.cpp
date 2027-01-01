@@ -332,6 +332,11 @@ void ProjectWorkflow::resetAfterWorldLoaded() {
     ctx_->selection.sky_selected_ = false;
     const auto& regions = ctx_->document.world_.regions().regions();
     ctx_->tool.active_region_id_ = regions.size() > 1 ? regions[1].id : 0;
+    ctx_->tool.vegetation_browser_ = false;
+    ctx_->tool.vegetation_paint_ = false;
+    ctx_->tool.vegetation_erase_ = false;
+    ctx_->tool.vegetation_stroke_armed_ = false;
+    ctx_->tool.vegetation_type_id_ = 0;
     ctx_->selection.selected_object_id_ = 0;
     ctx_->selection.selected_light_ = -1;
     ctx_->selection.sun_selected_ = false;

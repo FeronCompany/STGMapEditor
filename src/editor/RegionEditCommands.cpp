@@ -4,6 +4,7 @@
 
 #include "editor/EditorParamContext.h"
 #include "editor/EditorDocument.h"
+#include "editor/EditorHistory.h"
 #include "editor/EditorStatus.h"
 #include "editor/ToolState.h"
 #include "panels/EditorSectionShared.h"
@@ -36,6 +37,7 @@ bool RegionEditCommands::renameActiveRegion(const std::string& name) {
         }
     }
     if (trimmed == info->name) return true;
+    ctx_.history.pushUndo(Str::UndoRegionChange);
     info->name = trimmed;
     ctx_.status.setStatus(trf(Str::StatusRenamed, trimmed.c_str()));
     return true;
@@ -44,13 +46,25 @@ bool RegionEditCommands::renameActiveRegion(const std::string& name) {
 void RegionEditCommands::setActiveRegionColor(const core::Vec3& rgb) {
     core::RegionInfo* info = activeRegion();
     if (!info) return;
+    if (info->color.x == rgb.x && info->color.y == rgb.y && info->color.z == rgb.z) return;
+    ctx_.history.pushUndo(Str::UndoRegionChange);
     info->color = rgb;
+    ctx_.document.world_.regions().markDirty();
+}
+
+void RegionEditCommands::setActiveRegionGroup(int group_id) {
+    core::RegionInfo* info = activeRegion();
+    if (!info || info->group_id == group_id) return;
+    if (group_id != 0 && !ctx_.document.world_.findGroup(group_id)) return;
+    ctx_.history.pushUndo(Str::UndoGroupChange);
+    info->group_id = group_id;
     ctx_.document.world_.regions().markDirty();
 }
 
 void RegionEditCommands::deleteActiveRegion() {
     const int region_id = ctx_.tool.active_region_id_;
     if (region_id == 0) return;
+    ctx_.history.pushUndo(Str::UndoRegionChange);
     if (!ctx_.document.world_.regions().removeRegion(region_id)) return;
     const auto& regions = ctx_.document.world_.regions().regions();
     ctx_.tool.active_region_id_ = regions.size() > 1 ? regions[1].id : 0;

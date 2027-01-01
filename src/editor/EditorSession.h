@@ -30,6 +30,7 @@ namespace cec {
 namespace editor {
   class EditorDocument;
   class MaterialService;
+  class EditorHistory;
   struct AppOptions;
   class EditorPreferences;
   class ProjectWorkflow;
@@ -81,6 +82,8 @@ public:
     int nativeApplyImpulse(core::ScriptCallContext& context);
     int nativeApplyImpulseWithDirection(core::ScriptCallContext& context);
     int nativeSetMainViewportCamera(core::ScriptCallContext& context);
+    int nativeExpandMap(core::ScriptCallContext& context);
+    int nativeRemoveMapTile(core::ScriptCallContext& context);
 
     int startTestSession();
     int startPlaySession();
@@ -104,6 +107,7 @@ private:
     struct Context {
         EditorDocument& document;
         MaterialService& materials;
+        EditorHistory& history;
         AppOptions& options;
         EditorPreferences& preferences;
         ProjectWorkflow& project_workflow;

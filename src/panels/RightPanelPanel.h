@@ -1,19 +1,24 @@
 #pragma once
 
+#include <memory>
+
 #include "ui/UiNode.h"
 
 #include "editor/EditorSidebarContext.h"
+#include "panels/ParamPanel.h"
 namespace cec {
 namespace editor {
 
+struct EditorContext;
 class MapOverviewPanel;
-class ObjectListPanel;
 class RegionListPanel;
 
-// 右侧栏容器（对象化控件树）：固定显示的地图综合面板与操作提示，以及按左侧页签切换显示的对象浏览 / 行政区列表子面板。
+// 右侧栏容器（对象化控件树）：固定显示的地图综合面板、参数面板与操作提示，以及行政区列表子面板。
 class RightPanelPanel : public core::UiNode {
 public:
-    explicit RightPanelPanel(EditorSidebarContext ctx);
+    RightPanelPanel(EditorSidebarContext ctx, std::unique_ptr<ParamPanel> param_panel);
+    // 测试与旧调用兼容：从完整上下文同时构造侧栏上下文与参数面板。
+    explicit RightPanelPanel(EditorContext& ctx);
 
 protected:
     void drawSelf(core::Ui& ui) override;
@@ -28,8 +33,9 @@ private:
 
     // 地图综合面板（固定显示）：项目地图、地图名称、场景调试按钮与地图参数。
     MapOverviewPanel* map_overview_ = nullptr;
-    // 对象浏览列表 / 行政区列表子面板：仅左侧切到对应页签时显示。
-    ObjectListPanel* object_list_ = nullptr;
+    // 参数面板（原左侧页签，现固定在右侧栏）与行政区列表子面板。
+    core::UiHeader* header_param_ = nullptr;
+    ParamPanel* param_panel_ = nullptr;
     RegionListPanel* region_list_ = nullptr;
 
     // 操作提示（固定显示）。

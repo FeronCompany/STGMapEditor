@@ -84,18 +84,31 @@ void EditorInputRouter::handleInput() {
     const bool over_ui = ctx_->ui.isOverUi(m.x, m.y);
     const bool over_canvas = ctx_->layout.canvas_.contains(m.x, m.y) && !over_popup && !over_ui &&
                              !ctx_->dock.left_panel_resize_hover_ && !over_speed_slider && !over_viewport_menu;
-    // 右键结束材质遮罩绘制 / 移除绘制（只在地形工具下生效）。
-    if (m.right_pressed && ctx_->tool.tool_ == ToolMode::Terrain && ctx_->tool.terrain_material_paint_) {
-        ctx_->tool.terrain_material_paint_ = false;
-        ctx_->tool.terrain_material_erase_ = false;
-        ctx_->tool.stroke_active_ = false;
+    // 右键结束材质遮罩绘制 / 取消当前雕刻模式（只在地形工具下生效）。
+    if (m.right_pressed && ctx_->tool.tool_ == ToolMode::Terrain) {
+        if (ctx_->tool.vegetation_paint_) {
+            ctx_->tool.vegetation_paint_ = false;
+            ctx_->tool.vegetation_erase_ = false;
+            ctx_->tool.stroke_active_ = false;
+        }
+        if (ctx_->tool.terrain_material_paint_) {
+            ctx_->tool.terrain_material_paint_ = false;
+            ctx_->tool.terrain_material_erase_ = false;
+            ctx_->tool.stroke_active_ = false;
+        }
+        if (ctx_->tool.sculpt_mode_ != core::SculptMode::None) {
+            ctx_->tool.sculpt_mode_ = core::SculptMode::None;
+            ctx_->tool.stroke_active_ = false;
+        }
     }
     // 材质涂抹的「起笔」判定：按下帧落在画布上才允许这一笔涂抹（从 UI 面板按下拖进画布不绘制），
     // 松开即复位。放在每帧必经的输入处理里，保证 UI 上按下/松开也不会残留可涂抹状态。
     if (m.left_pressed) {
         ctx_->tool.terrain_material_stroke_armed_ = over_canvas;
+        ctx_->tool.vegetation_stroke_armed_ = over_canvas;
     } else if (!m.left) {
         ctx_->tool.terrain_material_stroke_armed_ = false;
+        ctx_->tool.vegetation_stroke_armed_ = false;
     }
     const float dt = core::clampf(ctx_->input.delta_time, 0.001f, 0.05f);
     const bool typing = ctx_->ui.isEditingText();
@@ -266,10 +279,10 @@ void EditorInputRouter::handleHoverPicking(bool over_canvas) {
     ctx_->interaction.hover_valid_ = ctx_->document.world_.terrain().raycast(ray, &ctx_->interaction.hover_point_);
     if (ctx_->interaction.hover_valid_ && ctx_->view.show_regions_) {
         const core::Terrain& terrain = ctx_->document.world_.terrain();
-        const int cx = static_cast<int>(
-            std::floor((ctx_->interaction.hover_point_.x + terrain.sizeX() * 0.5f) / terrain.cellSize()));
-        const int cz = static_cast<int>(
-            std::floor((ctx_->interaction.hover_point_.z + terrain.sizeZ() * 0.5f) / terrain.cellSize()));
+        const int cx = static_cast<int>(std::floor((ctx_->interaction.hover_point_.x - terrain.originX()) /
+                                                   terrain.cellSize()));
+        const int cz = static_cast<int>(std::floor((ctx_->interaction.hover_point_.z - terrain.originZ()) /
+                                                   terrain.cellSize()));
         ctx_->interaction.hover_region_id_ = ctx_->document.world_.regions().regionAt(cx, cz);
     }
     if (!m.left && !m.right && !m.middle) {
@@ -331,7 +344,9 @@ void EditorInputRouter::handleActiveTool(bool over_popup, bool typing) {
     const bool over_ui_block = ctx_->ui.isOverUi(m.x, m.y) && !ctx_->tool.stroke_active_;
     switch (ctx_->tool.tool_) {
         case ToolMode::Terrain:
-            if (ctx_->tool.terrain_material_paint_) {
+            if (ctx_->tool.vegetation_paint_) {
+                if (!over_ui_block) ctx_->interaction.applyVegetationStroke();
+            } else if (ctx_->tool.terrain_material_paint_) {
                 // 指针在 UI 上时拦截，防止选中材质槽/点击面板时同一次按下穿透到地图上。
                 if (!over_ui_block) ctx_->interaction.applyTerrainMaterialStroke();
             } else if (!over_ui_block) {

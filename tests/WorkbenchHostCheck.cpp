@@ -50,6 +50,7 @@
 #include "panels/CanvasOverlayPanel.h"
 #include "panels/LeftDockPanel.h"
 #include "panels/MaterialBrowserPanel.h"
+#include "panels/ObjectListPanel.h"
 #include "panels/ObjectSectionPanel.h"
 #include "panels/ParamPanel.h"
 #include "panels/RegionSectionPanel.h"
@@ -75,6 +76,7 @@ using cec::editor::AppOptions;
 using cec::editor::CanvasOverlayPanel;
 using cec::editor::LeftDockPanel;
 using cec::editor::MaterialBrowserPanel;
+using cec::editor::ObjectListPanel;
 using cec::editor::ObjectSectionPanel;
 using cec::editor::ParamPanel;
 using cec::editor::RegionSectionPanel;
@@ -540,10 +542,11 @@ void testZeroContextSafety(TestEnv& env) {
 void testAssetEditorFileBranches(TestEnv& env, UiGroupNode& layer) {
     IWorkbenchHost* host = &env.host;
     env.host.setLayer(&layer);
-    const std::filesystem::path root = std::filesystem::temp_directory_path() / "stg_ui_refactor_check";
+    const std::filesystem::path root = std::filesystem::current_path() / "stg_ui_refactor_check";
     std::error_code ec;
     std::filesystem::create_directories(root / "data" / "audio", ec);
     std::filesystem::create_directories(root / "data" / "meshes", ec);
+    std::filesystem::create_directories(root / "data" / "materials", ec);
     const std::string project_path = (root / "check.pdproject").u8string();
     env.document.projectPath() = project_path;
     cec::core::AudioAssetData audio;
@@ -564,6 +567,18 @@ void testAssetEditorFileBranches(TestEnv& env, UiGroupNode& layer) {
     host->openStaticMeshEditor("data/meshes/check.pdmesh");
     expect(mesh_saved && host->activeWorkbench() == WorkbenchKind::StaticMeshEditor,
            "static mesh editor tab opens for a mesh asset");
+    host->returnToMainWorkbench();
+    env.materials.createProjectTerrainMaterial();
+    const cec::core::MaterialAsset* terrain_copy = env.materials.materials_.findProject("TerrainMaterial1");
+    const cec::core::MaterialAsset* default_terrain = env.materials.materials_.find("builtin:terrain_default");
+    expect(terrain_copy && default_terrain && terrain_copy->material_class == "terrain_material" &&
+               cec::core::materialSupportsTerrainParameters(*terrain_copy) &&
+               terrain_copy->graph.nodes.size() == default_terrain->graph.nodes.size() &&
+               terrain_copy->graph.links.size() == default_terrain->graph.links.size(),
+           "new terrain material copies the default terrain graph and class");
+    expect(host->activeWorkbench() == WorkbenchKind::MaterialEditor &&
+               host->editingMaterialId() == "project:TerrainMaterial1",
+           "new terrain material opens in the material editor");
     host->returnToMainWorkbench();
     env.document.projectPath().clear();
     std::filesystem::remove_all(root, ec);
@@ -684,7 +699,7 @@ void testStaticMeshLodEditing() {
 void testColliderPresetTemplatePersistence() {
     std::error_code ec;
     const std::filesystem::path new_syntax_path =
-        std::filesystem::temp_directory_path(ec) / "stg_collider_preset_new_syntax.pdscript";
+        std::filesystem::current_path(ec) / "stg_collider_preset_new_syntax.pdscript";
     {
         std::ofstream out(new_syntax_path, std::ios::binary);
         out << "package shape_check;\n\nclass ShapeCheck : Actor {\n}\n";
@@ -706,7 +721,7 @@ void testColliderPresetTemplatePersistence() {
     std::filesystem::remove(new_syntax_path, ec);
 
     const std::filesystem::path script_path =
-        std::filesystem::temp_directory_path(ec) / "stg_collider_preset_pdclass.pdscript";
+        std::filesystem::current_path(ec) / "stg_collider_preset_pdclass.pdscript";
     {
         std::ofstream out(script_path, std::ios::binary);
         out << "package shape_check;\n\nclass ShapeCheck : Actor {\n    pdclass {\n    }\n}\n";
@@ -748,6 +763,129 @@ void testColliderPresetTemplatePersistence() {
     std::filesystem::remove(script_path, ec);
 }
 
+void testMapLayoutUndo(TestEnv& env) {
+    using namespace cec::core;
+    World& world = env.document.world_;
+    expect(world.init(16, 16, 4.0f) == 0 && world.expandMap(0, 1, 0, 0) && world.tilesX() == 2,
+           "layout undo test world has two tiles");
+    world.terrain().setHeightAt(24, 8, 33.5f);
+    expect(world.terrainMaterials().addSlot("builtin:stone") == 1 &&
+               world.terrainMaterials().paint(Vec3(64.0f, 0.0f, 0.0f), 10.0f, 4.0f, 1, 1.0f, false) > 0,
+           "layout undo test paints material in the removable tile");
+    const int cross = world.regions().createRegionAuto("Cross");
+    const int inside = world.regions().createRegionAuto("Inside");
+    const int kept = world.regions().createRegionAuto("Kept");
+    world.regions().paintWorld(world.terrain(), Vec3(32.0f, 0.0f, 0.0f), 12.0f, cross);
+    world.regions().paintWorld(world.terrain(), Vec3(70.0f, 0.0f, 0.0f), 10.0f, inside);
+    world.regions().paintWorld(world.terrain(), Vec3(0.0f, 0.0f, 0.0f), 10.0f, kept);
+    const int cross_cells = world.regions().cellCount(cross);
+    world.refreshTileOwnership();
+    env.history.clear();
+
+    env.history.pushUndo(cec::editor::Str::UndoTerrainTileDelete);
+    expect(world.deleteMapTile(TileCoord{1, 0}) && !world.tileIsActive(TileCoord{1, 0}),
+           "layout undo test deletes a tile before undo");
+    env.history.undo();
+    expect(world.tilesX() == 2 && world.tilesZ() == 1 && world.tileIsActive(TileCoord{1, 0}) &&
+               world.activeTileCount() == 2,
+           "undo restores a deleted tile into the map layout");
+    expect(world.regions().find(inside) != nullptr && world.regions().find(cross) != nullptr &&
+               world.regions().find(kept) != nullptr && world.regions().cellCount(cross) == cross_cells,
+           "undo restores regions that were removed or truncated by tile deletion");
+    expect(world.terrain().cellActiveAt(24, 8) && world.terrain().cellActiveMask().size() == 32u * 16u &&
+               std::fabs(world.terrain().worldHeight(64.0f, 0.0f) - 33.5f) < 1e-4f,
+           "undo restores terrain heights and active cells");
+    expect(world.terrainMaterials().weightAt(1, 8 * 32 + 24) > 0.0f,
+           "undo restores terrain material weights");
+    expect(world.tileOwnership().tilesOf(kTileResourceRegion, cross).size() == 2 &&
+               world.tileOwnership().tilesOf(kTileResourceRegion, inside).size() == 1,
+           "undo restores tile ownership for regions");
+    world.terrain().rebuildIfDirty();
+    expect(world.terrain().renderMesh().indices.size() == static_cast<size_t>(32 * 16 * 6),
+           "undo restores the deleted tile to the terrain mesh");
+
+    env.history.redo();
+    expect(!world.tileIsActive(TileCoord{1, 0}) && world.activeTileCount() == 1 &&
+               world.regions().find(inside) == nullptr && world.regions().cellCount(cross) < cross_cells,
+           "redo deletes the tile again and removes or truncates its regions");
+    world.terrain().rebuildIfDirty();
+    expect(world.terrain().renderMesh().indices.size() == static_cast<size_t>((32 * 16 - 16 * 16) * 6),
+           "redo restores the terrain hole");
+    env.history.undo();
+    expect(world.tileIsActive(TileCoord{1, 0}) && world.regions().find(inside) != nullptr &&
+               world.regions().cellCount(cross) == cross_cells,
+           "undo after redo restores the deleted tile again");
+
+    env.history.clear();
+    env.history.pushUndo(cec::editor::Str::UndoMapExpandTiles);
+    expect(world.expandMap(0, 0, 1, 0) && world.tilesZ() == 2 && world.tilesX() == 2,
+           "layout undo test expands one tile row");
+    env.history.undo();
+    expect(world.tilesX() == 2 && world.tilesZ() == 1 && world.terrain().cellsZ() == 16 &&
+               world.terrain().cellsX() == 32 && !world.tileIsActive(TileCoord{0, 1}) &&
+               world.activeTileCount() == 2,
+           "undo restores the pre-expansion map size and layout");
+    env.history.redo();
+    expect(world.tilesX() == 2 && world.tilesZ() == 2 && world.terrain().cellsZ() == 32 &&
+               world.tileIsActive(TileCoord{0, -1}) && world.tileIsActive(TileCoord{1, -1}) &&
+               world.tileIsActive(TileCoord{1, 0}) &&
+               world.activeTileCount() == 4,
+           "redo restores the expanded map layout");
+
+    env.history.clear();
+    const int group_id = world.addGroup("UndoColor");
+    const Vec3 old_color = world.findGroup(group_id)->color;
+    env.history.pushUndo(cec::editor::Str::UndoGroupChange);
+    expect(world.setGroupColor(group_id, Vec3(0.11f, 0.22f, 0.33f)), "layout undo test changes group color");
+    env.history.undo();
+    expect(length(world.findGroup(group_id)->color - old_color) < 1e-5f, "undo restores group color");
+}
+
+void testMapTileAddAnchors() {
+    using namespace cec::core;
+    using cec::editor::MapTileAddAnchor;
+    World world;
+    expect(world.init(8, 8, 4.0f) == 0, "expand anchor test world init");
+    std::vector<MapTileAddAnchor> anchors;
+    CanvasOverlayPanel::collectTileAddAnchors(world, &anchors);
+    expect(anchors.size() == 4, "single tile exposes one add anchor on each of its four edges");
+    bool right_anchor_ok = false;
+    for (const MapTileAddAnchor& anchor : anchors) {
+        if (anchor.target_x == 1 && anchor.target_z == 0) {
+            right_anchor_ok = std::fabs(anchor.world_x - 16.0f) < 1e-3f && std::fabs(anchor.world_z) < 1e-3f;
+        }
+    }
+    expect(right_anchor_ok, "edge add anchor sits at the shared tile edge midpoint");
+    expect(world.addMapTile(TileCoord{1, 0}) && world.tilesX() == 2 && world.tilesZ() == 1 &&
+               world.activeTileCount() == 2 && world.terrain().cellsX() == 16,
+           "adding one adjacent tile expands only the required side");
+    expect(world.canAddMapTile(TileCoord{1, 1}) && world.addMapTile(TileCoord{1, 1}) &&
+               world.tilesX() == 2 && world.tilesZ() == 2 && world.activeTileCount() == 3 &&
+               world.tileIsActive(TileCoord{1, 1}) && !world.tileIsActive(TileCoord{0, 1}),
+           "adding a tile below one column leaves the other new column tile empty");
+    expect(!world.terrain().cellActiveAt(0, 8) && world.terrain().cellActiveAt(8, 8),
+           "newly exposed empty tile cells stay inactive while the added tile is active");
+    CanvasOverlayPanel::collectTileAddAnchors(world, &anchors);
+    int concave_target_edges = 0;
+    for (const MapTileAddAnchor& anchor : anchors) {
+        if (anchor.target_x == 0 && anchor.target_z == 1) ++concave_target_edges;
+    }
+    expect(concave_target_edges == 2,
+           "a concave L-shape exposes add anchors on both edges around the missing tile");
+    expect(world.canAddMapTile(TileCoord{0, 1}) && world.addMapTile(TileCoord{0, 1}) &&
+               world.tilesX() == 2 && world.tilesZ() == 2 && world.activeTileCount() == 4 &&
+               world.terrain().cellActiveAt(0, 8),
+           "adding a tile inside a concave gap fills only that tile without changing grid bounds");
+    CanvasOverlayPanel::collectTileAddAnchors(world, &anchors);
+    expect(anchors.size() == 8, "a complete two-by-two tile block exposes eight edge add anchors");
+    expect(world.addMapTile(TileCoord{-1, 0}) && world.tileOriginX() == -1 && world.tilesX() == 3 &&
+               world.activeTileCount() == 5 && world.tileIsActive(TileCoord{-1, 0}) &&
+               !world.tileIsActive(TileCoord{-1, 1}) && world.terrain().cellsX() == 24,
+           "adding a tile on the left expands one column while leaving the other new slot empty");
+    expect(!world.canAddMapTile(TileCoord{10, 10}) && !world.canAddMapTile(TileCoord{0, 0}),
+           "non-adjacent or already active tiles cannot receive add anchors");
+}
+
 }  // namespace detail_workbench_host_check
 
 using namespace detail_workbench_host_check;
@@ -760,7 +898,7 @@ int main() {
     left_dock->addContent(static_cast<int>(ToolMode::Terrain), std::make_unique<TerrainSectionPanel>(env.ctx));
     left_dock->addContent(static_cast<int>(ToolMode::Region), std::make_unique<RegionSectionPanel>(env.ctx));
     left_dock->addContent(static_cast<int>(ToolMode::Object), std::make_unique<ObjectSectionPanel>(env.ctx));
-    left_dock->addContent(3, std::make_unique<ParamPanel>(env.ctx));
+    left_dock->addContent(3, std::make_unique<ObjectListPanel>(env.ctx));
     left_dock->addContent(4, std::make_unique<MaterialBrowserPanel>(env.ctx));
     std::unique_ptr<MainWorkbench> main = std::make_unique<MainWorkbench>(
         env.ctx, std::make_unique<CanvasOverlayPanel>(env.ctx), std::move(left_dock),
@@ -777,6 +915,8 @@ int main() {
     testClassEditorComponentCatalogAndSubmenu();
     testStaticMeshLodEditing();
     testColliderPresetTemplatePersistence();
+    testMapLayoutUndo(env);
+    testMapTileAddAnchors();
 
     main.reset();
     std::printf("workbench host check: %d check(s), %d failure(s)\n", checks, failures);

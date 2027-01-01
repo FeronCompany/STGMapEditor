@@ -27,6 +27,7 @@ struct RenderScene {
     using BatchKey = std::tuple<const Mesh*, unsigned, unsigned, int, MeshShadowMode, std::string>;
     std::vector<Batch> batches;
     std::vector<std::unique_ptr<Mesh>> owned_meshes;
+    std::map<BatchKey, size_t> lookup;
 
     void addSkeletal(const Actor& actor, const SkeletalMeshComponent& component, const RenderSettings& settings,
                      SceneRenderResult& result, std::map<BatchKey, size_t>& lookup) {
@@ -83,7 +84,6 @@ struct RenderScene {
 
     void collect(const World& world, const RenderSettings& settings, SceneRenderResult& result,
                  const Vec3& eye, float tan_half) {
-        std::map<BatchKey, size_t> lookup;
         for (const auto& actor : world.actors()) {
             if (!actor) continue;
             for (const auto& ptr : actor->components()) {
@@ -164,6 +164,171 @@ struct RenderScene {
         }
     }
 
+    void addVegetation(World& world, const RenderSettings& settings, SceneRenderResult& result, const Vec3& eye) {
+        VegetationSystem& vegetation = world.vegetation();
+        vegetation.rebuildInstancesIfNeeded(world.terrain());
+        if (vegetation.instances().empty()) return;
+        struct MeshRuntime {
+            std::shared_ptr<const MeshAsset> mesh_asset;
+            std::shared_ptr<const MeshAsset> static_asset;
+            std::unique_ptr<SkeletalMeshComponent> skeletal;
+            bool usable = false;
+        };
+        std::map<std::pair<int, int>, MeshRuntime> runtimes;
+        auto resolve = [&](MeshRuntime& runtime, const VegetationType& type, const VegetationMeshEntry& entry) {
+            runtime.usable = false;
+            if (entry.mesh_asset_id.empty()) return;
+            if (entry.skeletal) {
+                runtime.skeletal = std::make_unique<SkeletalMeshComponent>();
+                std::string error;
+                if (!world.setSkeletalMeshAsset(*runtime.skeletal, entry.mesh_asset_id, &error)) return;
+                runtime.mesh_asset = runtime.skeletal->meshAsset();
+                if (!runtime.mesh_asset || runtime.mesh_asset->mesh.empty()) return;
+                if (!type.animation_asset_id.empty()) {
+                    world.setAnimationAsset(*runtime.skeletal, type.animation_asset_id, &error);
+                }
+                runtime.skeletal->setAnimationClip(type.animation_clip);
+                runtime.skeletal->setAnimationLoop(true);
+                runtime.skeletal->setAnimationPlaying(type.animation_enabled);
+                runtime.usable = true;
+                return;
+            }
+            if (findVegetationBuiltinMesh(entry.mesh_asset_id) != nullptr) {
+                runtime.static_asset = vegetation.builtinMeshAsset(entry.mesh_asset_id);
+            } else {
+                StaticMeshComponent loader;
+                std::string error;
+                if (world.setMeshAsset(loader, entry.mesh_asset_id, &error)) {
+                    runtime.static_asset = loader.meshAsset();
+                }
+            }
+            runtime.mesh_asset = runtime.static_asset;
+            runtime.usable = runtime.mesh_asset && !runtime.mesh_asset->mesh.empty();
+        };
+
+        const float time = vegetation.elapsedTime();
+        int animation_budget = 160;
+        unsigned long long instance_sequence = 0;
+        for (const VegetationInstance& instance : vegetation.instances()) {
+            const VegetationType* type = vegetation.findTypeByIndex(instance.type_index);
+            if (!type || instance.mesh_index < 0 ||
+                instance.mesh_index >= static_cast<int>(type->meshes.size())) {
+                continue;
+            }
+            if (!vegetationInstanceVisible(*type, instance, eye)) continue;
+            const std::pair<int, int> runtime_key{instance.type_index, instance.mesh_index};
+            auto found_runtime = runtimes.find(runtime_key);
+            if (found_runtime == runtimes.end()) {
+                MeshRuntime runtime;
+                resolve(runtime, *type, type->meshes[static_cast<size_t>(instance.mesh_index)]);
+                found_runtime = runtimes.emplace(runtime_key, std::move(runtime)).first;
+            }
+            MeshRuntime& runtime = found_runtime->second;
+            if (!runtime.usable || !runtime.mesh_asset) continue;
+            const VegetationMeshEntry& entry = type->meshes[static_cast<size_t>(instance.mesh_index)];
+            const bool animate = entry.skeletal && type->animation_enabled && animation_budget > 0 &&
+                                 vegetationAnimationActive(*type, instance, eye, time);
+            const Mesh* render_mesh = &runtime.mesh_asset->mesh;
+            Vec3 render_position = instance.position;
+            Mat4 render_matrix = instance.model_matrix;
+            const float base_offset = -runtime.mesh_asset->bounds.min.y * instance.scale;
+            if (std::fabs(base_offset) > 1e-5f) {
+                render_position += normalize(instance.normal) * base_offset;
+                render_matrix.m[0][3] = render_position.x;
+                render_matrix.m[1][3] = render_position.y;
+                render_matrix.m[2][3] = render_position.z;
+            }
+            std::unique_ptr<Mesh> deformed;
+            if (animate && runtime.skeletal) {
+                const float duration = runtime.skeletal->animationDuration();
+                float animation_time = 0.0f;
+                if (duration > 1e-4f) {
+                    animation_time = std::fmod(time * std::max(0.05f, type->animation_speed) +
+                                                   instance.phase * duration,
+                                               duration);
+                    if (animation_time < 0.0f) animation_time += duration;
+                }
+                runtime.skeletal->setAnimationTime(animation_time);
+                auto built = std::make_unique<Mesh>();
+                if (runtime.skeletal->buildDeformedMesh(built.get())) {
+                    deformed = std::move(built);
+                    render_mesh = deformed.get();
+                    --animation_budget;
+                }
+            }
+            const std::vector<SubMesh>& parts = runtime.mesh_asset->parts;
+            const size_t part_count = parts.empty() ? 1u : parts.size();
+            for (size_t part_index = 0; part_index < part_count; ++part_index) {
+                SubMesh part;
+                if (!parts.empty()) {
+                    part = parts[part_index];
+                } else {
+                    part.first_index = 0;
+                    part.index_count = static_cast<unsigned int>(runtime.mesh_asset->mesh.indices.size());
+                    part.material_slot = 0;
+                }
+                MeshInstance item;
+                item.position = render_position;
+                item.rotation = Vec3(0.0f, instance.yaw, 0.0f);
+                item.scale = Vec3(instance.scale);
+                item.model_matrix = render_matrix;
+                item.use_model_matrix = true;
+                item.instance_id = instance_sequence++;
+                item.mesh_version = runtime.mesh_asset->version;
+                item.resource = runtime.mesh_asset.get();
+                item.topology = &runtime.mesh_asset->topology;
+                item.part_id = static_cast<unsigned>(part_index);
+                item.first_index = part.first_index;
+                item.index_count = part.index_count;
+                item.cast_shadow = type->cast_shadow;
+                item.shadow_mode = settings.mesh_shadows;
+                item.actor_id = 0;
+                MaterialSlot fallback;
+                const MaterialSlot* slot = &fallback;
+                if (!runtime.mesh_asset->materials.empty()) {
+                    const size_t material_index =
+                        std::min<size_t>(part.material_slot, runtime.mesh_asset->materials.size() - 1);
+                    slot = &runtime.mesh_asset->materials[material_index];
+                }
+                if (runtime.skeletal) {
+                    if (const MaterialSlot* skeletal_slot =
+                            runtime.skeletal->materialSlot(static_cast<int>(part.material_slot))) {
+                        slot = skeletal_slot;
+                    }
+                }
+                item.material = effectiveMaterialSlot(*slot, item.surface);
+                item.albedo = Vec3(0.72f, 0.78f, 0.68f);
+                if (item.material.material_id == "builtin:mesh_pbr") {
+                    if (const auto* base_color = item.material.findParam("base_color")) {
+                        item.albedo = base_color->value.xyz();
+                    }
+                    const auto* sides = item.material.findParam("two_sided");
+                    if (sides && sides->value.x < 0.5f) {
+                        Mat4 normal;
+                        item.front_winding = static_cast<int>(Mesh::normalMatrix(item.model_matrix, normal));
+                    }
+                } else if (item.material.material_id == "builtin:natural_grass") {
+                    item.albedo = Vec3(0.30f, 0.52f, 0.20f);
+                } else if (item.material.material_id == "builtin:natural_leaves") {
+                    item.albedo = Vec3(0.23f, 0.46f, 0.18f);
+                } else if (item.material.material_id == "builtin:natural_bark") {
+                    item.albedo = Vec3(0.34f, 0.25f, 0.16f);
+                } else if (item.material.material_id == "builtin:natural_rock") {
+                    item.albedo = Vec3(0.42f, 0.40f, 0.36f);
+                }
+                BatchKey batch_key{render_mesh, part.first_index, part.index_count, item.front_winding,
+                                   item.shadow_mode, materialSlotKey(item.material)};
+                const auto inserted = lookup.emplace(batch_key, batches.size());
+                if (inserted.second) {
+                    batches.push_back({render_mesh, runtime.mesh_asset, {}});
+                }
+                batches[inserted.first->second].instances.push_back(std::move(item));
+            }
+            if (deformed) owned_meshes.push_back(std::move(deformed));
+            ++result.instances;
+        }
+    }
+
     void drawBatches(Rasterizer& rasterizer, bool shadow) const {
         for (const auto& batch : batches) {
             if (shadow) rasterizer.drawShadowInstancedMesh(*batch.mesh, batch.instances);
@@ -220,7 +385,7 @@ SceneRenderResult SceneRenderer::render(World& world, const RenderView& view, co
     const float tan_half = std::tan(camera.fov_y_deg * 0.5f * kDegToRad);
     world.terrain().rebuildIfDirty();
     world.regions().setHighlightRegion(settings.regions ? settings.highlight_region : 0);
-    world.regions().rebuildIfDirty(world.terrain());
+    world.regions().rebuildIfDirty(world.terrain(), &world.groups());
     world.probes.validate(world);
     ShadeEnv env = world.makeShadeEnv(eye);
     env.material_library = settings.materials;
@@ -259,6 +424,7 @@ SceneRenderResult SceneRenderer::render(World& world, const RenderView& view, co
 
     detail_scene_renderer::RenderScene scene;
     scene.collect(world, settings, result, eye, tan_half);
+    scene.addVegetation(world, settings, result, eye);
     auto& shadows = rasterizer.shadowManager();
     shadows.begin(world, camera, env, settings.force_shadow_redraw);
     for (const auto& batch : scene.batches) shadows.track(*batch.mesh, batch.instances);
@@ -338,6 +504,13 @@ SceneRenderResult SceneRenderer::render(World& world, const RenderView& view, co
         border.alpha = 0.95f;
         border.depth_bias = 1.2f;
         rasterizer.drawMesh(world.regions().borderMesh(), border);
+        if (world.regions().edgeMode() == RegionEdgeMode::Group) {
+            Material inner;
+            inner.use_vertex_color = true;
+            inner.alpha = 0.88f;
+            inner.depth_bias = 1.45f;
+            rasterizer.drawMesh(world.regions().groupInternalBorderMesh(), inner);
+        }
     }
     if (settings.draw_overlay) settings.draw_overlay();
     return finish();

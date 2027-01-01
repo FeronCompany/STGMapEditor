@@ -112,6 +112,10 @@ void InteractionController::applyTerrainStroke() {
         return;
     }
     if (!ctx_->layout.canvas_.contains(m.x, m.y) || !hover_valid_) return;
+    if (ctx_->tool.sculpt_mode_ == core::SculptMode::None) {
+        ctx_->tool.stroke_active_ = false;
+        return;
+    }
     if (!ctx_->tool.stroke_active_) {
         ctx_->history.pushUndo(Str::UndoSculpt);
         ctx_->tool.stroke_active_ = true;
@@ -121,6 +125,7 @@ void InteractionController::applyTerrainStroke() {
     if (ctx_->input.shift) {
         if (sculpt_mode == core::SculptMode::Raise) sculpt_mode = core::SculptMode::Lower;
         else if (sculpt_mode == core::SculptMode::Lower) sculpt_mode = core::SculptMode::Raise;
+        else if (sculpt_mode == core::SculptMode::Steepen) sculpt_mode = core::SculptMode::Smooth;
     }
     const float amount = ctx_->tool.brush_strength_ * ctx_->input.delta_time * 6.0f;
     const int changed = ctx_->document.world_.terrain().sculpt(
@@ -128,6 +133,49 @@ void InteractionController::applyTerrainStroke() {
     if (changed > 0) {
         ctx_->status.setStatus(trf(Str::StatusSculpt, tr(sculptModeLabel(static_cast<int>(sculpt_mode))), changed,
                                    static_cast<double>(hover_point_.y)));
+    }
+}
+
+void InteractionController::applyVegetationStroke() {
+    const core::MouseState& m = ctx_->input.mouse;
+    if (!m.left) {
+        ctx_->tool.stroke_active_ = false;
+        return;
+    }
+    if (!ctx_->tool.vegetation_stroke_armed_) return;
+    if (!ctx_->layout.canvas_.contains(m.x, m.y) || !hover_valid_) return;
+    core::VegetationSystem& vegetation = ctx_->document.world_.vegetation();
+    core::VegetationType* type = vegetation.findType(ctx_->tool.vegetation_type_id_);
+    if (!type) {
+        ctx_->tool.vegetation_paint_ = false;
+        ctx_->tool.vegetation_erase_ = false;
+        return;
+    }
+    if (type->meshes.empty()) {
+        ctx_->status.setStatusTransient(
+            pick("当前植被类型还没有网格体，请先在植被浏览器中添加。",
+                 "This vegetation type has no meshes; add one in the Vegetation Browser first."),
+            4.0f);
+        return;
+    }
+    const bool erase = ctx_->tool.vegetation_erase_ || ctx_->input.shift;
+    if (!ctx_->tool.stroke_active_) {
+        ctx_->history.pushUndo(erase ? Str::UndoVegetationErase : Str::UndoVegetationPaint);
+        ctx_->tool.stroke_active_ = true;
+    }
+    const int modified = vegetation.paintWorld(
+        ctx_->document.world_.terrain(), hover_point_, ctx_->tool.brush_radius_, ctx_->tool.vegetation_type_id_, erase);
+    if (modified <= 0) return;
+    if (erase) {
+        ctx_->status.setStatusTransient(
+            std::string(pick("已移除植被覆盖：", "Vegetation coverage removed: ")) + type->name + pick("（", " (") +
+                std::to_string(modified) + pick(" 格）", " cells)"),
+            2.5f);
+    } else {
+        ctx_->status.setStatusTransient(
+            std::string(pick("已铺设植被：", "Vegetation painted: ")) + type->name + pick("（", " (") +
+                std::to_string(modified) + pick(" 格）", " cells)"),
+            2.5f);
     }
 }
 

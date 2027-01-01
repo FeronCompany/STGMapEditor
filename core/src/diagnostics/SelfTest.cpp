@@ -26,6 +26,7 @@
 #include "render/MaterialLibrary.h"
 #include "render/MaterialNodeClass.h"
 #include "render/MeshAsset.h"
+#include "render/StaticMeshAsset.h"
 #include "render/TextureAsset.h"
 #include "scene/ColliderComponent.h"
 #include "scene/MaterialSlot.h"
@@ -425,6 +426,22 @@ int runCoreSelfTest() {
         check(maxHeight(world.terrain().heights()) >= after - 1e-3f, "heights still consistent");
     }
 
+    // --- steepen sculpt -----------------------------------------------------
+    {
+        Terrain slope;
+        check(slope.init(16, 16, 1.0f) == 0, "steepen test terrain init");
+        std::vector<float> heights(17u * 17u, 0.0f);
+        for (int z = 0; z < 17; ++z) {
+            for (int x = 0; x < 17; ++x) heights[static_cast<size_t>(z) * 17u + static_cast<size_t>(x)] = x - 8;
+        }
+        slope.setHeights(heights);
+        const float before = slope.heightAt(9, 8) - slope.heightAt(7, 8);
+        const int changed = slope.sculpt(Vec3(0.0f, 0.0f, 0.0f), 5.0f, 0.4f, SculptMode::Steepen);
+        const float after = slope.heightAt(9, 8) - slope.heightAt(7, 8);
+        check(changed > 0 && after > before + 0.01f, "steepen brush increases terrain slope");
+        check(std::string(sculptModeName(SculptMode::Steepen)) == "Steepen", "steepen mode has a stable name");
+    }
+
     // --- region painting ----------------------------------------------------
     {
         int region_id = world.regions().createRegionAuto("Test_Region");
@@ -433,6 +450,652 @@ int runCoreSelfTest() {
         check(painted > 0, "region paint changed cells");
         check(world.regions().cellCount(region_id) == painted, "painted cell count matches");
         check(world.regions().areaOf(world.terrain(), region_id) > 0.0f, "region area computed");
+    }
+
+    // --- groups and region edge modes --------------------------------------
+    {
+        World group_world;
+        check(group_world.init(16, 16, 4.0f) == 0, "group test world init");
+        const int left = group_world.regions().createRegionAuto("West");
+        const int right = group_world.regions().createRegionAuto("East");
+        group_world.regions().paintWorld(group_world.terrain(), Vec3(-10.0f, 0.0f, 0.0f), 14.0f, left);
+        group_world.regions().paintWorld(group_world.terrain(), Vec3(8.0f, 0.0f, 0.0f), 14.0f, right);
+        const int group_id = group_world.addGroup("Country");
+        check(group_id > 0 && group_world.findGroup(group_id) != nullptr, "group can be added");
+        check(group_world.setRegionGroup(left, group_id) && group_world.setRegionGroup(right, group_id),
+              "regions can be assigned to a group");
+        Actor& grouped_actor = group_world.spawnPrimitive(PrimitiveKind::Cube, Vec3(0.0f, 1.0f, 0.0f));
+        check(group_world.setActorGroup(grouped_actor.id(), group_id) &&
+                  group_world.findActor(grouped_actor.id())->groupId() == group_id,
+              "actors can be assigned to a group");
+        group_world.regions().rebuildIfDirty(group_world.terrain(), &group_world.groups());
+        const size_t region_loops = group_world.regions().regionBorderLoops().size();
+        check(region_loops >= 2 && group_world.regions().borderLoops().size() == region_loops,
+              "region edge mode shows one edge loop per region");
+        group_world.regions().setEdgeMode(RegionEdgeMode::Group);
+        group_world.regions().rebuildIfDirty(group_world.terrain(), &group_world.groups());
+        bool grouped_edges = !group_world.regions().borderLoops().empty();
+        for (const RegionMap::BorderLoop& loop : group_world.regions().borderLoops()) {
+            if (loop.group_id != group_id) grouped_edges = false;
+        }
+        check(grouped_edges && group_world.regions().borderLoops().size() < region_loops,
+              "group edge mode merges same-group regions into one boundary");
+        const Vec3 group_color(0.20f, 0.55f, 0.85f);
+        check(group_world.setGroupColor(group_id, group_color) &&
+                  length(group_world.findGroup(group_id)->color - group_color) < 1e-5f,
+              "group color can be changed");
+        group_world.regions().rebuildIfDirty(group_world.terrain(), &group_world.groups());
+        check(length(group_world.regions().regionDisplayColor(left) - group_color) < 1e-4f &&
+                  length(group_world.regions().regionDisplayColor(right) - group_color) < 1e-4f,
+              "group edge mode uses the group color for region display");
+        check(!group_world.regions().groupInternalBorderMesh().empty(),
+              "group edge mode builds narrow dashed borders inside a group");
+        {
+            const auto& cells = group_world.regions().cells();
+            const int cells_x = group_world.regions().cellsX();
+            const int cells_z = group_world.regions().cellsZ();
+            const float cell = group_world.terrain().cellSize();
+            const float ox = -group_world.terrain().sizeX() * 0.5f;
+            const float oz = -group_world.terrain().sizeZ() * 0.5f;
+            const int ow = group_world.regions().overlayWidth();
+            const int oh = group_world.regions().overlayHeight();
+            const float* distances = group_world.regions().overlayDistance();
+            bool found_internal = false;
+            float boundary_distance = -1.0f;
+            for (int z = 0; z < cells_z && !found_internal; ++z) {
+                for (int x = 0; x + 1 < cells_x; ++x) {
+                    const int a = cells[static_cast<size_t>(z) * cells_x + x];
+                    const int b = cells[static_cast<size_t>(z) * cells_x + x + 1];
+                    if (a == 0 || b == 0 || a == b) continue;
+                    const RegionInfo* ra = group_world.regions().find(a);
+                    const RegionInfo* rb = group_world.regions().find(b);
+                    if (!ra || !rb || ra->group_id != group_id || rb->group_id != group_id) continue;
+                    const float wx = ox + static_cast<float>(x + 1) * cell;
+                    const float wz = oz + (static_cast<float>(z) + 0.5f) * cell;
+                    const int ix = std::clamp(static_cast<int>((wx - ox) / (cell * 0.5f)), 0, ow - 1);
+                    const int iz = std::clamp(static_cast<int>((wz - oz) / (cell * 0.5f)), 0, oh - 1);
+                    boundary_distance = distances[iz * ow + ix];
+                    found_internal = true;
+                    break;
+                }
+            }
+            check(found_internal && boundary_distance > 0.25f,
+                  "group overlay distance has no gap at internal region boundaries");
+        }
+        const std::string saved = group_world.saveSceneToString();
+        World reloaded;
+        check(reloaded.init(16, 16, 4.0f) == 0 && reloaded.loadSceneFromString(saved) == 0,
+              "group scene reloads");
+        const Actor* loaded_actor = reloaded.actors().empty() ? nullptr : reloaded.actors().front().get();
+        check(reloaded.groups().size() == 1 && reloaded.groups().front().name == "Country" &&
+                  length(reloaded.groups().front().color - group_color) < 1e-4f &&
+                  loaded_actor && loaded_actor->groupId() == group_id,
+              "groups, group colors and actor membership round trip");
+        bool loaded_regions = true;
+        for (const RegionInfo& info : reloaded.regions().regions()) {
+            if (info.id == left || info.id == right) loaded_regions = loaded_regions && info.group_id == group_id;
+        }
+        check(loaded_regions, "region group membership round trips");
+        check(reloaded.removeGroup(group_id) && reloaded.findGroup(group_id) == nullptr &&
+                  reloaded.regions().find(left)->group_id == 0 &&
+                  reloaded.findActor(loaded_actor ? loaded_actor->id() : 0)->groupId() == 0,
+              "removing a group clears actor and region membership");
+    }
+
+    // --- dynamic map tiles ------------------------------------------------
+    {
+        World map_world;
+        check(map_world.init(16, 16, 4.0f) == 0, "map expansion test world init");
+        map_world.terrain().setHeightAt(0, 3, 21.5f);
+        map_world.terrain().setHeightAt(16, 5, -4.25f);
+        map_world.terrain().setHeightAt(7, 0, 9.75f);
+        check(map_world.terrainMaterials().addSlot("builtin:stone") == 1, "map expansion material slot added");
+        check(map_world.terrainMaterials().paint(Vec3(-30.0f, 0.0f, -16.0f), 10.0f, 4.0f, 1, 1.0f, false) > 0,
+              "map expansion paints material near the old left edge");
+        const int region_id = map_world.regions().createRegionAuto("Border");
+        map_world.regions().paintWorld(map_world.terrain(), Vec3(-30.0f, 0.0f, -16.0f), 6.0f, region_id);
+        const float old_left_edge_height = map_world.terrain().worldHeight(-32.0f, -20.0f);
+        const float centered_edge_material = map_world.terrainMaterials().weightAt(1, 4 * 16 + 0);
+        const int centered_edge_region = map_world.regions().regionAt(0, 4);
+        check(std::fabs(old_left_edge_height - 21.5f) < 1e-5f && centered_edge_material > 0.99f &&
+                  centered_edge_region == region_id,
+              "map expansion test data sits on the old left edge");
+
+        check(map_world.expandMap(1, 0, 0, 0), "map expands one tile to the left");
+        check(map_world.terrain().cellsX() == 32 && map_world.terrain().cellsZ() == 16 &&
+                  map_world.tilesX() == 2 && map_world.tilesZ() == 1 && map_world.tileCellsX() == 16 &&
+                  map_world.tileCellsZ() == 16,
+              "map expansion updates grid and tile counts");
+        check(std::fabs(map_world.terrain().originX() + 96.0f) < 1e-4f &&
+                  std::fabs(map_world.terrain().originZ() + 32.0f) < 1e-4f,
+              "left tile expansion shifts the terrain origin");
+        check(std::fabs(map_world.terrain().heightAt(16, 3) - 21.5f) < 1e-5f &&
+                  std::fabs(map_world.terrain().heightAt(32, 5) + 4.25f) < 1e-5f &&
+                  std::fabs(map_world.terrain().heightAt(7 + 16, 0) - 9.75f) < 1e-5f,
+              "map expansion preserves existing heights in world space");
+        check(std::fabs(map_world.terrain().heightAt(0, 3) - 21.5f) < 1e-5f &&
+                  std::fabs(map_world.terrain().heightAt(15, 3) - 21.5f) < 1e-5f &&
+                  std::fabs(map_world.terrain().worldHeight(-32.0f, -20.0f) - old_left_edge_height) < 1e-5f,
+              "new terrain tile continues the boundary height without a seam");
+        check(std::fabs(map_world.terrainMaterials().weightAt(1, 4 * 32 + 0) - centered_edge_material) < 1e-5f &&
+                  std::fabs(map_world.terrainMaterials().weightAt(1, 4 * 32 + 16) - centered_edge_material) < 1e-5f,
+              "new terrain tile continues material weights across the seam");
+        check(map_world.regions().regionAt(0, 4) == centered_edge_region &&
+                  map_world.regions().regionAt(16, 4) == centered_edge_region,
+              "new terrain tile continues region membership across the seam");
+        map_world.terrainMaterials().paint(Vec3(-88.0f, 0.0f, -20.0f), 6.0f, 4.0f, 1, 1.0f, false);
+        check(map_world.terrainMaterials().weightAt(1, 2 * 32 + 1) > 0.0f,
+              "material painting uses the shifted terrain origin");
+
+        check(map_world.expandMap(0, 1, 1, 1), "map expands right, top and bottom");
+        check(map_world.terrain().cellsX() == 48 && map_world.terrain().cellsZ() == 48 &&
+                  map_world.tilesX() == 3 && map_world.tilesZ() == 3,
+              "four-direction expansion tracks tiles on both axes");
+        check(std::fabs(map_world.terrain().originX() + 96.0f) < 1e-4f &&
+                  std::fabs(map_world.terrain().originZ() + 96.0f) < 1e-4f &&
+                  std::fabs(map_world.terrain().worldHeight(-32.0f, -20.0f) - old_left_edge_height) < 1e-5f,
+              "later expansions keep world placement of existing terrain");
+        check(std::fabs(map_world.terrain().worldHeight(32.0f, -12.0f) + 4.25f) < 1e-5f,
+              "right and top expansion preserves the old opposite corner");
+        const float material_offset_x = map_world.terrainMaterials().gridOffsetX();
+        check(std::fabs(material_offset_x - (map_world.terrain().originX() + map_world.terrain().sizeX() * 0.5f)) <
+                  1e-4f,
+              "material grid offset tracks the expanded terrain origin");
+        check(map_world.terrain().sculpt(Vec3(-32.0f, 0.0f, -20.0f), 8.0f, 2.0f, SculptMode::Raise) > 0,
+              "terrain can be edited across an expanded tile seam");
+        map_world.terrain().rebuildIfDirty();
+        const Mesh& expanded_mesh = map_world.terrain().renderMesh();
+        check(expanded_mesh.vertices.size() == static_cast<size_t>(49) * 49 &&
+                  expanded_mesh.indices.size() == static_cast<size_t>(48) * 48 * 6,
+              "expanded terrain is one continuous mesh without seam vertices");
+        int matching_neighbors = 0;
+        for (int x = 1; x < 48; ++x) {
+            if (std::fabs(expanded_mesh.vertices[static_cast<size_t>(21) * 49 + x].position.x -
+                          (map_world.terrain().originX() + static_cast<float>(x) * 4.0f)) < 1e-4f) {
+                ++matching_neighbors;
+            }
+        }
+        check(matching_neighbors == 47, "expanded terrain render mesh uses the shifted origin");
+
+        const std::string expanded_scene = map_world.saveSceneToString();
+        World expanded_loaded;
+        check(expanded_loaded.init(8, 8, 4.0f) == 0 && expanded_loaded.loadSceneFromString(expanded_scene) == 0,
+              "expanded map scene reloads");
+        check(expanded_loaded.terrain().cellsX() == 48 && expanded_loaded.terrain().cellsZ() == 48 &&
+                  expanded_loaded.tilesX() == 3 && expanded_loaded.tilesZ() == 3 &&
+                  std::fabs(expanded_loaded.terrain().originX() + 96.0f) < 1e-4f &&
+                  std::fabs(expanded_loaded.terrain().originZ() + 96.0f) < 1e-4f,
+              "expanded map layout round trips through the scene");
+        check(std::fabs(expanded_loaded.terrain().worldHeight(-32.0f, -20.0f) -
+                        map_world.terrain().worldHeight(-32.0f, -20.0f)) < 1e-4f &&
+                  expanded_loaded.terrainMaterials().weightAt(1, 18 * 48 + 1) > 0.0f &&
+                  expanded_loaded.terrainMaterials().weightAt(1, 18 * 48 + 1) ==
+                      map_world.terrainMaterials().weightAt(1, 18 * 48 + 1),
+              "expanded map heights and material weights round trip");
+        check(expanded_loaded.expandMap(0, 0, 1, 0) && expanded_loaded.terrain().cellsZ() == 64 &&
+                  expanded_loaded.tilesZ() == 4,
+              "a reloaded expanded map can keep loading terrain tiles");
+    }
+
+    // --- tile removal and ownership index --------------------------------
+    {
+        World tile_world;
+        check(tile_world.init(16, 16, 4.0f) == 0, "tile removal test world init");
+        check(tile_world.expandMap(1, 1, 0, 0), "tile removal test expands left and right");
+        check(tile_world.terrain().cellsX() == 48 && tile_world.tileOriginX() == -1 &&
+                  std::fabs(tile_world.terrain().originX() + 96.0f) < 1e-4f,
+              "stable tile coordinates start from the expanded left edge");
+        tile_world.terrain().setHeightAt(24, 8, 33.5f);
+        tile_world.terrain().setHeightAt(40, 5, -7.25f);
+        check(tile_world.terrainMaterials().addSlot("builtin:stone") == 1, "tile removal material slot added");
+        check(tile_world.terrainMaterials().paint(Vec3(10.0f, 0.0f, 0.0f), 14.0f, 4.0f, 1, 1.0f, false) > 0,
+              "tile removal paints kept material");
+        tile_world.terrainMaterials().paint(Vec3(-70.0f, 0.0f, 0.0f), 10.0f, 4.0f, 1, 1.0f, false);
+        const int left_only = tile_world.regions().createRegionAuto("LeftOnly");
+        const int straddle = tile_world.regions().createRegionAuto("Straddle");
+        const int middle_only = tile_world.regions().createRegionAuto("MiddleOnly");
+        const int right_only = tile_world.regions().createRegionAuto("RightOnly");
+        tile_world.regions().paintWorld(tile_world.terrain(), Vec3(-70.0f, 0.0f, 0.0f), 12.0f, left_only);
+        tile_world.regions().paintWorld(tile_world.terrain(), Vec3(-32.0f, 0.0f, 0.0f), 14.0f, straddle);
+        tile_world.regions().paintWorld(tile_world.terrain(), Vec3(10.0f, 0.0f, 0.0f), 10.0f, middle_only);
+        tile_world.regions().paintWorld(tile_world.terrain(), Vec3(70.0f, 0.0f, 0.0f), 10.0f, right_only);
+        const int straddle_cells_before = tile_world.regions().cellCount(straddle);
+        const float kept_material_before = tile_world.terrainMaterials().weightAt(1, 8 * 48 + 24);
+        check(straddle_cells_before > 0 && tile_world.regions().cellCount(left_only) > 0 &&
+                  tile_world.regions().cellCount(middle_only) > 0 && tile_world.regions().cellCount(right_only) > 0,
+              "tile removal test regions cover their intended tiles");
+        check(kept_material_before > 0.0f, "tile removal kept material overlaps the removed boundary");
+
+        tile_world.refreshTileOwnership();
+        check(tile_world.tileOwnership().tilesOf(kTileResourceRegion, left_only).size() == 1 &&
+                  tile_world.tileOwnership().tilesOf(kTileResourceRegion, left_only).front() == TileCoord{-1, 0} &&
+                  tile_world.tileOwnership().tilesOf(kTileResourceRegion, straddle).size() == 2 &&
+                  tile_world.tileOwnership().tilesOf(kTileResourceRegion, right_only).front() == TileCoord{1, 0},
+              "tile ownership index records regions on every tile they occupy");
+        check(tile_world.tileOwnership().add(TileCoord{-1, 0}, "landmark", 42) &&
+                  tile_world.tileOwnership().add(TileCoord{0, 0}, "landmark", 42) &&
+                  tile_world.tileOwnership().add(TileCoord{-1, 0}, "vegetation", 7) &&
+                  tile_world.tileOwnership().add(TileCoord{0, 0}, "actor", 99),
+              "tile ownership index accepts future resource kinds");
+        std::vector<TileResourceImpact> impacts;
+        tile_world.setTileResourceImpactHandler([&](const TileResourceRef& resource, bool fully_removed) {
+            impacts.push_back(TileResourceImpact{resource, fully_removed});
+        });
+        check(tile_world.removeMapTiles(1, 0, 0, 0), "left tile removal succeeds");
+        check(tile_world.terrain().cellsX() == 32 && tile_world.terrain().cellsZ() == 16 &&
+                  tile_world.tilesX() == 2 && tile_world.tilesZ() == 1 && tile_world.tileOriginX() == 0 &&
+                  std::fabs(tile_world.terrain().originX() + 32.0f) < 1e-4f,
+              "left tile removal shrinks the grid and keeps the remaining world origin");
+        check(std::fabs(tile_world.terrain().worldHeight(0.0f, 0.0f) - 33.5f) < 1e-4f &&
+                  tile_world.terrain().worldHeight(64.0f, -12.0f) < -7.0f,
+              "tile removal preserves kept terrain heights in world space");
+        check(tile_world.terrainMaterials().weightAt(1, 8 * 32 + 8) == kept_material_before,
+              "tile removal preserves kept material weights in world space");
+        check(tile_world.terrainMaterials().gridOffsetX() == 32.0f,
+              "material painting origin follows tile removal");
+        tile_world.terrainMaterials().paint(Vec3(-20.0f, 0.0f, 0.0f), 6.0f, 4.0f, 1, 1.0f, false);
+        check(tile_world.terrainMaterials().weightAt(1, 8 * 32 + 3) > 0.0f,
+              "material painting after tile removal uses the new world origin");
+        tile_world.terrain().rebuildIfDirty();
+        check(tile_world.terrain().renderMesh().vertices.size() == static_cast<size_t>(33) * 17 &&
+                  tile_world.terrain().renderMesh().indices.size() == static_cast<size_t>(32) * 16 * 6,
+              "tile removal leaves one continuous terrain mesh");
+        check(tile_world.regions().find(left_only) == nullptr &&
+                  tile_world.regions().find(straddle) != nullptr && tile_world.regions().find(middle_only) != nullptr &&
+                  tile_world.regions().find(right_only) != nullptr,
+              "regions entirely inside the removed tile are deleted, straddling regions remain");
+        check(tile_world.regions().cellCount(straddle) > 0 &&
+                  tile_world.regions().cellCount(straddle) < straddle_cells_before,
+              "a region straddling the removed tile is truncated to the remaining cells");
+        bool cells_in_bounds = true;
+        for (int id : tile_world.regions().cells()) {
+            if (id == left_only) cells_in_bounds = false;
+        }
+        check(cells_in_bounds, "removed regions leave no dangling cells in the administrative grid");
+        check(tile_world.tileOwnership().tilesOf(kTileResourceRegion, left_only).empty() &&
+                  tile_world.tileOwnership().tilesOf(kTileResourceRegion, straddle).size() == 1 &&
+                  tile_world.tileOwnership().tilesOf(kTileResourceRegion, straddle).front() == TileCoord{0, 0} &&
+                  tile_world.tileOwnership().tilesOf(kTileResourceRegion, middle_only).front() == TileCoord{0, 0} &&
+                  tile_world.tileOwnership().tilesOf(kTileResourceRegion, right_only).front() == TileCoord{1, 0},
+              "tile ownership index drops removed region tiles and keeps surviving region tiles");
+        check(tile_world.tileOwnership().tilesOf("landmark", 42).size() == 1 &&
+                  tile_world.tileOwnership().tilesOf("landmark", 42).front() == TileCoord{0, 0} &&
+                  tile_world.tileOwnership().tilesOf("vegetation", 7).empty() &&
+                  tile_world.tileOwnership().tilesOf("actor", 99).front() == TileCoord{0, 0},
+              "tile ownership index removes deleted tile registrations and keeps shared resources");
+        bool vegetation_fully_removed = false;
+        bool landmark_partially_removed = false;
+        for (const TileResourceImpact& impact : impacts) {
+            if (impact.resource.kind == "vegetation" && impact.resource.id == 7) {
+                vegetation_fully_removed = impact.fully_removed;
+            }
+            if (impact.resource.kind == "landmark" && impact.resource.id == 42) {
+                landmark_partially_removed = !impact.fully_removed;
+            }
+        }
+        check(vegetation_fully_removed && landmark_partially_removed,
+              "tile removal reports fully and partially removed future resources");
+        TileCoord removed_coord;
+        TileCoord kept_coord;
+        check(tile_world.tileCoordAtWorld(Vec3(-50.0f, 0.0f, 0.0f), &removed_coord) == false &&
+                  removed_coord == TileCoord{-1, 0} &&
+                  tile_world.tileCoordAtWorld(Vec3(0.0f, 0.0f, 0.0f), &kept_coord) == true &&
+                  kept_coord == TileCoord{0, 0},
+              "world positions map to stable tile coordinates after removal");
+
+        const std::string trimmed_scene = tile_world.saveSceneToString();
+        World trimmed_loaded;
+        check(trimmed_loaded.init(8, 8, 4.0f) == 0 && trimmed_loaded.loadSceneFromString(trimmed_scene) == 0,
+              "tile-removed scene reloads");
+        check(trimmed_loaded.terrain().cellsX() == 32 && trimmed_loaded.tilesX() == 2 &&
+                  trimmed_loaded.tileOriginX() == 0 && trimmed_loaded.tilesZ() == 1 &&
+                  std::fabs(trimmed_loaded.terrain().originX() + 32.0f) < 1e-4f,
+              "tile removal layout and stable tile origin round trip");
+        check(trimmed_loaded.regions().find(left_only) == nullptr &&
+                  trimmed_loaded.tileOwnership().tilesOf(kTileResourceRegion, straddle).size() == 1,
+              "region truncation and ownership index are rebuilt after loading");
+        check(trimmed_loaded.removeMapTiles(1, 0, 0, 0) &&
+                  trimmed_loaded.tilesX() == 1 && trimmed_loaded.terrain().cellsX() == 16 &&
+                  trimmed_loaded.tileOriginX() == 1,
+              "a reloaded trimmed map keeps its stable tile coordinates when removing again");
+        check(!trimmed_loaded.removeMapTiles(1, 0, 0, 0) && trimmed_loaded.terrain().cellsX() == 16,
+              "the last tile on an axis cannot be removed");
+    }
+
+    // --- tile removal on every direction ---------------------------------
+    {
+        World directional_world;
+        check(directional_world.init(8, 8, 2.0f) == 0 && directional_world.expandMap(0, 2, 1, 1) &&
+                  directional_world.tilesX() == 3 && directional_world.tilesZ() == 3 &&
+                  std::fabs(directional_world.terrain().originZ() + 24.0f) < 1e-4f,
+              "directional tile removal test map is expanded");
+        directional_world.terrain().setHeightAt(4, 12, 12.25f);
+        check(directional_world.terrainMaterials().addSlot("builtin:stone") == 1 &&
+                  directional_world.terrainMaterials().paint(Vec3(0.0f, 0.0f, 0.0f), 5.0f, 2.0f, 1, 1.0f, false) > 0,
+              "directional tile removal paints material around the kept center");
+        const float kept_weight = directional_world.terrainMaterials().weightAt(1, 12 * 24 + 4);
+        check(kept_weight > 0.0f && directional_world.removeMapTiles(0, 1, 1, 1),
+              "right, top and bottom tiles can be removed together");
+        check(directional_world.terrain().cellsX() == 16 && directional_world.terrain().cellsZ() == 8 &&
+                  directional_world.tilesX() == 2 && directional_world.tilesZ() == 1 &&
+                  directional_world.tileOriginX() == 0 && directional_world.tileOriginZ() == 0 &&
+                  std::fabs(directional_world.terrain().originX() + 8.0f) < 1e-4f &&
+                  std::fabs(directional_world.terrain().originZ() + 8.0f) < 1e-4f,
+              "right/top/bottom removal updates origins and stable tile coordinates");
+        check(std::fabs(directional_world.terrain().worldHeight(0.0f, 0.0f) - 12.25f) < 1e-4f &&
+                  directional_world.terrainMaterials().weightAt(1, 4 * 16 + 4) == kept_weight,
+              "right/top/bottom removal preserves kept heights and material weights");
+    }
+
+    // --- single tile deletion with holes ---------------------------------
+    {
+        World hole_world;
+        check(hole_world.init(16, 16, 4.0f) == 0 && hole_world.expandMap(0, 1, 0, 1) &&
+                  hole_world.tilesX() == 2 && hole_world.tilesZ() == 2 && hole_world.activeTileCount() == 4,
+              "single tile deletion test map has four tiles");
+        hole_world.terrain().setHeightAt(8, 8, 17.5f);
+        hole_world.terrain().setHeightAt(24, 8, 42.0f);
+        check(hole_world.terrainMaterials().addSlot("builtin:stone") == 1 &&
+                  hole_world.terrainMaterials().paint(Vec3(0.0f, 0.0f, 0.0f), 10.0f, 4.0f, 1, 1.0f, false) > 0 &&
+                  hole_world.terrainMaterials().paint(Vec3(64.0f, 0.0f, 0.0f), 10.0f, 4.0f, 1, 1.0f, false) > 0,
+              "single tile deletion paints material in kept and deleted tiles");
+        const float kept_material = hole_world.terrainMaterials().weightAt(1, 8 * 32 + 8);
+        check(kept_material > 0.0f && hole_world.terrainMaterials().weightAt(1, 8 * 32 + 24) > 0.0f,
+              "single tile deletion material sits in both tiles");
+        const int cross = hole_world.regions().createRegionAuto("Cross");
+        const int only_deleted = hole_world.regions().createRegionAuto("OnlyDeleted");
+        const int other = hole_world.regions().createRegionAuto("Other");
+        hole_world.regions().paintWorld(hole_world.terrain(), Vec3(32.0f, 0.0f, 0.0f), 12.0f, cross);
+        hole_world.regions().paintWorld(hole_world.terrain(), Vec3(64.0f, 0.0f, 0.0f), 10.0f, only_deleted);
+        hole_world.regions().paintWorld(hole_world.terrain(), Vec3(0.0f, 0.0f, 64.0f), 10.0f, other);
+        const int cross_cells_before = hole_world.regions().cellCount(cross);
+        hole_world.refreshTileOwnership();
+        check(cross_cells_before > 0 && hole_world.regions().cellCount(only_deleted) > 0 &&
+                  hole_world.tileOwnership().tilesOf(kTileResourceRegion, cross).size() == 2,
+              "single tile deletion test region crosses a tile boundary");
+        check(hole_world.tileOwnership().add(TileCoord{1, 0}, "landmark", 77) &&
+                  hole_world.tileOwnership().add(TileCoord{0, 0}, "landmark", 77),
+              "single tile deletion test registers future resource");
+        check(hole_world.deleteMapTile(TileCoord{1, 0}) && !hole_world.tileIsActive(TileCoord{1, 0}) &&
+                  hole_world.tileIsActive(TileCoord{0, 0}) && hole_world.activeTileCount() == 3 &&
+                  hole_world.tilesX() == 2 && hole_world.tilesZ() == 2,
+              "arbitrary tile deletion removes only the selected tile");
+        check(!hole_world.tileIsActive(TileCoord{2, 0}) && !hole_world.deleteMapTile(TileCoord{1, 0}),
+              "tile deletion rejects missing or already deleted tiles");
+        check(!hole_world.terrain().cellActiveAt(24, 8) && !hole_world.terrain().isWorldCellActive(64.0f, 0.0f) &&
+                  hole_world.terrain().cellActiveAt(8, 8),
+              "single tile deletion deactivates only its terrain cells");
+        hole_world.terrain().rebuildIfDirty();
+        check(hole_world.terrain().renderMesh().vertices.size() == static_cast<size_t>(33) * 33 &&
+                  hole_world.terrain().renderMesh().indices.size() == static_cast<size_t>(768) * 6,
+              "single tile deletion leaves a hole in the terrain mesh");
+        Ray hole_ray;
+        hole_ray.origin = Vec3(64.0f, 100.0f, 0.0f);
+        hole_ray.dir = Vec3(0.0f, -1.0f, 0.0f);
+        Vec3 hole_hit;
+        check(!hole_world.terrain().raycast(hole_ray, &hole_hit), "terrain raycast ignores a deleted tile hole");
+        check(std::fabs(hole_world.terrain().worldHeight(0.0f, 0.0f) - 17.5f) < 1e-4f &&
+                  hole_world.terrainMaterials().weightAt(1, 8 * 32 + 8) == kept_material &&
+                  hole_world.terrainMaterials().weightAt(1, 8 * 32 + 24) == 0.0f,
+              "single tile deletion preserves kept heights/material and clears deleted material");
+        check(hole_world.regions().find(cross) != nullptr && hole_world.regions().find(only_deleted) == nullptr &&
+                  hole_world.regions().find(other) != nullptr &&
+                  hole_world.regions().cellCount(cross) > 0 &&
+                  hole_world.regions().cellCount(cross) < cross_cells_before,
+              "single tile deletion truncates crossing regions and removes contained regions");
+        check(hole_world.regions().cellCount(other) > 0 &&
+                  hole_world.regions().regionAt(24, 8) == 0 && hole_world.regions().regionAt(14, 8) != 0,
+              "single tile deletion clears region cells only in the removed tile");
+        check(hole_world.tileOwnership().tilesOf(kTileResourceRegion, only_deleted).empty() &&
+                  hole_world.tileOwnership().tilesOf(kTileResourceRegion, cross).size() == 1 &&
+                  hole_world.tileOwnership().tilesOf(kTileResourceRegion, cross).front() == TileCoord{0, 0} &&
+                  hole_world.tileOwnership().tilesOf("landmark", 77).size() == 1,
+              "single tile deletion updates resource ownership and region tile index");
+
+        const std::string hole_scene = hole_world.saveSceneToString();
+        World hole_loaded;
+        check(hole_loaded.init(8, 8, 4.0f) == 0 && hole_loaded.loadSceneFromString(hole_scene) == 0,
+              "single tile deletion scene reloads");
+        check(hole_loaded.tilesX() == 2 && hole_loaded.tilesZ() == 2 && hole_loaded.activeTileCount() == 3 &&
+                  !hole_loaded.tileIsActive(TileCoord{1, 0}) && hole_loaded.tileIsActive(TileCoord{0, 0}) &&
+                  !hole_loaded.terrain().cellActiveAt(24, 8),
+              "deleted tile state round trips through the scene");
+        hole_loaded.terrain().rebuildIfDirty();
+        check(hole_loaded.terrain().renderMesh().indices.size() == static_cast<size_t>(768) * 6 &&
+                  hole_loaded.regions().find(only_deleted) == nullptr &&
+                  hole_loaded.regions().find(cross) != nullptr &&
+                  hole_loaded.regions().cellCount(cross) > 0,
+              "reloaded deleted tile stays excluded from terrain and regions");
+        check(hole_loaded.expandMap(0, 1, 0, 0), "a map with a deleted tile can still expand");
+        check(hole_loaded.tileIsActive(TileCoord{2, 0}), "expansion activates the new outer tile");
+        check(!hole_loaded.tileIsActive(TileCoord{1, 0}), "expansion preserves existing deleted tile holes");
+        check(hole_loaded.activeTileCount() == 5, "expansion adds to the active tile count");
+        World last_tile_world;
+        check(last_tile_world.init(8, 8, 4.0f) == 0 &&
+                  !last_tile_world.deleteMapTile(TileCoord{0, 0}) && last_tile_world.activeTileCount() == 1,
+              "the last remaining tile cannot be deleted");
+    }
+
+    // --- vegetation ---------------------------------------------------------
+    {
+        World vegetation_world;
+        check(vegetation_world.init(16, 16, 4.0f) == 0, "vegetation test world init");
+        VegetationSystem& vegetation = vegetation_world.vegetation();
+        check(vegetation.types().size() == 1 && vegetation.types().front().meshes.size() == 2,
+              "new world provides a default vegetation type with multiple mesh variants");
+        const int type_id = vegetation.types().front().id;
+        VegetationType* type = vegetation.findType(type_id);
+        check(type != nullptr, "default vegetation type can be selected by stable id");
+        if (type) {
+            type->density = 0.5f;
+            type->min_scale = 0.5f;
+            type->max_scale = 2.0f;
+            type->display_distance = 90.0f;
+            const int painted =
+                vegetation.paintWorld(vegetation_world.terrain(), Vec3(0.0f, 0.0f, 0.0f), 8.0f, type_id, false);
+            check(painted > 0 && vegetation.paintedCellCount(type_id) == painted,
+                  "vegetation brush records painted terrain cells");
+            check(vegetation.paintWorld(vegetation_world.terrain(), Vec3(0.0f, 0.0f, 0.0f), 8.0f, type_id, false) == 0,
+                  "repainting the same vegetation cells is idempotent");
+            vegetation.rebuildInstancesIfNeeded(vegetation_world.terrain());
+            check(!vegetation.instances().empty(), "painted vegetation generates instances");
+            bool meshes_valid = true;
+            bool scales_valid = true;
+            bool ground_valid = true;
+            bool both_variants = false;
+            for (const VegetationInstance& instance : vegetation.instances()) {
+                if (instance.mesh_index < 0 || instance.mesh_index >= static_cast<int>(type->meshes.size())) {
+                    meshes_valid = false;
+                }
+                if (instance.mesh_index == 1) both_variants = true;
+                if (instance.scale < type->min_scale - 1e-4f || instance.scale > type->max_scale + 1e-4f) {
+                    scales_valid = false;
+                }
+                const float ground = vegetation_world.terrain().worldHeight(instance.position.x, instance.position.z);
+                if (std::fabs(instance.position.y - ground) > 1e-3f) ground_valid = false;
+            }
+            check(meshes_valid && scales_valid && ground_valid,
+                  "vegetation instances keep mesh variants, scale range and terrain height");
+            check(both_variants, "weighted mesh variants produce more than one mesh shape");
+            const size_t low_count = vegetation.instances().size();
+            type->density = 1.5f;
+            vegetation.markDirty();
+            vegetation.rebuildInstancesIfNeeded(vegetation_world.terrain());
+            check(vegetation.instances().size() > low_count, "vegetation density increases generated instances");
+            type->density = 0.5f;
+            type->min_scale = 2.0f;
+            type->max_scale = 2.0f;
+            vegetation.markDirty();
+            vegetation.rebuildInstancesIfNeeded(vegetation_world.terrain());
+            bool fixed_scale = true;
+            for (const VegetationInstance& instance : vegetation.instances()) {
+                if (std::fabs(instance.scale - 2.0f) > 1e-4f) fixed_scale = false;
+            }
+            check(fixed_scale, "vegetation minimum and maximum scale clamp instance scale");
+            const std::string packed = vegetationPackCoverage(type->coverage);
+            std::vector<unsigned char> unpacked;
+            check(vegetationUnpackCoverage(packed, type->coverage.size(), &unpacked) &&
+                      unpacked == type->coverage,
+                  "vegetation coverage bitmap packs and unpacks losslessly");
+            type->animation_enabled = true;
+            type->animation_asset_id = "data/animations/grass_wind.pdanim";
+            type->animation_trigger = VegetationAnimationTrigger::Proximity;
+            type->animation_trigger_distance = 30.0f;
+            type->use_mesh_collision = true;
+            type->display_distance = 77.5f;
+            type->sparse_distance = 62.5f;
+            const int painted_before = vegetation.paintedCellCount(type_id);
+            const std::string saved_scene = vegetation_world.saveSceneToString();
+            World vegetation_loaded;
+            check(vegetation_loaded.init(8, 8, 4.0f) == 0 &&
+                      vegetation_loaded.loadSceneFromString(saved_scene) == 0,
+                  "vegetation scene loads");
+            std::string crlf_scene;
+            crlf_scene.reserve(saved_scene.size() + saved_scene.size() / 16);
+            for (char c : saved_scene) {
+                if (c == '\n') crlf_scene += "\r\n";
+                else crlf_scene.push_back(c);
+            }
+            World vegetation_crlf;
+            check(vegetation_crlf.init(8, 8, 4.0f) == 0 &&
+                      vegetation_crlf.loadSceneFromString(crlf_scene) == 0 &&
+                      vegetation_crlf.vegetation().types().size() == 1,
+                  "vegetation scene loads from CRLF map files");
+            std::string legacy_vegetation_scene = saved_scene;
+            const size_t legacy_header = legacy_vegetation_scene.find("\n1 \"草地\" ");
+            if (legacy_header != std::string::npos) {
+                const size_t legacy_line_end = legacy_vegetation_scene.find('\n', legacy_header + 1);
+                const size_t legacy_last_space =
+                    legacy_vegetation_scene.rfind(' ', legacy_line_end == std::string::npos
+                                                           ? std::string::npos
+                                                           : legacy_line_end);
+                if (legacy_last_space != std::string::npos && legacy_line_end != std::string::npos &&
+                    legacy_last_space > legacy_header) {
+                    legacy_vegetation_scene.erase(legacy_last_space, legacy_line_end - legacy_last_space);
+                }
+            }
+            World legacy_vegetation_loaded;
+            const VegetationType* legacy_vegetation_type = nullptr;
+            if (legacy_vegetation_loaded.init(8, 8, 4.0f) == 0 &&
+                legacy_vegetation_loaded.loadSceneFromString(legacy_vegetation_scene) == 0) {
+                legacy_vegetation_type = legacy_vegetation_loaded.vegetation().findType(type_id);
+            }
+            check(legacy_vegetation_type != nullptr &&
+                      std::fabs(legacy_vegetation_type->sparse_distance - 80.0f) < 1e-4f,
+                  "older vegetation scenes without a transition distance default to sparse fallback");
+            const VegetationSystem& loaded = vegetation_loaded.vegetation();
+            const VegetationType* loaded_type = loaded.findType(type_id);
+            check(loaded.types().size() == 1 && loaded_type != nullptr, "vegetation type definition restored");
+            if (loaded_type) {
+                check(loaded_type->meshes.size() == 2 &&
+                          loaded_type->meshes[0].mesh_asset_id == "builtin:veg_grass_tuft" &&
+                          loaded_type->meshes[1].mesh_asset_id == "builtin:veg_grass_tall",
+                      "vegetation mesh variants restored");
+                check(loaded.paintedCellCount(type_id) == painted_before,
+                      "vegetation brush coverage restored from scene");
+                check(loaded_type->use_mesh_collision && loaded_type->animation_enabled &&
+                          loaded_type->animation_asset_id == "data/animations/grass_wind.pdanim" &&
+                          loaded_type->animation_trigger == VegetationAnimationTrigger::Proximity &&
+                          std::fabs(loaded_type->display_distance - 77.5f) < 1e-4f &&
+                          std::fabs(loaded_type->sparse_distance - 62.5f) < 1e-4f &&
+                          std::fabs(loaded_type->min_scale - 2.0f) < 1e-4f,
+                      "vegetation parameters and animation condition restored");
+            }
+            check(vegetation.paintWorld(vegetation_world.terrain(), Vec3(0.0f, 0.0f, 0.0f), 8.0f, type_id, true) > 0 &&
+                      vegetation.paintedCellCount(type_id) == 0,
+                  "vegetation erase brush removes painted cells in bulk");
+            check(vegetation_world.expandMap(0, 1, 0, 0) &&
+                      static_cast<int>(type->coverage.size()) ==
+                          32 * 16,
+                  "vegetation coverage expands with terrain tiles");
+            VegetationInstance animation_instance;
+            animation_instance.position = Vec3(0.0f);
+            type->animation_enabled = false;
+            check(!vegetationAnimationActive(*type, animation_instance, Vec3(0.0f), 0.0f),
+                  "disabled vegetation animation stays inactive");
+            type->animation_enabled = true;
+            type->animation_trigger = VegetationAnimationTrigger::Always;
+            check(vegetationAnimationActive(*type, animation_instance, Vec3(100.0f), 0.0f),
+                  "always-triggered vegetation animation plays");
+            type->animation_trigger = VegetationAnimationTrigger::Proximity;
+            check(vegetationAnimationActive(*type, animation_instance, Vec3(10.0f), 0.0f) &&
+                      !vegetationAnimationActive(*type, animation_instance, Vec3(100.0f), 0.0f),
+                  "proximity-triggered vegetation animation respects trigger distance");
+            type->display_distance = 100.0f;
+            type->sparse_distance = 100.0f;
+            VegetationInstance lod_instance;
+            lod_instance.position = Vec3(0.0f);
+            lod_instance.visibility_roll = 0.25f;
+            check(vegetationInstanceVisible(*type, lod_instance, Vec3(100.0f, 0.0f, 0.0f)) &&
+                      vegetationInstanceVisible(*type, lod_instance, Vec3(140.0f, 0.0f, 0.0f)) &&
+                      !vegetationInstanceVisible(*type, lod_instance, Vec3(200.0f, 0.0f, 0.0f)),
+                  "distance LOD keeps full density near and thins instances beyond display distance");
+            lod_instance.visibility_roll = 0.75f;
+            check(!vegetationInstanceVisible(*type, lod_instance, Vec3(150.0f, 0.0f, 0.0f)),
+                  "distance LOD thins far instances using stable per-instance selection");
+            type->sparse_distance = 0.0f;
+            lod_instance.visibility_roll = 0.0f;
+            check(!vegetationInstanceVisible(*type, lod_instance, Vec3(101.0f, 0.0f, 0.0f)),
+                  "zero sparse transition hides instances beyond the full-distance range");
+            MeshAsset collider_mesh;
+            collider_mesh.mesh = MeshBuilder::cube();
+            MaterialSlot collider_slot;
+            collider_slot.material_id = "builtin:natural_grass";
+            collider_mesh.materials.push_back(collider_slot);
+            collider_mesh.parts.push_back({0u, static_cast<unsigned int>(collider_mesh.mesh.indices.size()), 0u});
+            collider_mesh.default_collision = MeshDefaultCollision::Box;
+            const auto published_collider = makeMeshAsset(std::move(collider_mesh), nullptr);
+            const std::filesystem::path collider_root =
+                std::filesystem::absolute("selftest_vegetation_" + std::to_string(GetCurrentProcessId()));
+            const std::filesystem::path collider_path = collider_root / "data" / "meshes" / "veg_box.pdmesh";
+            std::error_code collider_ec;
+            std::filesystem::create_directories(collider_path.parent_path(), collider_ec);
+            std::string collider_error;
+            check(published_collider &&
+                      saveMeshAsset(collider_path.u8string(), *published_collider, &collider_error),
+                  "vegetation collision mesh fixture saved");
+            vegetation_world.asset_root = collider_root.u8string();
+            const int collider_type =
+                vegetation.addType("Collider Grass", "data/meshes/veg_box.pdmesh", false);
+            VegetationType* collider_definition = vegetation.findType(collider_type);
+            check(collider_definition != nullptr, "vegetation type can reference a project static mesh");
+            if (collider_definition) {
+                collider_definition->density = 0.25f;
+                collider_definition->use_mesh_collision = true;
+                collider_definition->animation_enabled = false;
+                check(vegetation.paintWorld(vegetation_world.terrain(), Vec3(0.0f, 0.0f, 0.0f), 8.0f,
+                                            collider_type, false) > 0,
+                      "project-mesh vegetation can be painted");
+                vegetation.rebuildInstancesIfNeeded(vegetation_world.terrain());
+                const int collider_instances = vegetation.instanceCountForType(collider_type);
+                const int physics_bodies = vegetation_world.rebuildPhysicsFromScene();
+                check(collider_instances > 0 && physics_bodies >= collider_instances,
+                      "vegetation collision toggle creates static mesh collider bodies");
+            }
+            const int isolated_id = vegetation.addType("Isolated", "builtin:veg_grass_tall", false);
+            VegetationType* isolated_definition = vegetation.findType(isolated_id);
+            int isolated_index = -1;
+            for (int i = 0; i < static_cast<int>(vegetation.types().size()); ++i) {
+                if (vegetation.types()[static_cast<size_t>(i)].id == isolated_id) isolated_index = i;
+            }
+            if (isolated_definition && isolated_index >= 0) {
+                isolated_definition->density = 0.5f;
+                check(vegetation.paintWorld(vegetation_world.terrain(), Vec3(-20.0f, 0.0f, 0.0f), 4.0f,
+                                            isolated_id, false) > 0,
+                      "a second vegetation type paints its own coverage");
+                vegetation.rebuildInstancesIfNeeded(vegetation_world.terrain());
+                int isolated_instances = 0;
+                bool isolated_positions = true;
+                for (const VegetationInstance& instance : vegetation.instances()) {
+                    if (instance.type_index != isolated_index) continue;
+                    ++isolated_instances;
+                    if (instance.position.x > -10.0f) isolated_positions = false;
+                }
+                check(isolated_instances > 0 && isolated_positions,
+                      "vegetation type coverage and generated instances stay independent");
+            }
+            std::filesystem::remove_all(collider_root, collider_ec);
+        }
     }
 
     // --- actors -------------------------------------------------------------
@@ -1992,6 +2655,12 @@ void stop_lambda_timers() { ::cancelTimer(lambda_periodic_id); }
         check(default_material != nullptr && library.findBuiltin("pbr") != nullptr &&
                   library.findBuiltin("classic") != nullptr && library.findBuiltin("terrain") != nullptr,
               "builtin materials registered");
+        const MaterialAsset* terrain_builtin = library.find("builtin:terrain_default");
+        check(materialClassInheritsFrom("terrain_material", "material") &&
+                  !materialClassInheritsFrom("material", "terrain_material") &&
+                  terrain_builtin && materialSupportsTerrainParameters(*terrain_builtin) &&
+                  default_material && !materialSupportsTerrainParameters(*default_material),
+              "terrain material class inherits from material class and gates terrain parameters");
         check(library.isReadOnly("builtin:pbr") && !library.isReadOnly("project:test"),
               "builtin materials are read-only");
         std::string error;
@@ -2095,6 +2764,17 @@ void stop_lambda_timers() { ::cancelTimer(lambda_periodic_id); }
                   std::fabs(parsed.graph.links[0].points[0].x - 12.5f) < 1e-4f &&
                   materialGraphKey(parsed) == materialGraphKey(custom) && parsed.blend == MaterialBlend::Cutout,
               "material serialization round trip");
+        {
+            MaterialAsset terrain_copy = createBuiltinMaterial("terrain_default");
+            terrain_copy.id = "project:TerrainCopy";
+            terrain_copy.name = "TerrainCopy";
+            MaterialAsset parsed_terrain;
+            std::string terrain_error;
+            check(parseMaterial(serializeMaterial(terrain_copy), &parsed_terrain, &terrain_error) &&
+                      parsed_terrain.material_class == "terrain_material" &&
+                      materialSupportsTerrainParameters(parsed_terrain),
+                  "terrain material class survives serialization");
+        }
 
         MaterialAsset instance = custom;
         instance.name = "Inst";
@@ -2192,7 +2872,7 @@ void stop_lambda_timers() { ::cancelTimer(lambda_periodic_id); }
                   std::fabs(legacy_mesh->material.findParam("roughness")->value.x - 0.33f) < 1e-5f &&
                   legacy_mesh->material.findTexture("color_map") &&
                   legacy_mesh->material.findTexture("color_map")->path == "tex/c.png" &&
-                  loaded_v16.terrainMaterial().material_id == "builtin:terrain",
+                  loaded_v16.terrainMaterial().material_id == "builtin:terrain_default",
               "v16 scene migrates legacy surface to builtin material slots");
 
         // 地形多材质层：材质槽 + 涂抹权重栅格（绘制、擦除、移除槽、序列化往返与混合着色器生成）。
@@ -2216,7 +2896,19 @@ void stop_lambda_timers() { ::cancelTimer(lambda_periodic_id); }
                       "default terrain material graph is valid");
                 check(!default_source.empty() && default_source.find("CecSmoothStep") != std::string::npos,
                       "default terrain material compiles to a procedural height/slope shader");
-                check(default_lib.find("builtin:terrain") != nullptr, "legacy vertex-color terrain material kept");
+                check(default_lib.find("builtin:terrain") == default_terrain,
+                      "legacy terrain material id resolves to the merged terrain material");
+                bool has_snow_line = false;
+                bool has_cliff_threshold = false;
+                if (default_terrain) {
+                    for (const MaterialParamInfo& info : enumerateMaterialParams(*default_terrain)) {
+                        if (info.name == "snow_line") has_snow_line = true;
+                        if (info.name == "cliff_threshold") has_cliff_threshold = true;
+                    }
+                }
+                check(has_snow_line && has_cliff_threshold &&
+                          default_source.find("CecSmoothStep") != std::string::npos,
+                      "terrain material exposes snow line and cliff threshold parameters");
             }
             check(layers.addSlot("builtin:stone") == 1 && layers.addSlot("builtin:stone") == 1,
                   "terrain material slot appended once for same material");
@@ -2378,7 +3070,8 @@ void stop_lambda_timers() { ::cancelTimer(lambda_periodic_id); }
         }
 
         namespace fs = std::filesystem;
-        const fs::path temp_dir = fs::temp_directory_path() / "cec_material_selftest";
+        const fs::path temp_dir =
+            fs::absolute("selftest_material_" + std::to_string(GetCurrentProcessId()));
         std::error_code ec;
         fs::remove_all(temp_dir, ec);
         MaterialLibrary project_library;
@@ -2483,7 +3176,8 @@ void stop_lambda_timers() { ::cancelTimer(lambda_periodic_id); }
         check(findMaterialNodeClass("project_test_mul") == nullptr, "project material node classes removed by source");
 
         namespace fs = std::filesystem;
-        const fs::path root = fs::temp_directory_path() / "cec_material_node_selftest";
+        const fs::path root =
+            fs::absolute("selftest_material_nodes_" + std::to_string(GetCurrentProcessId()));
         std::error_code ec;
         fs::remove_all(root, ec);
         const fs::path node_dir = root / "script" / "material_nodes";

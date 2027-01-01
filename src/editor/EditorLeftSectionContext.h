@@ -10,6 +10,7 @@ namespace editor {
 class EditorDocument;
 class ProjectWorkflow;
 class MaterialService;
+class MeshService;
 class EditorHistory;
 class EditorPreferences;
 class EditorStatus;
@@ -33,6 +34,7 @@ struct EditorLeftSectionContext {
     EditorDocument& document;
     ProjectWorkflow& project_workflow;
     MaterialService& materials;
+    MeshService& meshes;
     EditorHistory& history;
     EditorPreferences& preferences;
     EditorStatus& status;

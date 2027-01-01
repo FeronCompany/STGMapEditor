@@ -39,7 +39,6 @@ ObjectListPanel::ObjectListPanel(EditorSidebarContext ctx) : ctx_(ctx) {
                 ctx_.sun_sky.sun_drag_ring_ = -1;
                 ctx_.sun_sky.sun_hover_ring_ = -1;
                 ctx_.tool.tool_ = ToolMode::Object;
-                ctx_.dock.dock_open_[static_cast<int>(ToolMode::Object)] = true;
                 ctx_.dock.openParamPanel();
                 ctx_.tool.object_category_ = ObjectCategory::Basic;
                 ctx_.status.setStatus(trf(Str::StatusObjectSelected, actor_id));
@@ -54,7 +53,6 @@ ObjectListPanel::ObjectListPanel(EditorSidebarContext ctx) : ctx_(ctx) {
                 ctx_.sun_sky.sun_drag_ring_ = -1;
                 ctx_.sun_sky.sun_hover_ring_ = -1;
                 ctx_.tool.tool_ = ToolMode::Object;
-                ctx_.dock.dock_open_[static_cast<int>(ToolMode::Object)] = true;
                 ctx_.dock.openParamPanel();
                 ctx_.tool.object_category_ = ObjectCategory::Light;
                 if (ctx_.tool.transform_mode_ == TransformMode::Scale) ctx_.tool.transform_mode_ = TransformMode::Move;

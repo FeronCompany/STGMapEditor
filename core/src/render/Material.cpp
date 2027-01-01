@@ -252,6 +252,8 @@ std::string serializeMaterial(const MaterialAsset& material) {
     out << "shading " << static_cast<int>(material.shading) << "\n";
     out << "two_sided " << (material.two_sided ? 1 : 0) << "\n";
     out << "classic " << (material.classic ? 1 : 0) << "\n";
+    out << "class " << std::quoted(material.material_class.empty() ? std::string(kMaterialClassKey) : material.material_class)
+        << "\n";
     for (const MaterialNode& node : material.graph.nodes) {
         out << "node " << node.id << ' ' << node.type << ' ' << node.x << ' ' << node.y << ' ' << std::quoted(node.name)
             << ' ' << node.value.x << ' ' << node.value.y << ' ' << node.value.z << ' ' << node.value.w << ' '
@@ -350,6 +352,9 @@ bool parseMaterial(const std::string& text, MaterialAsset* out, std::string* err
             int value = 0;
             row >> value;
             material.classic = value != 0;
+        } else if (key == "class") {
+            row >> std::quoted(material.material_class);
+            if (!findMaterialClass(material.material_class)) material.material_class = kMaterialClassKey;
         } else if (key == "node") {
             MaterialNode node;
             int srgb = 1, normal_map = 0;
@@ -401,6 +406,8 @@ MaterialAsset createDefaultMaterial(const std::string& id, const std::string& na
 }
 
 MaterialAsset createBuiltinMaterial(const std::string& key) {
+    // 旧版顶点色地形材质已并入 Default Terrain；旧 ID 统一解析为同一个内置材质。
+    if (key == "terrain") return createBuiltinMaterial("terrain_default");
     MaterialAsset material;
     material.id = "builtin:" + key;
     material.name = key;
@@ -506,24 +513,15 @@ MaterialAsset createBuiltinMaterial(const std::string& key) {
         bind(g, 1, 0, out, 0);
         return material;
     }
-    if (key == "terrain") {
-        material.classic = true;
-        material.name = "Terrain";
-        MaterialGraph& g = material.graph;
-        const int out = 100;
-        add(g, makeNode(out, "output", 420.0f, 80.0f));
-        add(g, makeNode(1, "vertex_color", 60.0f, 40.0f));
-        bind(g, 1, 0, out, 0);
-        return material;
-    }
     if (key == "terrain_default") {
-        // 默认地形材质：把原先写死在 Terrain::rebuild 顶点色里的默认地形配色（按高度分层 + 坡度露岩）
-        // 提取为可编辑的节点图材质，新建地形时作为底色槽的默认材质自动生效（无需涂抹遮罩）。
+        // 唯一内置地形材质：合并旧顶点色 Terrain 与 Default Terrain，并在高度/坡度分层之外增加
+        // 可配置雪线、陡峭阈值、岩壁层理与细节噪声。参数可按材质槽覆盖并随地图保存。
         material.classic = true;
+        material.material_class = kTerrainMaterialClassKey;
         material.name = "Default Terrain";
         MaterialGraph& g = material.graph;
         const int out = 100;
-        add(g, makeNode(out, "output", 1240.0f, 60.0f));
+        add(g, makeNode(out, "output", 1720.0f, 80.0f));
         int next_id = 1;
         auto add_value = [&](const char* type, float x, float y, const Vec4& v) {
             const int id = next_id++;
@@ -537,41 +535,65 @@ MaterialAsset createBuiltinMaterial(const std::string& key) {
             add(g, makeNode(id, type, x, y));
             return id;
         };
+        auto add_param = [&](const char* name, float value, float x, float y) {
+            const int id = next_id++;
+            add(g, makeFloatNode(id, "param_float", x, y, value, name));
+            return id;
+        };
+        auto add_color = [&](float x, float y, const Vec4& value) {
+            return add_value("const_color", x, y, value);
+        };
+        // 地形材质可配置参数（顺序与参数槽一致，最多 16 个）。
+        const int snow_line = add_param("snow_line", 52.0f, 40.0f, 20.0f);
+        const int snow_blend = add_param("snow_blend", 12.0f, 40.0f, 80.0f);
+        const int cliff_threshold = add_param("cliff_threshold", 0.35f, 40.0f, 140.0f);
+        const int cliff_blend = add_param("cliff_blend", 0.45f, 40.0f, 200.0f);
+        const int detail_strength = add_param("detail_strength", 0.35f, 40.0f, 260.0f);
+
         // 与 Terrain.cpp 的 terrainColor 使用同一套 sRGB 调色板与高度阈值。
         const Vec4 sand(0.72f, 0.64f, 0.45f, 1.0f);
         const Vec4 grass(0.30f, 0.44f, 0.21f, 1.0f);
         const Vec4 dry_grass(0.46f, 0.46f, 0.26f, 1.0f);
         const Vec4 rock(0.42f, 0.40f, 0.38f, 1.0f);
         const Vec4 snow(0.90f, 0.92f, 0.95f, 1.0f);
+        const Vec4 rock_dark(0.22f, 0.20f, 0.19f, 1.0f);
+        const Vec4 rock_light(0.50f, 0.47f, 0.43f, 1.0f);
+        const Vec4 strata_scale(0.12f, 0.55f, 0.12f, 1.0f);
         const int wpos = add_node("world_position", 20.0f, 20.0f);
         const int height = add_node("channel", 200.0f, 20.0f);
         findMaterialNode(material, height)->channel = 1.0f;  // 世界坐标 y 即高度
         bind(g, wpos, 0, height, 0);
-        const int nrm = add_node("normal_ws", 20.0f, 300.0f);
-        const int normal_y = add_node("channel", 200.0f, 300.0f);
+        const int nrm = add_node("normal_ws", 20.0f, 320.0f);
+        const int normal_y = add_node("channel", 200.0f, 320.0f);
         findMaterialNode(material, normal_y)->channel = 1.0f;
         bind(g, nrm, 0, normal_y, 0);
-        const int one = add_value("const_float", 200.0f, 380.0f, Vec4(1.0f, 1.0f, 1.0f, 1.0f));
-        const int slope = add_node("subtract", 360.0f, 320.0f);
+        const int one = add_value("const_float", 200.0f, 400.0f, Vec4(1.0f, 1.0f, 1.0f, 1.0f));
+        const int two = add_value("const_float", 820.0f, 500.0f, Vec4(2.0f, 2.0f, 2.0f, 1.0f));
+        const int slope = add_node("subtract", 360.0f, 340.0f);
         bind(g, one, 0, slope, 0);
         bind(g, normal_y, 0, slope, 1);  // slope = 1 - n.y
         // 高度分层：smoothstep 区间与 terrainColor 的 beach/meadow/rocky/snowy 一致。
         const int s1 = add_value("smoothstep", 380.0f, 20.0f, Vec4(-18.0f, 10.0f, 0.0f, 1.0f));
-        const int s2 = add_value("smoothstep", 380.0f, 90.0f, Vec4(10.0f, 32.0f, 0.0f, 1.0f));
-        const int s3 = add_value("smoothstep", 380.0f, 160.0f, Vec4(32.0f, 52.0f, 0.0f, 1.0f));
-        const int s4 = add_value("smoothstep", 380.0f, 230.0f, Vec4(52.0f, 64.0f, 0.0f, 1.0f));
+        const int s2 = add_value("smoothstep", 380.0f, 80.0f, Vec4(10.0f, 32.0f, 0.0f, 1.0f));
+        const int s3 = add_value("smoothstep", 380.0f, 140.0f, Vec4(32.0f, 52.0f, 0.0f, 1.0f));
+        const int snow_end = add_node("add", 260.0f, 260.0f);
+        bind(g, snow_line, 0, snow_end, 0);
+        bind(g, snow_blend, 0, snow_end, 1);
+        const int s4 = add_node("smoothstep_range", 460.0f, 40.0f);
         bind(g, height, 0, s1, 0);
         bind(g, height, 0, s2, 0);
         bind(g, height, 0, s3, 0);
         bind(g, height, 0, s4, 0);
-        const int c_sand = add_value("const_color", 380.0f, 300.0f, sand);
-        const int c_grass = add_value("const_color", 380.0f, 370.0f, grass);
-        const int c_dry = add_value("const_color", 380.0f, 440.0f, dry_grass);
-        const int c_rock = add_value("const_color", 380.0f, 510.0f, rock);
-        const int c_snow = add_value("const_color", 380.0f, 580.0f, snow);
-        const int l1 = add_node("lerp", 580.0f, 30.0f);
-        const int l2 = add_node("lerp", 720.0f, 60.0f);
-        const int l3 = add_node("lerp", 860.0f, 90.0f);
+        bind(g, snow_line, 0, s4, 1);
+        bind(g, snow_end, 0, s4, 2);
+        const int c_sand = add_color(380.0f, 300.0f, sand);
+        const int c_grass = add_color(380.0f, 370.0f, grass);
+        const int c_dry = add_color(380.0f, 440.0f, dry_grass);
+        const int c_rock = add_color(380.0f, 510.0f, rock);
+        const int c_snow = add_color(380.0f, 580.0f, snow);
+        const int l1 = add_node("lerp", 640.0f, 30.0f);
+        const int l2 = add_node("lerp", 760.0f, 60.0f);
+        const int l3 = add_node("lerp", 880.0f, 90.0f);
         const int l4 = add_node("lerp", 1000.0f, 120.0f);
         bind(g, c_sand, 0, l1, 0);
         bind(g, c_grass, 0, l1, 1);
@@ -585,17 +607,57 @@ MaterialAsset createBuiltinMaterial(const std::string& key) {
         bind(g, l3, 0, l4, 0);
         bind(g, c_snow, 0, l4, 1);
         bind(g, s4, 0, l4, 2);
-        // 陡坡露岩：score = smoothstep(0.35, 0.80, 1 - n.y)。
-        const int rockiness = add_value("smoothstep", 520.0f, 320.0f, Vec4(0.35f, 0.80f, 0.0f, 1.0f));
+        // 陡坡露岩：slope = 1 - n.y，按 cliff_threshold 开始、cliff_threshold + cliff_blend 达到全岩壁。
+        const int cliff_end = add_node("add", 440.0f, 400.0f);
+        bind(g, cliff_threshold, 0, cliff_end, 0);
+        bind(g, cliff_blend, 0, cliff_end, 1);
+        const int rockiness = add_node("smoothstep_range", 600.0f, 320.0f);
         bind(g, slope, 0, rockiness, 0);
-        const int l5 = add_node("lerp", 1160.0f, 200.0f);
+        bind(g, cliff_threshold, 0, rockiness, 1);
+        bind(g, cliff_end, 0, rockiness, 2);
+
+        // 悬崖层理：把世界坐标拉伸成竖向噪声，再在亮/暗岩色之间插值，陡坡处替换普通岩色。
+        const int strata_coord = add_node("multiply", 180.0f, 520.0f);
+        const int strata_scale_node = add_color(40.0f, 520.0f, strata_scale);
+        bind(g, wpos, 0, strata_coord, 0);
+        bind(g, strata_scale_node, 0, strata_coord, 1);
+        const int strata = add_node("fbm_noise", 360.0f, 520.0f);
+        findMaterialNode(material, strata)->value = Vec4(1.0f, 4.0f, 0.55f, 17.0f);
+        bind(g, strata_coord, 0, strata, 0);
+        const int c_rock_dark = add_color(560.0f, 540.0f, rock_dark);
+        const int c_rock_light = add_color(560.0f, 600.0f, rock_light);
+        const int cliff_color = add_node("lerp", 760.0f, 540.0f);
+        bind(g, c_rock_light, 0, cliff_color, 0);
+        bind(g, c_rock_dark, 0, cliff_color, 1);
+        bind(g, strata, 0, cliff_color, 2);
+        const int l5 = add_node("lerp", 1040.0f, 220.0f);
         bind(g, l4, 0, l5, 0);
-        bind(g, c_rock, 0, l5, 1);
+        bind(g, cliff_color, 0, l5, 1);
         bind(g, rockiness, 0, l5, 2);
+
+        // 细节亮度变化：factor = 1 + (fbm * 2 - 1) * detail_strength，保留基础配色同时打散大面积平色。
+        const int detail = add_node("fbm_noise", 620.0f, 700.0f);
+        findMaterialNode(material, detail)->value = Vec4(0.16f, 4.0f, 0.55f, 3.0f);
+        bind(g, wpos, 0, detail, 0);
+        const int detail2 = add_node("multiply", 820.0f, 680.0f);
+        bind(g, detail, 0, detail2, 0);
+        bind(g, two, 0, detail2, 1);
+        const int detail_centered = add_node("subtract", 980.0f, 680.0f);
+        bind(g, detail2, 0, detail_centered, 0);
+        bind(g, one, 0, detail_centered, 1);
+        const int detail_scaled = add_node("multiply", 1120.0f, 680.0f);
+        bind(g, detail_centered, 0, detail_scaled, 0);
+        bind(g, detail_strength, 0, detail_scaled, 1);
+        const int detail_factor = add_node("add", 1260.0f, 680.0f);
+        bind(g, one, 0, detail_factor, 0);
+        bind(g, detail_scaled, 0, detail_factor, 1);
+        const int tinted = add_node("multiply", 1320.0f, 300.0f);
+        bind(g, l5, 0, tinted, 0);
+        bind(g, detail_factor, 0, tinted, 1);
         // 顶点色路径在着色前把 sRGB 调色板平方解码为线性值，这里对图里按 sRGB 插值的结果平方，保持观感一致。
-        const int linear = add_node("multiply", 1240.0f, 260.0f);
-        bind(g, l5, 0, linear, 0);
-        bind(g, l5, 0, linear, 1);
+        const int linear = add_node("multiply", 1480.0f, 300.0f);
+        bind(g, tinted, 0, linear, 0);
+        bind(g, tinted, 0, linear, 1);
         bind(g, linear, 0, out, 0);
         return material;
     }
@@ -656,6 +718,19 @@ MaterialAsset createBuiltinMaterial(const std::string& key) {
     return material;
 }
 
+bool materialInheritsClass(const MaterialAsset& material, const std::string& base_type_key) {
+    const std::string type_key =
+        material.material_class.empty() ? std::string(kMaterialClassKey) : material.material_class;
+    return materialClassInheritsFrom(type_key, base_type_key);
+}
+
+bool materialSupportsTerrainParameters(const MaterialAsset& material) {
+    const std::string type_key =
+        material.material_class.empty() ? std::string(kMaterialClassKey) : material.material_class;
+    const MaterialClass* material_class = findMaterialClass(type_key);
+    return material_class && material_class->supportsTerrainParameters();
+}
+
 std::string materialGraphKey(const MaterialAsset& material) {
     std::string key_text = material.id + "\n" + serializeMaterial(material);
     if (material.is_instance) {
@@ -675,7 +750,7 @@ MaterialLibrary::MaterialLibrary() { ensureBuiltins(); }
 
 void MaterialLibrary::ensureBuiltins() {
     if (!builtins_.empty()) return;
-    static const char* keys[] = {"default", "pbr", "classic", "unlit", "terrain", "terrain_default",
+    static const char* keys[] = {"default", "pbr", "classic", "unlit", "terrain_default",
                                  "metal", "stone", "wood", "natural_rock", "natural_grass", "natural_leaves",
                                  "natural_bark", "vertex_color", "emissive", "mesh_pbr"};
     for (const char* key : keys) builtins_.push_back(createBuiltinMaterial(key));
@@ -770,7 +845,7 @@ int MaterialLibrary::loadProject(const std::string& resource_dir) {
         instance.name = descriptor.name;
         instance.id = "instance:" + descriptor.name;
         instance.is_instance = true;
-        instance.base_material_id = descriptor.base_material_id;
+        instance.base_material_id = base->id;
         instance.instance_overrides = descriptor.instance_overrides;
         instance.instance_texture_overrides = descriptor.instance_texture_overrides;
         applyMaterialInstanceOverrides(&instance);
@@ -790,8 +865,14 @@ int MaterialLibrary::loadProject(const std::string& resource_dir) {
 
 int MaterialLibrary::saveProjectMaterial(const MaterialAsset& material, const std::string& resource_dir) {
     ensureBuiltins();
-    if (material.name.empty()) return -1;
-    if (resource_dir.empty() && resource_dir_.empty()) return -1;
+    if (material.name.empty()) {
+        LOG_FILE_WARN("saveProjectMaterial: empty material name");
+        return -1;
+    }
+    if (resource_dir.empty() && resource_dir_.empty()) {
+        LOG_FILE_WARN("saveProjectMaterial: empty resource directory for {}", material.name);
+        return -1;
+    }
     const std::string dir_arg = resource_dir.empty() ? resource_dir_ : resource_dir;
     namespace fs = std::filesystem;
     if (material.is_instance) {
@@ -828,7 +909,10 @@ int MaterialLibrary::saveProjectMaterial(const MaterialAsset& material, const st
     const fs::path dir = fs::u8path(materialsDir(dir_arg));
     std::error_code ec;
     fs::create_directories(dir, ec);
-    if (ec) return -1;
+    if (ec) {
+        LOG_FILE_WARN("saveProjectMaterial: cannot create {}: {}", dir.u8string(), ec.message());
+        return -1;
+    }
     MaterialAsset saved = material;
     saved.id = "project:" + saved.name;
     saved.is_instance = false;
@@ -836,10 +920,16 @@ int MaterialLibrary::saveProjectMaterial(const MaterialAsset& material, const st
     saved.instance_texture_overrides.clear();
     const fs::path file = dir / fs::u8path(saved.name + ".mat");
     std::ofstream out(file, std::ios::binary);
-    if (!out.is_open()) return -1;
+    if (!out.is_open()) {
+        LOG_FILE_WARN("saveProjectMaterial: cannot open {} for writing", file.u8string());
+        return -1;
+    }
     out << serializeMaterial(saved);
     out.flush();
-    if (!out.good()) return -1;
+    if (!out.good()) {
+        LOG_FILE_WARN("saveProjectMaterial: write failed for {}", file.u8string());
+        return -1;
+    }
     if (!resource_dir.empty()) resource_dir_ = resource_dir;
     bool replaced = false;
     for (MaterialAsset& existing : project_) {
@@ -1103,14 +1193,15 @@ int MaterialLibrary::clearTextureReferences(const std::string& old_path, const s
 
 const MaterialAsset* MaterialLibrary::find(const std::string& id) const {
     if (id.empty()) return findBuiltin("default");
+    const std::string lookup = id == "builtin:terrain" ? std::string("builtin:terrain_default") : id;
     for (const MaterialAsset& material : builtins_) {
-        if (material.id == id) return &material;
+        if (material.id == lookup) return &material;
     }
     for (const MaterialAsset& material : project_) {
-        if (material.id == id) return &material;
+        if (material.id == lookup) return &material;
     }
     for (const MaterialAsset& material : instances_) {
-        if (material.id == id) return &material;
+        if (material.id == lookup) return &material;
     }
     return nullptr;
 }
@@ -1118,6 +1209,7 @@ const MaterialAsset* MaterialLibrary::find(const std::string& id) const {
 const MaterialAsset* MaterialLibrary::findBuiltin(const std::string& key) const {
     std::string id = key;
     if (id.rfind("builtin:", 0) != 0) id = "builtin:" + id;
+    if (id == "builtin:terrain") id = "builtin:terrain_default";
     for (const MaterialAsset& material : builtins_) {
         if (material.id == id) return &material;
     }

@@ -25,6 +25,10 @@ public:
         active_dock_panel_ = index;
     }
     void openParamPanel() {
+        // 参数面板已移到右侧栏：请求打开参数面板时展开右侧栏即可。
+        right_panel_collapsed_ = false;
+    }
+    void openObjectBrowser() {
         dock_open_[3] = true;
         active_dock_panel_ = 3;
     }

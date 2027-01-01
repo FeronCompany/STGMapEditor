@@ -49,7 +49,7 @@ TopBarPanel::TopBarPanel(EditorShellContext ctx) : ctx_(ctx) {
         if (index == 0) ctx_.dock.openDockPanel(ToolMode::Object);
         else if (index == 1) ctx_.dock.openDockPanel(ToolMode::Terrain);
         else if (index == 2) ctx_.dock.openDockPanel(ToolMode::Region);
-        else if (index == 3) ctx_.dock.openParamPanel();
+        else if (index == 3) ctx_.dock.openObjectBrowser();
         else if (index == 4) ctx_.workbenches.openMaterialBrowser();
     });
     package_menu_ = static_cast<core::UiMenu*>(addChild(std::make_unique<core::UiMenu>("")));
@@ -171,7 +171,7 @@ void TopBarPanel::drawSelf(core::Ui& ui) {
     window_menu_items_[0] = tr(Str::ToolObject);
     window_menu_items_[1] = tr(Str::ToolTerrain);
     window_menu_items_[2] = tr(Str::ToolRegion);
-    window_menu_items_[3] = tr(Str::ParamPanelTitle);
+    window_menu_items_[3] = tr(Str::ObjectBrowserTitle);
     window_menu_items_[4] = pick("内容浏览器", "Content Browser");
     window_menu_checked_[0] = ctx_.dock.dock_open_[static_cast<int>(ToolMode::Object)];
     window_menu_checked_[1] = ctx_.dock.dock_open_[static_cast<int>(ToolMode::Terrain)];

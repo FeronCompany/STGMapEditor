@@ -1,9 +1,11 @@
 #include "panels/CanvasOverlayPanel.h"
 #include "editor/EditorLayout.h"
 
+#include <algorithm>
 #include <cmath>
 #include <memory>
 #include <string>
+#include <utility>
 
 #include "editor/EditorCanvasContext.h"
 #include "editor/EditorUiIds.h"
@@ -19,6 +21,8 @@
 #include "editor/SunSkyController.h"
 #include "editor/InteractionController.h"
 #include "editor/EditorSession.h"
+#include "editor/EditorHistory.h"
+#include "editor/EditorStatus.h"
 #include "editor/ScenePicker.h"
 #include "editor/ViewportGizmoOverlay.h"
 #include "editor/ViewportOverlayRenderer.h"
@@ -112,6 +116,39 @@ void drawCameraIconBadge(core::Ui& ui, int cx, int cy, bool selected, bool hot, 
 }  // namespace detail_canvasoverlay
 using namespace detail_canvasoverlay;
 
+void CanvasOverlayPanel::collectTileAddAnchors(const core::World& world,
+                                               std::vector<MapTileAddAnchor>* out_anchors) {
+    if (!out_anchors) return;
+    out_anchors->clear();
+    const int tiles_x = world.tilesX();
+    const int tiles_z = world.tilesZ();
+    if (tiles_x <= 0 || tiles_z <= 0 || world.tileCellsX() <= 0 || world.tileCellsZ() <= 0) return;
+    for (int iz = 0; iz < tiles_z; ++iz) {
+        for (int ix = 0; ix < tiles_x; ++ix) {
+            const core::TileCoord tile{world.tileOriginX() + ix, world.tileOriginZ() + iz};
+            if (!world.tileIsActive(tile)) continue;
+            float min_x = 0.0f, min_z = 0.0f, max_x = 0.0f, max_z = 0.0f;
+            if (!world.tileWorldBounds(tile, &min_x, &min_z, &max_x, &max_z)) continue;
+            const float center_x = (min_x + max_x) * 0.5f;
+            const float center_z = (min_z + max_z) * 0.5f;
+            auto append_anchor = [&](int dx, int dz, float world_x, float world_z) {
+                const core::TileCoord target{tile.x + dx, tile.z + dz};
+                if (!world.canAddMapTile(target)) return;
+                MapTileAddAnchor anchor;
+                anchor.target_x = target.x;
+                anchor.target_z = target.z;
+                anchor.world_x = world_x;
+                anchor.world_z = world_z;
+                out_anchors->push_back(anchor);
+            };
+            append_anchor(-1, 0, min_x, center_z);
+            append_anchor(1, 0, max_x, center_z);
+            append_anchor(0, -1, center_x, min_z);
+            append_anchor(0, 1, center_x, max_z);
+        }
+    }
+}
+
 CanvasOverlayPanel::CanvasOverlayPanel(EditorCanvasContext ctx) : ctx_(ctx) {
     hint_badge_ = static_cast<core::UiPaint*>(addChild(std::make_unique<core::UiPaint>([this](core::Ui& ui) {
         ui.fill(badge_x_, badge_y_, badge_w_, badge_h_, theme::palette().canvas_badge_bg);
@@ -137,13 +174,16 @@ CanvasOverlayPanel::CanvasOverlayPanel(EditorCanvasContext ctx) : ctx_(ctx) {
     viewport_menu_->setOnSelect([this](int index) {
         if (index == 0) ctx_.preferences.setViewportShowColliders(!ctx_.view.show_colliders_);
         else if (index == 1) ctx_.preferences.setViewportShowObjectOutlines(!ctx_.view.show_object_outlines_);
-        else if (index == 2) ctx_.preferences.setViewportShowMapGrid(!ctx_.view.show_contours_);
-        else if (index == 3) ctx_.preferences.setViewportShowAudioRanges(!ctx_.view.show_audio_ranges_);
-        else if (index == 4) {
+        else if (index == 2) {
+            ctx_.view.show_regions_ = !ctx_.view.show_regions_;
+            ctx_.project_workflow.persistEditorMetadata();
+        } else if (index == 3) ctx_.preferences.setViewportShowMapGrid(!ctx_.view.show_contours_);
+        else if (index == 4) ctx_.preferences.setViewportShowAudioRanges(!ctx_.view.show_audio_ranges_);
+        else if (index == 5) {
             ctx_.preferences.setViewportShowCameraAngleGuides(!ctx_.view.show_camera_angle_guides_);
-        } else if (index == 5) {
-            ctx_.preferences.setViewportShowMeshWireframe(!ctx_.view.show_mesh_wireframe_);
         } else if (index == 6) {
+            ctx_.preferences.setViewportShowMeshWireframe(!ctx_.view.show_mesh_wireframe_);
+        } else if (index == 7) {
             ctx_.preferences.setViewportShowXray(!ctx_.view.show_xray_);
         }
     });
@@ -393,13 +433,75 @@ CanvasOverlayPanel::CanvasOverlayPanel(EditorCanvasContext ctx) : ctx_(ctx) {
             ui.fill(sx - 2, sy - 2, 4, 4, theme::palette().accent);
         }
     })));
+    core::Ui::ButtonColors transparent_button;
+    transparent_button.background = core::rgba(0, 0, 0, 0);
+    transparent_button.hover = core::rgba(0, 0, 0, 0);
+    transparent_button.pressed = core::rgba(0, 0, 0, 0);
+    transparent_button.border = core::rgba(0, 0, 0, 0);
+    transparent_button.text = core::rgba(0, 0, 0, 0);
+    for (int i = 0; i < kMaxExpandButtons; ++i) {
+        auto button = std::make_unique<core::UiIconButton>([this](core::Ui& ui, int cx, int cy, int w, int h) {
+            const bool hover = ui.mouseOver(cx - w / 2, cy - h / 2, w, h);
+            const core::Rgba halo = core::rgba(255, 196, 48, hover ? 135 : 85);
+            const core::Rgba shadow = core::rgba(0, 0, 0, 145);
+            const core::Rgba ring = hover ? core::rgba(255, 255, 255, 255) : core::rgba(255, 246, 214, 255);
+            const core::Rgba fill = hover ? core::rgba(255, 202, 48, 255) : core::rgba(255, 151, 18, 255);
+            const core::Rgba plus_shadow = core::rgba(112, 46, 0, 225);
+            const core::Rgba plus_color = core::rgba(255, 255, 255, 255);
+            ui.disk(cx + 1, cy + 2, 21, shadow);
+            ui.disk(cx, cy, 22, halo);
+            ui.disk(cx, cy, 20, ring);
+            ui.disk(cx, cy, 18, fill);
+            ui.fill(cx - 10, cy - 1, 22, 6, plus_shadow);
+            ui.fill(cx - 1, cy - 10, 6, 22, plus_shadow);
+            ui.fill(cx - 11, cy - 3, 22, 6, plus_color);
+            ui.fill(cx - 3, cy - 11, 6, 22, plus_color);
+            ui.blockRect(cx - w / 2, cy - h / 2, w, h);
+        });
+        button->setButtonColors(transparent_button);
+        expand_buttons_[i] = button.get();
+        addChild(std::move(button));
+        expand_buttons_[i]->setOnClick([this, i]() {
+            if (!expand_target_valid_[i]) return;
+            const core::TileCoord target{expand_target_x_[i], expand_target_z_[i]};
+            expand_target_valid_[i] = false;
+            if (!ctx_.document.world_.canAddMapTile(target)) {
+                ctx_.status.setStatusTransient(
+                    pick("该相邻地块当前无法添加。", "This adjacent tile cannot be added right now."), 3.0f);
+                return;
+            }
+            ctx_.history.pushUndo(Str::UndoMapExpandTiles);
+            if (ctx_.document.world_.addMapTile(target)) {
+                ctx_.status.setStatusTransient(
+                    formatString("%s(%d, %d)", pick("已添加相邻地块：", "Added adjacent tile: "), target.x, target.z),
+                    3.0f);
+            } else {
+                ctx_.status.setStatus(tr(Str::StatusMapExpandLimit));
+            }
+        });
+    }
+    expand_hint_label_ = static_cast<core::UiLabel*>(addChild(std::make_unique<core::UiLabel>("", 11)));
+    hud_paint_ = static_cast<core::UiPaint*>(addChild(std::make_unique<core::UiPaint>([this](core::Ui& ui) {
+        const EditorRect& speed_rect = ctx_.layout.camera_speed_rect_;
+        drawCameraSpeedControl(ui, detail_canvasoverlay::kCameraSpeedSliderId, speed_rect.x, speed_rect.y, speed_rect.w,
+                               speed_rect.h, &ctx_.view.camera_move_speed_, tr(Str::SliderCameraSpeed));
+    })));
+    if (std::unique_ptr<core::UiNode> menu_node = detachChild(viewport_menu_)) {
+        viewport_menu_ = static_cast<core::UiMenu*>(addChild(std::move(menu_node)));
+    }
+}
+
+void CanvasOverlayPanel::beginDraw(core::Ui& ui) {
+    const EditorRect& canvas = ctx_.layout.canvas_;
+    ui.pushClipRect(canvas.x, canvas.y, canvas.w, canvas.h);
+}
+
+void CanvasOverlayPanel::endDraw(core::Ui& ui) {
+    ui.popClipRect();
 }
 
 void CanvasOverlayPanel::inputSelf(core::Ui& ui) {
-    // 输入帧只探测相机速度滑条；其余浮层元素只做绘制，不在此阶段执行。
-    const EditorRect& speed_rect = ctx_.layout.camera_speed_rect_;
-    drawCameraSpeedControl(ui, detail_canvasoverlay::kCameraSpeedSliderId, speed_rect.x, speed_rect.y, speed_rect.w,
-                           speed_rect.h, &ctx_.view.camera_move_speed_, tr(Str::SliderCameraSpeed));
+    (void)ui;
 }
 
 void CanvasOverlayPanel::drawSelf(core::Ui& ui) {
@@ -419,6 +521,13 @@ void CanvasOverlayPanel::drawSelf(core::Ui& ui) {
             break;
     }
     std::string hint = tr(hint_id);
+    if (ctx_.tool.tool_ == ToolMode::Terrain && ctx_.tool.vegetation_paint_) {
+        hint = ctx_.tool.vegetation_erase_
+                   ? pick("植被删除笔刷：左键拖动批量移除当前类型的植被 · Shift 同样移除 · 右键结束",
+                          "Vegetation erase brush: drag to remove this type · Shift also erases · right-click to end")
+                   : pick("植被笔刷：左键拖动铺设当前类型 · Shift 移除 · 右键结束",
+                          "Vegetation brush: drag to paint this type · Shift erases · right-click to end");
+    }
     const auto mode = static_cast<core::RenderMode>(ctx_.view.render_mode_);
     if (mode != core::RenderMode::Lit) {
         hint = tr(static_cast<Str>(static_cast<int>(Str::RenderLit) + ctx_.view.render_mode_));
@@ -482,20 +591,16 @@ void CanvasOverlayPanel::drawSelf(core::Ui& ui) {
         }
     }
 
-    // 视口上方的编辑器相机移动速度滑条（共用 HUD 控件实现）。
-    const EditorRect& speed_rect = ctx_.layout.camera_speed_rect_;
-    drawCameraSpeedControl(ui, detail_canvasoverlay::kCameraSpeedSliderId, speed_rect.x, speed_rect.y, speed_rect.w,
-                           speed_rect.h, &ctx_.view.camera_move_speed_, tr(Str::SliderCameraSpeed));
-
-    // 相机速度滑条右侧的视口显示内容下拉框（多选）。
+    // 相机速度滑条与视口显示下拉框在浮层子节点中最后绘制，保证 HUD 始终压在视口图标之上。
     const EditorRect& menu_rect = ctx_.layout.viewport_menu_rect_;
     viewport_menu_items_[0] = tr(Str::ViewportShowColliders);
     viewport_menu_items_[1] = tr(Str::ViewportShowOutlines);
-    viewport_menu_items_[2] = tr(Str::ViewportShowMapGrid);
-    viewport_menu_items_[3] = tr(Str::ViewportShowAudioRanges);
-    viewport_menu_items_[4] = tr(Str::ViewportShowCameraAngleGuides);
-    viewport_menu_items_[5] = tr(Str::ViewportShowMeshWireframe);
-    viewport_menu_items_[6] = tr(Str::ViewportShowXray);
+    viewport_menu_items_[2] = tr(Str::ViewportShowRegions);
+    viewport_menu_items_[3] = tr(Str::ViewportShowMapGrid);
+    viewport_menu_items_[4] = tr(Str::ViewportShowAudioRanges);
+    viewport_menu_items_[5] = tr(Str::ViewportShowCameraAngleGuides);
+    viewport_menu_items_[6] = tr(Str::ViewportShowMeshWireframe);
+    viewport_menu_items_[7] = tr(Str::ViewportShowXray);
     viewport_menu_ptrs_[0] = viewport_menu_items_[0].c_str();
     viewport_menu_ptrs_[1] = viewport_menu_items_[1].c_str();
     viewport_menu_ptrs_[2] = viewport_menu_items_[2].c_str();
@@ -503,14 +608,16 @@ void CanvasOverlayPanel::drawSelf(core::Ui& ui) {
     viewport_menu_ptrs_[4] = viewport_menu_items_[4].c_str();
     viewport_menu_ptrs_[5] = viewport_menu_items_[5].c_str();
     viewport_menu_ptrs_[6] = viewport_menu_items_[6].c_str();
+    viewport_menu_ptrs_[7] = viewport_menu_items_[7].c_str();
     viewport_menu_checked_[0] = ctx_.view.show_colliders_;
     viewport_menu_checked_[1] = ctx_.view.show_object_outlines_;
-    viewport_menu_checked_[2] = ctx_.view.show_contours_;
-    viewport_menu_checked_[3] = ctx_.view.show_audio_ranges_;
-    viewport_menu_checked_[4] = ctx_.view.show_camera_angle_guides_;
-    viewport_menu_checked_[5] = ctx_.view.show_mesh_wireframe_;
-    viewport_menu_checked_[6] = ctx_.view.show_xray_;
-    viewport_menu_->setItems(viewport_menu_ptrs_, viewport_menu_checked_, 7);
+    viewport_menu_checked_[2] = ctx_.view.show_regions_;
+    viewport_menu_checked_[3] = ctx_.view.show_contours_;
+    viewport_menu_checked_[4] = ctx_.view.show_audio_ranges_;
+    viewport_menu_checked_[5] = ctx_.view.show_camera_angle_guides_;
+    viewport_menu_checked_[6] = ctx_.view.show_mesh_wireframe_;
+    viewport_menu_checked_[7] = ctx_.view.show_xray_;
+    viewport_menu_->setItems(viewport_menu_ptrs_, viewport_menu_checked_, 8);
     viewport_menu_->setLabel(tr(Str::ViewportShowMenu));
     viewport_menu_->setBounds(menu_rect.x, menu_rect.y + 4, menu_rect.w, 26);
 
@@ -530,6 +637,50 @@ void CanvasOverlayPanel::drawSelf(core::Ui& ui) {
         warning_label_->setBounds(ctx_.layout.canvas_.x + ctx_.layout.canvas_.w - hw - 16, ctx_.layout.canvas_.y + 18, hw + 16, 0);
         warning_label_->setText(hidden);
         warning_label_->setColorOverride(true, theme::palette().warning);
+    }
+
+    const bool show_expand = ctx_.tool.tool_ == ToolMode::Terrain && ctx_.session.run_mode_ == RunMode::None;
+    for (int i = 0; i < kMaxExpandButtons; ++i) {
+        expand_buttons_[i]->visible = false;
+        expand_target_valid_[i] = false;
+    }
+    expand_hint_label_->visible = show_expand;
+    if (show_expand) {
+        const core::Terrain& terrain = ctx_.document.world_.terrain();
+        const EditorRect& canvas = ctx_.layout.canvas_;
+        constexpr int kButtonSize = 46;
+        const float margin = static_cast<float>(kButtonSize) * 0.5f + 4.0f;
+        std::vector<MapTileAddAnchor> anchors;
+        collectTileAddAnchors(ctx_.document.world_, &anchors);
+        int button_index = 0;
+        for (const MapTileAddAnchor& anchor : anchors) {
+            if (button_index >= kMaxExpandButtons) break;
+            const core::Vec3 world(anchor.world_x, terrain.worldHeight(anchor.world_x, anchor.world_z),
+                                   anchor.world_z);
+            float sx = 0.0f, sy = 0.0f;
+            if (!ctx_.picker.projectToCanvas(world, &sx, &sy)) continue;
+            const float screen_x = static_cast<float>(canvas.x) + sx;
+            const float screen_y = static_cast<float>(canvas.y) + sy;
+            if (screen_x < static_cast<float>(canvas.x) + margin ||
+                screen_x > static_cast<float>(canvas.x + canvas.w) - margin ||
+                screen_y < static_cast<float>(canvas.y) + margin ||
+                screen_y > static_cast<float>(canvas.y + canvas.h) - margin) {
+                continue;
+            }
+            expand_buttons_[button_index]->visible = true;
+            expand_buttons_[button_index]->setBounds(static_cast<int>(std::lround(screen_x)) - kButtonSize / 2,
+                                                     static_cast<int>(std::lround(screen_y)) - kButtonSize / 2,
+                                                     kButtonSize, kButtonSize);
+            expand_target_x_[button_index] = anchor.target_x;
+            expand_target_z_[button_index] = anchor.target_z;
+            expand_target_valid_[button_index] = true;
+            ++button_index;
+        }
+        const std::string expand_hint = tr(Str::HintMapExpand);
+        const int hint_w = ui.textWidth(expand_hint.c_str(), 11);
+        expand_hint_label_->setBounds(canvas.x + (canvas.w - hint_w) / 2, canvas.y + canvas.h - 48, hint_w + 4, 0);
+        expand_hint_label_->setText(expand_hint);
+        expand_hint_label_->setColorOverride(true, theme::palette().canvas_text);
     }
 }
 

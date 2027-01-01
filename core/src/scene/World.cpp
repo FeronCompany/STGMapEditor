@@ -7,7 +7,9 @@
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
+#include <map>
 #include <sstream>
+#include <utility>
 
 #include "audio/SoundSystem.h"
 #include "diagnostics/Log.h"
@@ -45,6 +47,13 @@ std::string sanitizeName(const std::string& name) {
         if (c == ' ' || c == '\t') c = '_';
     }
     return out;
+}
+
+std::string trimmedName(const std::string& name) {
+    const size_t first = name.find_first_not_of(" \t\r\n");
+    if (first == std::string::npos) return std::string();
+    const size_t last = name.find_last_not_of(" \t\r\n");
+    return name.substr(first, last - first + 1);
 }
 
 std::string canonicalName(const std::string& name) {
@@ -132,6 +141,19 @@ int World::init(int cells_x, int cells_z, float cell_size) {
     ret = region_map_.init(cells_x, cells_z);
     if (ret != 0) return ret;
     terrain_materials_.reset(cells_x, cells_z);
+    terrain_materials_.setGridOffset(0.0f, 0.0f);
+    vegetation_.reset(cells_x, cells_z);
+    vegetation_.addDefaultType();
+    tile_cells_x_ = cells_x;
+    tile_cells_z_ = cells_z;
+    tiles_x_ = 1;
+    tiles_z_ = 1;
+    tile_origin_x_ = 0;
+    tile_origin_z_ = 0;
+    tile_base_origin_x_ = terrain_.originX();
+    tile_base_origin_z_ = terrain_.originZ();
+    tile_ownership_.clear();
+    tile_active_.assign(1, 1);
 
     primitives_[static_cast<int>(PrimitiveKind::Cube)] = MeshBuilder::cube();
     primitives_[static_cast<int>(PrimitiveKind::Sphere)] = MeshBuilder::sphere(28, 18);
@@ -162,17 +184,398 @@ int World::init(int cells_x, int cells_z, float cell_size) {
     sky_ = SkyEffect();  // 新地图默认不添加天空效果
 
     lights_.clear();
+    groups_.clear();
+    next_group_id_ = 1;
     actors_.clear();
     movers_.clear();
     next_actor_id_ = 1;
     paused_ = false;
     physics_.clear();
     physics_.resetAccumulator();
-    physics_.setTerrain([this](float wx, float wz) { return terrain_.worldHeight(wx, wz); },
+    physics_.setTerrain([this](float wx, float wz) {
+        return terrain_.isWorldCellActive(wx, wz) ? terrain_.worldHeight(wx, wz) : -1000000.0f;
+    },
                         [this](float wx, float wz) { return terrain_.normalAtWorld(wx, wz); });
     physics_signature_.clear();
     LOG_FILE_INFO("world created {}x{} cells", cells_x, cells_z);
     return 0;
+}
+
+bool World::canExpandMap(int left_tiles, int right_tiles, int top_tiles, int bottom_tiles) const {
+    if (left_tiles < 0 || right_tiles < 0 || top_tiles < 0 || bottom_tiles < 0) return false;
+    if (left_tiles == 0 && right_tiles == 0 && top_tiles == 0 && bottom_tiles == 0) return true;
+    if (tile_cells_x_ <= 0 || tile_cells_z_ <= 0 || terrain_.cellsX() <= 0 || terrain_.cellsZ() <= 0) return false;
+    const long long new_cells_x = static_cast<long long>(terrain_.cellsX()) +
+                                  static_cast<long long>(left_tiles + right_tiles) * tile_cells_x_;
+    const long long new_cells_z = static_cast<long long>(terrain_.cellsZ()) +
+                                  static_cast<long long>(top_tiles + bottom_tiles) * tile_cells_z_;
+    constexpr long long kMaxCellsPerAxis = 2048;
+    return new_cells_x <= kMaxCellsPerAxis && new_cells_z <= kMaxCellsPerAxis;
+}
+
+WorldLayoutState World::captureLayoutState() const {
+    WorldLayoutState layout;
+    layout.cells_x = terrain_.cellsX();
+    layout.cells_z = terrain_.cellsZ();
+    layout.cell_size = terrain_.cellSize();
+    layout.terrain_origin_x = terrain_.originX();
+    layout.terrain_origin_z = terrain_.originZ();
+    layout.tile_cells_x = tile_cells_x_;
+    layout.tile_cells_z = tile_cells_z_;
+    layout.tiles_x = tiles_x_;
+    layout.tiles_z = tiles_z_;
+    layout.tile_origin_x = tile_origin_x_;
+    layout.tile_origin_z = tile_origin_z_;
+    layout.tile_base_origin_x = tile_base_origin_x_;
+    layout.tile_base_origin_z = tile_base_origin_z_;
+    layout.tile_active = tile_active_;
+    return layout;
+}
+
+bool World::restoreLayoutState(const WorldLayoutState& layout) {
+    if (layout.cells_x < 2 || layout.cells_z < 2 || layout.cell_size <= 0.0f) return false;
+    if (layout.tile_cells_x < 2 || layout.tile_cells_z < 2 || layout.tiles_x < 1 || layout.tiles_z < 1) return false;
+    if (!std::isfinite(layout.terrain_origin_x) || !std::isfinite(layout.terrain_origin_z) ||
+        !std::isfinite(layout.tile_base_origin_x) || !std::isfinite(layout.tile_base_origin_z)) {
+        return false;
+    }
+    const size_t expected_tiles = static_cast<size_t>(layout.tiles_x) * static_cast<size_t>(layout.tiles_z);
+    if (layout.tile_active.size() != expected_tiles) return false;
+    if (terrain_.initWithOrigin(layout.cells_x, layout.cells_z, layout.cell_size, layout.terrain_origin_x,
+                                layout.terrain_origin_z) != 0) {
+        return false;
+    }
+    if (region_map_.init(layout.cells_x, layout.cells_z) != 0) return false;
+    terrain_materials_.reset(layout.cells_x, layout.cells_z);
+    terrain_materials_.setGridOffset(terrain_.originX() + terrain_.sizeX() * 0.5f,
+                                     terrain_.originZ() + terrain_.sizeZ() * 0.5f);
+    vegetation_.reset(layout.cells_x, layout.cells_z);
+    tile_cells_x_ = layout.tile_cells_x;
+    tile_cells_z_ = layout.tile_cells_z;
+    tiles_x_ = layout.tiles_x;
+    tiles_z_ = layout.tiles_z;
+    tile_origin_x_ = layout.tile_origin_x;
+    tile_origin_z_ = layout.tile_origin_z;
+    tile_base_origin_x_ = layout.tile_base_origin_x;
+    tile_base_origin_z_ = layout.tile_base_origin_z;
+    tile_active_ = layout.tile_active;
+    for (unsigned char& active : tile_active_) active = active != 0 ? 1 : 0;
+    tile_ownership_.clear();
+    physics_.setTerrain([this](float wx, float wz) {
+        return terrain_.isWorldCellActive(wx, wz) ? terrain_.worldHeight(wx, wz) : -1000000.0f;
+    },
+                        [this](float wx, float wz) { return terrain_.normalAtWorld(wx, wz); });
+    physics_signature_.clear();
+    probes.clear();
+    scene_generation_ = nextRenderId();
+    return true;
+}
+
+bool World::expandMap(int left_tiles, int right_tiles, int top_tiles, int bottom_tiles) {
+    if (!canExpandMap(left_tiles, right_tiles, top_tiles, bottom_tiles)) return false;
+    if (left_tiles == 0 && right_tiles == 0 && top_tiles == 0 && bottom_tiles == 0) return true;
+    if (tile_cells_x_ <= 0 || tile_cells_z_ <= 0 || terrain_.cellsX() <= 0 || terrain_.cellsZ() <= 0) return false;
+    const long long add_left = static_cast<long long>(left_tiles) * tile_cells_x_;
+    const long long add_right = static_cast<long long>(right_tiles) * tile_cells_x_;
+    const long long add_top = static_cast<long long>(top_tiles) * tile_cells_z_;
+    const long long add_bottom = static_cast<long long>(bottom_tiles) * tile_cells_z_;
+    const long long new_cells_x = static_cast<long long>(terrain_.cellsX()) + add_left + add_right;
+    const long long new_cells_z = static_cast<long long>(terrain_.cellsZ()) + add_top + add_bottom;
+    constexpr long long kMaxCellsPerAxis = 2048;
+    if (new_cells_x > kMaxCellsPerAxis || new_cells_z > kMaxCellsPerAxis) return false;
+    if (!terrain_.expand(static_cast<int>(add_left), static_cast<int>(add_right), static_cast<int>(add_top),
+                         static_cast<int>(add_bottom))) {
+        return false;
+    }
+    terrain_materials_.expand(static_cast<int>(add_left), static_cast<int>(add_right), static_cast<int>(add_top),
+                              static_cast<int>(add_bottom));
+    terrain_materials_.setGridOffset(terrain_.originX() + terrain_.sizeX() * 0.5f,
+                                     terrain_.originZ() + terrain_.sizeZ() * 0.5f);
+    vegetation_.expand(static_cast<int>(add_left), static_cast<int>(add_right), static_cast<int>(add_top),
+                       static_cast<int>(add_bottom));
+    region_map_.expand(static_cast<int>(add_left), static_cast<int>(add_right), static_cast<int>(add_top),
+                       static_cast<int>(add_bottom));
+    const int old_tiles_x = tiles_x_;
+    const int old_tiles_z = tiles_z_;
+    const int new_tiles_x = old_tiles_x + left_tiles + right_tiles;
+    const int new_tiles_z = old_tiles_z + top_tiles + bottom_tiles;
+    std::vector<unsigned char> next_active(static_cast<size_t>(new_tiles_x) * static_cast<size_t>(new_tiles_z), 1);
+    for (int tz = 0; tz < old_tiles_z; ++tz) {
+        for (int tx = 0; tx < old_tiles_x; ++tx) {
+            const size_t source = static_cast<size_t>(tz) * static_cast<size_t>(old_tiles_x) + static_cast<size_t>(tx);
+            const size_t target = static_cast<size_t>(tz + top_tiles) * static_cast<size_t>(new_tiles_x) +
+                                  static_cast<size_t>(tx + left_tiles);
+            next_active[target] = source < tile_active_.size() ? tile_active_[source] : 1;
+        }
+    }
+    tile_active_ = std::move(next_active);
+    tiles_x_ += left_tiles + right_tiles;
+    tiles_z_ += top_tiles + bottom_tiles;
+    tile_origin_x_ -= left_tiles;
+    tile_origin_z_ -= top_tiles;
+    refreshTileOwnership();
+    probes.clear();
+    scene_generation_ = nextRenderId();
+    LOG_FILE_INFO("world expanded to {}x{} cells, tiles {}x{}", terrain_.cellsX(), terrain_.cellsZ(), tiles_x_,
+                  tiles_z_);
+    return true;
+}
+
+bool World::removeMapTiles(int left_tiles, int right_tiles, int top_tiles, int bottom_tiles) {
+    if (left_tiles < 0 || right_tiles < 0 || top_tiles < 0 || bottom_tiles < 0) return false;
+    if (left_tiles == 0 && right_tiles == 0 && top_tiles == 0 && bottom_tiles == 0) return true;
+    if (tile_cells_x_ <= 0 || tile_cells_z_ <= 0 || terrain_.cellsX() <= 0 || terrain_.cellsZ() <= 0) return false;
+    if (static_cast<long long>(left_tiles) + right_tiles >= tiles_x_ ||
+        static_cast<long long>(top_tiles) + bottom_tiles >= tiles_z_) {
+        return false;
+    }
+    const long long left_cells = static_cast<long long>(left_tiles) * tile_cells_x_;
+    const long long right_cells = static_cast<long long>(right_tiles) * tile_cells_x_;
+    const long long top_cells = static_cast<long long>(top_tiles) * tile_cells_z_;
+    const long long bottom_cells = static_cast<long long>(bottom_tiles) * tile_cells_z_;
+    refreshTileOwnership();
+    std::vector<TileCoord> removed_tiles;
+    removed_tiles.reserve(static_cast<size_t>(tiles_x_) * static_cast<size_t>(tiles_z_));
+    for (int iz = 0; iz < tiles_z_; ++iz) {
+        for (int ix = 0; ix < tiles_x_; ++ix) {
+            const bool removed = ix < left_tiles || ix >= tiles_x_ - right_tiles || iz < top_tiles ||
+                                 iz >= tiles_z_ - bottom_tiles;
+            if (removed) removed_tiles.push_back(TileCoord{tile_origin_x_ + ix, tile_origin_z_ + iz});
+        }
+    }
+    const std::vector<TileResourceImpact> impacts = tile_ownership_.removeTiles(removed_tiles);
+    if (!terrain_.shrink(static_cast<int>(left_cells), static_cast<int>(right_cells), static_cast<int>(top_cells),
+                         static_cast<int>(bottom_cells))) {
+        refreshTileOwnership();
+        return false;
+    }
+    terrain_materials_.shrink(static_cast<int>(left_cells), static_cast<int>(right_cells), static_cast<int>(top_cells),
+                              static_cast<int>(bottom_cells));
+    terrain_materials_.setGridOffset(terrain_.originX() + terrain_.sizeX() * 0.5f,
+                                     terrain_.originZ() + terrain_.sizeZ() * 0.5f);
+    vegetation_.shrink(static_cast<int>(left_cells), static_cast<int>(right_cells), static_cast<int>(top_cells),
+                       static_cast<int>(bottom_cells));
+    region_map_.shrink(static_cast<int>(left_cells), static_cast<int>(right_cells), static_cast<int>(top_cells),
+                       static_cast<int>(bottom_cells));
+    const int old_tiles_x = tiles_x_;
+    const int old_tiles_z = tiles_z_;
+    const int new_tiles_x = old_tiles_x - left_tiles - right_tiles;
+    const int new_tiles_z = old_tiles_z - top_tiles - bottom_tiles;
+    std::vector<unsigned char> next_active(static_cast<size_t>(new_tiles_x) * static_cast<size_t>(new_tiles_z), 1);
+    for (int tz = 0; tz < new_tiles_z; ++tz) {
+        for (int tx = 0; tx < new_tiles_x; ++tx) {
+            const size_t source = static_cast<size_t>(tz + top_tiles) * static_cast<size_t>(old_tiles_x) +
+                                  static_cast<size_t>(tx + left_tiles);
+            next_active[static_cast<size_t>(tz) * static_cast<size_t>(new_tiles_x) + static_cast<size_t>(tx)] =
+                source < tile_active_.size() ? tile_active_[source] : 1;
+        }
+    }
+    tile_active_ = std::move(next_active);
+    tiles_x_ -= left_tiles + right_tiles;
+    tiles_z_ -= top_tiles + bottom_tiles;
+    tile_origin_x_ += left_tiles;
+    tile_origin_z_ += top_tiles;
+    refreshTileOwnership();
+    for (const TileResourceImpact& impact : impacts) {
+        if (impact.resource.kind == kTileResourceRegion) continue;
+        if (tile_resource_impact_handler_) {
+            tile_resource_impact_handler_(impact.resource, impact.fully_removed);
+        }
+    }
+    probes.clear();
+    scene_generation_ = nextRenderId();
+    LOG_FILE_INFO("world tiles removed: left {} right {} top {} bottom {}, now {}x{} cells, tiles {}x{}", left_tiles,
+                  right_tiles, top_tiles, bottom_tiles, terrain_.cellsX(), terrain_.cellsZ(), tiles_x_, tiles_z_);
+    return true;
+}
+
+bool World::tileInRange(const TileCoord& tile) const {
+    return tile.x >= tile_origin_x_ && tile.x < tile_origin_x_ + tiles_x_ && tile.z >= tile_origin_z_ &&
+           tile.z < tile_origin_z_ + tiles_z_;
+}
+
+bool World::canAddMapTile(const TileCoord& tile) const {
+    if (tileIsActive(tile)) return false;
+    const bool adjacent = tileIsActive(TileCoord{tile.x - 1, tile.z}) ||
+                          tileIsActive(TileCoord{tile.x + 1, tile.z}) ||
+                          tileIsActive(TileCoord{tile.x, tile.z - 1}) ||
+                          tileIsActive(TileCoord{tile.x, tile.z + 1});
+    if (!adjacent) return false;
+    const int left = std::max(0, tile_origin_x_ - tile.x);
+    const int right = std::max(0, tile.x - (tile_origin_x_ + tiles_x_ - 1));
+    const int top = std::max(0, tile_origin_z_ - tile.z);
+    const int bottom = std::max(0, tile.z - (tile_origin_z_ + tiles_z_ - 1));
+    if (left > 1 || right > 1 || top > 1 || bottom > 1) return false;
+    return canExpandMap(left, right, top, bottom);
+}
+
+bool World::addMapTile(const TileCoord& tile) {
+    if (!canAddMapTile(tile)) return false;
+    const int old_origin_x = tile_origin_x_;
+    const int old_origin_z = tile_origin_z_;
+    const int old_tiles_x = tiles_x_;
+    const int old_tiles_z = tiles_z_;
+    const int left = std::max(0, old_origin_x - tile.x);
+    const int right = std::max(0, tile.x - (old_origin_x + old_tiles_x - 1));
+    const int top = std::max(0, old_origin_z - tile.z);
+    const int bottom = std::max(0, tile.z - (old_origin_z + old_tiles_z - 1));
+    const bool expanded = left > 0 || right > 0 || top > 0 || bottom > 0;
+    if (expanded && !expandMap(left, right, top, bottom)) return false;
+    auto clear_tile_cells = [&](int ix, int iz) {
+        const int cell_x0 = std::clamp(ix * tile_cells_x_, 0, terrain_.cellsX());
+        const int cell_z0 = std::clamp(iz * tile_cells_z_, 0, terrain_.cellsZ());
+        const int cell_x1 = std::clamp(cell_x0 + tile_cells_x_, 0, terrain_.cellsX());
+        const int cell_z1 = std::clamp(cell_z0 + tile_cells_z_, 0, terrain_.cellsZ());
+        terrain_.setCellsActive(cell_x0, cell_z0, cell_x1, cell_z1, false);
+        terrain_materials_.clearCellsRect(cell_x0, cell_z0, cell_x1, cell_z1);
+        vegetation_.clearCellsRect(cell_x0, cell_z0, cell_x1, cell_z1);
+        region_map_.clearCellsRect(cell_x0, cell_z0, cell_x1, cell_z1);
+    };
+    if (expanded) {
+        for (int nz = 0; nz < tiles_z_; ++nz) {
+            for (int nx = 0; nx < tiles_x_; ++nx) {
+                const int tx = tile_origin_x_ + nx;
+                const int tz = tile_origin_z_ + nz;
+                const bool inside_old = tx >= old_origin_x && tx < old_origin_x + old_tiles_x &&
+                                        tz >= old_origin_z && tz < old_origin_z + old_tiles_z;
+                if (inside_old || (tx == tile.x && tz == tile.z)) continue;
+                tile_active_[static_cast<size_t>(nz) * static_cast<size_t>(tiles_x_) + static_cast<size_t>(nx)] = 0;
+                clear_tile_cells(nx, nz);
+            }
+        }
+    }
+    const int target_ix = tile.x - tile_origin_x_;
+    const int target_iz = tile.z - tile_origin_z_;
+    if (target_ix < 0 || target_ix >= tiles_x_ || target_iz < 0 || target_iz >= tiles_z_) return false;
+    const size_t target_index =
+        static_cast<size_t>(target_iz) * static_cast<size_t>(tiles_x_) + static_cast<size_t>(target_ix);
+    if (target_index >= tile_active_.size()) return false;
+    tile_active_[target_index] = 1;
+    const int cell_x0 = std::clamp(target_ix * tile_cells_x_, 0, terrain_.cellsX());
+    const int cell_z0 = std::clamp(target_iz * tile_cells_z_, 0, terrain_.cellsZ());
+    const int cell_x1 = std::clamp(cell_x0 + tile_cells_x_, 0, terrain_.cellsX());
+    const int cell_z1 = std::clamp(cell_z0 + tile_cells_z_, 0, terrain_.cellsZ());
+    terrain_.setCellsActive(cell_x0, cell_z0, cell_x1, cell_z1, true);
+    terrain_.markDirty();
+    refreshTileOwnership();
+    probes.clear();
+    scene_generation_ = nextRenderId();
+    LOG_FILE_INFO("world tile ({},{}) added{}, active tiles {}/{}, grid {}x{}", tile.x, tile.z,
+                  expanded ? " with grid expansion" : " inside existing bounds", activeTileCount(),
+                  tiles_x_ * tiles_z_, tiles_x_, tiles_z_);
+    return true;
+}
+
+bool World::tileIsActive(const TileCoord& tile) const {
+    if (!tileInRange(tile)) return false;
+    const int ix = tile.x - tile_origin_x_;
+    const int iz = tile.z - tile_origin_z_;
+    const size_t index = static_cast<size_t>(iz) * static_cast<size_t>(tiles_x_) + static_cast<size_t>(ix);
+    return index >= tile_active_.size() || tile_active_[index] != 0;
+}
+
+int World::activeTileCount() const {
+    int count = 0;
+    const size_t expected = static_cast<size_t>(tiles_x_) * static_cast<size_t>(tiles_z_);
+    if (tile_active_.size() != expected) return tiles_x_ * tiles_z_;
+    for (unsigned char active : tile_active_) {
+        if (active != 0) ++count;
+    }
+    return count;
+}
+
+bool World::tileWorldBounds(const TileCoord& tile, float* min_x, float* min_z, float* max_x, float* max_z) const {
+    if (tile_cells_x_ <= 0 || tile_cells_z_ <= 0 || terrain_.cellSize() <= 0.0f) return false;
+    const float tile_world_x = static_cast<float>(tile_cells_x_) * terrain_.cellSize();
+    const float tile_world_z = static_cast<float>(tile_cells_z_) * terrain_.cellSize();
+    const float x0 = tile_base_origin_x_ + static_cast<float>(tile.x) * tile_world_x;
+    const float z0 = tile_base_origin_z_ + static_cast<float>(tile.z) * tile_world_z;
+    if (min_x) *min_x = x0;
+    if (min_z) *min_z = z0;
+    if (max_x) *max_x = x0 + tile_world_x;
+    if (max_z) *max_z = z0 + tile_world_z;
+    return true;
+}
+
+bool World::deleteMapTile(const TileCoord& tile) {
+    if (!tileIsActive(tile)) return false;
+    if (activeTileCount() <= 1) return false;
+    const int ix = tile.x - tile_origin_x_;
+    const int iz = tile.z - tile_origin_z_;
+    refreshTileOwnership();
+    const std::vector<TileResourceImpact> impacts = tile_ownership_.removeTiles({tile});
+    tile_active_[static_cast<size_t>(iz) * static_cast<size_t>(tiles_x_) + static_cast<size_t>(ix)] = 0;
+    const int cell_x0 = std::clamp(ix * tile_cells_x_, 0, terrain_.cellsX());
+    const int cell_z0 = std::clamp(iz * tile_cells_z_, 0, terrain_.cellsZ());
+    const int cell_x1 = std::clamp(cell_x0 + tile_cells_x_, 0, terrain_.cellsX());
+    const int cell_z1 = std::clamp(cell_z0 + tile_cells_z_, 0, terrain_.cellsZ());
+    terrain_.setCellsActive(cell_x0, cell_z0, cell_x1, cell_z1, false);
+    terrain_materials_.clearCellsRect(cell_x0, cell_z0, cell_x1, cell_z1);
+    vegetation_.clearCellsRect(cell_x0, cell_z0, cell_x1, cell_z1);
+    region_map_.clearCellsRect(cell_x0, cell_z0, cell_x1, cell_z1);
+    refreshTileOwnership();
+    for (const TileResourceImpact& impact : impacts) {
+        if (impact.resource.kind == kTileResourceRegion) continue;
+        if (tile_resource_impact_handler_) {
+            tile_resource_impact_handler_(impact.resource, impact.fully_removed);
+        }
+    }
+    probes.clear();
+    scene_generation_ = nextRenderId();
+    terrain_.markDirty();
+    LOG_FILE_INFO("world tile ({},{}) deleted, active tiles {}/{}", tile.x, tile.z, activeTileCount(),
+                  tiles_x_ * tiles_z_);
+    return true;
+}
+
+bool World::tileCoordAtWorld(const Vec3& world, TileCoord* out_coord) const {
+    if (!out_coord || tile_cells_x_ <= 0 || tile_cells_z_ <= 0 || terrain_.cellSize() <= 0.0f) return false;
+    const float tile_world_x = static_cast<float>(tile_cells_x_) * terrain_.cellSize();
+    const float tile_world_z = static_cast<float>(tile_cells_z_) * terrain_.cellSize();
+    const float rel_x = (world.x - tile_base_origin_x_) / tile_world_x;
+    const float rel_z = (world.z - tile_base_origin_z_) / tile_world_z;
+    if (!std::isfinite(rel_x) || !std::isfinite(rel_z)) return false;
+    const int tx = static_cast<int>(std::floor(rel_x));
+    const int tz = static_cast<int>(std::floor(rel_z));
+    out_coord->x = tx;
+    out_coord->z = tz;
+    return tx >= tile_origin_x_ && tx < tile_origin_x_ + tiles_x_ && tz >= tile_origin_z_ &&
+           tz < tile_origin_z_ + tiles_z_;
+}
+
+void World::refreshTileOwnership() {
+    tile_ownership_.removeResourceKind(kTileResourceRegion);
+    if (tile_cells_x_ <= 0 || tile_cells_z_ <= 0) return;
+    const int cells_x = region_map_.cellsX();
+    const int cells_z = region_map_.cellsZ();
+    const std::vector<int>& cells = region_map_.cells();
+    if (static_cast<int>(cells.size()) != cells_x * cells_z) return;
+    std::vector<int> tile_regions;
+    tile_regions.reserve(static_cast<size_t>(tile_cells_x_) * static_cast<size_t>(tile_cells_z_));
+    for (int tz = 0; tz < tiles_z_; ++tz) {
+        const int z0 = tz * tile_cells_z_;
+        const int z1 = std::min(z0 + tile_cells_z_, cells_z);
+        for (int tx = 0; tx < tiles_x_; ++tx) {
+            const size_t tile_index = static_cast<size_t>(tz) * static_cast<size_t>(tiles_x_) + static_cast<size_t>(tx);
+            if (tile_index < tile_active_.size() && tile_active_[tile_index] == 0) continue;
+            const int x0 = tx * tile_cells_x_;
+            const int x1 = std::min(x0 + tile_cells_x_, cells_x);
+            tile_regions.clear();
+            for (int z = z0; z < z1; ++z) {
+                for (int x = x0; x < x1; ++x) {
+                    const int region_id =
+                        cells[static_cast<size_t>(z) * static_cast<size_t>(cells_x) + static_cast<size_t>(x)];
+                    if (region_id > 0) tile_regions.push_back(region_id);
+                }
+            }
+            std::sort(tile_regions.begin(), tile_regions.end());
+            tile_regions.erase(std::unique(tile_regions.begin(), tile_regions.end()), tile_regions.end());
+            const TileCoord coord{tile_origin_x_ + tx, tile_origin_z_ + tz};
+            for (int region_id : tile_regions) {
+                tile_ownership_.add(coord, kTileResourceRegion, region_id);
+            }
+        }
+    }
 }
 
 void World::setPaused(bool paused) {
@@ -269,6 +672,7 @@ void World::update(float dt) {
             if (skeletal) skeletal->advanceAnimation(dt);
         }
     }
+    vegetation_.advance(dt);
     syncPhysicsFromScene();
     physics_.step(dt);
     writeBackPhysicsToActors();
@@ -284,9 +688,14 @@ bool World::isActorMoving(int actor_id) const {
 int World::destroy() {
     terrain_.destroy();
     region_map_.destroy();
+    vegetation_.reset(0, 0);
+    tile_ownership_.clear();
+    tile_active_.clear();
     actors_.clear();
     movers_.clear();
     lights_.clear();
+    groups_.clear();
+    next_group_id_ = 1;
     paused_ = false;
     physics_.clear();
     physics_signature_.clear();
@@ -301,6 +710,7 @@ int World::buildDemoScene(int seed) {
     probes.clear();
     terrain_.reset(0.0f);
     terrain_.generateHills(46.0f, seed);
+    vegetation_.clearCoverage();
 
     region_map_.regions().clear();
     region_map_.regions().push_back(RegionInfo{0, "None", Vec3(0.0f), true});
@@ -318,6 +728,8 @@ int World::buildDemoScene(int seed) {
 
     actors_.clear();
     lights_.clear();
+    groups_.clear();
+    next_group_id_ = 1;
     movers_.clear();
     next_actor_id_ = 1;
 
@@ -369,6 +781,7 @@ int World::buildDemoScene(int seed) {
 
     region_map_.markDirty();
     terrain_.markDirty();
+    refreshTileOwnership();
     LOG_FILE_INFO("demo scene built: {} objects, {} regions, {} lights", actors_.size(),
                   region_map_.regions().size() - 1, lights_.size());
     return 0;
@@ -449,6 +862,108 @@ Light& World::addLight(LightType type, const Vec3& position) {
 void World::removeLight(int index) {
     if (index < 0 || index >= static_cast<int>(lights_.size())) return;
     lights_.erase(lights_.begin() + index);
+}
+
+int World::addGroup(const std::string& name) {
+    GroupInfo info;
+    info.id = next_group_id_++;
+    std::string candidate = trimmedName(name);
+    if (candidate.empty()) candidate = "Group " + std::to_string(info.id);
+    if (std::any_of(groups_.begin(), groups_.end(), [&](const GroupInfo& existing) {
+            return canonicalName(existing.name) == canonicalName(candidate);
+        })) {
+        for (int suffix = 2;; ++suffix) {
+            const std::string unique = candidate + " " + std::to_string(suffix);
+            const bool used = std::any_of(groups_.begin(), groups_.end(), [&](const GroupInfo& existing) {
+                return canonicalName(existing.name) == canonicalName(unique);
+            });
+            if (!used) {
+                candidate = unique;
+                break;
+            }
+        }
+    }
+    info.name = candidate;
+    info.color = RegionMap::paletteColor(static_cast<int>(groups_.size()));
+    groups_.push_back(std::move(info));
+    return groups_.back().id;
+}
+
+bool World::removeGroup(int group_id) {
+    if (group_id <= 0) return false;
+    auto it = std::find_if(groups_.begin(), groups_.end(),
+                           [group_id](const GroupInfo& info) { return info.id == group_id; });
+    if (it == groups_.end()) return false;
+    groups_.erase(it);
+    for (const std::shared_ptr<Actor>& actor : actors_) {
+        if (actor && actor->groupId() == group_id) actor->setGroupId(0);
+    }
+    for (RegionInfo& region : region_map_.regions()) {
+        if (region.group_id == group_id) region.group_id = 0;
+    }
+    region_map_.markDirty();
+    return true;
+}
+
+bool World::renameGroup(int group_id, const std::string& name) {
+    GroupInfo* info = findGroup(group_id);
+    if (!info) return false;
+    const std::string trimmed = trimmedName(name);
+    if (trimmed.empty()) return false;
+    const std::string key = canonicalName(trimmed);
+    for (const GroupInfo& other : groups_) {
+        if (other.id != group_id && canonicalName(other.name) == key) return false;
+    }
+    info->name = trimmed;
+    return true;
+}
+
+bool World::setGroupColor(int group_id, const Vec3& color) {
+    GroupInfo* info = findGroup(group_id);
+    if (!info) return false;
+    info->color = Vec3(clampf(color.x, 0.0f, 1.0f), clampf(color.y, 0.0f, 1.0f), clampf(color.z, 0.0f, 1.0f));
+    region_map_.markDirty();
+    return true;
+}
+
+const GroupInfo* World::findGroup(int group_id) const {
+    for (const GroupInfo& info : groups_) {
+        if (info.id == group_id) return &info;
+    }
+    return nullptr;
+}
+
+GroupInfo* World::findGroup(int group_id) {
+    for (GroupInfo& info : groups_) {
+        if (info.id == group_id) return &info;
+    }
+    return nullptr;
+}
+
+bool World::setActorGroup(int actor_id, int group_id) {
+    if (group_id != 0 && !findGroup(group_id)) return false;
+    Actor* actor = findActor(actor_id);
+    if (!actor) return false;
+    actor->setGroupId(group_id);
+    return true;
+}
+
+bool World::setRegionGroup(int region_id, int group_id) {
+    if (group_id != 0 && !findGroup(group_id)) return false;
+    for (RegionInfo& region : region_map_.regions()) {
+        if (region.id != region_id) continue;
+        if (region.group_id == group_id) return true;
+        region.group_id = group_id;
+        region_map_.markDirty();
+        return true;
+    }
+    return false;
+}
+
+void World::replaceGroups(const std::vector<GroupInfo>& groups) {
+    groups_ = groups;
+    next_group_id_ = 1;
+    for (const GroupInfo& info : groups_) next_group_id_ = std::max(next_group_id_, info.id + 1);
 }
 
 bool World::isNameTaken(const std::string& name, int ignore_actor_id, int ignore_light_index) const {
@@ -639,7 +1154,8 @@ ShadeEnv World::makeShadeEnv(const Vec3& eye) const {
         env.sun_ray_length = 0.0f;
         env.sun_ray_density = 0.0f;
     }
-    env.shadow_center = Vec3(0.0f, 20.0f, 0.0f);
+    env.shadow_center = Vec3(terrain_.originX() + terrain_.sizeX() * 0.5f, 20.0f,
+                             terrain_.originZ() + terrain_.sizeZ() * 0.5f);
     // 阴影正交范围只需覆盖地形外接圆；收紧范围提高有效阴影像素密度，减少低角度侧光下边缘的拉伸与模糊。
     const float half_diag = 0.5f * std::sqrt(terrain_.sizeX() * terrain_.sizeX() + terrain_.sizeZ() * terrain_.sizeZ());
     env.shadow_extent = half_diag * 1.08f + 10.0f;
@@ -649,7 +1165,7 @@ ShadeEnv World::makeShadeEnv(const Vec3& eye) const {
     env.overlay.distance = region_map_.overlayDistance();
     env.overlay.width = region_map_.overlayWidth();
     env.overlay.height = region_map_.overlayHeight();
-    env.overlay.world_origin = Vec3(-terrain_.sizeX() * 0.5f, 0.0f, -terrain_.sizeZ() * 0.5f);
+    env.overlay.world_origin = Vec3(terrain_.originX(), 0.0f, terrain_.originZ());
     env.overlay.world_size = Vec3(terrain_.sizeX(), 1.0f, terrain_.sizeZ());
     env.overlay.strength = 0.75f;
     env.overlay.band_width = 30.0f;
@@ -660,7 +1176,7 @@ ShadeEnv World::makeShadeEnv(const Vec3& eye) const {
         if (info && info->visible) {
             env.overlay.highlight = region_map_.highlightMask();
             env.overlay.highlight_revision = region_map_.highlightRevision();
-            env.overlay.highlight_color = decodeColor(info->color);
+            env.overlay.highlight_color = decodeColor(region_map_.regionDisplayColor(hover_region));
         }
     }
     applyLighting(*this, env);
@@ -879,6 +1395,58 @@ std::string World::saveSceneToString() const {
     }
 
     writeLighting(out, *this);
+    // 可选尾部段（位于探针之后）：组定义与 Actor/行政区归属。旧版本读取器会忽略尾部，
+    // 因此不需要改变场景主版本号；新版本读取时在灯光段之后解析。
+    out << "groups " << groups_.size() << '\n';
+    for (const GroupInfo& info : groups_) {
+        out << info.id << ' ' << info.color.x << ' ' << info.color.y << ' ' << info.color.z << ' '
+            << std::quoted(info.name) << '\n';
+    }
+    size_t grouped_actors = 0;
+    for (const std::shared_ptr<Actor>& actor : actors_) {
+        if (actor && actor->groupId() > 0) ++grouped_actors;
+    }
+    out << "actor_groups " << grouped_actors;
+    for (const std::shared_ptr<Actor>& actor : actors_) {
+        if (actor && actor->groupId() > 0) out << ' ' << actor->id() << ':' << actor->groupId();
+    }
+    out << '\n';
+    size_t grouped_regions = 0;
+    for (const RegionInfo& info : regions) {
+        if (info.id > 0 && info.group_id > 0) ++grouped_regions;
+    }
+    out << "region_groups " << grouped_regions;
+    for (const RegionInfo& info : regions) {
+        if (info.id > 0 && info.group_id > 0) out << ' ' << info.id << ':' << info.group_id;
+    }
+    out << '\n';
+    out << "terrain_layout " << terrain_.originX() << ' ' << terrain_.originZ() << ' ' << tile_cells_x_ << ' '
+        << tile_cells_z_ << ' ' << tiles_x_ << ' ' << tiles_z_ << ' ' << tile_base_origin_x_ << ' '
+        << tile_base_origin_z_ << ' ' << tile_origin_x_ << ' ' << tile_origin_z_ << '\n';
+    size_t inactive_tiles = 0;
+    for (unsigned char active : tile_active_) {
+        if (active == 0) ++inactive_tiles;
+    }
+    out << "tile_inactive " << inactive_tiles;
+    for (size_t i = 0; i < tile_active_.size(); ++i) {
+        if (tile_active_[i] == 0) out << ' ' << i;
+    }
+    out << '\n';
+    out << "vegetation_types " << vegetation_.types().size() << '\n';
+    for (const VegetationType& type : vegetation_.types()) {
+        out << type.id << ' ' << std::quoted(type.name) << ' ' << type.meshes.size() << ' '
+            << type.display_distance << ' ' << type.density << ' ' << type.min_scale << ' ' << type.max_scale << ' '
+            << (type.align_to_ground ? 1 : 0) << ' ' << (type.cast_shadow ? 1 : 0) << ' '
+            << (type.use_mesh_collision ? 1 : 0) << ' ' << (type.animation_enabled ? 1 : 0) << ' '
+            << std::quoted(type.animation_asset_id) << ' ' << type.animation_clip << ' '
+            << vegetationAnimationTriggerKey(type.animation_trigger) << ' ' << type.animation_speed << ' '
+            << type.wind_strength << ' ' << type.animation_trigger_distance << ' ' << type.seed << ' '
+            << type.sparse_distance << '\n';
+        for (const VegetationMeshEntry& mesh : type.meshes) {
+            out << std::quoted(mesh.mesh_asset_id) << ' ' << (mesh.skeletal ? 1 : 0) << ' ' << mesh.weight << '\n';
+        }
+        out << type.coverage.size() << ' ' << vegetationPackCoverage(type.coverage) << '\n';
+    }
     return out.str();
 }
 
@@ -896,7 +1464,15 @@ int World::loadScene(const std::string& path) {
 }
 
 int World::loadSceneFromString(const std::string& text) {
-    std::istringstream in(text);
+    std::string normalized_text;
+    const std::string* source_text = &text;
+    if (text.find('\r') != std::string::npos) {
+        normalized_text = text;
+        normalized_text.erase(std::remove(normalized_text.begin(), normalized_text.end(), '\r'),
+                              normalized_text.end());
+        source_text = &normalized_text;
+    }
+    std::istringstream in(*source_text);
     std::string token;
     int version = 0;
     in >> token >> version;
@@ -926,6 +1502,16 @@ int World::loadSceneFromString(const std::string& text) {
     std::vector<float> heights(count);
     for (size_t i = 0; i < count; ++i) in >> heights[i];
     terrain_.setHeights(heights);
+    tile_cells_x_ = cells_x;
+    tile_cells_z_ = cells_z;
+    tiles_x_ = 1;
+    tiles_z_ = 1;
+    tile_origin_x_ = 0;
+    tile_origin_z_ = 0;
+    tile_base_origin_x_ = terrain_.originX();
+    tile_base_origin_z_ = terrain_.originZ();
+    tile_ownership_.clear();
+    tile_active_.assign(1, 1);
 
     size_t region_count = 0;
     in >> token >> region_count;
@@ -952,10 +1538,14 @@ int World::loadSceneFromString(const std::string& text) {
     size_t actor_count = 0;
     in >> token >> actor_count;
     actors_.clear();
+    groups_.clear();
+    next_group_id_ = 1;
     next_actor_id_ = 1;
     physics_.clear();
     physics_.resetAccumulator();
-    physics_.setTerrain([this](float wx, float wz) { return terrain_.worldHeight(wx, wz); },
+    physics_.setTerrain([this](float wx, float wz) {
+        return terrain_.isWorldCellActive(wx, wz) ? terrain_.worldHeight(wx, wz) : -1000000.0f;
+    },
                         [this](float wx, float wz) { return terrain_.normalAtWorld(wx, wz); });
     physics_signature_.clear();
     if (version >= 15) {
@@ -1439,7 +2029,175 @@ int World::loadSceneFromString(const std::string& text) {
     sun_.kelvin = 6500;
     sun_.angular_diameter = 0.53f;
     terrain_materials_.reset(cells_x, cells_z);
+    terrain_materials_.setGridOffset(terrain_.originX() + terrain_.sizeX() * 0.5f,
+                                     terrain_.originZ() + terrain_.sizeZ() * 0.5f);
+    vegetation_.reset(cells_x, cells_z);
     if (version >= 14 && !readLighting(in, *this, version)) return -1;
+    // 可选尾部段：组定义与对象/行政区归属。旧场景没有该段，读取失败时保持空分组。
+    {
+        std::string tail;
+        in.clear();
+        if (in >> tail && tail == "groups") {
+            size_t group_count = 0;
+            if (!(in >> group_count) || group_count > 4096) return -1;
+            for (size_t i = 0; i < group_count; ++i) {
+                GroupInfo info;
+                if (!(in >> info.id >> info.color.x >> info.color.y >> info.color.z >> std::quoted(info.name))) {
+                    return -1;
+                }
+                if (info.id <= 0 || info.name.empty()) continue;
+                groups_.push_back(std::move(info));
+                next_group_id_ = std::max(next_group_id_, groups_.back().id + 1);
+            }
+            if (in >> tail && tail == "actor_groups") {
+                size_t count = 0;
+                if (!(in >> count) || count > 100000) return -1;
+                for (size_t i = 0; i < count; ++i) {
+                    int actor_id = 0;
+                    int group_id = 0;
+                    char separator = 0;
+                    if (!(in >> actor_id >> separator >> group_id) || separator != ':') return -1;
+                    if (Actor* actor = findActor(actor_id)) actor->setGroupId(group_id);
+                }
+                if (in >> tail && tail == "region_groups") {
+                    size_t count2 = 0;
+                    if (!(in >> count2) || count2 > 100000) return -1;
+                    for (size_t i = 0; i < count2; ++i) {
+                        int region_id = 0;
+                        int group_id = 0;
+                        char separator = 0;
+                        if (!(in >> region_id >> separator >> group_id) || separator != ':') return -1;
+                        for (RegionInfo& info : region_map_.regions()) {
+                            if (info.id == region_id) {
+                                info.group_id = group_id;
+                                break;
+                            }
+                        }
+                    }
+                    if (in >> tail && tail == "terrain_layout") {
+                        float origin_x = 0.0f, origin_z = 0.0f;
+                        int tile_x = 0, tile_z = 0, count_x = 0, count_z = 0;
+                        if (!(in >> origin_x >> origin_z >> tile_x >> tile_z >> count_x >> count_z) ||
+                            !std::isfinite(origin_x) || !std::isfinite(origin_z) || tile_x < 2 || tile_z < 2 ||
+                            count_x < 1 || count_z < 1) {
+                            return -1;
+                        }
+                        if (origin_x != terrain_.originX() || origin_z != terrain_.originZ()) {
+                            terrain_.setOrigin(origin_x, origin_z);
+                        }
+                        tile_cells_x_ = tile_x;
+                        tile_cells_z_ = tile_z;
+                        tiles_x_ = count_x;
+                        tiles_z_ = count_z;
+                        tile_origin_x_ = 0;
+                        tile_origin_z_ = 0;
+                        tile_base_origin_x_ = terrain_.originX();
+                        tile_base_origin_z_ = terrain_.originZ();
+                        tile_active_.assign(static_cast<size_t>(count_x) * static_cast<size_t>(count_z), 1);
+                        float base_origin_x = 0.0f, base_origin_z = 0.0f;
+                        int layout_origin_x = 0, layout_origin_z = 0;
+                        if (in >> base_origin_x >> base_origin_z >> layout_origin_x >> layout_origin_z) {
+                            if (!std::isfinite(base_origin_x) || !std::isfinite(base_origin_z) ||
+                                std::abs(layout_origin_x) > 1000000 || std::abs(layout_origin_z) > 1000000) {
+                                return -1;
+                            }
+                            tile_base_origin_x_ = base_origin_x;
+                            tile_base_origin_z_ = base_origin_z;
+                            tile_origin_x_ = layout_origin_x;
+                            tile_origin_z_ = layout_origin_z;
+                        }
+                        terrain_materials_.setGridOffset(terrain_.originX() + terrain_.sizeX() * 0.5f,
+                                                         terrain_.originZ() + terrain_.sizeZ() * 0.5f);
+                        if (in >> tail && tail == "tile_inactive") {
+                            size_t inactive_count = 0;
+                            if (!(in >> inactive_count) || inactive_count > tile_active_.size()) return -1;
+                            for (size_t i = 0; i < inactive_count; ++i) {
+                                size_t inactive_index = 0;
+                                if (!(in >> inactive_index) || inactive_index >= tile_active_.size()) return -1;
+                                if (tile_active_[inactive_index] == 0) continue;
+                                tile_active_[inactive_index] = 0;
+                                const int ix = static_cast<int>(inactive_index % static_cast<size_t>(count_x));
+                                const int iz = static_cast<int>(inactive_index / static_cast<size_t>(count_x));
+                                const int cell_x0 = std::clamp(ix * tile_cells_x_, 0, terrain_.cellsX());
+                                const int cell_z0 = std::clamp(iz * tile_cells_z_, 0, terrain_.cellsZ());
+                                const int cell_x1 = std::clamp(cell_x0 + tile_cells_x_, 0, terrain_.cellsX());
+                                const int cell_z1 = std::clamp(cell_z0 + tile_cells_z_, 0, terrain_.cellsZ());
+                                terrain_.setCellsActive(cell_x0, cell_z0, cell_x1, cell_z1, false);
+                                terrain_materials_.clearCellsRect(cell_x0, cell_z0, cell_x1, cell_z1);
+                                vegetation_.clearCellsRect(cell_x0, cell_z0, cell_x1, cell_z1);
+                                region_map_.clearCellsRect(cell_x0, cell_z0, cell_x1, cell_z1);
+                            }
+                            if (in >> tail && tail == "vegetation_types") {
+                                size_t type_count = 0;
+                                if (!(in >> type_count) || type_count > kMaxVegetationTypes) return -1;
+                                std::string line;
+                                std::getline(in, line);
+                                for (size_t i = 0; i < type_count; ++i) {
+                                    if (!std::getline(in, line)) return -1;
+                                    std::istringstream header(line);
+                                    VegetationType type;
+                                    size_t mesh_count = 0;
+                                    int align = 1, cast_shadow = 1, collision = 0, animation = 0;
+                                    std::string trigger_key;
+                                    if (!(header >> type.id >> std::quoted(type.name) >> mesh_count >>
+                                          type.display_distance >> type.density >> type.min_scale >> type.max_scale >>
+                                          align >> cast_shadow >> collision >> animation >>
+                                          std::quoted(type.animation_asset_id) >> type.animation_clip >> trigger_key >>
+                                          type.animation_speed >> type.wind_strength >>
+                                          type.animation_trigger_distance >> type.seed)) {
+                                        return -1;
+                                    }
+                                    header >> type.sparse_distance;
+                                    if (mesh_count > static_cast<size_t>(kMaxVegetationMeshesPerType)) return -1;
+                                    type.align_to_ground = align != 0;
+                                    type.cast_shadow = cast_shadow != 0;
+                                    type.use_mesh_collision = collision != 0;
+                                    type.animation_enabled = animation != 0;
+                                    type.animation_trigger = vegetationAnimationTriggerFromKey(trigger_key);
+                                    for (size_t m = 0; m < mesh_count; ++m) {
+                                        if (!std::getline(in, line)) return -1;
+                                        std::istringstream mesh_row(line);
+                                        VegetationMeshEntry mesh;
+                                        int skeletal = 0;
+                                        if (!(mesh_row >> std::quoted(mesh.mesh_asset_id) >> skeletal >> mesh.weight)) {
+                                            return -1;
+                                        }
+                                        mesh.skeletal = skeletal != 0;
+                                        type.meshes.push_back(std::move(mesh));
+                                    }
+                                    if (!std::getline(in, line)) return -1;
+                                    std::istringstream coverage_row(line);
+                                    size_t coverage_size = 0;
+                                    std::string hex;
+                                    if (!(coverage_row >> coverage_size >> hex) || coverage_size > 4000000u) return -1;
+                                    std::vector<unsigned char> coverage;
+                                    if (!vegetationUnpackCoverage(hex, coverage_size, &coverage)) return -1;
+                                    if (coverage_size != static_cast<size_t>(cells_x) * static_cast<size_t>(cells_z)) {
+                                        coverage.assign(static_cast<size_t>(cells_x) * static_cast<size_t>(cells_z), 0);
+                                    }
+                                    type.coverage = std::move(coverage);
+                                    vegetation_.types().push_back(std::move(type));
+                                }
+                                vegetation_.sanitize();
+                                int painted_types = 0;
+                                for (const VegetationType& loaded_type : vegetation_.types()) {
+                                    if (vegetation_.paintedCellCount(loaded_type.id) > 0) ++painted_types;
+                                }
+                                LOG_FILE_INFO("vegetation loaded: {} type(s), {} with coverage data",
+                                              vegetation_.types().size(), painted_types);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    for (const std::shared_ptr<Actor>& actor : actors_) {
+        if (actor && actor->groupId() > 0 && !findGroup(actor->groupId())) actor->setGroupId(0);
+    }
+    for (RegionInfo& info : region_map_.regions()) {
+        if (info.group_id > 0 && !findGroup(info.group_id)) info.group_id = 0;
+    }
     if (version >= 18) {
         for (const auto& actor : actors_) if (actor) for (const auto& component : actor->components()) {
             auto* mesh = dynamic_cast<StaticMeshComponent*>(component.get());
@@ -1453,6 +2211,7 @@ int World::loadSceneFromString(const std::string& text) {
     }
     terrain_.markDirty();
     region_map_.markDirty();
+    refreshTileOwnership();
     LOG_FILE_INFO("scene loaded from data ({} actors)", actors_.size());
     return 0;
 }
@@ -1494,6 +2253,37 @@ namespace detail_world_physics {
 Vec3 partCenterApprox(const ConvexPart& part) {
     const Aabb box = part.localBounds();
     return (box.min + box.max) * 0.5f;
+}
+
+Quat quatFromRotationBasis(const Mat4& model) {
+    const Vec3 x = normalize(Vec3(model.m[0][0], model.m[1][0], model.m[2][0]));
+    const Vec3 y = normalize(Vec3(model.m[0][1], model.m[1][1], model.m[2][1]));
+    const Vec3 z = normalize(Vec3(model.m[0][2], model.m[1][2], model.m[2][2]));
+    const float r00 = x.x, r01 = y.x, r02 = z.x;
+    const float r10 = x.y, r11 = y.y, r12 = z.y;
+    const float r20 = x.z, r21 = y.z, r22 = z.z;
+    const float trace = r00 + r11 + r22;
+    if (trace > 0.0f) {
+        const float s = 0.5f / std::sqrt(trace + 1.0f);
+        return normalizeQuat(Quat(0.25f / s, (r21 - r12) * s, (r02 - r20) * s, (r10 - r01) * s));
+    }
+    if (r00 > r11 && r00 > r22) {
+        const float s = 2.0f * std::sqrt(std::max(0.0f, 1.0f + r00 - r11 - r22));
+        if (s > 1e-6f) {
+            return normalizeQuat(Quat((r21 - r12) / s, 0.25f * s, (r01 + r10) / s, (r02 + r20) / s));
+        }
+    } else if (r11 > r22) {
+        const float s = 2.0f * std::sqrt(std::max(0.0f, 1.0f + r11 - r00 - r22));
+        if (s > 1e-6f) {
+            return normalizeQuat(Quat((r02 - r20) / s, (r01 + r10) / s, 0.25f * s, (r12 + r21) / s));
+        }
+    } else {
+        const float s = 2.0f * std::sqrt(std::max(0.0f, 1.0f + r22 - r00 - r11));
+        if (s > 1e-6f) {
+            return normalizeQuat(Quat((r10 - r01) / s, (r02 + r20) / s, (r12 + r21) / s, 0.25f * s));
+        }
+    }
+    return Quat();
 }
 
 }  // namespace detail_world_physics
@@ -1548,6 +2338,7 @@ std::string World::computePhysicsSignature() const {
         }
         out << '|';
     }
+    out << "|vegetation:" << vegetation_.revision();
     return out.str();
 }
 
@@ -1555,6 +2346,7 @@ int World::rebuildPhysicsFromScene() {
     physics_.clear();
     physics_.resetAccumulator();
     physics_signature_ = computePhysicsSignature();
+    vegetation_.rebuildInstancesIfNeeded(terrain_);
     for (const std::shared_ptr<Actor>& actor_ptr : actors_) {
         if (!actor_ptr) continue;
         Actor& actor = *actor_ptr;
@@ -1690,6 +2482,54 @@ int World::rebuildPhysicsFromScene() {
             body.awake = false;
         }
         physics_.addBody(body);
+    }
+    // 植被碰撞：仅对启用碰撞且网格体资产声明了默认碰撞体的实例追加静态刚体。
+    std::map<std::pair<int, int>, std::shared_ptr<const MeshAsset>> vegetation_assets;
+    int vegetation_body_id = -1000000;
+    int vegetation_bodies = 0;
+    for (int type_index = 0; type_index < static_cast<int>(vegetation_.types().size()); ++type_index) {
+        const VegetationType& type = vegetation_.types()[static_cast<size_t>(type_index)];
+        if (!type.use_mesh_collision || type.meshes.empty()) continue;
+        for (const VegetationInstance& instance : vegetation_.instances()) {
+            if (instance.type_index != type_index) continue;
+            if (vegetation_bodies >= 2048) break;
+            if (instance.mesh_index < 0 || instance.mesh_index >= static_cast<int>(type.meshes.size())) continue;
+            const VegetationMeshEntry& entry = type.meshes[static_cast<size_t>(instance.mesh_index)];
+            if (entry.skeletal || entry.mesh_asset_id.empty()) continue;
+            const std::pair<int, int> key{type_index, instance.mesh_index};
+            auto found_cache = vegetation_assets.find(key);
+            if (found_cache == vegetation_assets.end()) {
+                std::shared_ptr<const MeshAsset> asset;
+                StaticMeshComponent loader;
+                std::string error;
+                if (findVegetationBuiltinMesh(entry.mesh_asset_id) != nullptr) {
+                    asset = vegetation_.builtinMeshAsset(entry.mesh_asset_id);
+                } else if (setMeshAsset(loader, entry.mesh_asset_id, &error)) {
+                    asset = loader.meshAsset();
+                }
+                found_cache = vegetation_assets.emplace(key, asset).first;
+            }
+            const std::shared_ptr<const MeshAsset>& asset = found_cache->second;
+            if (!asset || asset->default_collision == MeshDefaultCollision::None) continue;
+            StaticMeshComponent probe;
+            probe.setMeshResource(asset, entry.mesh_asset_id);
+            const ColliderShape& shape = probe.builtinColliderShape(Vec3(instance.scale));
+            if (shape.parts.empty()) continue;
+            RigidBody body;
+            body.actor_id = vegetation_body_id--;
+            body.motion = ActorMotionType::Static;
+            body.position =
+                instance.position + normalize(instance.normal) * (-asset->bounds.min.y * instance.scale);
+            body.rotation = quatFromRotationBasis(instance.model_matrix);
+            body.parts = shape.parts;
+            body.last_actor_position = body.position;
+            body.mass = 0.0f;
+            body.inv_mass = 0.0f;
+            body.awake = false;
+            physics_.addBody(body);
+            ++vegetation_bodies;
+        }
+        if (vegetation_bodies >= 2048) break;
     }
     return static_cast<int>(physics_.bodyCount());
 }

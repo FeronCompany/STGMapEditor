@@ -42,6 +42,10 @@ public:
     const std::string& name() const { return name_; }
     void setName(const std::string& name) { name_ = name; }
 
+    // 所属组 ID；0 表示未分组。组定义由 World 统一保存。
+    int groupId() const { return group_id_; }
+    void setGroupId(int group_id) { group_id_ = group_id > 0 ? group_id : 0; }
+
     // 暂停标记：由 World 统一设置，暂停期间场景物体不推进动态状态。
     bool paused() const { return paused_; }
     void setPaused(bool paused) { paused_ = paused; }
@@ -117,6 +121,7 @@ private:
     std::string name_;
     std::string runtime_type_key_;
     std::string script_class_name_;
+    int group_id_ = 0;
     bool paused_ = false;
     Vec3 position_ = Vec3(0.0f);
     Vec3 rotation_ = Vec3(0.0f);

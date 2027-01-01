@@ -249,6 +249,7 @@ bool readMaterialSlot(std::istream& in, MaterialSlot* slot) {
         if (!(in >> std::quoted(item.name) >> std::quoted(item.path))) return false;
         loaded.textures.push_back(std::move(item));
     }
+    if (loaded.material_id == "builtin:terrain") loaded.material_id = "builtin:terrain_default";
     *slot = std::move(loaded);
     return true;
 }
@@ -348,7 +349,7 @@ bool readLighting(std::istream& in, World& world, int version) {
         }
     } else {
         world.terrainMaterial() = MaterialSlot();
-        world.terrainMaterial().material_id = "builtin:terrain";
+        world.terrainMaterial().material_id = "builtin:terrain_default";
         for (StaticMeshComponent* mesh : meshes) mesh->material = convertLegacySurface(mesh->surface);
     }
     if (!readTerrainMaterials(in, world)) return false;

@@ -27,7 +27,8 @@ protected:
 private:
     void drawClassMenu(core::Ui& ui);
     EditorLeftSectionContext ctx_;
-    core::UiTab* tabs_[2] = {};
+    core::UiTab* tabs_[3] = {};
+    int active_tab_ = 0;
     core::UiSeparator* sep_top_ = nullptr;
     core::UiHeader* custom_header_ = nullptr;
     core::UiLabel* custom_hint_ = nullptr;
@@ -92,6 +93,26 @@ private:
     core::UiButton* no_placement_btn_ = nullptr;
     core::UiSlider* place_size_slider_ = nullptr;
     core::UiSeparator* sep_sel_ = nullptr;
+
+    // 组子面板：添加/删除组、组列表选择与组名称编辑。
+    static constexpr int kGroupRows = 12;
+    core::UiHeader* group_header_ = nullptr;
+    core::UiButton* group_add_btn_ = nullptr;
+    core::UiListRow* group_rows_[kGroupRows] = {};
+    core::UiColorBlock* group_chips_[kGroupRows] = {};
+    std::string group_row_labels_[kGroupRows];
+    core::UiLabel* group_name_label_ = nullptr;
+    core::UiTextField* group_name_field_ = nullptr;
+    core::UiLabel* group_color_label_ = nullptr;
+    core::UiColorPicker* group_color_picker_ = nullptr;
+    core::UiButton* group_delete_btn_ = nullptr;
+    std::string group_name_edit_;
+    core::Vec3 group_color_pick_{1.0f, 1.0f, 1.0f};
+    int group_color_sync_id_ = 0;
+    core::Vec3 group_color_sync_source_{1.0f, 1.0f, 1.0f};
+    int group_name_synced_id_ = -1;
+    std::string group_name_synced_;
+    int selected_group_id_ = 0;
 
     int prim_icon_x_[7] = {};
     int prim_icon_y_[7] = {};

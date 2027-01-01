@@ -337,6 +337,57 @@ int runGameRuntime() {
         "setMainViewportCamera", [&world, &main_viewport_camera_actor_id](core::ScriptCallContext& context) {
             return editor::scriptSetMainViewportCamera(world, context, &main_viewport_camera_actor_id);
         });
+    map_script.interpreter().registerNative("createGroup", [&world](core::ScriptCallContext& context) {
+        return editor::scriptCreateGroup(world, context);
+    });
+    map_script.interpreter().registerNative("getGroupName", [&world](core::ScriptCallContext& context) {
+        return editor::scriptGetGroupName(world, context);
+    });
+    map_script.interpreter().registerNative("getGroupColor", [&world](core::ScriptCallContext& context) {
+        return editor::scriptGetGroupColor(world, context);
+    });
+    map_script.interpreter().registerNative("setActorGroup", [&world](core::ScriptCallContext& context) {
+        return editor::scriptSetActorGroup(world, context);
+    });
+    map_script.interpreter().registerNative("getActorGroup", [&world](core::ScriptCallContext& context) {
+        return editor::scriptGetActorGroup(world, context);
+    });
+    map_script.interpreter().registerNative("setRegionGroup", [&world](core::ScriptCallContext& context) {
+        return editor::scriptSetRegionGroup(world, context);
+    });
+    map_script.interpreter().registerNative("getRegionGroup", [&world](core::ScriptCallContext& context) {
+        return editor::scriptGetRegionGroup(world, context);
+    });
+    map_script.interpreter().registerNative("expandMap", [&world](core::ScriptCallContext& context) {
+        return editor::scriptExpandMap(world, context);
+    });
+    map_script.interpreter().registerNative("addTerrainTile", [&world](core::ScriptCallContext& context) {
+        return editor::scriptExpandMap(world, context);
+    });
+    map_script.interpreter().registerNative("loadTerrainTile", [&world](core::ScriptCallContext& context) {
+        return editor::scriptExpandMap(world, context);
+    });
+    map_script.interpreter().registerNative("removeMapTile", [&world](core::ScriptCallContext& context) {
+        return editor::scriptRemoveMapTile(world, context);
+    });
+    map_script.interpreter().registerNative("removeTerrainTile", [&world](core::ScriptCallContext& context) {
+        return editor::scriptRemoveMapTile(world, context);
+    });
+    map_script.interpreter().registerNative("deleteTerrainTile", [&world](core::ScriptCallContext& context) {
+        return editor::scriptRemoveMapTile(world, context);
+    });
+    map_script.interpreter().registerNative("getMapSize", [&world](core::ScriptCallContext& context) {
+        return editor::scriptGetMapSize(world, context);
+    });
+    map_script.interpreter().registerNative("getMapBounds", [&world](core::ScriptCallContext& context) {
+        return editor::scriptGetMapBounds(world, context);
+    });
+    map_script.interpreter().registerNative("getMapTiles", [&world](core::ScriptCallContext& context) {
+        return editor::scriptGetMapTiles(world, context);
+    });
+    map_script.interpreter().registerNative("getMapTileSize", [&world](core::ScriptCallContext& context) {
+        return editor::scriptGetMapTileSize(world, context);
+    });
     if (map_script.loadForMap(config.map_path) != 0) {
         LOG_FILE_WARN("runtime: map script load warning: {}", map_script.lastError());
     }

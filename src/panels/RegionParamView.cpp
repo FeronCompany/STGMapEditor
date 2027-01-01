@@ -34,6 +34,8 @@ RegionParamView::RegionParamView(EditorParamContext ctx) : ctx_(ctx), commands_(
                                                       core::clampf(rgb_[2] / 255.0f, 0.0f, 1.0f)));
         });
     }
+    header_region_group_ = static_cast<core::UiHeader*>(addChild(std::make_unique<core::UiHeader>("")));
+    region_group_dd_ = static_cast<core::UiDropdown*>(addChild(std::make_unique<core::UiDropdown>(&group_index_)));
     delete_region_button_ = static_cast<core::UiButton*>(addChild(std::make_unique<core::UiButton>("")));
     delete_region_button_->setOnClick([this]() { commands_.deleteActiveRegion(); });
 }
@@ -53,6 +55,8 @@ void RegionParamView::layoutSelf() {
     region_color_picker_->visible = has_info;
     header_region_rgb_->visible = has_info;
     for (int i = 0; i < 3; ++i) region_rgb_fields_[i]->visible = has_info;
+    header_region_group_->visible = has_info;
+    region_group_dd_->visible = has_info;
     delete_region_button_->visible = has_info;
     if (!has_info) return;
 
@@ -80,6 +84,45 @@ void RegionParamView::layoutSelf() {
     rgb_[2] = info->color.z * 255.0f;
     for (int i = 0; i < 3; ++i) region_rgb_fields_[i]->setBounds(cx + i * (fw + 6), cy, fw, 18);
     cy += 26;
+    header_region_group_->setBounds(cx, cy, cw, 0);
+    header_region_group_->setText(tr(Str::HeaderRegionGroup));
+    cy += 18;
+    {
+        const auto& groups = ctx_.document.world_.groups();
+        std::string signature;
+        for (const core::GroupInfo& group : groups) {
+            signature += std::to_string(group.id) + ":" + group.name + "|";
+        }
+        if (signature != group_list_sig_) {
+            group_list_sig_ = signature;
+            group_labels_.clear();
+            group_labels_.push_back(tr(Str::GroupUngrouped));
+            for (const core::GroupInfo& group : groups) group_labels_.push_back(group.name);
+            region_group_dd_->setItems(group_labels_);
+            group_sync_region_ = -1;
+        }
+        int expected = 0;
+        for (size_t i = 0; i < groups.size(); ++i) {
+            if (groups[i].id == info->group_id) {
+                expected = static_cast<int>(i) + 1;
+                break;
+            }
+        }
+        const int item_count = static_cast<int>(group_labels_.size());
+        if (group_sync_region_ == info->id && group_sync_group_ == info->group_id && group_index_ >= 0 &&
+            group_index_ < item_count && group_index_ != expected) {
+            const int group_id = group_index_ == 0 ? 0 : groups[static_cast<size_t>(group_index_ - 1)].id;
+            commands_.setActiveRegionGroup(group_id);
+            expected = group_index_;
+            group_sync_group_ = info->group_id;
+        } else if (group_sync_region_ != info->id || group_sync_group_ != info->group_id) {
+            group_sync_region_ = info->id;
+            group_sync_group_ = info->group_id;
+            group_index_ = expected;
+        }
+        region_group_dd_->setBounds(cx, cy, cw, 24);
+        cy += 30;
+    }
     delete_region_button_->setBounds(cx, cy, cw, 24);
     delete_region_button_->setLabel(tr(Str::ButtonDeleteRegion));
     picker_region_id_ = info->id;

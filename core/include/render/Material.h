@@ -5,6 +5,7 @@
 
 #include "Export.h"
 #include "math/Math.h"
+#include "render/MaterialClass.h"
 
 namespace cec {
 namespace core {
@@ -57,6 +58,8 @@ struct MaterialTextureOverride {
 struct CEC_CORE_API MaterialAsset {
     std::string id;
     std::string name;
+    // 材质类（如 material / terrain_material）；具体类继承链见 MaterialClass.h。
+    std::string material_class = kMaterialClassKey;
     MaterialBlend blend = MaterialBlend::Opaque;
     MaterialShading shading = MaterialShading::Lit;
     bool two_sided = false;
@@ -137,6 +140,9 @@ CEC_CORE_API bool parseMaterial(const std::string& text, MaterialAsset* out, std
 CEC_CORE_API MaterialAsset createDefaultMaterial(const std::string& id, const std::string& name);
 CEC_CORE_API MaterialAsset createBuiltinMaterial(const std::string& key);
 CEC_CORE_API std::string materialGraphKey(const MaterialAsset& material);
+// 材质是否继承自指定材质类（例如 terrain_material），包含其自身与材质实例。
+CEC_CORE_API bool materialInheritsClass(const MaterialAsset& material, const std::string& base_type_key);
+CEC_CORE_API bool materialSupportsTerrainParameters(const MaterialAsset& material);
 
 }  // namespace core
 }  // namespace cec

@@ -108,9 +108,11 @@ bool iconContains(float x, float y, int index) {
         return iconPointInPolygon(x, y, kRegionFlag);
     }
     if (index == 3) {
-        return iconNearSegment(x, y, -8.0f, -4.9f, 8.0f, -4.9f, 1.0f) ||
-               iconNearSegment(x, y, -8.0f, 4.9f, 8.0f, 4.9f, 1.0f) ||
-               iconInDisk(x, y, -3.6f, -4.9f, 3.0f) || iconInDisk(x, y, 3.6f, 4.9f, 3.0f);
+        for (float row = -6.0f; row <= 6.1f; row += 6.0f) {
+            if (iconInDisk(x, y, -7.0f, row, 1.7f)) return true;
+            if (iconNearSegment(x, y, -3.5f, row, 8.5f, row, 1.2f)) return true;
+        }
+        return false;
     }
     if (index == 4) {
         return iconInRoundedRect(x, y, -9.0f, -3.2f, 9.0f, 8.0f, 1.5f) ||
@@ -352,7 +354,7 @@ void LeftDockPanel::drawTabs(core::Ui& ui, int x, int y, int w, int h, float scr
             if (hovered && input_phase) {
                 const int label_index = index;
                 if (label_index == 3) {
-                    tab_tooltip_ = tr(Str::ParamPanelTitle);
+                    tab_tooltip_ = tr(Str::ObjectBrowserTitle);
                 } else if (label_index == 4) {
                     tab_tooltip_ = pick("内容浏览器", "Content Browser");
                 } else {
@@ -369,7 +371,7 @@ void LeftDockPanel::drawTabs(core::Ui& ui, int x, int y, int w, int h, float scr
             if (closed || right_clicked) {
                 ctx_.dock.closeDockPanelAt(index);
             } else if (clicked) {
-                if (index == 3) ctx_.dock.openParamPanel();
+                if (index == 3) ctx_.dock.openObjectBrowser();
                 else if (index == 4) ctx_.workbenches.openMaterialBrowser();
                 else ctx_.dock.openDockPanel(static_cast<ToolMode>(index));
             }
@@ -388,7 +390,7 @@ void LeftDockPanel::drawTabs(core::Ui& ui, int x, int y, int w, int h, float scr
         const int tx = x + offset - scroll_int;
         std::string label;
         if (index == 3) {
-            label = tr(Str::ParamPanelTitle);
+            label = tr(Str::ObjectBrowserTitle);
         } else if (index == 4) {
             label = pick("内容浏览器", "Content Browser");
         } else {
@@ -422,7 +424,7 @@ void LeftDockPanel::drawTabs(core::Ui& ui, int x, int y, int w, int h, float scr
         if (closed || right_clicked) {
             ctx_.dock.closeDockPanelAt(index);
         } else if (clicked) {
-            if (index == 3) ctx_.dock.openParamPanel();
+            if (index == 3) ctx_.dock.openObjectBrowser();
             else if (index == 4) ctx_.workbenches.openMaterialBrowser();
             else ctx_.dock.openDockPanel(static_cast<ToolMode>(index));
         }

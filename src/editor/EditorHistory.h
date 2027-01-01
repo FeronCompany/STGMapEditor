@@ -34,9 +34,16 @@ struct WorldSnapshot {
     std::vector<int> cells;
     std::vector<std::shared_ptr<core::Actor>> actors;
     std::vector<core::Light> lights;
+    std::vector<core::GroupInfo> groups;
+    std::vector<core::RegionInfo> regions;
     core::DirectionalLight sun;
     core::SkyEffect sky;
     core::TerrainMaterialSet terrain_materials;
+    core::VegetationSystem vegetation;
+    core::WorldLayoutState layout;
+    std::vector<unsigned char> terrain_active;
+    core::RegionEdgeMode region_edge_mode = core::RegionEdgeMode::Region;
+    core::TileOwnershipIndex tile_ownership;
     Str label = Str::UndoSculpt;
 };
 

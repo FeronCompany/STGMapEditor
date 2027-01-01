@@ -426,32 +426,96 @@ void ViewportOverlayRenderer::renderScene() {
 void ViewportOverlayRenderer::drawTerrainGrid() {
     if (ctx_->view.show_contours_) {
         const core::Terrain& terrain = ctx_->document.world_.terrain();
-        const float step = terrain.cellSize() * 8.0f;
         const core::Vec3 grid_color(0.0f, 0.0f, 0.0f);
-        float ox = -terrain.sizeX() * 0.5f;
-        float oz = -terrain.sizeZ() * 0.5f;
-        for (float x = 0.0f; x <= terrain.sizeX() + 0.1f; x += step) {
-            core::Vec3 prev(0.0f);
-            for (float z = 0.0f; z <= terrain.sizeZ() + 0.1f; z += terrain.cellSize() * 4.0f) {
-                core::Vec3 p(ox + x, terrain.worldHeight(ox + x, oz + z) + 0.25f, oz + z);
-                if (z > 0.0f) ctx_->rasterizer.drawLine(prev, p, grid_color, 0.18f);
+        const float ox = terrain.originX();
+        const float oz = terrain.originZ();
+        const float cell = terrain.cellSize();
+        auto drawVerticalLine = [&](int cell_x, float alpha, int width_px) {
+            const float wx = ox + static_cast<float>(cell_x) * cell;
+            core::Vec3 prev(wx, terrain.worldHeight(wx, oz) + 0.25f, oz);
+            for (int z_cell = 0; z_cell < terrain.cellsZ(); z_cell += 4) {
+                const int z_next = std::min(z_cell + 4, terrain.cellsZ());
+                const float wz = oz + static_cast<float>(z_next) * cell;
+                core::Vec3 p(wx, terrain.worldHeight(wx, wz) + 0.25f, wz);
+                bool visible = false;
+                for (int z = z_cell; z < z_next && !visible; ++z) {
+                    visible = terrain.cellActiveAt(cell_x - 1, z) || terrain.cellActiveAt(cell_x, z);
+                }
+                if (visible) ctx_->rasterizer.drawLine(prev, p, grid_color, alpha, true, 0.0f, 0.0f, 0.0f, width_px);
                 prev = p;
             }
+        };
+        auto drawHorizontalLine = [&](int cell_z, float alpha, int width_px) {
+            const float wz = oz + static_cast<float>(cell_z) * cell;
+            core::Vec3 prev(ox, terrain.worldHeight(ox, wz) + 0.25f, wz);
+            for (int x_cell = 0; x_cell < terrain.cellsX(); x_cell += 4) {
+                const int x_next = std::min(x_cell + 4, terrain.cellsX());
+                const float wx = ox + static_cast<float>(x_next) * cell;
+                core::Vec3 p(wx, terrain.worldHeight(wx, wz) + 0.25f, wz);
+                bool visible = false;
+                for (int x = x_cell; x < x_next && !visible; ++x) {
+                    visible = terrain.cellActiveAt(x, cell_z - 1) || terrain.cellActiveAt(x, cell_z);
+                }
+                if (visible) ctx_->rasterizer.drawLine(prev, p, grid_color, alpha, true, 0.0f, 0.0f, 0.0f, width_px);
+                prev = p;
+            }
+        };
+        for (int cell_x = 0; cell_x <= terrain.cellsX(); cell_x += 8) drawVerticalLine(cell_x, 0.18f, 1);
+        for (int cell_z = 0; cell_z <= terrain.cellsZ(); cell_z += 8) drawHorizontalLine(cell_z, 0.18f, 1);
+
+        const core::World& world = ctx_->document.world_;
+        const int tile_cells_x = std::max(1, world.tileCellsX());
+        const int tile_cells_z = std::max(1, world.tileCellsZ());
+        for (int tx = 0; tx <= world.tilesX(); ++tx) {
+            const int cell_x = std::min(terrain.cellsX(), tx * tile_cells_x);
+            drawVerticalLine(cell_x, 0.38f, 4);
         }
-        for (float z = 0.0f; z <= terrain.sizeZ() + 0.1f; z += step) {
-            core::Vec3 prev(0.0f);
-            for (float x = 0.0f; x <= terrain.sizeX() + 0.1f; x += terrain.cellSize() * 4.0f) {
-                core::Vec3 p(ox + x, terrain.worldHeight(ox + x, oz + z) + 0.25f, oz + z);
-                if (x > 0.0f) ctx_->rasterizer.drawLine(prev, p, grid_color, 0.18f);
-                prev = p;
-            }
+        for (int tz = 0; tz <= world.tilesZ(); ++tz) {
+            const int cell_z = std::min(terrain.cellsZ(), tz * tile_cells_z);
+            drawHorizontalLine(cell_z, 0.38f, 4);
         }
     }
 
 }
 
+void ViewportOverlayRenderer::drawSelectedTileOutline() {
+    if (!ctx_->tool.tile_selected_) return;
+    const core::World& world = ctx_->document.world_;
+    const core::TileCoord tile{ctx_->tool.selected_tile_x_, ctx_->tool.selected_tile_z_};
+    if (!world.tileIsActive(tile)) return;
+    float x0 = 0.0f, z0 = 0.0f, x1 = 0.0f, z1 = 0.0f;
+    if (!world.tileWorldBounds(tile, &x0, &z0, &x1, &z1)) return;
+    const core::Terrain& terrain = world.terrain();
+    const float sample_step = terrain.cellSize() * 4.0f;
+    std::vector<core::Vec3> points;
+    auto appendEdge = [&](float ax, float az, float bx, float bz) {
+        const float length_x = bx - ax;
+        const float length_z = bz - az;
+        const float length = std::sqrt(length_x * length_x + length_z * length_z);
+        const int segments = std::max(1, static_cast<int>(std::ceil(length / sample_step)));
+        for (int i = 0; i < segments; ++i) {
+            const float t = static_cast<float>(i) / static_cast<float>(segments);
+            const float x = ax + length_x * t;
+            const float z = az + length_z * t;
+            points.emplace_back(x, terrain.worldHeight(x, z) + 0.42f, z);
+        }
+    };
+    appendEdge(x0, z0, x1, z0);
+    appendEdge(x1, z0, x1, z1);
+    appendEdge(x1, z1, x0, z1);
+    appendEdge(x0, z1, x0, z0);
+    if (points.empty()) return;
+    const core::Vec3 glow(1.0f, 0.82f, 0.35f);
+    const core::Vec3 outline(0.18f, 0.10f, 0.02f);
+    const core::Vec3 core(1.0f, 0.62f, 0.08f);
+    ctx_->rasterizer.drawPolyline(points, true, glow, 0.34f, 13, 2.0f);
+    ctx_->rasterizer.drawPolyline(points, true, outline, 0.85f, 7, 2.3f);
+    ctx_->rasterizer.drawPolyline(points, true, core, 1.0f, 4, 2.6f);
+}
+
 void ViewportOverlayRenderer::drawSceneOverlay() {
     drawMeshWireframes();
+    drawSelectedTileOutline();
     if (ctx_->interaction.hover_object_id_ != 0 && ctx_->interaction.hover_object_id_ != ctx_->selection.selected_object_id_) {
         const core::Actor* hovered = ctx_->document.world_.findActor(ctx_->interaction.hover_object_id_);
         if (hovered && hovered->getComponent<core::StaticMeshComponent>()) {
@@ -464,10 +528,12 @@ void ViewportOverlayRenderer::drawSceneOverlay() {
         const core::RegionInfo* info = ctx_->document.world_.regions().find(ctx_->interaction.hover_region_id_);
         if (info && info->visible) {
             const core::Terrain& terrain = ctx_->document.world_.terrain();
-            const core::Vec3 glow(std::min(1.0f, info->color.x * 1.10f + 0.30f),
-                                  std::min(1.0f, info->color.y * 1.10f + 0.30f),
-                                  std::min(1.0f, info->color.z * 1.10f + 0.30f));
-            for (const core::RegionMap::BorderLoop& loop : ctx_->document.world_.regions().borderLoops()) {
+            const core::Vec3 display_color =
+                ctx_->document.world_.regions().regionDisplayColor(ctx_->interaction.hover_region_id_);
+            const core::Vec3 glow(std::min(1.0f, display_color.x * 1.10f + 0.30f),
+                                  std::min(1.0f, display_color.y * 1.10f + 0.30f),
+                                  std::min(1.0f, display_color.z * 1.10f + 0.30f));
+            for (const core::RegionMap::BorderLoop& loop : ctx_->document.world_.regions().regionBorderLoops()) {
                 if (loop.region_id != ctx_->interaction.hover_region_id_ || loop.points.size() < 2) continue;
                 std::vector<core::Vec3> lifted;
                 lifted.reserve(loop.points.size());
@@ -554,6 +620,11 @@ void ViewportOverlayRenderer::drawBrushRing() {
     if (ctx_->tool.tool_ == ToolMode::Object && !ctx_->placement.place_enabled_) return;
     if (ctx_->tool.tool_ == ToolMode::Object && ctx_->tool.object_category_ == ObjectCategory::Light) return;
     if (ctx_->tool.tool_ == ToolMode::Object && ctx_->placement.place_camera_actor_) return;
+    if (ctx_->tool.tool_ == ToolMode::Terrain && !ctx_->tool.vegetation_paint_ &&
+        !ctx_->tool.terrain_material_paint_ &&
+        ctx_->tool.sculpt_mode_ == core::SculptMode::None) {
+        return;
+    }
 
     core::Vec3 color(1.0f, 1.0f, 1.0f);
     if (ctx_->tool.tool_ == ToolMode::Region) {
@@ -561,6 +632,8 @@ void ViewportOverlayRenderer::drawBrushRing() {
         if (info) color = info->color;
     } else if (ctx_->tool.tool_ == ToolMode::Object) {
         color = core::Vec3(1.0f, 0.85f, 0.35f);
+    } else if (ctx_->tool.tool_ == ToolMode::Terrain && ctx_->tool.vegetation_paint_) {
+        color = ctx_->tool.vegetation_erase_ ? core::Vec3(0.98f, 0.38f, 0.30f) : core::Vec3(0.55f, 0.92f, 0.38f);
     } else if (ctx_->tool.tool_ == ToolMode::Terrain && ctx_->tool.terrain_material_paint_) {
         // 材质涂抹模式：擦除 / 移除绘制（或底材槽/未选中）显示白色，其余按材质槽序号显示可区分的提示色。
         const int slot_count = std::max(1, ctx_->document.world_.terrainMaterials().slotCount());

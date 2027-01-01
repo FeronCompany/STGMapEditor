@@ -49,6 +49,7 @@
 #include "panels/AudioPlayerPanel.h"
 #include "panels/LeftDockPanel.h"
 #include "panels/MaterialBrowserPanel.h"
+#include "panels/ObjectListPanel.h"
 #include "panels/ObjectSectionPanel.h"
 #include "panels/ParamPanel.h"
 #include "panels/RegionSectionPanel.h"
@@ -454,7 +455,7 @@ void EditorApp::initToolAndDockState() {
         dock_->dock_open_[static_cast<int>(ToolMode::Terrain)] = loaded.dock_terrain;
         dock_->dock_open_[static_cast<int>(ToolMode::Region)] = loaded.dock_region;
         dock_->dock_open_[static_cast<int>(ToolMode::Object)] = loaded.dock_object;
-        dock_->dock_open_[3] = loaded.param_panel_open;
+        dock_->dock_open_[3] = loaded.dock_object_browser;
         dock_->dock_open_[4] = loaded.dock_material_browser;
         dock_->left_panel_width_ = std::max(272, loaded.left_panel_width);
         dock_->right_panel_collapsed_ = loaded.right_panel_collapsed;
@@ -466,6 +467,14 @@ void EditorApp::initToolAndDockState() {
     }
     if (options_.object_category >= 0) {
         tool_->object_category_ = static_cast<ObjectCategory>(std::clamp(options_.object_category, 0, 2));
+    }
+    if (options_.vegetation_browser) {
+        tool_->tool_ = ToolMode::Terrain;
+        tool_->vegetation_browser_ = true;
+        tool_->vegetation_paint_ = false;
+        tool_->vegetation_erase_ = false;
+        dock_->dock_open_[static_cast<int>(ToolMode::Terrain)] = true;
+        dock_->active_dock_panel_ = static_cast<int>(ToolMode::Terrain);
     }
 }
 
@@ -641,6 +650,8 @@ void EditorApp::updateWorldAndSession(float frame_dt) {
     } else if (session_->run_mode_ == RunMode::Test) {
         core::SoundSystem::instance().setListener(view_->camera_.position(), view_->camera_.right());
         document_->world_.update(frame_dt);
+    } else {
+        document_->world_.advanceVegetation(frame_dt);
     }
     if (document_->world_.probes.baking) document_->world_.probes.advance(document_->world_, 2);
     if (session_->run_mode_ == RunMode::Play) session_->renderPlayWindow();
@@ -823,11 +834,12 @@ void EditorApp::buildUiTree() {
     left_dock->addContent(static_cast<int>(ToolMode::Terrain), std::make_unique<TerrainSectionPanel>(*context_));
     left_dock->addContent(static_cast<int>(ToolMode::Region), std::make_unique<RegionSectionPanel>(*context_));
     left_dock->addContent(static_cast<int>(ToolMode::Object), std::make_unique<ObjectSectionPanel>(*context_));
-    left_dock->addContent(3, std::make_unique<ParamPanel>(*context_));
+    left_dock->addContent(3, std::make_unique<ObjectListPanel>(*context_));
     left_dock->addContent(4, std::make_unique<MaterialBrowserPanel>(*context_));
+    auto right_panel = std::make_unique<RightPanelPanel>(*context_, std::make_unique<ParamPanel>(*context_));
     MainWorkbench* main_workbench = static_cast<MainWorkbench*>(ui_background_->addChild(std::make_unique<MainWorkbench>(
         *context_, std::make_unique<CanvasOverlayPanel>(*context_), std::move(left_dock),
-        std::make_unique<RightPanelPanel>(*context_))));
+        std::move(right_panel))));
     core::UiGroupNode* workbench_layer =
         static_cast<core::UiGroupNode*>(ui_background_->addChild(std::make_unique<core::UiGroupNode>()));
     workbench_host_->setLayer(workbench_layer);
